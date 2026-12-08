@@ -1518,9 +1518,7 @@ func writeTrustedPlatformConsumerHeartbeatError(w http.ResponseWriter, err error
 }
 
 func (s *Server) handleListSubsystemFailureContracts(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, model.SubsystemFailureContractListResponse{
@@ -1530,9 +1528,7 @@ func (s *Server) handleListSubsystemFailureContracts(w http.ResponseWriter, r *h
 }
 
 func (s *Server) handleGetSubsystemFailureContract(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	subsystem := strings.TrimSpace(strings.ToLower(r.PathValue("subsystem")))

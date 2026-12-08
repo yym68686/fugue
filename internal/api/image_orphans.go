@@ -22,9 +22,8 @@ func (s *Server) handleAdminGetImageOrphanPolicy(w http.ResponseWriter, r *http.
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"policy": p})
 }
 func (s *Server) handleAdminPutImageOrphanPolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var in struct {

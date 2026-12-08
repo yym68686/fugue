@@ -35,11 +35,7 @@ func (c *CLI) newRuntimeSharingCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "sharing", Short: "Manage sharing of your BYOVPS"}
 	cmd.AddCommand(&cobra.Command{
 		Use: "set <runtime> <private|public>", Short: "Set BYOVPS sharing", Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -52,7 +48,7 @@ func (c *CLI) newRuntimeSharingCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return c.renderRuntimeDetail(client, response.Runtime)
-		},
+		}),
 	})
 	return cmd
 }
@@ -61,11 +57,7 @@ func (c *CLI) newRuntimeScopeCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "scope", Short: "Manage internal cluster membership (platform admin)"}
 	cmd.AddCommand(&cobra.Command{
 		Use: "set <runtime> <internal|byovps>", Short: "Set internal cluster membership", Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -78,7 +70,7 @@ func (c *CLI) newRuntimeScopeCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return c.renderRuntimeDetail(client, response.Runtime)
-		},
+		}),
 	})
 	return cmd
 }
@@ -88,11 +80,7 @@ func (c *CLI) newRuntimeListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List visible runtimes",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimes, err := client.ListRuntimes()
 			if err != nil {
 				return err
@@ -117,7 +105,7 @@ func (c *CLI) newRuntimeListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"runtimes": runtimes})
 			}
 			return writeRuntimeTableWithContext(c.stdout, runtimes, c.loadTenantNames(client), c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -127,11 +115,7 @@ func (c *CLI) newRuntimeShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status", "info"},
 		Short:   "Show one runtime",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -140,7 +124,7 @@ func (c *CLI) newRuntimeShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"runtime": runtimeObj})
 			}
 			return c.renderRuntimeDetail(client, runtimeObj)
-		},
+		}),
 	}
 }
 
@@ -218,11 +202,7 @@ func (c *CLI) newRuntimeAccessSetCommand() *cobra.Command {
 		Use:   "set <runtime> <mode>",
 		Short: "Set runtime access mode",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -235,7 +215,7 @@ func (c *CLI) newRuntimeAccessSetCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"runtime": runtimeObj})
 			}
 			return c.renderRuntimeDetail(client, runtimeObj)
-		},
+		}),
 	}
 }
 
@@ -244,11 +224,7 @@ func (c *CLI) newRuntimeAccessGrantCommand() *cobra.Command {
 		Use:   "grant <runtime> <tenant>",
 		Short: "Grant another tenant access to a runtime",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -271,7 +247,7 @@ func (c *CLI) newRuntimeAccessGrantCommand() *cobra.Command {
 				kvPair{Key: "tenant", Value: tenantLabel},
 				kvPair{Key: "created_at", Value: formatTime(grant.CreatedAt)},
 			)
-		},
+		}),
 	}
 }
 
@@ -281,11 +257,7 @@ func (c *CLI) newRuntimeAccessRevokeCommand() *cobra.Command {
 		Aliases: []string{"unshare"},
 		Short:   "Revoke tenant access to a runtime",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -308,7 +280,7 @@ func (c *CLI) newRuntimeAccessRevokeCommand() *cobra.Command {
 				kvPair{Key: "tenant", Value: tenantLabel},
 				kvPair{Key: "removed", Value: fmt.Sprintf("%t", removed)},
 			)
-		},
+		}),
 	}
 }
 
@@ -329,11 +301,7 @@ func (c *CLI) newRuntimePoolShowCommand() *cobra.Command {
 		Use:   "show <runtime>",
 		Short: "Show current runtime pool mode",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -342,7 +310,7 @@ func (c *CLI) newRuntimePoolShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"runtime": runtimeObj})
 			}
 			return c.renderRuntimeDetail(client, runtimeObj)
-		},
+		}),
 	}
 }
 
@@ -351,11 +319,7 @@ func (c *CLI) newRuntimePoolSetCommand() *cobra.Command {
 		Use:   "set <runtime> <mode>",
 		Short: "Set runtime pool mode",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -372,7 +336,7 @@ func (c *CLI) newRuntimePoolSetCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(c.stdout, "node_reconciled=%t\n", response.NodeReconciled)
 			return err
-		},
+		}),
 	}
 }
 
@@ -393,11 +357,7 @@ func (c *CLI) newRuntimeOfferShowCommand() *cobra.Command {
 		Use:   "show <runtime>",
 		Short: "Show the current public offer for a runtime",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -409,7 +369,7 @@ func (c *CLI) newRuntimeOfferShowCommand() *cobra.Command {
 				})
 			}
 			return c.renderRuntimeOffer(client, runtimeObj)
-		},
+		}),
 	}
 }
 
@@ -428,11 +388,7 @@ func (c *CLI) newRuntimeOfferSetCommand() *cobra.Command {
 		Use:   "set <runtime>",
 		Short: "Publish or update a runtime public offer",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -463,7 +419,7 @@ func (c *CLI) newRuntimeOfferSetCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"runtime": runtimeObj})
 			}
 			return c.renderRuntimeOffer(client, runtimeObj)
-		},
+		}),
 	}
 	cmd.Flags().Int64Var(&opts.CPU, "cpu", 0, "Reference CPU bundle in millicores")
 	cmd.Flags().Int64Var(&opts.Memory, "memory", 0, "Reference memory bundle in MiB")
@@ -493,11 +449,7 @@ func (c *CLI) newRuntimeEnrollListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List runtime enrollment tokens",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -510,7 +462,7 @@ func (c *CLI) newRuntimeEnrollListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"enrollment_tokens": tokens})
 			}
 			return writeEnrollmentTokenTable(c.stdout, tokens)
-		},
+		}),
 	}
 }
 
@@ -529,11 +481,7 @@ func (c *CLI) newRuntimeAttachCommand() *cobra.Command {
 		Use:   "attach <label>",
 		Short: "Create a runtime enrollment token with next-step instructions",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -564,7 +512,7 @@ func (c *CLI) newRuntimeAttachCommand() *cobra.Command {
 				return err
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.TTL, "ttl", opts.TTL, "Enrollment token TTL in seconds")
 	return cmd
@@ -575,11 +523,7 @@ func (c *CLI) newRuntimeDoctorCommand() *cobra.Command {
 		Use:   "doctor <runtime>",
 		Short: "Inspect runtime health and attachment state",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -626,7 +570,7 @@ func (c *CLI) newRuntimeDoctorCommand() *cobra.Command {
 				return err
 			}
 			return writeClusterNodeTable(c.stdout, matchingNodes)
-		},
+		}),
 	}
 }
 
@@ -659,11 +603,7 @@ func (c *CLI) newRuntimeDeleteCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete a runtime",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -679,7 +619,7 @@ func (c *CLI) newRuntimeDeleteCommand() *cobra.Command {
 				return err
 			}
 			return writeKeyValues(c.stdout, kvPair{Key: "deleted", Value: fmt.Sprintf("%t", response.Deleted)})
-		},
+		}),
 	}
 }
 

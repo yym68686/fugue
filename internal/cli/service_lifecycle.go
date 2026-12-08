@@ -257,11 +257,7 @@ func (c *CLI) newServicePostgresOrphanListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List retained orphan managed Postgres resources",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			orphans, err := client.ListOrphanManagedApps()
 			if err != nil {
 				return err
@@ -270,7 +266,7 @@ func (c *CLI) newServicePostgresOrphanListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"orphans": orphans})
 			}
 			return writeOrphanManagedAppTable(c.stdout, orphans)
-		},
+		}),
 	}
 }
 

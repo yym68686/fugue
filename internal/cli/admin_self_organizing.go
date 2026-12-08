@@ -68,11 +68,7 @@ func (c *CLI) newAdminControlPlaneStoreStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show authoritative store status",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetControlPlaneStoreStatus()
 			if err != nil {
 				return err
@@ -81,7 +77,7 @@ func (c *CLI) newAdminControlPlaneStoreStatusCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"status": status})
 			}
 			return writeControlPlaneStoreStatus(c.stdout, status)
-		},
+		}),
 	}
 }
 
@@ -125,11 +121,7 @@ func (c *CLI) newAdminRoutesCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List hostname serving modes",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			routes, err := client.ListRouteServingModes()
 			if err != nil {
 				return err
@@ -138,17 +130,13 @@ func (c *CLI) newAdminRoutesCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"routes": routes})
 			}
 			return writeRouteServingModes(c.stdout, routes)
-		},
+		}),
 	})
 	cmd.AddCommand(&cobra.Command{
 		Use:   "explain <hostname>",
 		Short: "Explain edge selection for a hostname",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			explain, err := client.ExplainRoute(args[0])
 			if err != nil {
 				return err
@@ -157,7 +145,7 @@ func (c *CLI) newAdminRoutesCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"explain": explain})
 			}
 			return writeRouteExplain(c.stdout, explain)
-		},
+		}),
 	})
 	return cmd
 }
@@ -190,11 +178,7 @@ func (c *CLI) newAdminPlatformCommand() *cobra.Command {
 	autonomy.AddCommand(&cobra.Command{
 		Use:   "status",
 		Short: "Show self-organizing readiness summary",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetPlatformAutonomyStatus()
 			if err != nil {
 				return err
@@ -203,18 +187,14 @@ func (c *CLI) newAdminPlatformCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"status": status})
 			}
 			return writePlatformAutonomyStatus(c.stdout, status)
-		},
+		}),
 	})
 	drillOpts := model.PlatformFailureDrillRequest{DryRun: true}
 	drill := &cobra.Command{
 		Use:     "failure-drill",
 		Aliases: []string{"drill"},
 		Short:   "Run a non-destructive self-organizing failure drill",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			report, err := client.RunPlatformFailureDrill(drillOpts)
 			if err != nil {
 				return err
@@ -223,7 +203,7 @@ func (c *CLI) newAdminPlatformCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"report": report})
 			}
 			return writePlatformFailureDrill(c.stdout, report)
-		},
+		}),
 	}
 	drill.Flags().BoolVar(&drillOpts.DryRun, "dry-run", true, "Only report what would be tested")
 	drill.Flags().StringVar(&drillOpts.Target, "target", "", "Control-plane node target or random selector")

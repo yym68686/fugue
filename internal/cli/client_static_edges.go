@@ -39,11 +39,7 @@ func (c *Client) ListStaticEdgeRegistrations(tenantID, projectID string) (model.
 	if encoded := query.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response model.StaticEdgeRegistrationListResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return model.StaticEdgeRegistrationListResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[model.StaticEdgeRegistrationListResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) CreateStaticEdgeRegistration(request createStaticEdgeRegistrationRequest) (model.StaticEdgeRegistration, error) {

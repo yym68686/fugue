@@ -19,11 +19,7 @@ func (c *CLI) newAdminClusterPodsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pods",
 		Short: "List cluster pods across system and managed workloads",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			pods, err := client.ListClusterPods(opts)
 			if err != nil {
 				return err
@@ -32,7 +28,7 @@ func (c *CLI) newAdminClusterPodsCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"cluster_pods": pods})
 			}
 			return writeClusterPodTable(c.stdout, pods)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Namespace, "namespace", "", "Limit pods to one namespace")
 	cmd.Flags().StringVar(&opts.Node, "node", "", "Limit pods to one node")
@@ -46,11 +42,7 @@ func (c *CLI) newAdminClusterEventsCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "events",
 		Short: "List cluster events for system and managed workloads",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			events, err := client.ListClusterEvents(opts)
 			if err != nil {
 				return err
@@ -59,7 +51,7 @@ func (c *CLI) newAdminClusterEventsCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"events": events})
 			}
 			return writeClusterEventTable(c.stdout, events)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Namespace, "namespace", "", "Limit events to one namespace")
 	cmd.Flags().StringVar(&opts.Kind, "kind", "", "Limit events to one involved object kind")
@@ -165,11 +157,7 @@ func (c *CLI) newAdminClusterDNSResolveCommand() *cobra.Command {
 		Use:   "resolve <name>",
 		Short: "Resolve a DNS record with an optional explicit DNS server",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			result, err := client.ResolveClusterDNS(args[0], opts.Server, opts.RecordType)
 			if err != nil {
 				return err
@@ -178,7 +166,7 @@ func (c *CLI) newAdminClusterDNSResolveCommand() *cobra.Command {
 				return c.writeJSON(result)
 			}
 			return renderClusterDNSResolveResult(c.stdout, result)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Server, "server", "", "Explicit DNS server host or IP[:port]")
 	cmd.Flags().StringVar(&opts.RecordType, "type", opts.RecordType, "Record type: A, AAAA, CNAME, TXT, MX, NS")
@@ -205,11 +193,7 @@ func (c *CLI) newAdminClusterNetConnectCommand() *cobra.Command {
 		Use:   "connect <target>",
 		Short: "Open a TCP connection to a host:port from the control plane",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			result, err := client.ConnectClusterNetwork(args[0], opts.Timeout)
 			if err != nil {
 				return err
@@ -218,7 +202,7 @@ func (c *CLI) newAdminClusterNetConnectCommand() *cobra.Command {
 				return c.writeJSON(result)
 			}
 			return renderClusterNetworkConnectResult(c.stdout, result)
-		},
+		}),
 	}
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", opts.Timeout, "Connection timeout")
 	return cmd
@@ -237,11 +221,7 @@ func (c *CLI) newAdminClusterNetWebSocketCommand() *cobra.Command {
 		Use:   "websocket <app>",
 		Short: "Compare a direct app-service websocket handshake with the public route handshake",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, projectID, err := c.resolveFilterSelections(client)
 			if err != nil {
 				return err
@@ -266,7 +246,7 @@ func (c *CLI) newAdminClusterNetWebSocketCommand() *cobra.Command {
 				return c.writeJSON(result)
 			}
 			return renderClusterWebSocketProbeResult(c.stdout, result)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Path, "path", opts.Path, "WebSocket request path, optionally including a query string")
 	cmd.Flags().StringArrayVar(&opts.Headers, "header", nil, "Additional request header: Key=Value")
@@ -292,11 +272,7 @@ func (c *CLI) newAdminClusterTLSProbeCommand() *cobra.Command {
 		Use:   "probe <target>",
 		Short: "Probe a TLS endpoint, optionally with an explicit SNI server name",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			result, err := client.ProbeClusterTLS(args[0], opts.ServerName, opts.Timeout)
 			if err != nil {
 				return err
@@ -305,7 +281,7 @@ func (c *CLI) newAdminClusterTLSProbeCommand() *cobra.Command {
 				return c.writeJSON(result)
 			}
 			return renderClusterTLSProbeResult(c.stdout, result)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.ServerName, "server-name", "", "Explicit TLS server name / SNI")
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", opts.Timeout, "Handshake timeout")
@@ -326,11 +302,7 @@ func (c *CLI) newAdminClusterWorkloadShowCommand() *cobra.Command {
 		Use:   "show <namespace> <kind> <name>",
 		Short: "Show a Deployment, DaemonSet, StatefulSet, or Pod",
 		Args:  cobra.ExactArgs(3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			workload, err := client.GetClusterWorkload(args[0], args[1], args[2])
 			if err != nil {
 				return err
@@ -340,7 +312,7 @@ func (c *CLI) newAdminClusterWorkloadShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"workload": workload})
 			}
 			return renderClusterWorkload(c.stdout, workload)
-		},
+		}),
 	}
 }
 
@@ -358,11 +330,7 @@ func (c *CLI) newAdminClusterRolloutStatusCommand() *cobra.Command {
 		Use:   "status <namespace> <kind> <name>",
 		Short: "Show rollout status for a Deployment, DaemonSet, StatefulSet, or Pod",
 		Args:  cobra.ExactArgs(3),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			rollout, err := client.GetClusterRolloutStatus(args[0], args[1], args[2])
 			if err != nil {
 				return err
@@ -371,7 +339,7 @@ func (c *CLI) newAdminClusterRolloutStatusCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"rollout": rollout})
 			}
 			return renderClusterRolloutStatus(c.stdout, rollout)
-		},
+		}),
 	}
 }
 

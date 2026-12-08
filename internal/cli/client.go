@@ -380,22 +380,6 @@ type appDomainMutationRequest struct {
 	Overwrite   bool   `json:"overwrite,omitempty"`
 }
 
-type edgeTLSCertificateBundleInput struct {
-	CertificatePEM string `json:"certificate_pem"`
-	PrivateKeyPEM  string `json:"private_key_pem"`
-	MetadataJSON   string `json:"metadata_json,omitempty"`
-	IssuerStorage  string `json:"issuer_storage,omitempty"`
-}
-
-type edgeTLSCertificateBundleResponse struct {
-	Certificate model.EdgeTLSCertificate `json:"certificate"`
-}
-
-type edgeTLSCertificateBundlePutResponse struct {
-	Certificate model.EdgeTLSCertificate `json:"certificate"`
-	Domain      model.AppDomain          `json:"domain"`
-}
-
 type appFilesystemEntry struct {
 	Name        string    `json:"name"`
 	Path        string    `json:"path"`
@@ -556,11 +540,7 @@ func (c *Client) ListTenants() ([]model.Tenant, error) {
 }
 
 func (c *Client) GetAuthContext() (authContextResponse, error) {
-	var response authContextResponse
-	if err := c.doJSON(http.MethodGet, "/v1/auth/context", nil, &response); err != nil {
-		return authContextResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[authContextResponse](c, http.MethodGet, "/v1/auth/context", nil)
 }
 
 func (c *Client) ListProjects(tenantID string) ([]model.Project, error) {
@@ -744,19 +724,11 @@ func (c *Client) doMultipartJSONWithFileField(relativePath string, requestBody a
 }
 
 func (c *Client) ImportGitHub(req importGitHubRequest) (importGitHubResponse, error) {
-	var response importGitHubResponse
-	if err := c.doJSON(http.MethodPost, "/v1/apps/import-github", req, &response); err != nil {
-		return importGitHubResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[importGitHubResponse](c, http.MethodPost, "/v1/apps/import-github", req)
 }
 
 func (c *Client) ImportImage(req importImageRequest) (importImageResponse, error) {
-	var response importImageResponse
-	if err := c.doJSON(http.MethodPost, "/v1/apps/import-image", req, &response); err != nil {
-		return importImageResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[importImageResponse](c, http.MethodPost, "/v1/apps/import-image", req)
 }
 
 func (c *Client) GetOperation(id string) (model.Operation, error) {
@@ -915,19 +887,11 @@ func (c *Client) TryGetApp(id string) (*model.App, error) {
 }
 
 func (c *Client) RestartApp(id string) (restartAppResponse, error) {
-	var response restartAppResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "restart"), nil, &response); err != nil {
-		return restartAppResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[restartAppResponse](c, http.MethodPost, path.Join("/v1/apps", id, "restart"), nil)
 }
 
 func (c *Client) ScaleApp(id string, replicas int) (operationResponse, error) {
-	var response operationResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "scale"), map[string]int{"replicas": replicas}, &response); err != nil {
-		return operationResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[operationResponse](c, http.MethodPost, path.Join("/v1/apps", id, "scale"), map[string]int{"replicas": replicas})
 }
 
 func (c *Client) ScaleAppForSpec(id string, replicas int, specHash string, idempotencyKey ...string) (operationResponse, error) {
@@ -991,11 +955,7 @@ func (c *Client) MigrateAppDryRun(id, targetRuntimeID string) (model.AppMoveDryR
 }
 
 func (c *Client) GetAppDatabaseStatus(id string) (model.ManagedPostgresStatusResponse, error) {
-	var response model.ManagedPostgresStatusResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", id, "database", "status"), nil, &response); err != nil {
-		return model.ManagedPostgresStatusResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[model.ManagedPostgresStatusResponse](c, http.MethodGet, path.Join("/v1/apps", id, "database", "status"), nil)
 }
 
 func (c *Client) DeleteApp(id string) (appDeleteResponse, error) {
@@ -1018,11 +978,7 @@ func (c *Client) GetAppResourceRecommendation(id string, windowHours, minSamples
 	if encoded := query.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appResourceRecommendationResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appResourceRecommendationResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appResourceRecommendationResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) ApplyAppResourceRecommendation(id string, windowHours, minSamples int) (appResourceRecommendationApplyResponse, error) {
@@ -1033,11 +989,7 @@ func (c *Client) ApplyAppResourceRecommendation(id string, windowHours, minSampl
 	if minSamples > 0 {
 		req["min_samples"] = minSamples
 	}
-	var response appResourceRecommendationApplyResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "resources", "apply-recommendation"), req, &response); err != nil {
-		return appResourceRecommendationApplyResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appResourceRecommendationApplyResponse](c, http.MethodPost, path.Join("/v1/apps", id, "resources", "apply-recommendation"), req)
 }
 
 func (c *Client) deleteApp(id string, force bool) (appDeleteResponse, error) {
@@ -1053,11 +1005,7 @@ func (c *Client) deleteApp(id string, force bool) (appDeleteResponse, error) {
 }
 
 func (c *Client) GetAppEnv(id string) (appEnvResponse, error) {
-	var response appEnvResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", id, "env"), nil, &response); err != nil {
-		return appEnvResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appEnvResponse](c, http.MethodGet, path.Join("/v1/apps", id, "env"), nil)
 }
 
 func (c *Client) PatchAppEnv(id string, set map[string]string, deleted []string) (appEnvResponse, error) {
@@ -1068,30 +1016,18 @@ func (c *Client) PatchAppEnv(id string, set map[string]string, deleted []string)
 	if len(deleted) > 0 {
 		req["delete"] = deleted
 	}
-	var response appEnvResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", id, "env"), req, &response); err != nil {
-		return appEnvResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appEnvResponse](c, http.MethodPatch, path.Join("/v1/apps", id, "env"), req)
 }
 
 func (c *Client) GetAppFiles(id string) (appFilesResponse, error) {
-	var response appFilesResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", id, "files"), nil, &response); err != nil {
-		return appFilesResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appFilesResponse](c, http.MethodGet, path.Join("/v1/apps", id, "files"), nil)
 }
 
 func (c *Client) UpsertAppFiles(id string, files []model.AppFile) (appFilesResponse, error) {
 	req := map[string]any{
 		"files": files,
 	}
-	var response appFilesResponse
-	if err := c.doJSON(http.MethodPut, path.Join("/v1/apps", id, "files"), req, &response); err != nil {
-		return appFilesResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appFilesResponse](c, http.MethodPut, path.Join("/v1/apps", id, "files"), req)
 }
 
 func (c *Client) DeleteAppFiles(id string, paths []string) (appFilesResponse, error) {
@@ -1107,11 +1043,7 @@ func (c *Client) DeleteAppFiles(id string, paths []string) (appFilesResponse, er
 	if encoded := query.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appFilesResponse
-	if err := c.doJSON(http.MethodDelete, relative, nil, &response); err != nil {
-		return appFilesResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appFilesResponse](c, http.MethodDelete, relative, nil)
 }
 
 func (c *Client) ListAppDomains(id string) ([]model.AppDomain, error) {
@@ -1159,11 +1091,7 @@ func (c *Client) GetAppDomainDiagnosis(id, hostname string) (appDomainDiagnosisR
 	query := url.Values{}
 	query.Set("hostname", strings.TrimSpace(hostname))
 	relative := path.Join("/v1/apps", id, "domains", "diagnosis") + "?" + query.Encode()
-	var response appDomainDiagnosisResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appDomainDiagnosisResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDomainDiagnosisResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) RepairAppDomain(id, hostname string, req appDomainRepairRequest) (appDomainRepairResponse, error) {
@@ -1186,34 +1114,6 @@ func (c *Client) DeleteAppDomain(id, hostname string) (model.AppDomain, error) {
 		return model.AppDomain{}, err
 	}
 	return response.Domain, nil
-}
-
-func (c *Client) GetEdgeTLSCertificateBundle(hostname string) (edgeTLSCertificateBundleResponse, error) {
-	query := url.Values{}
-	query.Set("token", c.token)
-	relative := path.Join("/v1/edge/domains", strings.TrimSpace(hostname), "tls-bundle")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response edgeTLSCertificateBundleResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return edgeTLSCertificateBundleResponse{}, err
-	}
-	return response, nil
-}
-
-func (c *Client) PutEdgeTLSCertificateBundle(hostname string, bundle edgeTLSCertificateBundleInput) (edgeTLSCertificateBundlePutResponse, error) {
-	query := url.Values{}
-	query.Set("token", c.token)
-	relative := path.Join("/v1/edge/domains", strings.TrimSpace(hostname), "tls-bundle")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response edgeTLSCertificateBundlePutResponse
-	if err := c.doJSON(http.MethodPut, relative, bundle, &response); err != nil {
-		return edgeTLSCertificateBundlePutResponse{}, err
-	}
-	return response, nil
 }
 
 func (c *Client) GetAppFilesystemTree(id, component, requestPath, pod string) (appFilesystemTreeResponse, error) {
@@ -1386,9 +1286,23 @@ func (c *Client) GetRuntimeLogs(appID string, opts runtimeLogsOptions) (runtimeL
 	if encoded := query.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response runtimeLogsResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return runtimeLogsResponse{}, err
+	return doJSONValue[runtimeLogsResponse](c, http.MethodGet, relative, nil)
+}
+
+func doJSONValue[T any](c *Client, method, relativePath string, requestBody any) (T, error) {
+	var response T
+	if err := c.doJSON(method, relativePath, requestBody, &response); err != nil {
+		var zero T
+		return zero, err
+	}
+	return response, nil
+}
+
+func doJSONValueWithTimeout[T any](c *Client, method, relativePath string, requestBody any, timeout time.Duration) (T, error) {
+	var response T
+	if err := c.doJSONWithTimeout(method, relativePath, requestBody, &response, timeout); err != nil {
+		var zero T
+		return zero, err
 	}
 	return response, nil
 }

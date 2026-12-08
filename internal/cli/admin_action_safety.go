@@ -32,11 +32,7 @@ func (c *CLI) newAdminActionContractListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List registered automatic action contracts",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			contracts, err := client.ListAutomaticActionContracts()
 			if err != nil {
 				return err
@@ -45,7 +41,7 @@ func (c *CLI) newAdminActionContractListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"contracts": contracts})
 			}
 			return writeAutomaticActionContractTable(c.stdout, contracts)
-		},
+		}),
 	}
 }
 
@@ -54,11 +50,7 @@ func (c *CLI) newAdminActionContractShowCommand() *cobra.Command {
 		Use:   "show <contract-id>",
 		Short: "Show one automatic action contract",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			contract, err := client.GetAutomaticActionContract(args[0])
 			if err != nil {
 				return err
@@ -67,7 +59,7 @@ func (c *CLI) newAdminActionContractShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"contract": contract})
 			}
 			return writeAutomaticActionContract(c.stdout, contract)
-		},
+		}),
 	}
 }
 

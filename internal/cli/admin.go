@@ -123,11 +123,7 @@ func (c *CLI) newAdminAPIKeyListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List visible API keys",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			keys, err := client.ListAPIKeys()
 			if err != nil {
 				return err
@@ -144,7 +140,7 @@ func (c *CLI) newAdminAPIKeyListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"api_keys": filtered})
 			}
 			return writeAPIKeyTable(c.stdout, filtered)
-		},
+		}),
 	}
 }
 
@@ -250,11 +246,7 @@ func (c *CLI) newAdminAPIKeyRotateCommand() *cobra.Command {
 		Use:   "rotate <api-key>",
 		Short: "Rotate an API key and return a new secret",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			key, err := c.resolveNamedAPIKey(client, args[0])
 			if err != nil {
 				return err
@@ -283,7 +275,7 @@ func (c *CLI) newAdminAPIKeyRotateCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(c.stdout, "secret=%s\n", response.Secret)
 			return err
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Label, "label", "", "Replacement key label")
 	cmd.Flags().StringArrayVar(&opts.Scopes, "scope", nil, "Replacement scope set (repeatable)")
@@ -303,11 +295,7 @@ func (c *CLI) newAdminAPIKeyStateCommand(mode string) *cobra.Command {
 		Use:   mode + " <api-key>",
 		Short: strings.Title(mode) + " an API key",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			key, err := c.resolveNamedAPIKey(client, args[0])
 			if err != nil {
 				return err
@@ -325,7 +313,7 @@ func (c *CLI) newAdminAPIKeyStateCommand(mode string) *cobra.Command {
 				return c.writeJSON(map[string]any{"api_key": key})
 			}
 			return renderAPIKey(c.stdout, key)
-		},
+		}),
 	}
 	return cmd
 }
@@ -336,11 +324,7 @@ func (c *CLI) newAdminAPIKeyRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete an API key",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			key, err := c.resolveNamedAPIKey(client, args[0])
 			if err != nil {
 				return err
@@ -357,7 +341,7 @@ func (c *CLI) newAdminAPIKeyRemoveCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(c.stdout, "deleted=%t\n", response.Deleted)
 			return err
-		},
+		}),
 	}
 }
 
@@ -380,11 +364,7 @@ func (c *CLI) newAdminNodeKeyListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List visible node keys",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			keys, err := client.ListNodeKeys()
 			if err != nil {
 				return err
@@ -401,7 +381,7 @@ func (c *CLI) newAdminNodeKeyListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"node_keys": filtered})
 			}
 			return writeNodeKeyTable(c.stdout, filtered)
-		},
+		}),
 	}
 }
 
@@ -410,11 +390,7 @@ func (c *CLI) newAdminNodeKeyCreateCommand() *cobra.Command {
 		Use:   "create <label>",
 		Short: "Create a node key",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -431,7 +407,7 @@ func (c *CLI) newAdminNodeKeyCreateCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(c.stdout, "secret=%s\n", response.Secret)
 			return err
-		},
+		}),
 	}
 }
 
@@ -440,11 +416,7 @@ func (c *CLI) newAdminNodeKeyUsageCommand() *cobra.Command {
 		Use:   "usage <node-key>",
 		Short: "Show where a node key is used",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			key, err := c.resolveNamedNodeKey(client, args[0])
 			if err != nil {
 				return err
@@ -469,7 +441,7 @@ func (c *CLI) newAdminNodeKeyUsageCommand() *cobra.Command {
 				return err
 			}
 			return writeRuntimeTable(c.stdout, response.Runtimes)
-		},
+		}),
 	}
 }
 
@@ -478,11 +450,7 @@ func (c *CLI) newAdminNodeKeyRevokeCommand() *cobra.Command {
 		Use:   "revoke <node-key>",
 		Short: "Revoke a node key",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			key, err := c.resolveNamedNodeKey(client, args[0])
 			if err != nil {
 				return err
@@ -502,7 +470,7 @@ func (c *CLI) newAdminNodeKeyRevokeCommand() *cobra.Command {
 				kvPair{Key: "detached_runtime_ids", Value: strings.Join(response.Cleanup.DetachedRuntimeIDs, ",")},
 				kvPair{Key: "warnings", Value: strings.Join(response.Cleanup.Warnings, "; ")},
 			)
-		},
+		}),
 	}
 }
 
@@ -531,11 +499,7 @@ func (c *CLI) newAdminRuntimeListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List visible runtimes",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimes, err := client.ListRuntimes()
 			if err != nil {
 				return err
@@ -560,7 +524,7 @@ func (c *CLI) newAdminRuntimeListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"runtimes": runtimes})
 			}
 			return writeRuntimeTable(c.stdout, runtimes)
-		},
+		}),
 	}
 }
 
@@ -570,11 +534,7 @@ func (c *CLI) newAdminRuntimeShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status", "info"},
 		Short:   "Show one runtime",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			runtimeObj, err := c.resolveNamedRuntime(client, args[0])
 			if err != nil {
 				return err
@@ -583,7 +543,7 @@ func (c *CLI) newAdminRuntimeShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"runtime": runtimeObj})
 			}
 			return renderRuntime(c.stdout, runtimeObj)
-		},
+		}),
 	}
 }
 
@@ -659,11 +619,7 @@ func (c *CLI) newAdminRuntimeTokenListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List runtime enrollment tokens",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -676,7 +632,7 @@ func (c *CLI) newAdminRuntimeTokenListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"enrollment_tokens": tokens})
 			}
 			return writeEnrollmentTokenTable(c.stdout, tokens)
-		},
+		}),
 	}
 }
 
@@ -688,11 +644,7 @@ func (c *CLI) newAdminRuntimeTokenCreateCommand() *cobra.Command {
 		Use:   "create <label>",
 		Short: "Create a runtime enrollment token",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -714,7 +666,7 @@ func (c *CLI) newAdminRuntimeTokenCreateCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(c.stdout, "secret=%s\n", response.Secret)
 			return err
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.TTL, "ttl", opts.TTL, "Token TTL in seconds")
 	return cmd
@@ -766,11 +718,7 @@ func (c *CLI) newAdminClusterNodePolicyListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List node policy desired and effective state",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			statuses, err := client.ListClusterNodePolicies()
 			if err != nil {
 				return err
@@ -779,7 +727,7 @@ func (c *CLI) newAdminClusterNodePolicyListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"node_policies": statuses})
 			}
 			return writeClusterNodePolicyStatusTable(c.stdout, statuses)
-		},
+		}),
 	}
 }
 
@@ -788,11 +736,7 @@ func (c *CLI) newAdminClusterNodePolicyGetCommand() *cobra.Command {
 		Use:   "get <node>",
 		Short: "Show one node policy reconciliation detail",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetClusterNodePolicy(args[0])
 			if err != nil {
 				return err
@@ -801,7 +745,7 @@ func (c *CLI) newAdminClusterNodePolicyGetCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"node_policy": status})
 			}
 			return writeClusterNodePolicyDetails(c.stdout, status)
-		},
+		}),
 	}
 }
 
@@ -809,11 +753,7 @@ func (c *CLI) newAdminClusterNodePolicyStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Summarize node policy reconciliation health",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			summary, statuses, err := client.GetClusterNodePolicyStatus()
 			if err != nil {
 				return err
@@ -839,7 +779,7 @@ func (c *CLI) newAdminClusterNodePolicyStatusCommand() *cobra.Command {
 				return err
 			}
 			return writeClusterNodePolicyStatusTable(c.stdout, statuses)
-		},
+		}),
 	}
 }
 
@@ -954,11 +894,7 @@ func (c *CLI) newAdminClusterNodesCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "nodes",
 		Short: "List cluster nodes",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			nodes, err := client.ListClusterNodes()
 			if err != nil {
 				return err
@@ -967,7 +903,7 @@ func (c *CLI) newAdminClusterNodesCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"cluster_nodes": nodes})
 			}
 			return writeClusterNodeTable(c.stdout, nodes)
-		},
+		}),
 	}
 }
 
@@ -975,11 +911,7 @@ func (c *CLI) newAdminClusterStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show control-plane status",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetControlPlaneStatus()
 			if err != nil {
 				return err
@@ -1063,7 +995,7 @@ func (c *CLI) newAdminClusterStatusCommand() *cobra.Command {
 				return err
 			}
 			return writeControlPlaneTopologyNodeTable(c.stdout, status.Topology.Nodes)
-		},
+		}),
 	}
 }
 
@@ -1071,11 +1003,7 @@ func (c *CLI) newAdminClusterJoinScriptCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "join-script",
 		Short: "Fetch the cluster join install script",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			script, err := client.GetJoinClusterScript()
 			if err != nil {
 				return err
@@ -1085,7 +1013,7 @@ func (c *CLI) newAdminClusterJoinScriptCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprint(c.stdout, script)
 			return err
-		},
+		}),
 	}
 }
 
@@ -1172,11 +1100,7 @@ func (c *CLI) newAdminBillingShowCommand() *cobra.Command {
 		Use:     "show",
 		Aliases: []string{"get", "status"},
 		Short:   "Show tenant billing status",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -1189,7 +1113,7 @@ func (c *CLI) newAdminBillingShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"billing": billing})
 			}
 			return renderBillingSummary(c.stdout, billing)
-		},
+		}),
 	}
 }
 
@@ -1202,11 +1126,7 @@ func (c *CLI) newAdminBillingCapCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cap",
 		Short: "Update tenant managed-resource cap",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -1223,7 +1143,7 @@ func (c *CLI) newAdminBillingCapCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"billing": billing})
 			}
 			return renderBillingSummary(c.stdout, billing)
-		},
+		}),
 	}
 	cmd.Flags().Int64Var(&opts.CPU, "cpu", 0, "Managed CPU cap in millicores")
 	cmd.Flags().Int64Var(&opts.Memory, "memory", 0, "Managed memory cap in MiB")
@@ -1239,11 +1159,7 @@ func (c *CLI) newAdminBillingTopUpCommand() *cobra.Command {
 		Use:   "topup <amount>",
 		Short: "Top up tenant balance using currency units, e.g. 25 or 25.50",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -1260,7 +1176,7 @@ func (c *CLI) newAdminBillingTopUpCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"billing": billing})
 			}
 			return renderBillingSummary(c.stdout, billing)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Note, "note", "", "Audit note for the top-up")
 	return cmd
@@ -1274,11 +1190,7 @@ func (c *CLI) newAdminBillingSetBalanceCommand() *cobra.Command {
 		Use:   "set-balance <amount>",
 		Short: "Set tenant balance using currency units, e.g. 100 or 100.00",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -1295,7 +1207,7 @@ func (c *CLI) newAdminBillingSetBalanceCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"billing": billing})
 			}
 			return renderBillingSummary(c.stdout, billing)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Note, "note", "", "Audit note for the balance adjustment")
 	return cmd
@@ -1323,11 +1235,7 @@ func (c *CLI) newAdminTenantCreateCommand() *cobra.Command {
 		Use:   "create <name>",
 		Short: "Create a tenant",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenant, err := client.CreateTenant(args[0])
 			if err != nil {
 				return err
@@ -1336,7 +1244,7 @@ func (c *CLI) newAdminTenantCreateCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"tenant": tenant})
 			}
 			return renderTenant(c.stdout, tenant)
-		},
+		}),
 	}
 }
 
@@ -1346,11 +1254,7 @@ func (c *CLI) newAdminTenantRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete a tenant",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenant, err := c.resolveNamedTenant(client, args[0])
 			if err != nil {
 				return err
@@ -1371,7 +1275,7 @@ func (c *CLI) newAdminTenantRemoveCommand() *cobra.Command {
 				kvPair{Key: "owned_nodes", Value: fmt.Sprintf("%d", response.Cleanup.OwnedNodes)},
 				kvPair{Key: "warnings", Value: strings.Join(response.Cleanup.Warnings, "; ")},
 			)
-		},
+		}),
 	}
 }
 

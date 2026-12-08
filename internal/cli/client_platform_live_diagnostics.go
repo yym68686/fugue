@@ -73,43 +73,23 @@ type platformDiagnosticReportResponse struct {
 }
 
 func (c *Client) StartPlatformDiagnosticSession(request platformDiagnosticStartRequest) (platformDiagnosticSessionResponse, error) {
-	var response platformDiagnosticSessionResponse
-	if err := c.doJSON(http.MethodPost, platformDiagnosticsPath, request, &response); err != nil {
-		return platformDiagnosticSessionResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[platformDiagnosticSessionResponse](c, http.MethodPost, platformDiagnosticsPath, request)
 }
 
 func (c *Client) ListPlatformDiagnosticSessions() (platformDiagnosticSessionListResponse, error) {
-	var response platformDiagnosticSessionListResponse
-	if err := c.doJSON(http.MethodGet, platformDiagnosticsPath, nil, &response); err != nil {
-		return platformDiagnosticSessionListResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[platformDiagnosticSessionListResponse](c, http.MethodGet, platformDiagnosticsPath, nil)
 }
 
 func (c *Client) GetPlatformDiagnosticSession(sessionID string) (platformDiagnosticSessionResponse, error) {
-	var response platformDiagnosticSessionResponse
-	if err := c.doJSON(http.MethodGet, platformDiagnosticSessionPath(sessionID), nil, &response); err != nil {
-		return platformDiagnosticSessionResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[platformDiagnosticSessionResponse](c, http.MethodGet, platformDiagnosticSessionPath(sessionID), nil)
 }
 
 func (c *Client) GetPlatformDiagnosticReport(sessionID string) (platformDiagnosticReportResponse, error) {
-	var response platformDiagnosticReportResponse
-	if err := c.doJSON(http.MethodGet, path.Join(platformDiagnosticSessionPath(sessionID), "report"), nil, &response); err != nil {
-		return platformDiagnosticReportResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[platformDiagnosticReportResponse](c, http.MethodGet, path.Join(platformDiagnosticSessionPath(sessionID), "report"), nil)
 }
 
 func (c *Client) CancelPlatformDiagnosticSession(sessionID string) (platformDiagnosticSessionCancelResponse, error) {
-	var response platformDiagnosticSessionCancelResponse
-	if err := c.doJSON(http.MethodDelete, platformDiagnosticSessionPath(sessionID), nil, &response); err != nil {
-		return platformDiagnosticSessionCancelResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[platformDiagnosticSessionCancelResponse](c, http.MethodDelete, platformDiagnosticSessionPath(sessionID), nil)
 }
 
 func platformDiagnosticSessionPath(sessionID string) string {

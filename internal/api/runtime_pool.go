@@ -16,9 +16,8 @@ import (
 )
 
 func (s *Server) handleSetRuntimePoolMode(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage runtime pool mode")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage runtime pool mode")
+	if !ok {
 		return
 	}
 
@@ -77,9 +76,7 @@ func (s *Server) handleSetRuntimePoolMode(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleSetRuntimeScope(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can change runtime cluster scope")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can change runtime cluster scope"); !ok {
 		return
 	}
 	var req struct {

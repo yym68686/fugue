@@ -32,9 +32,7 @@ type storePromoteRequest struct {
 }
 
 func (s *Server) handleGetControlPlaneStoreStatus(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	status, err := s.controlPlaneStoreStatus()
@@ -46,9 +44,8 @@ func (s *Server) handleGetControlPlaneStoreStatus(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handlePromoteControlPlaneStore(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var req storePromoteRequest
@@ -154,9 +151,7 @@ func (s *Server) handlePromoteControlPlaneStore(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleExplainRoute(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	hostname := normalizeExternalAppDomain(r.PathValue("hostname"))
@@ -197,9 +192,7 @@ func (s *Server) handleExplainRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListRouteServingModes(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	group, ok := routeDiagnosticGroup(w, r)
@@ -221,9 +214,7 @@ func (s *Server) handleListRouteServingModes(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handlePlatformAutonomyStatus(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	status, err := s.platformAutonomyStatus(r)
@@ -235,9 +226,8 @@ func (s *Server) handlePlatformAutonomyStatus(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleRunPlatformFailureDrill(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var req model.PlatformFailureDrillRequest
@@ -285,9 +275,8 @@ func (s *Server) handleRunPlatformFailureDrill(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handlePreflightKeyRotation(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var req model.KeyRotationPreflightRequest
@@ -324,9 +313,8 @@ func (s *Server) handlePreflightKeyRotation(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleDNSFullZonePreflight(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	opts := s.dnsDelegationPreflightOptionsFromRequest(r)

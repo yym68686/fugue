@@ -50,15 +50,7 @@ func (c *CLI) newEnvListCommand() *cobra.Command {
 		Aliases: []string{"list", "show"},
 		Short:   "Show effective env vars for an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppEnv(app.ID)
 			if err != nil {
 				return err
@@ -69,7 +61,7 @@ func (c *CLI) newEnvListCommand() *cobra.Command {
 				Env:     response.Env,
 				Entries: response.Entries,
 			})
-		},
+		}),
 	}
 }
 
@@ -79,15 +71,7 @@ func (c *CLI) newEnvExportCommand() *cobra.Command {
 		Aliases: []string{"dump"},
 		Short:   "Export effective app env vars as reusable .env text",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppEnv(app.ID)
 			if err != nil {
 				return err
@@ -102,7 +86,7 @@ func (c *CLI) newEnvExportCommand() *cobra.Command {
 				return c.writeJSON(result)
 			}
 			return writeEnvExport(c.stdout, normalizeEnvEntries(response.Env, response.Entries))
-		},
+		}),
 	}
 }
 
@@ -117,11 +101,7 @@ Set accepts inline KEY=VALUE pairs and/or an env file.
 Inline values override keys loaded from --file when both are provided.
 `),
 		Args: cobra.MinimumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -167,7 +147,7 @@ Inline values override keys loaded from --file when both are provided.
 				ReleaseAttempt: response.ReleaseAttempt,
 				AlreadyCurrent: response.AlreadyCurrent,
 			})
-		},
+		}),
 	}
 	cmd.Flags().StringVarP(&opts.File, "file", "f", "", "Env file to merge into the app env")
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
@@ -183,15 +163,7 @@ func (c *CLI) newEnvRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove", "delete"},
 		Short:   "Remove env vars from an app",
 		Args:    cobra.MinimumNArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			keys, err := normalizeEnvKeys(args[1:])
 			if err != nil {
 				return err
@@ -221,7 +193,7 @@ func (c *CLI) newEnvRemoveCommand() *cobra.Command {
 				ReleaseAttempt: response.ReleaseAttempt,
 				AlreadyCurrent: response.AlreadyCurrent,
 			})
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd
@@ -251,11 +223,7 @@ func (c *CLI) newEnvGeneratedShowCommand() *cobra.Command {
 		Aliases: []string{"ls", "list", "get"},
 		Short:   "Show generated env var specs for an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -265,7 +233,7 @@ func (c *CLI) newEnvGeneratedShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderGeneratedEnvState(app, nil, false)
-		},
+		}),
 	}
 }
 

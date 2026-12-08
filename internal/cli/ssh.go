@@ -46,11 +46,7 @@ func (c *CLI) newSSHKeyListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List SSH public keys",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			keys, err := client.ListSSHKeys()
 			if err != nil {
 				return err
@@ -59,7 +55,7 @@ func (c *CLI) newSSHKeyListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"ssh_keys": keys})
 			}
 			return writeSSHKeyTable(c.stdout, keys, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -69,11 +65,7 @@ func (c *CLI) newSSHKeyAddCommand() *cobra.Command {
 		Use:   "add <public-key-file-or-key>",
 		Short: "Add an SSH public key",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			publicKey, inferredLabel, err := readPublicKeyArgument(args[0])
 			if err != nil {
 				return err
@@ -100,7 +92,7 @@ func (c *CLI) newSSHKeyAddCommand() *cobra.Command {
 				kvPair{Key: "ssh_key", Value: formatDisplayName(key.Label, key.ID, c.showIDs())},
 				kvPair{Key: "fingerprint", Value: key.Fingerprint},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&label, "label", "", "Human-readable label for this SSH public key")
 	return cmd
@@ -112,11 +104,7 @@ func (c *CLI) newSSHKeyRemoveCommand() *cobra.Command {
 		Aliases: []string{"remove", "delete"},
 		Short:   "Remove an SSH public key",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			key, err := c.resolveNamedSSHKey(client, args[0])
 			if err != nil {
 				return err
@@ -133,7 +121,7 @@ func (c *CLI) newSSHKeyRemoveCommand() *cobra.Command {
 				kvPair{Key: "ssh_key", Value: formatDisplayName(deleted.Label, deleted.ID, c.showIDs())},
 				kvPair{Key: "fingerprint", Value: deleted.Fingerprint},
 			)
-		},
+		}),
 	}
 }
 

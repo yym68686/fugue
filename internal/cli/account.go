@@ -28,11 +28,7 @@ func (c *Client) ResolveAdminWorkspace(email string) (adminWorkspaceResolveRespo
 	query := url.Values{}
 	query.Set("email", email)
 
-	var response adminWorkspaceResolveResponse
-	if err := c.doJSON(http.MethodGet, "/api/admin/workspaces/resolve?"+query.Encode(), nil, &response); err != nil {
-		return adminWorkspaceResolveResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[adminWorkspaceResolveResponse](c, http.MethodGet, "/api/admin/workspaces/resolve?"+query.Encode(), nil)
 }
 
 func (c *CLI) resolveAccountWorkspaceTarget(client *Client) (*adminWorkspaceResolveResponse, bool, error) {

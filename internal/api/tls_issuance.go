@@ -26,9 +26,8 @@ func (s *Server) handleGetTLSIssuancePolicy(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handlePutTLSIssuancePolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var p tlsissuance.Policy

@@ -43,11 +43,7 @@ func (c *CLI) newAdminDiscoveryBundleShowCommand() *cobra.Command {
 		Aliases: []string{"get"},
 		Short:   "Show the current signed discovery bundle",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			bundle, err := client.GetDiscoveryBundle()
 			if err != nil {
 				return err
@@ -56,7 +52,7 @@ func (c *CLI) newAdminDiscoveryBundleShowCommand() *cobra.Command {
 				return c.writeJSON(bundle)
 			}
 			return writeDiscoveryBundleSummary(c.stdout, bundle)
-		},
+		}),
 	}
 }
 

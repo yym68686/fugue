@@ -118,11 +118,7 @@ func (c *CLI) newLogsQueryCommand() *cobra.Command {
 		Use:   "query <app>",
 		Short: "Query structured runtime log entries with request and HTTP field filters",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveWorkspaceApp(client, args[0])
 			if err != nil {
 				return err
@@ -142,7 +138,7 @@ func (c *CLI) newLogsQueryCommand() *cobra.Command {
 				return runErr
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Component, "component", opts.Component, "Runtime component: app or postgres")
 	cmd.Flags().StringVar(&opts.Pod, "pod", "", "Limit entries to one pod")

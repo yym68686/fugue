@@ -67,11 +67,7 @@ func (c *CLI) newWorkspaceListCommand() *cobra.Command {
 		Aliases: []string{"list", "tree"},
 		Short:   "List application business files",
 		Args:    cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveWorkspaceApp(client, args[0])
 			if err != nil {
 				return err
@@ -92,7 +88,7 @@ func (c *CLI) newWorkspaceListCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeWorkspaceTree(c.stdout, response)
-		},
+		}),
 	}
 	bindWorkspaceCommonFlags(cmd, &opts)
 	return cmd
@@ -105,11 +101,7 @@ func (c *CLI) newWorkspaceReadCommand() *cobra.Command {
 		Aliases: []string{"read", "cat"},
 		Short:   "Read an application business file",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveWorkspaceApp(client, args[0])
 			if err != nil {
 				return err
@@ -137,7 +129,7 @@ func (c *CLI) newWorkspaceReadCommand() *cobra.Command {
 			}
 			_, err = io.WriteString(c.stdout, response.Content)
 			return err
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.MaxBytes, "max-bytes", opts.MaxBytes, "Maximum bytes to read before truncation")
 	bindWorkspaceCommonFlags(cmd, &opts.workspaceCommonOptions)
@@ -156,11 +148,7 @@ Provide file content with --content or --from-file.
 Use --from-file - to read bytes from stdin.
 `),
 		Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveWorkspaceApp(client, args[0])
 			if err != nil {
 				return err
@@ -202,7 +190,7 @@ Use --from-file - to read bytes from stdin.
 				pairs = append(pairs, kvPair{Key: "pod", Value: value})
 			}
 			return writeKeyValues(c.stdout, pairs...)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Content, "content", "", "Inline file content")
 	cmd.Flags().StringVar(&opts.FromFile, "from-file", "", "Read file content from a local path or '-' for stdin")
@@ -218,11 +206,7 @@ func (c *CLI) newWorkspaceMkdirCommand() *cobra.Command {
 		Use:   "mkdir <app> <path>",
 		Short: "Create a business directory",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveWorkspaceApp(client, args[0])
 			if err != nil {
 				return err
@@ -258,7 +242,7 @@ func (c *CLI) newWorkspaceMkdirCommand() *cobra.Command {
 				pairs = append(pairs, kvPair{Key: "pod", Value: value})
 			}
 			return writeKeyValues(c.stdout, pairs...)
-		},
+		}),
 	}
 	cmd.Flags().Int32Var(&opts.Mode, "mode", 0, "Optional directory mode")
 	cmd.Flags().BoolVar(&opts.Parents, "parents", opts.Parents, "Create parent directories if needed")
@@ -273,11 +257,7 @@ func (c *CLI) newWorkspaceRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete a business file or directory",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveWorkspaceApp(client, args[0])
 			if err != nil {
 				return err
@@ -305,7 +285,7 @@ func (c *CLI) newWorkspaceRemoveCommand() *cobra.Command {
 				pairs = append(pairs, kvPair{Key: "pod", Value: value})
 			}
 			return writeKeyValues(c.stdout, pairs...)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Recursive, "recursive", false, "Delete directories recursively")
 	bindWorkspaceCommonFlags(cmd, &opts.workspaceCommonOptions)

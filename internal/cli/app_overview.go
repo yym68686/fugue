@@ -41,11 +41,7 @@ func (c *CLI) newAppOverviewCommand() *cobra.Command {
 		Use:   "overview <app>",
 		Short: "Show an app overview with related state",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if opts.Timeout <= 0 {
 				return fmt.Errorf("--timeout must be positive")
 			}
@@ -60,7 +56,7 @@ func (c *CLI) newAppOverviewCommand() *cobra.Command {
 				return withExitCode(fmt.Errorf("incomplete evidence: %s", strings.Join(snapshot.MissingEvidence, ", ")), ExitCodeIndeterminate)
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", opts.Timeout, "Total budget for overview reads; unavailable sources remain explicit")
 	cmd.Flags().BoolVar(&opts.RequireComplete, "require-complete", false, "Fail when any overview evidence source is unavailable")
@@ -77,15 +73,11 @@ func (c *CLI) newAppWatchCommand() *cobra.Command {
 		Use:   "watch <app>",
 		Short: "Watch app overview changes",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			return c.watchAppOverview(ctx, client, args[0], opts.Interval, opts.ShowSecrets)
-		},
+		}),
 	}
 	cmd.Flags().DurationVar(&opts.Interval, "interval", opts.Interval, "Polling interval")
 	cmd.Flags().BoolVar(&opts.ShowSecrets, "show-secrets", false, "Show env values, passwords, and other sensitive fields")

@@ -20,9 +20,7 @@ import (
 var edgeActivationReleaseFencePattern = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:[1-9][0-9]{0,19}:[1-9][0-9]{0,9}:[0-9a-f]{40}$`)
 
 func (s *Server) handleAdminGetEdgeActivation(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect edge activation")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect edge activation"); !ok {
 		return
 	}
 	state, err := s.store.GetEdgeActivationState()
@@ -44,9 +42,8 @@ func (s *Server) handleAdminGetEdgeActivation(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleAdminAdvanceEdgeActivation(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can advance edge activation")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can advance edge activation")
+	if !ok {
 		return
 	}
 	var advance model.EdgeActivationAdvance
@@ -68,9 +65,8 @@ func (s *Server) handleAdminAdvanceEdgeActivation(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleAdminAdvanceEdgeRemediation(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can advance edge remediation")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can advance edge remediation")
+	if !ok {
 		return
 	}
 	var advance model.EdgeRemediationAdvance

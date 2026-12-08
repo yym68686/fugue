@@ -31,11 +31,7 @@ func (c *CLI) newAdminClusterNodeLocalPVListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List LocalPV inventories for cluster nodes",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			inventories, err := client.ListLocalPVInventories(opts.NodeID, opts.ClusterNodeName, opts.RuntimeID)
 			if err != nil {
 				return err
@@ -44,7 +40,7 @@ func (c *CLI) newAdminClusterNodeLocalPVListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"inventories": inventories})
 			}
 			return writeLocalPVInventoryTable(c.stdout, inventories)
-		},
+		}),
 	}
 	addImageCacheNodeFilterFlags(cmd, &opts)
 	return cmd
@@ -55,11 +51,7 @@ func (c *CLI) newAdminClusterNodeLocalPVShowCommand() *cobra.Command {
 		Use:   "show <node>",
 		Short: "Show one node's LocalPV inventory and safety gates",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			inventories, err := client.ListLocalPVInventories("", args[0], "")
 			if err != nil {
 				return err
@@ -72,7 +64,7 @@ func (c *CLI) newAdminClusterNodeLocalPVShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"inventory": inventory})
 			}
 			return writeLocalPVInventoryDetail(c.stdout, inventory)
-		},
+		}),
 	}
 }
 

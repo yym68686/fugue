@@ -118,19 +118,11 @@ func (c *Client) ListDNSNodes(edgeGroupID string) (dnsNodeListResponse, error) {
 		values.Set("edge_group_id", strings.TrimSpace(edgeGroupID))
 		apiPath += "?" + values.Encode()
 	}
-	var response dnsNodeListResponse
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return dnsNodeListResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[dnsNodeListResponse](c, http.MethodGet, apiPath, nil)
 }
 
 func (c *Client) GetDNSNode(dnsNodeID string) (dnsNodeResponse, error) {
-	var response dnsNodeResponse
-	if err := c.doJSON(http.MethodGet, dnsNodePath(dnsNodeID), nil, &response); err != nil {
-		return dnsNodeResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[dnsNodeResponse](c, http.MethodGet, dnsNodePath(dnsNodeID), nil)
 }
 
 func (c *Client) ListDNSACMEChallenges(zone string, includeExpired bool) (dnsACMEChallengeListResponse, error) {
@@ -145,27 +137,15 @@ func (c *Client) ListDNSACMEChallenges(zone string, includeExpired bool) (dnsACM
 	if encoded := values.Encode(); encoded != "" {
 		apiPath += "?" + encoded
 	}
-	var response dnsACMEChallengeListResponse
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return dnsACMEChallengeListResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[dnsACMEChallengeListResponse](c, http.MethodGet, apiPath, nil)
 }
 
 func (c *Client) UpsertDNSACMEChallenge(req upsertDNSACMEChallengeClientRequest) (dnsACMEChallengeResponse, error) {
-	var response dnsACMEChallengeResponse
-	if err := c.doJSON(http.MethodPost, "/v1/dns/acme-challenges", req, &response); err != nil {
-		return dnsACMEChallengeResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[dnsACMEChallengeResponse](c, http.MethodPost, "/v1/dns/acme-challenges", req)
 }
 
 func (c *Client) DeleteDNSACMEChallenge(challengeID string) (deleteDNSACMEChallengeResponse, error) {
-	var response deleteDNSACMEChallengeResponse
-	if err := c.doJSON(http.MethodDelete, dnsACMEChallengePath(challengeID), nil, &response); err != nil {
-		return deleteDNSACMEChallengeResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[deleteDNSACMEChallengeResponse](c, http.MethodDelete, dnsACMEChallengePath(challengeID), nil)
 }
 
 func (c *Client) DNSDelegationPreflight(opts dnsDelegationPreflightOptions) (model.DNSDelegationPreflightResponse, error) {
@@ -186,11 +166,7 @@ func (c *Client) DNSDelegationPreflight(opts dnsDelegationPreflightOptions) (mod
 	if encoded := values.Encode(); encoded != "" {
 		apiPath += "?" + encoded
 	}
-	var response model.DNSDelegationPreflightResponse
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return model.DNSDelegationPreflightResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[model.DNSDelegationPreflightResponse](c, http.MethodGet, apiPath, nil)
 }
 
 func (c *Client) ListHostedDNSZones() ([]model.HostedZone, error) {
@@ -218,11 +194,7 @@ func (c *Client) GetHostedDNSZone(zone string) (model.HostedZone, error) {
 }
 
 func (c *Client) DeleteHostedDNSZone(zone string) (deleteHostedDNSZoneResponse, error) {
-	var response deleteHostedDNSZoneResponse
-	if err := c.doJSON(http.MethodDelete, hostedDNSZonePath(zone), nil, &response); err != nil {
-		return deleteHostedDNSZoneResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[deleteHostedDNSZoneResponse](c, http.MethodDelete, hostedDNSZonePath(zone), nil)
 }
 
 func (c *Client) HostedDNSZonePreflight(zone string, minHealthyNodes int) (hostedDNSZonePreflightResponse, error) {
@@ -234,11 +206,7 @@ func (c *Client) HostedDNSZonePreflight(zone string, minHealthyNodes int) (hoste
 	if encoded := values.Encode(); encoded != "" {
 		apiPath += "?" + encoded
 	}
-	var response hostedDNSZonePreflightResponse
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return hostedDNSZonePreflightResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[hostedDNSZonePreflightResponse](c, http.MethodGet, apiPath, nil)
 }
 
 func (c *Client) ListHostedDNSRecords(zone string) ([]model.DNSRecord, error) {
@@ -266,11 +234,7 @@ func (c *Client) PatchHostedDNSRecord(zone, recordID string, req patchHostedDNSR
 }
 
 func (c *Client) DeleteHostedDNSRecord(zone, recordID string) (deleteHostedDNSRecordResponse, error) {
-	var response deleteHostedDNSRecordResponse
-	if err := c.doJSON(http.MethodDelete, hostedDNSRecordPath(zone, recordID), nil, &response); err != nil {
-		return deleteHostedDNSRecordResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[deleteHostedDNSRecordResponse](c, http.MethodDelete, hostedDNSRecordPath(zone, recordID), nil)
 }
 
 func dnsNodePath(dnsNodeID string) string {

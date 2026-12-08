@@ -158,11 +158,7 @@ func (c *Client) GetAppObservabilityMetricsSummary(id string, opts appObservabil
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appObservabilityMetricsSummaryResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appObservabilityMetricsSummaryResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appObservabilityMetricsSummaryResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) GetAppObservabilityMetricsTimeseries(id string, opts appObservabilityMetricsOptions, step int) (appObservabilityMetricsTimeseriesResponse, error) {
@@ -175,11 +171,7 @@ func (c *Client) GetAppObservabilityMetricsTimeseries(id string, opts appObserva
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appObservabilityMetricsTimeseriesResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return response, err
-	}
-	return response, nil
+	return doJSONValue[appObservabilityMetricsTimeseriesResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) QueryAppObservabilityMetrics(id string, opts appObservabilityMetricsOptions) (appObservabilityMetricsQueryResponse, error) {
@@ -192,11 +184,7 @@ func (c *Client) QueryAppObservabilityMetrics(id string, opts appObservabilityMe
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appObservabilityMetricsQueryResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appObservabilityMetricsQueryResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appObservabilityMetricsQueryResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) QueryAppObservabilityLogs(id string, opts appObservabilityLogsOptions) (appObservabilityLogsQueryResponse, error) {
@@ -216,11 +204,7 @@ func (c *Client) QueryAppObservabilityLogs(id string, opts appObservabilityLogsO
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appObservabilityLogsQueryResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appObservabilityLogsQueryResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appObservabilityLogsQueryResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) ListAppObservabilityRequests(id string, opts appObservabilityRequestsOptions) (appObservabilityRequestsResponse, error) {
@@ -231,11 +215,7 @@ func (c *Client) ListAppObservabilityRequests(id string, opts appObservabilityRe
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appObservabilityRequestsResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appObservabilityRequestsResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appObservabilityRequestsResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) StreamAppObservabilityRequests(id string, opts appObservabilityRequestsOptions, handler func(sseEvent) error) error {
@@ -253,11 +233,7 @@ func (c *Client) GetAppObservabilityTrace(id, traceID string) (appObservabilityT
 		return appObservabilityTraceResponse{}, fmt.Errorf("trace_id is required")
 	}
 	relative := appObservabilityPath(id, "traces") + "/" + url.PathEscape(traceID)
-	var response appObservabilityTraceResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appObservabilityTraceResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appObservabilityTraceResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) GetAppObservabilityDiagnosis(id string, opts appObservabilityDiagnosisOptions) (appObservabilityDiagnosisResponse, error) {
@@ -267,11 +243,7 @@ func (c *Client) GetAppObservabilityDiagnosis(id string, opts appObservabilityDi
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appObservabilityDiagnosisResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appObservabilityDiagnosisResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appObservabilityDiagnosisResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) ListAppEdgeRouteDecisions(id string, opts appEdgeRouteDecisionOptions) (appEdgeRouteDecisionEvidenceResponse, error) {
@@ -285,11 +257,7 @@ func (c *Client) ListAppEdgeRouteDecisions(id string, opts appEdgeRouteDecisionO
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appEdgeRouteDecisionEvidenceResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appEdgeRouteDecisionEvidenceResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appEdgeRouteDecisionEvidenceResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) GetAppRolloutTimeline(id string, opts appRolloutTimelineOptions) (appRolloutTimelineResponse, error) {
@@ -304,11 +272,7 @@ func (c *Client) GetAppRolloutTimeline(id string, opts appRolloutTimelineOptions
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response appRolloutTimelineResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appRolloutTimelineResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appRolloutTimelineResponse](c, http.MethodGet, relative, nil)
 }
 
 func appObservabilityPath(id string, parts ...string) string {

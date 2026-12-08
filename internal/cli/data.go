@@ -1068,11 +1068,7 @@ func (c *CLI) newDataCloneCommand() *cobra.Command {
   fugue data clone my-training-project --version before-provider-move --asset dataset
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			workspaceName := strings.TrimSpace(args[0])
 			workspaceResp, err := client.GetDataWorkspace(workspaceName)
 			if err != nil {
@@ -1130,7 +1126,7 @@ func (c *CLI) newDataCloneCommand() *cobra.Command {
 				{"Path", target},
 			})
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&toPath, "to", "", "Target directory")
 	cmd.Flags().StringVar(&version, "version", "", "Version to pull after cloning")
@@ -1177,11 +1173,7 @@ func (c *CLI) newDataWorkspaceListCommand() *cobra.Command {
   fugue data workspace ls --json
 `),
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			workspaces, err := client.ListDataWorkspaces()
 			if err != nil {
 				return err
@@ -1199,7 +1191,7 @@ func (c *CLI) newDataWorkspaceListCommand() *cobra.Command {
 				{Title: "Used", Align: dataTableAlignRight},
 			}, rows)
 			return nil
-		},
+		}),
 	}
 }
 
@@ -1275,11 +1267,7 @@ func (c *CLI) newDataWorkspaceUseCommand() *cobra.Command {
   fugue data pull
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := client.GetDataWorkspace(args[0])
 			if err != nil {
 				return err
@@ -1300,7 +1288,7 @@ func (c *CLI) newDataWorkspaceUseCommand() *cobra.Command {
 			})
 			fmt.Fprintln(c.stdout, "Run: fugue data pull")
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&replace, "replace", false, "Replace an existing .fugue/data.yaml binding")
 	return cmd
@@ -1314,17 +1302,13 @@ func (c *CLI) newDataWorkspaceSetBackendCommand() *cobra.Command {
   fugue data workspace set-backend my-training-project prod-r2
 `),
 		Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			workspace, err := client.PatchDataWorkspace(args[0], map[string]any{"storage_backend_id": args[1]})
 			if err != nil {
 				return err
 			}
 			return renderDataWorkspace(c, workspace.Workspace)
-		},
+		}),
 	}
 }
 
@@ -1347,11 +1331,7 @@ func (c *CLI) newDataWorkspaceAccessCommand() *cobra.Command {
   fugue data workspace access ls saebench-eval-weights
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := client.GetDataWorkspace(args[0])
 			if err != nil {
 				return err
@@ -1381,7 +1361,7 @@ func (c *CLI) newDataWorkspaceAccessCommand() *cobra.Command {
 				{Title: "Updated"},
 			}, rows)
 			return nil
-		},
+		}),
 	})
 	return cmd
 }
@@ -1397,11 +1377,7 @@ func (c *CLI) newDataWorkspaceShareCommand() *cobra.Command {
   fugue data workspace share saebench-eval-weights --api-key apikey_123 --role reader
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := client.GetDataWorkspace(args[0])
 			if err != nil {
 				return err
@@ -1427,7 +1403,7 @@ func (c *CLI) newDataWorkspaceShareCommand() *cobra.Command {
 				kvPair{Key: "role", Value: grant.Role},
 				kvPair{Key: "updated_at", Value: formatTime(grant.UpdatedAt)},
 			)
-		},
+		}),
 	}
 	addDataWorkspaceAccessTargetFlags(cmd, &opts, true)
 	return cmd
@@ -1445,11 +1421,7 @@ func (c *CLI) newDataWorkspaceUnshareCommand() *cobra.Command {
   fugue data workspace unshare saebench-eval-weights --api-key apikey_123
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := client.GetDataWorkspace(args[0])
 			if err != nil {
 				return err
@@ -1470,7 +1442,7 @@ func (c *CLI) newDataWorkspaceUnshareCommand() *cobra.Command {
 				kvPair{Key: "subject", Value: label},
 				kvPair{Key: "removed", Value: fmt.Sprintf("%t", removed)},
 			)
-		},
+		}),
 	}
 	addDataWorkspaceAccessTargetFlags(cmd, &opts, false)
 	return cmd
@@ -1749,11 +1721,7 @@ func (c *CLI) newDataGrantCommand() *cobra.Command {
   fugue data grant revoke grant_123
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := client.RevokeDataGrant(args[0])
 			if err != nil {
 				return err
@@ -1766,7 +1734,7 @@ func (c *CLI) newDataGrantCommand() *cobra.Command {
 				{"Status", "revoked"},
 			})
 			return nil
-		},
+		}),
 	})
 	return cmd
 }
@@ -1791,11 +1759,7 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
   fugue data transfer ls
 `),
 			Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, args []string) error {
-				client, err := c.newClient()
-				if err != nil {
-					return err
-				}
+			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 				transfers, err := client.ListDataTransfers()
 				if err != nil {
 					return err
@@ -1814,7 +1778,7 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
 					{Title: "Workspace"},
 				}, rows)
 				return nil
-			},
+			}),
 		},
 		&cobra.Command{
 			Use:   "show <transfer-id>",
@@ -1823,17 +1787,13 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
   fugue data transfer show data_transfer_123
 `),
 			Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				client, err := c.newClient()
-				if err != nil {
-					return err
-				}
+			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 				transfer, err := client.GetDataTransfer(args[0])
 				if err != nil {
 					return err
 				}
 				return c.writeJSON(transfer)
-			},
+			}),
 		},
 		&cobra.Command{
 			Use:   "cancel <transfer-id>",
@@ -1842,17 +1802,13 @@ func (c *CLI) newDataTransferCommand() *cobra.Command {
   fugue data transfer cancel data_transfer_123
 `),
 			Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				client, err := c.newClient()
-				if err != nil {
-					return err
-				}
+			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 				resp, err := client.CancelDataTransfer(args[0])
 				if err != nil {
 					return err
 				}
 				return c.writeJSON(resp)
-			},
+			}),
 		},
 	)
 	watch := &cobra.Command{Use: "watch <transfer-id>", Short: "Watch a data transfer", Example: strings.TrimSpace(`
@@ -2054,11 +2010,7 @@ func (c *CLI) newDataBackendCommand() *cobra.Command {
   fugue data backend ls
 `),
 			Args: cobra.NoArgs,
-			RunE: func(cmd *cobra.Command, args []string) error {
-				client, err := c.newClient()
-				if err != nil {
-					return err
-				}
+			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 				backends, err := client.ListDataBackends()
 				if err != nil {
 					return err
@@ -2076,7 +2028,7 @@ func (c *CLI) newDataBackendCommand() *cobra.Command {
 					{Title: "Bucket"},
 				}, rows)
 				return nil
-			},
+			}),
 		},
 		c.newDataBackendCreateCommand(),
 		c.newDataBackendMigrateCommand(),
@@ -2089,17 +2041,13 @@ func (c *CLI) newDataBackendCommand() *cobra.Command {
   fugue data backend show prod-r2
 `),
 			Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				client, err := c.newClient()
-				if err != nil {
-					return err
-				}
+			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 				backend, err := client.GetDataBackend(args[0])
 				if err != nil {
 					return err
 				}
 				return c.writeJSON(map[string]any{"backend": backend})
-			},
+			}),
 		},
 		&cobra.Command{
 			Use:   "delete <backend>",
@@ -2108,17 +2056,13 @@ func (c *CLI) newDataBackendCommand() *cobra.Command {
   fugue data backend delete old-r2
 `),
 			Args: cobra.ExactArgs(1),
-			RunE: func(cmd *cobra.Command, args []string) error {
-				client, err := c.newClient()
-				if err != nil {
-					return err
-				}
+			RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 				resp, err := client.DeleteDataBackend(args[0])
 				if err != nil {
 					return err
 				}
 				return c.writeJSON(resp)
-			},
+			}),
 		},
 	)
 	return cmd
@@ -2186,11 +2130,7 @@ func (c *CLI) newDataBackendCreateCommand() *cobra.Command {
     --endpoint https://minio.example.com
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if provider == model.DataBackendProviderCloudflareR2 && endpoint == "" && accountID != "" {
 				endpoint = "https://" + accountID + ".r2.cloudflarestorage.com"
 			}
@@ -2221,7 +2161,7 @@ func (c *CLI) newDataBackendCreateCommand() *cobra.Command {
 				{"Bucket", backend.Bucket},
 			})
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&provider, "provider", model.DataBackendProviderCloudflareR2, "Provider: cloudflare-r2, backblaze-b2, s3, hugging-face, minio")
 	cmd.Flags().StringVar(&bucket, "bucket", "", "Storage bucket")
@@ -5422,19 +5362,11 @@ func (c *Client) CreateDataWorkspace(req map[string]any) (model.DataWorkspace, e
 }
 
 func (c *Client) GetDataWorkspace(idOrName string) (dataWorkspaceEnvelope, error) {
-	var resp dataWorkspaceEnvelope
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/data/workspaces", idOrName), nil, &resp); err != nil {
-		return dataWorkspaceEnvelope{}, err
-	}
-	return resp, nil
+	return doJSONValue[dataWorkspaceEnvelope](c, http.MethodGet, path.Join("/v1/data/workspaces", idOrName), nil)
 }
 
 func (c *Client) PatchDataWorkspace(id string, req map[string]any) (dataWorkspaceEnvelope, error) {
-	var resp dataWorkspaceEnvelope
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/data/workspaces", id), req, &resp); err != nil {
-		return dataWorkspaceEnvelope{}, err
-	}
-	return resp, nil
+	return doJSONValue[dataWorkspaceEnvelope](c, http.MethodPatch, path.Join("/v1/data/workspaces", id), req)
 }
 
 func (c *Client) SweepDataWorkspaceGC(workspaceID string, retentionDays int, dryRun, confirm bool) (dataGCSweepResponse, error) {
@@ -5457,11 +5389,7 @@ func (c *Client) ListDataSnapshots(workspaceID string) ([]model.DataSnapshot, er
 }
 
 func (c *Client) GetDataSnapshot(workspaceID, snapshotID string) (dataSnapshotEnvelope, error) {
-	var resp dataSnapshotEnvelope
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/data/workspaces", workspaceID, "snapshots", snapshotID), nil, &resp); err != nil {
-		return dataSnapshotEnvelope{}, err
-	}
-	return resp, nil
+	return doJSONValue[dataSnapshotEnvelope](c, http.MethodGet, path.Join("/v1/data/workspaces", workspaceID, "snapshots", snapshotID), nil)
 }
 
 func (c *Client) PlanDataUpload(workspaceID, version, message string, manifest model.DataManifest) (dataUploadPlanResponse, error) {
@@ -5483,11 +5411,7 @@ func (c *Client) PlanDataDownload(workspaceID, version string, assets []string) 
 }
 
 func (c *Client) CompleteDataTransfer(transferID string, req map[string]any) (dataTransferCompleteResponse, error) {
-	var resp dataTransferCompleteResponse
-	if err := c.doJSONWithTimeout(http.MethodPost, path.Join("/v1/data/transfers", transferID, "complete"), req, &resp, dataControlPlaneRequestTimeout); err != nil {
-		return dataTransferCompleteResponse{}, err
-	}
-	return resp, nil
+	return doJSONValueWithTimeout[dataTransferCompleteResponse](c, http.MethodPost, path.Join("/v1/data/transfers", transferID, "complete"), req, dataControlPlaneRequestTimeout)
 }
 
 func (c *Client) RefreshDataTransferAuthorization(transferID string) (dataTransferAuthorizationResponse, error) {
@@ -5668,19 +5592,6 @@ func (c *Client) CompleteDataMultipartUpload(transferID, sha256Digest, uploadID 
 	return resp, nil
 }
 
-func (c *Client) AbortDataMultipartUpload(transferID, sha256Digest, uploadID string) (map[string]any, error) {
-	var resp map[string]any
-	req := map[string]any{"sha256": sha256Digest, "upload_id": uploadID}
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/data/transfers", transferID, "multipart/abort"), req, &resp); err != nil {
-		return nil, err
-	}
-	return resp, nil
-}
-
-func (c *Client) PutDataBlob(uploadURL, sourcePath string) error {
-	return c.PutDataBlobWithProgress(uploadURL, sourcePath, nil)
-}
-
 func (c *Client) PutDataBlobWithProgress(uploadURL, sourcePath string, progress dataTransferProgress) error {
 	var lastErr error
 	for attempt := 1; attempt <= dataObjectTransferMaxAttempts; attempt++ {
@@ -5728,10 +5639,6 @@ func (c *Client) putDataBlobWithProgressOnce(uploadURL, sourcePath string, progr
 	}
 	req.Header.Set("Content-Type", "application/octet-stream")
 	return c.doDataObjectRequest(req)
-}
-
-func (c *Client) UploadDataBlobPart(uploadURL, sourcePath string, offset, size int64) (string, error) {
-	return c.UploadDataBlobPartWithProgress(uploadURL, sourcePath, offset, size, nil)
 }
 
 func (c *Client) UploadDataBlobPartWithProgress(uploadURL, sourcePath string, offset, size int64, progress dataTransferProgress) (string, error) {
@@ -5791,10 +5698,6 @@ func (c *Client) uploadDataBlobPartWithProgressOnce(uploadURL, sourcePath string
 		return "", fmt.Errorf("multipart part upload did not return an ETag")
 	}
 	return etag, nil
-}
-
-func (c *Client) DownloadDataBlob(downloadURL, targetPath, expectedSHA string, size int64, resume, overwrite bool, concurrency int) error {
-	return c.DownloadDataBlobWithProgress(downloadURL, targetPath, expectedSHA, size, resume, overwrite, concurrency, nil)
 }
 
 func (c *Client) DownloadDataBlobWithProgress(downloadURL, targetPath, expectedSHA string, size int64, resume, overwrite bool, concurrency int, progress dataTransferProgress) error {
@@ -6254,11 +6157,7 @@ func (c *Client) GetDataTransferModel(id string) (model.DataTransfer, error) {
 }
 
 func (c *Client) CancelDataTransfer(id string) (map[string]any, error) {
-	var resp map[string]any
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/data/transfers", id, "cancel"), nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp, nil
+	return doJSONValue[map[string]any](c, http.MethodPost, path.Join("/v1/data/transfers", id, "cancel"), nil)
 }
 
 func (c *Client) ListDataBackends() ([]model.DataBackend, error) {
@@ -6292,11 +6191,7 @@ func (c *Client) GetDataBackend(id string) (model.DataBackend, error) {
 }
 
 func (c *Client) DeleteDataBackend(id string) (map[string]any, error) {
-	var resp map[string]any
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/data/backends", id), nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp, nil
+	return doJSONValue[map[string]any](c, http.MethodDelete, path.Join("/v1/data/backends", id), nil)
 }
 
 func (c *Client) RotateDataBackendCredentials(id string, credentials model.DataBackendCredentials) (model.DataBackend, error) {
@@ -6320,27 +6215,15 @@ func (c *Client) CreateDataBackendMigration(workspaceID, targetBackendID string,
 }
 
 func (c *Client) RollbackDataBackendMigration(workspaceID, transferID string) (dataBackendMigrationResponse, error) {
-	var resp dataBackendMigrationResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/data/workspaces", workspaceID, "backend-migrations", transferID, "rollback"), nil, &resp); err != nil {
-		return dataBackendMigrationResponse{}, err
-	}
-	return resp, nil
+	return doJSONValue[dataBackendMigrationResponse](c, http.MethodPost, path.Join("/v1/data/workspaces", workspaceID, "backend-migrations", transferID, "rollback"), nil)
 }
 
 func (c *Client) CreateDataGrant(workspaceID, snapshotID, mode string, expiresInMinutes int) (map[string]any, error) {
-	var resp map[string]any
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/data/workspaces", workspaceID, "grants"), map[string]any{"snapshot_id": snapshotID, "mode": mode, "expires_in_minutes": expiresInMinutes}, &resp); err != nil {
-		return nil, err
-	}
-	return resp, nil
+	return doJSONValue[map[string]any](c, http.MethodPost, path.Join("/v1/data/workspaces", workspaceID, "grants"), map[string]any{"snapshot_id": snapshotID, "mode": mode, "expires_in_minutes": expiresInMinutes})
 }
 
 func (c *Client) RevokeDataGrant(id string) (map[string]any, error) {
-	var resp map[string]any
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/data/grants", id), nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp, nil
+	return doJSONValue[map[string]any](c, http.MethodDelete, path.Join("/v1/data/grants", id), nil)
 }
 
 func (c *Client) ListDataWorkspaceAccessGrants(workspaceID string) ([]model.DataWorkspaceAccessGrant, error) {

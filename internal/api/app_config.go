@@ -44,9 +44,8 @@ func (s *Server) handleGetAppEnv(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePatchAppEnv(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("app.deploy") {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.write or app.deploy scope")
+	principal, ok := requireAppWriteOrDeploy(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedApp(w, r, principal)
@@ -144,9 +143,8 @@ func (s *Server) handleGetAppFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpsertAppFiles(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("app.deploy") {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.write or app.deploy scope")
+	principal, ok := requireAppWriteOrDeploy(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedApp(w, r, principal)
@@ -205,9 +203,8 @@ func (s *Server) handleUpsertAppFiles(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteAppFiles(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("app.deploy") {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.write or app.deploy scope")
+	principal, ok := requireAppWriteOrDeploy(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedApp(w, r, principal)

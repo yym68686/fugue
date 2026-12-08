@@ -45,15 +45,7 @@ func (c *CLI) newAppDatabaseRecoverCommand() *cobra.Command {
 		Use:   "recover <app>",
 		Short: "Safely resume managed Postgres recovery after storage pressure or state drift",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.RecoverAppDatabase(app.ID, !apply, runtimeID, nodeName)
 			if err != nil {
 				return err
@@ -76,7 +68,7 @@ func (c *CLI) newAppDatabaseRecoverCommand() *cobra.Command {
 				result["next_command"] = "fugue app db recover " + shellSingleQuote(args[0]) + " --apply"
 			}
 			return c.renderResourceResult(result)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&wait, "wait", true, "Wait for the recovery operation and verified primary")
 	cmd.Flags().BoolVar(&apply, "apply", false, "Apply the guarded recovery operation; without this flag only a plan is returned")
@@ -94,11 +86,7 @@ func (c *CLI) newAppDatabaseShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show the app managed Postgres configuration",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -112,7 +100,7 @@ func (c *CLI) newAppDatabaseShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppDatabaseState(statusResponse.App, nil, false, opts.ShowSecrets, &statusResponse.Status)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.ShowSecrets, "show-secrets", false, "Show passwords and other sensitive fields in JSON output")
 	return cmd
@@ -154,11 +142,7 @@ defaults. When you omit --password, Fugue generates a strong random password
 for the managed database. Add flags only for the parts you want to customize.
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -296,7 +280,7 @@ for the managed database. Add flags only for the parts you want to customize.
 				finalApp.Spec = spec
 			}
 			return c.renderAppDatabaseState(finalApp, &response.Operation, false, opts.ShowSecrets, nil)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "runtime", "", "Runtime name for managed Postgres")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Runtime ID for managed Postgres")
@@ -333,11 +317,7 @@ func (c *CLI) newAppDatabaseDisableCommand() *cobra.Command {
 		Aliases: []string{"off"},
 		Short:   "Disable the app managed Postgres database",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -369,7 +349,7 @@ func (c *CLI) newAppDatabaseDisableCommand() *cobra.Command {
 				finalApp.Spec = spec
 			}
 			return c.renderAppDatabaseState(finalApp, &response.Operation, false, false, nil)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd
@@ -385,11 +365,7 @@ func (c *CLI) newAppDatabaseSwitchoverCommand() *cobra.Command {
 		Use:   "switchover <app> [runtime]",
 		Short: "Switchover the app managed Postgres primary to another runtime",
 		Args:  cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -448,7 +424,7 @@ func (c *CLI) newAppDatabaseSwitchoverCommand() *cobra.Command {
 				kvPair{Key: "operation_id", Value: response.Operation.ID},
 				kvPair{Key: "target_runtime_id", Value: targetRuntimeID},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "to", "", "Target runtime name")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Target runtime ID")
@@ -469,11 +445,7 @@ func (c *CLI) newAppDatabaseLocalizeCommand() *cobra.Command {
 		Aliases: []string{"migrate-storage"},
 		Short:   "Move the app managed Postgres primary to the app runtime and keep one local instance",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -527,7 +499,7 @@ func (c *CLI) newAppDatabaseLocalizeCommand() *cobra.Command {
 				kvPair{Key: "storage_size", Value: strings.TrimSpace(opts.StorageSize)},
 				kvPair{Key: "storage_class", Value: strings.TrimSpace(opts.StorageClassName)},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.TargetNodeName, "node", "", "Explicit Kubernetes node name for the localized Postgres primary")
 	cmd.Flags().StringVar(&opts.StorageSize, "storage-size", "", "Target persistent storage size for a storage migration")

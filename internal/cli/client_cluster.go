@@ -148,11 +148,7 @@ func (c *Client) GetClusterLogs(opts clusterLogsOptions) (clusterLogsResponse, e
 		query.Set("previous", "true")
 	}
 
-	var response clusterLogsResponse
-	if err := c.doJSON(http.MethodGet, "/v1/cluster/logs?"+query.Encode(), nil, &response); err != nil {
-		return clusterLogsResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[clusterLogsResponse](c, http.MethodGet, "/v1/cluster/logs?"+query.Encode(), nil)
 }
 
 func (c *Client) ExecClusterPod(req clusterExecRequest) (clusterExecResponse, error) {
@@ -162,11 +158,7 @@ func (c *Client) ExecClusterPod(req clusterExecRequest) (clusterExecResponse, er
 	if req.TimeoutMS == 0 && req.Timeout > 0 {
 		req.TimeoutMS = int(req.Timeout.Milliseconds())
 	}
-	var response clusterExecResponse
-	if err := c.doJSONWithTimeout(http.MethodPost, "/v1/cluster/exec", req, &response, clusterExecControlPlaneRequestTimeout(req)); err != nil {
-		return clusterExecResponse{}, err
-	}
-	return response, nil
+	return doJSONValueWithTimeout[clusterExecResponse](c, http.MethodPost, "/v1/cluster/exec", req, clusterExecControlPlaneRequestTimeout(req))
 }
 
 func clusterExecControlPlaneRequestTimeout(req clusterExecRequest) time.Duration {
@@ -219,11 +211,7 @@ func (c *Client) ResolveClusterDNS(name, server, recordType string) (model.Clust
 	if value := strings.TrimSpace(recordType); value != "" {
 		query.Set("type", value)
 	}
-	var response model.ClusterDNSResolveResult
-	if err := c.doJSON(http.MethodGet, "/v1/cluster/dns/resolve?"+query.Encode(), nil, &response); err != nil {
-		return model.ClusterDNSResolveResult{}, err
-	}
-	return response, nil
+	return doJSONValue[model.ClusterDNSResolveResult](c, http.MethodGet, "/v1/cluster/dns/resolve?"+query.Encode(), nil)
 }
 
 func (c *Client) ConnectClusterNetwork(target string, timeout time.Duration) (model.ClusterNetworkConnectResult, error) {
@@ -232,22 +220,14 @@ func (c *Client) ConnectClusterNetwork(target string, timeout time.Duration) (mo
 	if timeout > 0 {
 		query.Set("timeout_ms", strconv.FormatInt(timeout.Milliseconds(), 10))
 	}
-	var response model.ClusterNetworkConnectResult
-	if err := c.doJSON(http.MethodGet, "/v1/cluster/net/connect?"+query.Encode(), nil, &response); err != nil {
-		return model.ClusterNetworkConnectResult{}, err
-	}
-	return response, nil
+	return doJSONValue[model.ClusterNetworkConnectResult](c, http.MethodGet, "/v1/cluster/net/connect?"+query.Encode(), nil)
 }
 
 func (c *Client) ProbeClusterWebSocket(req clusterWebSocketProbeRequest, timeout time.Duration) (model.ClusterWebSocketProbeResult, error) {
 	if req.TimeoutMS == 0 && timeout > 0 {
 		req.TimeoutMS = int(timeout.Milliseconds())
 	}
-	var response model.ClusterWebSocketProbeResult
-	if err := c.doJSON(http.MethodPost, "/v1/cluster/net/websocket", req, &response); err != nil {
-		return model.ClusterWebSocketProbeResult{}, err
-	}
-	return response, nil
+	return doJSONValue[model.ClusterWebSocketProbeResult](c, http.MethodPost, "/v1/cluster/net/websocket", req)
 }
 
 func (c *Client) ProbeClusterTLS(target, serverName string, timeout time.Duration) (model.ClusterTLSProbeResult, error) {
@@ -259,11 +239,7 @@ func (c *Client) ProbeClusterTLS(target, serverName string, timeout time.Duratio
 	if timeout > 0 {
 		query.Set("timeout_ms", strconv.FormatInt(timeout.Milliseconds(), 10))
 	}
-	var response model.ClusterTLSProbeResult
-	if err := c.doJSON(http.MethodGet, "/v1/cluster/tls/probe?"+query.Encode(), nil, &response); err != nil {
-		return model.ClusterTLSProbeResult{}, err
-	}
-	return response, nil
+	return doJSONValue[model.ClusterTLSProbeResult](c, http.MethodGet, "/v1/cluster/tls/probe?"+query.Encode(), nil)
 }
 
 func (c *Client) GetClusterWorkload(namespace, kind, name string) (model.ClusterWorkloadDetail, error) {

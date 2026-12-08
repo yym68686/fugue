@@ -63,11 +63,7 @@ func (c *CLI) newAppStorageReplicationShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show persistent volume replication policy",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -77,7 +73,7 @@ func (c *CLI) newAppStorageReplicationShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppStorageReplicationState(app, nil, false)
-		},
+		}),
 	}
 }
 
@@ -142,15 +138,7 @@ func (c *CLI) newAppStorageReplicationDisableCommand() *cobra.Command {
 		Aliases: []string{"clear", "off"},
 		Short:   "Disable persistent volume replication",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.PatchAppVolumeReplication(app.ID, nil)
 			if err != nil {
 				return err
@@ -160,7 +148,7 @@ func (c *CLI) newAppStorageReplicationDisableCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppStorageReplicationState(response.App, response.Operation, response.AlreadyCurrent)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd
@@ -172,11 +160,7 @@ func (c *CLI) newAppStorageShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show the app persistent storage configuration",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -186,7 +170,7 @@ func (c *CLI) newAppStorageShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppStorageState(app, nil, false)
-		},
+		}),
 	}
 }
 
@@ -207,11 +191,7 @@ Use --mount for directories and --mount-file for persisted files seeded from a
 local file.
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -296,7 +276,7 @@ local file.
 				finalApp.Spec = spec
 			}
 			return c.renderAppStorageState(finalApp, &response.Operation, false)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.StorageSize, "size", "", "Persistent storage size, for example 10Gi")
 	cmd.Flags().StringVar(&opts.StorageClass, "class", "", "Persistent storage class")
@@ -315,11 +295,7 @@ func (c *CLI) newAppStorageResetCommand() *cobra.Command {
 		Use:   "reset <app>",
 		Short: "Reset the app persistent storage on the next deploy",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -366,7 +342,7 @@ func (c *CLI) newAppStorageResetCommand() *cobra.Command {
 				finalApp.Spec = spec
 			}
 			return c.renderAppStorageState(finalApp, &response.Operation, true)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd
@@ -381,11 +357,7 @@ func (c *CLI) newAppStorageDisableCommand() *cobra.Command {
 		Aliases: []string{"off"},
 		Short:   "Disable the app persistent storage",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -421,7 +393,7 @@ func (c *CLI) newAppStorageDisableCommand() *cobra.Command {
 				finalApp.Spec = spec
 			}
 			return c.renderAppStorageState(finalApp, &response.Operation, false)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd

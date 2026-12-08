@@ -39,15 +39,7 @@ func (c *CLI) newAppReleaseAttemptsCommand() *cobra.Command {
 		Use:   "attempts <app>",
 		Short: "List user-visible release attempts for an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			attempts, err := client.ListAppReleaseAttempts(app.ID)
 			if err != nil {
 				return err
@@ -56,7 +48,7 @@ func (c *CLI) newAppReleaseAttemptsCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"release_attempts": attempts})
 			}
 			return writeReleaseAttemptTable(c.stdout, attempts)
-		},
+		}),
 	}
 	return cmd
 }
@@ -66,15 +58,7 @@ func (c *CLI) newAppReleaseStatusCommand() *cobra.Command {
 		Use:   "status <app>",
 		Short: "Show the latest release attempt status for an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			attempts, err := client.ListAppReleaseAttempts(app.ID)
 			if err != nil {
 				return err
@@ -90,7 +74,7 @@ func (c *CLI) newAppReleaseStatusCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"release_attempt": attempts[0]})
 			}
 			return writeReleaseAttemptSummary(c.stdout, attempts[0])
-		},
+		}),
 	}
 }
 
@@ -102,15 +86,7 @@ func (c *CLI) newAppReleaseExplainCommand() *cobra.Command {
 		Use:   "explain <app>",
 		Short: "Explain a release attempt timeline and evidence",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			attemptID := strings.TrimSpace(opts.AttemptID)
 			if attemptID == "" {
 				attempts, err := client.ListAppReleaseAttempts(app.ID)
@@ -159,7 +135,7 @@ func (c *CLI) newAppReleaseExplainCommand() *cobra.Command {
 				return err
 			}
 			return writeOperationEvidenceTable(c.stdout, evidence)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.AttemptID, "attempt", "", "Release attempt id to explain; defaults to latest")
 	return cmd
@@ -174,15 +150,7 @@ func (c *CLI) newAppReleaseDebugBundleCommand() *cobra.Command {
 		Use:   "debug-bundle <app>",
 		Short: "Export a redacted release attempt debug bundle",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			attemptID := strings.TrimSpace(opts.AttemptID)
 			if attemptID == "" {
 				attempts, err := client.ListAppReleaseAttempts(app.ID)
@@ -217,7 +185,7 @@ func (c *CLI) newAppReleaseDebugBundleCommand() *cobra.Command {
 				return err
 			}
 			return c.writeJSON(map[string]any{"bundle": bundle})
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.AttemptID, "attempt", "", "Release attempt id; defaults to latest")
 	cmd.Flags().StringVar(&opts.Output, "output", "", "Write the debug bundle JSON to a local file")
@@ -245,15 +213,7 @@ func (c *CLI) newAppReleaseCanaryStartCommand() *cobra.Command {
 		Use:   "start <app>",
 		Short: "Create a candidate release and optionally send traffic to it",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			if opts.Traffic < 0 || opts.Traffic > 100 {
 				return fmt.Errorf("--traffic must be between 0 and 100")
 			}
@@ -302,7 +262,7 @@ func (c *CLI) newAppReleaseCanaryStartCommand() *cobra.Command {
 				kvPair{Key: "stable_weight", Value: fmt.Sprintf("%d", traffic.Traffic.StableWeight)},
 				kvPair{Key: "candidate_weight", Value: fmt.Sprintf("%d", traffic.Traffic.CandidateWeight)},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.SourceRef, "source-ref", "", "Source image or git reference for the candidate release")
 	cmd.Flags().StringVar(&opts.ResolvedImageRef, "resolved-image", "", "Resolved candidate image reference")
@@ -324,15 +284,7 @@ func (c *CLI) newAppReleaseTrafficCommand() *cobra.Command {
 		Use:   "traffic <app>",
 		Short: "Set stable/candidate traffic weights",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			current, err := client.GetAppTrafficPolicy(app.ID)
 			if err != nil {
 				return err
@@ -367,7 +319,7 @@ func (c *CLI) newAppReleaseTrafficCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeTrafficPolicySummary(c.stdout, response.Traffic)
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.StableWeight, "stable", opts.StableWeight, "Stable traffic percentage")
 	cmd.Flags().IntVar(&opts.CandidateWeight, "candidate", opts.CandidateWeight, "Candidate traffic percentage")
@@ -382,15 +334,7 @@ func (c *CLI) newAppReleaseProbeCommand() *cobra.Command {
 		Use:   "probe <app> [release-id]",
 		Short: "Run active probes against a release upstream",
 		Args:  cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			releaseID, err := resolveCLIReleaseID(client, app.ID, args, model.AppReleaseRoleCandidate)
 			if err != nil {
 				return err
@@ -403,7 +347,7 @@ func (c *CLI) newAppReleaseProbeCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeProbeResults(c.stdout, response.Status, response.Results)
-		},
+		}),
 	}
 }
 
@@ -420,15 +364,7 @@ func (c *CLI) newAppReleaseGateCommand() *cobra.Command {
 		Use:   "gate <app> [release-id]",
 		Short: "Evaluate release health gates",
 		Args:  cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			releaseID, err := resolveCLIReleaseID(client, app.ID, args, model.AppReleaseRoleCandidate)
 			if err != nil {
 				return err
@@ -448,7 +384,7 @@ func (c *CLI) newAppReleaseGateCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeGateSummary(c.stdout, response.Gate)
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.WindowSeconds, "window-seconds", opts.WindowSeconds, "Observation window in seconds")
 	cmd.Flags().IntVar(&opts.MinRequests, "min-requests", opts.MinRequests, "Minimum candidate request count")
@@ -465,15 +401,7 @@ func (c *CLI) newAppReleasePromoteCommand() *cobra.Command {
 		Use:   "promote <app> [release-id]",
 		Short: "Promote a candidate to a traffic percentage or stable",
 		Args:  cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			releaseID, err := resolveCLIReleaseID(client, app.ID, args, model.AppReleaseRoleCandidate)
 			if err != nil {
 				return err
@@ -486,7 +414,7 @@ func (c *CLI) newAppReleasePromoteCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeTrafficPolicySummary(c.stdout, response.Traffic)
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.To, "to", opts.To, "Candidate traffic percentage; 100 finalizes as stable")
 	return cmd
@@ -501,15 +429,7 @@ func (c *CLI) newAppReleaseAbortCommand() *cobra.Command {
 		Use:   "abort <app> [release-id]",
 		Short: "Route all traffic back to stable",
 		Args:  cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			releaseID, err := resolveCLIReleaseID(client, app.ID, args, model.AppReleaseRoleCandidate)
 			if err != nil {
 				return err
@@ -522,7 +442,7 @@ func (c *CLI) newAppReleaseAbortCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeTrafficPolicySummary(c.stdout, response.Traffic)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.MarkFailed, "mark-failed", false, "Mark the candidate release failed")
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Failure reason when marking failed")
@@ -535,15 +455,7 @@ func (c *CLI) newAppReleaseTrackingCommand() *cobra.Command {
 		Aliases: []string{"track", "auto-update"},
 		Short:   "Inspect and configure external image tracking",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppImageTracking(app.ID)
 			if err != nil {
 				return err
@@ -558,7 +470,7 @@ func (c *CLI) newAppReleaseTrackingCommand() *cobra.Command {
 				)
 			}
 			return writeAppImageTrackingSummary(c.stdout, *response.Tracking)
-		},
+		}),
 	}
 	cmd.AddCommand(
 		c.newAppReleaseTrackingSetCommand(),
@@ -614,15 +526,7 @@ func (c *CLI) newAppReleaseTrackingDisableCommand() *cobra.Command {
 		Use:   "disable <app>",
 		Short: "Disable external image tracking",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			current, err := client.GetAppImageTracking(app.ID)
 			if err != nil {
 				return err
@@ -641,7 +545,7 @@ func (c *CLI) newAppReleaseTrackingDisableCommand() *cobra.Command {
 				return writeKeyValues(c.stdout, kvPair{Key: "app_id", Value: app.ID}, kvPair{Key: "enabled", Value: "false"})
 			}
 			return writeAppImageTrackingSummary(c.stdout, *response.Tracking)
-		},
+		}),
 	}
 }
 
@@ -653,15 +557,7 @@ func (c *CLI) newAppReleaseTrackingSyncCommand() *cobra.Command {
 		Use:   "sync <app>",
 		Short: "Check the tracked image digest and queue an update when it changed",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := c.syncAppImageAndWait(client, app.ID, opts.Wait)
 			if err != nil {
 				return err
@@ -699,7 +595,7 @@ func (c *CLI) newAppReleaseTrackingSyncCommand() *cobra.Command {
 				pairs = append(pairs, kvPair{Key: "message", Value: response.Message})
 			}
 			return writeKeyValues(c.stdout, pairs...)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for queued operation completion")
 	return cmd
@@ -713,15 +609,7 @@ func (c *CLI) newAppReleaseTrackingHistoryCommand() *cobra.Command {
 		Use:   "history <app>",
 		Short: "Show recent image tracking decisions for an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppImageTrackingHistory(app.ID, opts.Limit)
 			if err != nil {
 				return err
@@ -730,7 +618,7 @@ func (c *CLI) newAppReleaseTrackingHistoryCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeAppImageTrackingHistory(c.stdout, response)
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.Limit, "limit", opts.Limit, "Maximum recent decisions to show")
 	return cmd
@@ -741,15 +629,7 @@ func (c *CLI) newAppReleaseTrackingDiagnoseCommand() *cobra.Command {
 		Use:   "diagnose <app>",
 		Short: "Explain the current image tracking state for an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppImageTrackingDiagnosis(app.ID)
 			if err != nil {
 				return err
@@ -758,7 +638,7 @@ func (c *CLI) newAppReleaseTrackingDiagnoseCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeAppImageTrackingDiagnosis(c.stdout, response.Diagnosis)
-		},
+		}),
 	}
 }
 
@@ -893,15 +773,7 @@ func (c *CLI) newAppReleaseListCommand() *cobra.Command {
 		Aliases: []string{"list", "show"},
 		Short:   "List release images for an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			inventory, err := client.GetAppImages(app.ID)
 			if err != nil {
 				return err
@@ -926,7 +798,7 @@ func (c *CLI) newAppReleaseListCommand() *cobra.Command {
 				return err
 			}
 			return writeAppImageTable(c.stdout, inventory.Versions)
-		},
+		}),
 	}
 }
 
@@ -966,15 +838,7 @@ func (c *CLI) newAppReleaseRebuildCommand() *cobra.Command {
 		Use:   "rebuild <app>",
 		Short: "Rebuild an app from its source definition",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			c.deployment = &deploymentCommandState{client: client, requestStarted: true}
 			response, err := client.RebuildApp(app.ID, rebuildPlanRequest{
 				Branch:          opts.Branch,
@@ -1008,7 +872,7 @@ func (c *CLI) newAppReleaseRebuildCommand() *cobra.Command {
 				kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
 				kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Branch, "branch", "", "Override the source branch")
 	cmd.Flags().StringVar(&opts.ImageRef, "image", "", "Override the source image reference")
@@ -1067,11 +931,7 @@ func (c *CLI) newAppReleaseDeployCommand() *cobra.Command {
 		Use:   "deploy <app>",
 		Short: "Deploy the app's current desired spec",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -1109,7 +969,7 @@ func (c *CLI) newAppReleaseDeployCommand() *cobra.Command {
 				result.App = &app
 			}
 			return c.renderAppCommandResult(result)
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.Port, "port", 0, "Replace the app service port for this deployment")
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for operation completion")
@@ -1124,15 +984,7 @@ func (c *CLI) newAppReleaseRollbackCommand() *cobra.Command {
 		Use:   "rollback <app> [image-ref]",
 		Short: "Rollback to a previous release image",
 		Args:  cobra.RangeArgs(1, 2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			inventory, err := client.GetAppImages(app.ID)
 			if err != nil {
 				return err
@@ -1195,7 +1047,7 @@ func (c *CLI) newAppReleaseRollbackCommand() *cobra.Command {
 				return err
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for operation completion")
 	return cmd
@@ -1206,15 +1058,7 @@ func (c *CLI) newAppReleasePruneCommand() *cobra.Command {
 		Use:   "prune <app>",
 		Short: "Delete stale release images that can be reclaimed",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			inventory, err := client.GetAppImages(app.ID)
 			if err != nil {
 				return err
@@ -1254,7 +1098,7 @@ func (c *CLI) newAppReleasePruneCommand() *cobra.Command {
 				kvPair{Key: "deleted_images", Value: fmt.Sprintf("%d", deleted)},
 				kvPair{Key: "reclaimed", Value: formatBytes(reclaimed)},
 			)
-		},
+		}),
 	}
 }
 
@@ -1275,11 +1119,7 @@ func (c *CLI) newAppReleasePolicyShowCommand() *cobra.Command {
 		Use:   "show <app>",
 		Short: "Show how many release images Fugue retains",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -1298,7 +1138,7 @@ func (c *CLI) newAppReleasePolicyShowCommand() *cobra.Command {
 				kvPair{Key: "app", Value: app.Name},
 				kvPair{Key: "release_retain", Value: formatImageMirrorLimit(app.Spec.ImageMirrorLimit)},
 			)
-		},
+		}),
 	}
 }
 
@@ -1310,15 +1150,7 @@ func (c *CLI) newAppReleasePolicySetCommand() *cobra.Command {
 		Use:   "set <app>",
 		Short: "Set how many release images Fugue retains",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.SetAppImageMirrorLimit(app.ID, opts.Retain)
 			if err != nil {
 				return err
@@ -1334,7 +1166,7 @@ func (c *CLI) newAppReleasePolicySetCommand() *cobra.Command {
 				return err
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.Retain, "retain", opts.Retain, "How many release images to retain")
 	return cmd

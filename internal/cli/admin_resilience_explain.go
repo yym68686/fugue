@@ -29,11 +29,7 @@ func (c *CLI) newAdminReleaseExplainCommand() *cobra.Command {
 		Use:   "explain <release-id>",
 		Short: "Explain release safety state for a release id",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetReleaseGuardStatus(opts.Subject)
 			if err != nil {
 				return err
@@ -45,7 +41,7 @@ func (c *CLI) newAdminReleaseExplainCommand() *cobra.Command {
 				return err
 			}
 			return writeReleaseGuardStatus(c.stdout, status)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional hostname, app, node, or subsystem scope")
 	return cmd
@@ -56,11 +52,7 @@ func (c *CLI) newAdminReleaseGuardStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show release guard status",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetReleaseGuardStatus(opts.Subject)
 			if err != nil {
 				return err
@@ -69,7 +61,7 @@ func (c *CLI) newAdminReleaseGuardStatusCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"status": status})
 			}
 			return writeReleaseGuardStatus(c.stdout, status)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional hostname, app, node, or subsystem scope")
 	return cmd
@@ -85,11 +77,7 @@ func (c *CLI) newAdminTrafficSafetyCommand() *cobra.Command {
 		Use:   "explain <hostname>",
 		Short: "Explain whether a hostname has enough healthy eligible edges",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			state, err := client.ExplainTrafficSafety(args[0], opts.MinHealthyEdges)
 			if err != nil {
 				return err
@@ -98,7 +86,7 @@ func (c *CLI) newAdminTrafficSafetyCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"state": state})
 			}
 			return writeTrafficSafetyState(c.stdout, state)
-		},
+		}),
 	}
 	explain.Flags().IntVar(&opts.MinHealthyEdges, "min-healthy-edges", opts.MinHealthyEdges, "Minimum healthy eligible edge nodes required")
 	cmd.AddCommand(explain)
@@ -115,11 +103,7 @@ func (c *CLI) newAdminRequestCommand() *cobra.Command {
 		Use:   "explain <request-id>",
 		Short: "Explain one observed request without exposing request body or secrets",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			explain, err := client.ExplainRequest(args[0], opts.Since)
 			if err != nil {
 				return err
@@ -128,7 +112,7 @@ func (c *CLI) newAdminRequestCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"explain": explain})
 			}
 			return writeRequestExplain(c.stdout, explain)
-		},
+		}),
 	}
 	explain.Flags().StringVar(&opts.Since, "since", "", "Lookback window such as 24h or RFC3339 timestamp")
 	cmd.AddCommand(explain)

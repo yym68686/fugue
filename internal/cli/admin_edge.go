@@ -37,11 +37,7 @@ func (c *CLI) newAdminEdgeReleaseEvidenceCommand() *cobra.Command {
 		Use:   "release-evidence <release-epoch>",
 		Short: "Inspect typed, fail-closed platform release evidence",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			evidence, err := client.GetPlatformReleaseEvidence(args[0], opts.Window)
 			if err != nil {
 				return err
@@ -51,7 +47,7 @@ func (c *CLI) newAdminEdgeReleaseEvidenceCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(c.stdout, "status=%s release_epoch=%s bundle=%s phase=%s evidence=%s reason=%s\n", evidence.Status, evidence.ReleaseEpoch, evidence.BundleVersion, evidence.ActivationPhase, evidence.EvidenceDigest, evidence.Reason)
 			return err
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Window, "window", opts.Window, "Bounded request evidence window from 1m through 30m")
 	return cmd
@@ -62,11 +58,7 @@ func (c *CLI) newAdminEdgeRouteCheckCommand() *cobra.Command {
 		Use:   "route-check <hostname>",
 		Short: "Explain edge readiness for a hostname",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			explain, err := client.ExplainRoute(args[0])
 			if err != nil {
 				return err
@@ -75,7 +67,7 @@ func (c *CLI) newAdminEdgeRouteCheckCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"explain": explain})
 			}
 			return writeRouteExplain(c.stdout, explain)
-		},
+		}),
 	}
 }
 
@@ -107,11 +99,7 @@ func (c *CLI) newAdminEdgeNodesListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List registered edge nodes",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.ListEdgeNodes(opts.EdgeGroupID)
 			if err != nil {
 				return err
@@ -129,7 +117,7 @@ func (c *CLI) newAdminEdgeNodesListCommand() *cobra.Command {
 				return err
 			}
 			return writeEdgeNodeTable(c.stdout, response.Nodes)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.EdgeGroupID, "edge-group", "", "Only show nodes in this edge group")
 	return cmd
@@ -141,11 +129,7 @@ func (c *CLI) newAdminEdgeNodesGetCommand() *cobra.Command {
 		Aliases: []string{"show"},
 		Short:   "Show one registered edge node",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.GetEdgeNode(args[0])
 			if err != nil {
 				return err
@@ -160,7 +144,7 @@ func (c *CLI) newAdminEdgeNodesGetCommand() *cobra.Command {
 				return err
 			}
 			return writeEdgeGroup(c.stdout, response.Group)
-		},
+		}),
 	}
 }
 
@@ -174,11 +158,7 @@ func (c *CLI) newAdminEdgeNodesQualityCommand() *cobra.Command {
 		Use:   "quality <edge-id>",
 		Short: "Show per-node edge quality metrics",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.GetEdgeNodeQuality(args[0], opts.Since)
 			if err != nil {
 				return err
@@ -187,7 +167,7 @@ func (c *CLI) newAdminEdgeNodesQualityCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeEdgeNodeQuality(c.stdout, response)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Since, "since", opts.Since, "Quality window as a duration such as 24h or an RFC3339 timestamp")
 	return cmd
@@ -240,11 +220,7 @@ func (c *CLI) newAdminEdgeNodesDesiredStateCommand() *cobra.Command {
 		Use:   "desired-state <edge-id>",
 		Short: "Show control-plane desired state for one edge node",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.GetAdminEdgeNodeDesiredState(args[0])
 			if err != nil {
 				return err
@@ -253,7 +229,7 @@ func (c *CLI) newAdminEdgeNodesDesiredStateCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeEdgeNodeDesiredState(c.stdout, response.DesiredState)
-		},
+		}),
 	}
 }
 
@@ -262,11 +238,7 @@ func (c *CLI) newAdminEdgeNodesProbeCommand() *cobra.Command {
 		Use:   "probe <edge-id>",
 		Short: "Probe public 80/443 reachability for one edge node",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.ProbeEdgeNode(args[0])
 			if err != nil {
 				return err
@@ -275,7 +247,7 @@ func (c *CLI) newAdminEdgeNodesProbeCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeEdgeNodeControlResult(c.stdout, response)
-		},
+		}),
 	}
 }
 
@@ -289,11 +261,7 @@ func (c *CLI) newAdminEdgeNodesCanaryCommand() *cobra.Command {
 		Use:   "set <edge-id>",
 		Short: "Set one edge node canary state and weight",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.SetEdgeNodeCanary(args[0], opts)
 			if err != nil {
 				return err
@@ -302,7 +270,7 @@ func (c *CLI) newAdminEdgeNodesCanaryCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeEdgeNodeControlResult(c.stdout, response)
-		},
+		}),
 	}
 	setCmd.Flags().StringVar(&opts.State, "state", opts.State, "Canary state: canary, active, or drained")
 	setCmd.Flags().IntVar(&opts.Weight, "weight", opts.Weight, "Canary answer weight; canary state is capped by the control plane")
@@ -315,11 +283,7 @@ func (c *CLI) newAdminEdgeNodesDrainCommand() *cobra.Command {
 		Use:   "drain <edge-id>",
 		Short: "Drain one edge node from DNS answers",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.DrainEdgeNode(args[0])
 			if err != nil {
 				return err
@@ -328,7 +292,7 @@ func (c *CLI) newAdminEdgeNodesDrainCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeEdgeNodeControlResult(c.stdout, response)
-		},
+		}),
 	}
 }
 
@@ -337,11 +301,7 @@ func (c *CLI) newAdminEdgeNodesUndrainCommand() *cobra.Command {
 		Use:   "undrain <edge-id>",
 		Short: "Return one drained edge node to canary eligibility",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.UndrainEdgeNode(args[0])
 			if err != nil {
 				return err
@@ -350,7 +310,7 @@ func (c *CLI) newAdminEdgeNodesUndrainCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeEdgeNodeControlResult(c.stdout, response)
-		},
+		}),
 	}
 }
 
@@ -383,11 +343,7 @@ func (c *CLI) newAdminEdgeRoutePolicyListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List configured edge route policies",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			policies, err := client.ListEdgeRoutePolicies()
 			if err != nil {
 				return err
@@ -396,7 +352,7 @@ func (c *CLI) newAdminEdgeRoutePolicyListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policies": policies})
 			}
 			return writeEdgeRoutePolicyTable(c.stdout, policies)
-		},
+		}),
 	}
 }
 
@@ -406,11 +362,7 @@ func (c *CLI) newAdminEdgeRoutePolicyShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show one hostname edge route policy",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			policy, err := client.GetEdgeRoutePolicy(args[0])
 			if err != nil {
 				return err
@@ -419,7 +371,7 @@ func (c *CLI) newAdminEdgeRoutePolicyShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policy": policy})
 			}
 			return writeEdgeRoutePolicy(c.stdout, policy)
-		},
+		}),
 	}
 }
 
@@ -632,11 +584,7 @@ func (c *CLI) newAdminEdgeRoutePolicyDeleteCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove", "disable"},
 		Short:   "Remove a hostname edge opt-in policy",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.DeleteEdgeRoutePolicy(args[0])
 			if err != nil {
 				return err
@@ -649,7 +597,7 @@ func (c *CLI) newAdminEdgeRoutePolicyDeleteCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(c.stdout, "deleted=%t\n", response.Deleted)
 			return err
-		},
+		}),
 	}
 }
 

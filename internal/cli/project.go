@@ -110,11 +110,7 @@ fugue project move argus --to v2202605354515455529 --skip-blocked
 fugue project move argus --to v2202605354515455529 --dry-run
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -388,7 +384,7 @@ fugue project move argus --to v2202605354515455529 --dry-run
 				}
 			}
 			return c.renderProjectMoveResult(result)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "to", "", "Target runtime name")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Target runtime ID")
@@ -788,11 +784,7 @@ func (c *CLI) newProjectMetaCommand() *cobra.Command {
 		Use:   "meta <project>",
 		Short: "Show project metadata",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -801,7 +793,7 @@ func (c *CLI) newProjectMetaCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"project": project})
 			}
 			return c.renderProjectDetail(client, project)
-		},
+		}),
 	}
 }
 
@@ -825,11 +817,7 @@ func (c *CLI) newProjectRuntimeReservationsListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List runtimes reserved for a project",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -846,7 +834,7 @@ func (c *CLI) newProjectRuntimeReservationsListCommand() *cobra.Command {
 				return err
 			}
 			return writeProjectRuntimeReservationTable(c.stdout, reservations, mapRuntimeNames(runtimes), c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -859,11 +847,7 @@ func (c *CLI) newProjectRuntimeReservationsAddCommand() *cobra.Command {
 		Use:   "add <project>",
 		Short: "Reserve a runtime for a project",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -883,7 +867,7 @@ func (c *CLI) newProjectRuntimeReservationsAddCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"runtime_reservation": reservation})
 			}
 			return writeProjectRuntimeReservationTable(c.stdout, []model.ProjectRuntimeReservation{reservation}, nil, c.showIDs())
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "runtime", "", "Runtime name to reserve")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Runtime ID to reserve")
@@ -901,11 +885,7 @@ func (c *CLI) newProjectRuntimeReservationsRemoveCommand() *cobra.Command {
 		Aliases: []string{"delete", "rm"},
 		Short:   "Remove a project runtime reservation",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -925,7 +905,7 @@ func (c *CLI) newProjectRuntimeReservationsRemoveCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"deleted": true, "runtime_reservation": reservation})
 			}
 			return writeProjectRuntimeReservationTable(c.stdout, []model.ProjectRuntimeReservation{reservation}, nil, c.showIDs())
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "runtime", "", "Runtime name to unreserve")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Runtime ID to unreserve")
@@ -938,11 +918,7 @@ func (c *CLI) newProjectListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List visible projects",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, err := c.resolveTenantSelection(client, c.effectiveTenantID(), c.effectiveTenantName())
 			if err != nil {
 				return err
@@ -955,7 +931,7 @@ func (c *CLI) newProjectListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"projects": projects})
 			}
 			return writeProjectTableWithContext(c.stdout, projects, c.loadTenantNames(client), c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -1112,11 +1088,7 @@ func (c *CLI) newProjectRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete a project",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -1144,7 +1116,7 @@ func (c *CLI) newProjectRemoveCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return c.renderProjectDeleteResult(response, false)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Cascade, "cascade", opts.Cascade, "Queue app deletes for the project and remove remaining backing services")
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait until the project is fully removed")
@@ -1193,11 +1165,7 @@ func (c *CLI) newProjectImageUsageCommand() *cobra.Command {
 		Use:   "usage [project]",
 		Short: "Show image-usage by project",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			usage, err := client.ListProjectImageUsage()
 			if err != nil {
 				return err
@@ -1268,7 +1236,7 @@ func (c *CLI) newProjectImageUsageCommand() *cobra.Command {
 				return err
 			}
 			return writeProjectUsageTableWithContext(c.stdout, usage.Projects, projectNames, c.showIDs())
-		},
+		}),
 	}
 	return cmd
 }

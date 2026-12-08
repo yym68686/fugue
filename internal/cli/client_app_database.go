@@ -36,43 +36,23 @@ func (c *Client) ImportAppDatabase(id string, req model.AppDatabaseImportRequest
 }
 
 func (c *Client) GetAppDatabaseImport(id string) (appDatabaseImportResponse, error) {
-	var response appDatabaseImportResponse
-	if err := c.doJSON("GET", path.Join("/v1/apps", strings.TrimSpace(id), "database", "import"), nil, &response); err != nil {
-		return appDatabaseImportResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDatabaseImportResponse](c, "GET", path.Join("/v1/apps", strings.TrimSpace(id), "database", "import"), nil)
 }
 
 func (c *Client) RetryAppDatabaseImport(id string, req model.AppDatabaseImportRetryRequest) (appDatabaseImportResponse, error) {
-	var response appDatabaseImportResponse
-	if err := c.doJSON("POST", path.Join("/v1/apps", strings.TrimSpace(id), "database", "import", "retry"), req, &response); err != nil {
-		return appDatabaseImportResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDatabaseImportResponse](c, "POST", path.Join("/v1/apps", strings.TrimSpace(id), "database", "import", "retry"), req)
 }
 
 func (c *Client) ListAppDatabaseAccessGrants(id string) (appDatabaseAccessResponse, error) {
-	var response appDatabaseAccessResponse
-	if err := c.doJSON("GET", path.Join("/v1/apps", strings.TrimSpace(id), "database", "access"), nil, &response); err != nil {
-		return appDatabaseAccessResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDatabaseAccessResponse](c, "GET", path.Join("/v1/apps", strings.TrimSpace(id), "database", "access"), nil)
 }
 
 func (c *Client) CreateAppDatabaseAccessGrant(id string, req model.AppDatabaseAccessGrantCreateRequest) (appDatabaseAccessGrantCreateResponse, error) {
-	var response appDatabaseAccessGrantCreateResponse
-	if err := c.doJSON("POST", path.Join("/v1/apps", strings.TrimSpace(id), "database", "access"), req, &response); err != nil {
-		return appDatabaseAccessGrantCreateResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDatabaseAccessGrantCreateResponse](c, "POST", path.Join("/v1/apps", strings.TrimSpace(id), "database", "access"), req)
 }
 
 func (c *Client) RevokeAppDatabaseAccessGrant(id, grantID string) (appDatabaseAccessRevokeResponse, error) {
-	var response appDatabaseAccessRevokeResponse
-	if err := c.doJSON("DELETE", path.Join("/v1/apps", strings.TrimSpace(id), "database", "access", strings.TrimSpace(grantID)), nil, &response); err != nil {
-		return appDatabaseAccessRevokeResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDatabaseAccessRevokeResponse](c, "DELETE", path.Join("/v1/apps", strings.TrimSpace(id), "database", "access", strings.TrimSpace(grantID)), nil)
 }
 
 func (c *Client) AppDatabaseTunnelWebSocketURL(id, grantID, token string) string {

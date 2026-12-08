@@ -52,27 +52,15 @@ type appDiagnosticReportResponse struct {
 }
 
 func (c *Client) StartAppDiagnosticSession(appID string, request appDiagnosticSessionStartRequest) (appDiagnosticSessionResponse, error) {
-	var response appDiagnosticSessionResponse
-	if err := c.doJSON(http.MethodPost, appDiagnosticsPath(appID), request, &response); err != nil {
-		return appDiagnosticSessionResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDiagnosticSessionResponse](c, http.MethodPost, appDiagnosticsPath(appID), request)
 }
 
 func (c *Client) ListAppDiagnosticSessions(appID string) (appDiagnosticSessionListResponse, error) {
-	var response appDiagnosticSessionListResponse
-	if err := c.doJSON(http.MethodGet, appDiagnosticsPath(appID), nil, &response); err != nil {
-		return appDiagnosticSessionListResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDiagnosticSessionListResponse](c, http.MethodGet, appDiagnosticsPath(appID), nil)
 }
 
 func (c *Client) GetAppDiagnosticSession(appID, sessionID string) (appDiagnosticSessionResponse, error) {
-	var response appDiagnosticSessionResponse
-	if err := c.doJSON(http.MethodGet, path.Join(appDiagnosticsPath(appID), url.PathEscape(strings.TrimSpace(sessionID))), nil, &response); err != nil {
-		return appDiagnosticSessionResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDiagnosticSessionResponse](c, http.MethodGet, path.Join(appDiagnosticsPath(appID), url.PathEscape(strings.TrimSpace(sessionID))), nil)
 }
 
 func (c *Client) GetAppDiagnosticReport(appID, sessionID string) (appDiagnosticReportResponse, error) {
@@ -85,11 +73,7 @@ func (c *Client) GetAppDiagnosticReport(appID, sessionID string) (appDiagnosticR
 }
 
 func (c *Client) CancelAppDiagnosticSession(appID, sessionID string) (appDiagnosticSessionCancelResponse, error) {
-	var response appDiagnosticSessionCancelResponse
-	if err := c.doJSON(http.MethodDelete, path.Join(appDiagnosticsPath(appID), url.PathEscape(strings.TrimSpace(sessionID))), nil, &response); err != nil {
-		return appDiagnosticSessionCancelResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDiagnosticSessionCancelResponse](c, http.MethodDelete, path.Join(appDiagnosticsPath(appID), url.PathEscape(strings.TrimSpace(sessionID))), nil)
 }
 
 func appDiagnosticsPath(appID string) string {

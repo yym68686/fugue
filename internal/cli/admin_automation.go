@@ -31,11 +31,7 @@ func (c *CLI) newAdminAutomationListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List managed automation policies",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.ListAutomationPolicies()
 			if err != nil {
 				return err
@@ -44,7 +40,7 @@ func (c *CLI) newAdminAutomationListCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeAutomationPolicyTable(c.stdout, response.Policies)
-		},
+		}),
 	}
 }
 
@@ -53,11 +49,7 @@ func (c *CLI) newAdminAutomationShowCommand() *cobra.Command {
 		Use:   "show <policy-id>",
 		Short: "Show one managed automation policy",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			policy, err := client.GetAutomationPolicy(args[0])
 			if err != nil {
 				return err
@@ -66,7 +58,7 @@ func (c *CLI) newAdminAutomationShowCommand() *cobra.Command {
 				return c.writeJSON(model.AutomationPolicyResponse{Policy: policy})
 			}
 			return writeAutomationPolicy(c.stdout, policy)
-		},
+		}),
 	}
 }
 

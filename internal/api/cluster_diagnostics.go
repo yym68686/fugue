@@ -556,9 +556,31 @@ func (s *Server) probeClusterWebSocket(ctx context.Context, app model.App, reque
 }
 
 func requirePlatformAdmin(w http.ResponseWriter, r *http.Request) (model.Principal, bool) {
+	return requirePlatformAdminMessage(w, r, "platform admin required")
+}
+
+func requirePlatformAdminMessage(w http.ResponseWriter, r *http.Request, message string) (model.Principal, bool) {
 	principal := mustPrincipal(r)
 	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+		httpx.WriteError(w, http.StatusForbidden, message)
+		return model.Principal{}, false
+	}
+	return principal, true
+}
+
+func requireAppObservabilityRead(w http.ResponseWriter, r *http.Request) (model.Principal, bool) {
+	principal := mustPrincipal(r)
+	if !principalCanReadAppObservability(principal) {
+		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+		return model.Principal{}, false
+	}
+	return principal, true
+}
+
+func requireAppWriteOrDeploy(w http.ResponseWriter, r *http.Request) (model.Principal, bool) {
+	principal := mustPrincipal(r)
+	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("app.deploy") {
+		httpx.WriteError(w, http.StatusForbidden, "missing app.write or app.deploy scope")
 		return model.Principal{}, false
 	}
 	return principal, true

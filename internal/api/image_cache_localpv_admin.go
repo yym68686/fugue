@@ -97,9 +97,7 @@ func (s *Server) handleNodeUpdaterReportLocalPVInventory(w http.ResponseWriter, 
 }
 
 func (s *Server) handleAdminListImageCacheInventory(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	filter := model.ImageCacheNodeInventoryFilter{
@@ -151,9 +149,7 @@ func (s *Server) handleAdminListImageCacheInventory(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) handleAdminGetImageCachePrunePlan(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	mode := strings.TrimSpace(r.URL.Query().Get("mode"))
@@ -181,9 +177,8 @@ func (s *Server) handleAdminGetImageCachePrunePlan(w http.ResponseWriter, r *htt
 }
 
 func (s *Server) handleAdminCreateImageCachePrunePlanTask(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var req struct {
@@ -298,9 +293,7 @@ func imageCachePrunePlanSummary(plan model.ImageCachePrunePlan) model.ImageCache
 }
 
 func (s *Server) handleAdminListLocalPVInventory(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	inventories, err := s.store.ListLocalPVInventories(model.LocalPVInventoryFilter{

@@ -20,9 +20,7 @@ type putPlatformDomainBindingRequest struct {
 }
 
 func (s *Server) handleListPlatformDomainBindings(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage platform domains")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage platform domains"); !ok {
 		return
 	}
 	bindings, err := s.platformDomainBindings(r.URL.Query().Get("zone"))
@@ -34,9 +32,7 @@ func (s *Server) handleListPlatformDomainBindings(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleGetPlatformDomainBinding(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage platform domains")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage platform domains"); !ok {
 		return
 	}
 	hostname, reason := s.normalizeRequestedPlatformDomainBinding(r.PathValue("hostname"))
@@ -53,9 +49,8 @@ func (s *Server) handleGetPlatformDomainBinding(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handlePutPlatformDomainBinding(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage platform domains")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage platform domains")
+	if !ok {
 		return
 	}
 	hostname, reason := s.normalizeRequestedPlatformDomainBinding(r.PathValue("hostname"))
@@ -141,9 +136,8 @@ func (s *Server) handlePutPlatformDomainBinding(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleDeletePlatformDomainBinding(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage platform domains")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage platform domains")
+	if !ok {
 		return
 	}
 	hostname, reason := s.normalizeRequestedPlatformDomainBinding(r.PathValue("hostname"))

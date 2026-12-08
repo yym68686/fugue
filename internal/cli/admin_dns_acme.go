@@ -38,11 +38,7 @@ func (c *CLI) newAdminDNSACMEListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List DNS-01 ACME TXT challenges",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.ListDNSACMEChallenges(opts.Zone, opts.IncludeExpired)
 			if err != nil {
 				return err
@@ -51,7 +47,7 @@ func (c *CLI) newAdminDNSACMEListCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeDNSACMEChallengeTable(c.stdout, response.Challenges)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone to list")
 	cmd.Flags().BoolVar(&opts.IncludeExpired, "include-expired", false, "Include expired challenges")
@@ -132,11 +128,7 @@ func (c *CLI) newAdminDNSACMECleanupCommand() *cobra.Command {
 		Use:   "cleanup [challenge-id]",
 		Short: "Delete a DNS-01 ACME TXT challenge",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if len(args) == 1 {
 				response, err := client.DeleteDNSACMEChallenge(args[0])
 				if err != nil {
@@ -171,7 +163,7 @@ func (c *CLI) newAdminDNSACMECleanupCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"deleted": true, "challenges": deleted})
 			}
 			return writeDNSACMEChallengeTable(c.stdout, deleted)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone containing the challenge")
 	cmd.Flags().StringVar(&opts.Name, "name", "", "Challenge hostname to match when no id is provided")

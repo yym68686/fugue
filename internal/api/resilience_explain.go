@@ -13,9 +13,8 @@ import (
 )
 
 func (s *Server) handleGetReleaseGuardStatus(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	baseline, err := s.buildRobustnessStatus(r, principal, r.URL.Query().Get("subject"))
@@ -101,9 +100,7 @@ func (s *Server) handleGetReleaseGuardStatus(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleExplainTrafficSafety(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	hostname := normalizeExternalAppDomain(r.PathValue("hostname"))
@@ -184,9 +181,7 @@ func (s *Server) trafficSafetyEligibleEdgeNodeCount(ctx context.Context, hostnam
 }
 
 func (s *Server) handleExplainRequest(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	requestID := strings.TrimSpace(r.PathValue("request_id"))

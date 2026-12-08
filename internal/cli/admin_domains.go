@@ -44,11 +44,7 @@ func (c *CLI) newAdminDomainsListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List platform-owned domain bindings",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			bindings, err := client.ListPlatformDomainBindings(opts.Zone)
 			if err != nil {
 				return err
@@ -57,7 +53,7 @@ func (c *CLI) newAdminDomainsListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"bindings": bindings})
 			}
 			return writePlatformDomainBindingTable(c.stdout, bindings)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", "", "Only show bindings inside this DNS zone")
 	return cmd
@@ -69,11 +65,7 @@ func (c *CLI) newAdminDomainsGetCommand() *cobra.Command {
 		Aliases: []string{"show", "status"},
 		Short:   "Show one platform-owned domain binding",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			binding, err := client.GetPlatformDomainBinding(args[0])
 			if err != nil {
 				return err
@@ -82,7 +74,7 @@ func (c *CLI) newAdminDomainsGetCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"binding": binding})
 			}
 			return writePlatformDomainBinding(c.stdout, binding)
-		},
+		}),
 	}
 }
 
@@ -152,11 +144,7 @@ func (c *CLI) newAdminDomainsUnbindCommand() *cobra.Command {
 		Aliases: []string{"delete", "rm", "remove"},
 		Short:   "Remove a platform-owned domain binding",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.DeletePlatformDomainBinding(args[0])
 			if err != nil {
 				return err
@@ -169,7 +157,7 @@ func (c *CLI) newAdminDomainsUnbindCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintf(c.stdout, "deleted=%t\n", response.Deleted)
 			return err
-		},
+		}),
 	}
 }
 

@@ -12,9 +12,8 @@ import (
 )
 
 func (s *Server) handleRecoverBackingService(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform.admin is required for host storage recovery")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform.admin is required for host storage recovery")
+	if !ok {
 		return
 	}
 	service, allowed := s.loadAuthorizedBackingService(w, r, principal)

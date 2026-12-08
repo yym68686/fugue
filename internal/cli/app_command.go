@@ -29,11 +29,7 @@ func (c *CLI) newAppCommandShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show the app startup command",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -43,7 +39,7 @@ func (c *CLI) newAppCommandShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppStartupCommandState(app, nil, startupCommandValue(app.Spec), app.Spec.Args, false)
-		},
+		}),
 	}
 }
 
@@ -136,15 +132,7 @@ func (c *CLI) newAppCommandClearCommand() *cobra.Command {
 		Aliases: []string{"delete", "remove", "unset"},
 		Short:   "Clear the app startup command and return to the image default",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.PatchAppStartupCommand(app.ID, trimmedStringPointer(""))
 			if err != nil {
 				return err
@@ -167,7 +155,7 @@ func (c *CLI) newAppCommandClearCommand() *cobra.Command {
 				startupCommand = startupCommandValue(finalApp.Spec)
 			}
 			return c.renderAppStartupCommandState(finalApp, response.Operation, startupCommand, finalApp.Spec.Args, response.AlreadyCurrent)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd

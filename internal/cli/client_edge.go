@@ -189,11 +189,7 @@ func (c *Client) DeleteEdgeRoutePolicy(hostname string) (edgeRoutePolicyDeleteRe
 		values.Set("expected_exclusion_fence", policy.ExclusionFence)
 		path += "?" + values.Encode()
 	}
-	var response edgeRoutePolicyDeleteResponse
-	if err := c.doJSON(http.MethodDelete, path, nil, &response); err != nil {
-		return edgeRoutePolicyDeleteResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[edgeRoutePolicyDeleteResponse](c, http.MethodDelete, path, nil)
 }
 
 func (c *Client) ListPlatformDomainBindings(zone string) ([]model.PlatformDomainBinding, error) {
@@ -227,11 +223,7 @@ func (c *Client) PutPlatformDomainBinding(hostname string, request putPlatformDo
 }
 
 func (c *Client) DeletePlatformDomainBinding(hostname string) (platformDomainBindingDeleteResponse, error) {
-	var response platformDomainBindingDeleteResponse
-	if err := c.doJSON(http.MethodDelete, platformDomainBindingPath(hostname), nil, &response); err != nil {
-		return platformDomainBindingDeleteResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[platformDomainBindingDeleteResponse](c, http.MethodDelete, platformDomainBindingPath(hostname), nil)
 }
 
 func (c *Client) ListEdgeNodes(edgeGroupID string) (edgeNodeListResponse, error) {
@@ -241,19 +233,11 @@ func (c *Client) ListEdgeNodes(edgeGroupID string) (edgeNodeListResponse, error)
 		values.Set("edge_group_id", strings.TrimSpace(edgeGroupID))
 		apiPath += "?" + values.Encode()
 	}
-	var response edgeNodeListResponse
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return edgeNodeListResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[edgeNodeListResponse](c, http.MethodGet, apiPath, nil)
 }
 
 func (c *Client) GetEdgeNode(edgeID string) (edgeNodeResponse, error) {
-	var response edgeNodeResponse
-	if err := c.doJSON(http.MethodGet, edgeNodePath(edgeID), nil, &response); err != nil {
-		return edgeNodeResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[edgeNodeResponse](c, http.MethodGet, edgeNodePath(edgeID), nil)
 }
 
 func (c *Client) GetEdgeNodeQuality(edgeID, since string) (model.EdgeNodeQualityResponse, error) {
@@ -263,59 +247,31 @@ func (c *Client) GetEdgeNodeQuality(edgeID, since string) (model.EdgeNodeQuality
 		values.Set("since", strings.TrimSpace(since))
 		apiPath += "?" + values.Encode()
 	}
-	var response model.EdgeNodeQualityResponse
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return model.EdgeNodeQualityResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[model.EdgeNodeQualityResponse](c, http.MethodGet, apiPath, nil)
 }
 
 func (c *Client) CreateEdgeNodeToken(edgeID string, request createEdgeNodeTokenRequest) (createEdgeNodeTokenResponse, error) {
-	var response createEdgeNodeTokenResponse
-	if err := c.doJSON(http.MethodPost, edgeNodePath(edgeID)+"/token", request, &response); err != nil {
-		return createEdgeNodeTokenResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[createEdgeNodeTokenResponse](c, http.MethodPost, edgeNodePath(edgeID)+"/token", request)
 }
 
 func (c *Client) GetAdminEdgeNodeDesiredState(edgeID string) (edgeNodeDesiredStateResponse, error) {
-	var response edgeNodeDesiredStateResponse
-	if err := c.doJSON(http.MethodGet, adminEdgeNodePath(edgeID)+"/desired-state", nil, &response); err != nil {
-		return edgeNodeDesiredStateResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[edgeNodeDesiredStateResponse](c, http.MethodGet, adminEdgeNodePath(edgeID)+"/desired-state", nil)
 }
 
 func (c *Client) ProbeEdgeNode(edgeID string) (edgeNodeControlResponse, error) {
-	var response edgeNodeControlResponse
-	if err := c.doJSON(http.MethodPost, adminEdgeNodePath(edgeID)+"/probe", nil, &response); err != nil {
-		return edgeNodeControlResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[edgeNodeControlResponse](c, http.MethodPost, adminEdgeNodePath(edgeID)+"/probe", nil)
 }
 
 func (c *Client) SetEdgeNodeCanary(edgeID string, request setEdgeNodeCanaryRequest) (edgeNodeControlResponse, error) {
-	var response edgeNodeControlResponse
-	if err := c.doJSON(http.MethodPost, adminEdgeNodePath(edgeID)+"/canary", request, &response); err != nil {
-		return edgeNodeControlResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[edgeNodeControlResponse](c, http.MethodPost, adminEdgeNodePath(edgeID)+"/canary", request)
 }
 
 func (c *Client) DrainEdgeNode(edgeID string) (edgeNodeControlResponse, error) {
-	var response edgeNodeControlResponse
-	if err := c.doJSON(http.MethodPost, adminEdgeNodePath(edgeID)+"/drain", nil, &response); err != nil {
-		return edgeNodeControlResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[edgeNodeControlResponse](c, http.MethodPost, adminEdgeNodePath(edgeID)+"/drain", nil)
 }
 
 func (c *Client) UndrainEdgeNode(edgeID string) (edgeNodeControlResponse, error) {
-	var response edgeNodeControlResponse
-	if err := c.doJSON(http.MethodPost, adminEdgeNodePath(edgeID)+"/undrain", nil, &response); err != nil {
-		return edgeNodeControlResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[edgeNodeControlResponse](c, http.MethodPost, adminEdgeNodePath(edgeID)+"/undrain", nil)
 }
 
 func (c *Client) GetPlatformReleaseEvidence(releaseEpoch, window string) (platformReleaseEvidenceResponse, error) {

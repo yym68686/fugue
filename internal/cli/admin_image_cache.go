@@ -38,11 +38,7 @@ func (c *CLI) newAdminImageCacheInventoryCommand() *cobra.Command {
 		Use:   "inventory",
 		Short: "List latest reported node-local image-cache inventories",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			nodes, manifests, err := client.ListImageCacheInventory(opts.NodeID, opts.ClusterNodeName, opts.RuntimeID, !opts.Details)
 			if err != nil {
 				return err
@@ -60,7 +56,7 @@ func (c *CLI) newAdminImageCacheInventoryCommand() *cobra.Command {
 				return err
 			}
 			return writeImageCacheManifestTable(c.stdout, manifests)
-		},
+		}),
 	}
 	addImageCacheNodeFilterFlags(cmd, &opts)
 	return cmd
@@ -89,11 +85,7 @@ candidates so operators can explain why large manifests are kept or whether a
 blob-only GC pass is available.
 `),
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			plan, err := client.GetImageCachePrunePlan(opts.NodeID, opts.ClusterNodeName, opts.RuntimeID, opts.Mode, opts.Persist, !opts.Details)
 			if err != nil {
 				return err
@@ -102,7 +94,7 @@ blob-only GC pass is available.
 				return c.writeJSON(map[string]any{"plan": plan})
 			}
 			return writeImageCachePrunePlan(c.stdout, plan)
-		},
+		}),
 	}
 	addImageCacheNodeFilterFlags(cmd, &opts.adminImageCacheNodeFilter)
 	cmd.Flags().StringVar(&opts.Mode, "mode", "observe", "Plan mode: observe (explain only), dry-run (verify only), or delete (delete-mode safety gates)")

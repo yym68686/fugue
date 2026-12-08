@@ -18,9 +18,8 @@ const (
 )
 
 func (s *Server) handleListAppEdgeRouteDecisions(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)

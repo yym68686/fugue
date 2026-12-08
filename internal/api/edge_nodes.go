@@ -88,9 +88,8 @@ type edgeNodeDesiredStateResponse struct {
 }
 
 func (s *Server) handleListEdgeNodes(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect edge nodes")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect edge nodes")
+	if !ok {
 		return
 	}
 	nodes, groups, err := s.store.ListEdgeNodes(r.URL.Query().Get("edge_group_id"))
@@ -126,9 +125,7 @@ func (s *Server) handleListEdgeNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetEdgeNode(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect edge nodes")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect edge nodes"); !ok {
 		return
 	}
 	node, group, err := s.store.GetEdgeNode(r.PathValue("edge_id"))
@@ -167,9 +164,7 @@ func (s *Server) handleGetEdgeNodeDesiredState(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleAdminGetEdgeNodeDesiredState(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect edge node desired state")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect edge node desired state"); !ok {
 		return
 	}
 	node, _, err := s.store.GetEdgeNode(r.PathValue("edge_id"))
@@ -203,9 +198,7 @@ func buildEdgeNodeDesiredState(node model.EdgeNode) edgeNodeDesiredStateResponse
 }
 
 func (s *Server) handleGetEdgeNodeQuality(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect edge node quality")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect edge node quality"); !ok {
 		return
 	}
 	edgeID := strings.TrimSpace(strings.ToLower(r.PathValue("edge_id")))
@@ -240,9 +233,8 @@ func (s *Server) handleGetEdgeNodeQuality(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleCreateEdgeNodeToken(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can create edge node tokens")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can create edge node tokens")
+	if !ok {
 		return
 	}
 	edgeID := strings.TrimSpace(r.PathValue("edge_id"))
@@ -285,9 +277,7 @@ func (s *Server) handleCreateEdgeNodeToken(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleAdminProbeEdgeNode(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can probe edge nodes")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can probe edge nodes"); !ok {
 		return
 	}
 	node, _, err := s.store.GetEdgeNode(r.PathValue("edge_id"))
@@ -323,9 +313,7 @@ func (s *Server) handleAdminProbeEdgeNode(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleAdminSetEdgeNodeCanary(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can set edge node canary")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can set edge node canary"); !ok {
 		return
 	}
 	node, _, err := s.store.GetEdgeNode(r.PathValue("edge_id"))
@@ -383,9 +371,7 @@ func (s *Server) handleAdminUndrainEdgeNode(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleAdminSetEdgeNodeDrain(w http.ResponseWriter, r *http.Request, draining bool) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can drain edge nodes")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can drain edge nodes"); !ok {
 		return
 	}
 	node, _, err := s.store.GetEdgeNode(r.PathValue("edge_id"))

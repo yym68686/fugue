@@ -17,11 +17,7 @@ func (c *CLI) newAppDiagnosisCommand() *cobra.Command {
 		Use:   "diagnose <app>",
 		Short: "Explain the most likely runtime or observability root cause for an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -52,7 +48,7 @@ func (c *CLI) newAppDiagnosisCommand() *cobra.Command {
 				return c.renderRichDiagnosis(buildAppDiagnosisEvidenceView(diagnosis))
 			}
 			return renderAppDiagnosis(c.stdout, diagnosis)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Component, "component", opts.Component, "Runtime component: app or postgres")
 	cmd.Flags().StringVar(&opts.Window, "window", "", "Use Fugue Observability diagnosis for a relative window like 5m")

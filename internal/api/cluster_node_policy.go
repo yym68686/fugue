@@ -26,9 +26,8 @@ type setClusterNodePolicyRequest struct {
 }
 
 func (s *Server) handleSetClusterNodePolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage cluster node policy")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage cluster node policy")
+	if !ok {
 		return
 	}
 

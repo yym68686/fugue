@@ -38,11 +38,7 @@ func (c *CLI) newAppContinuityAuditCommand() *cobra.Command {
   fugue app failover status api
 `),
 		Args: cobra.RangeArgs(0, 1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 
 			runtimes, err := client.ListRuntimes()
 			if err != nil {
@@ -85,7 +81,7 @@ func (c *CLI) newAppContinuityAuditCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"assessments": results})
 			}
 			return writeAppFailoverTable(c.stdout, results)
-		},
+		}),
 	}
 }
 
@@ -94,11 +90,7 @@ func (c *CLI) newAppContinuityShowCommand() *cobra.Command {
 		Use:   "show <app>",
 		Short: "Show app continuity settings",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -119,7 +111,7 @@ func (c *CLI) newAppContinuityShowCommand() *cobra.Command {
 				response.ZeroDowntime = continuity.ZeroDowntime
 			}
 			return c.renderAppContinuityResult(app.ID, response)
-		},
+		}),
 	}
 }
 
@@ -142,15 +134,7 @@ func (c *CLI) newAppContinuitySetCommand() *cobra.Command {
 		Use:   "set <app>",
 		Short: "Enable app and/or database continuity targets",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 
 			request := patchAppContinuityRequest{}
 			if strings.TrimSpace(opts.AppRuntimeName) != "" || strings.TrimSpace(opts.AppRuntimeID) != "" {
@@ -212,7 +196,7 @@ func (c *CLI) newAppContinuitySetCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppContinuityResult(app.ID, response)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.AppRuntimeName, "app-to", "", "Target runtime for app failover")
 	cmd.Flags().StringVar(&opts.AppRuntimeID, "app-runtime-id", "", "Target runtime ID for app failover")
@@ -260,15 +244,7 @@ func (c *CLI) newAppContinuityOffCommand() *cobra.Command {
 		Use:   "off <app>",
 		Short: "Disable app and/or database continuity",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			disableApp := opts.App || (!opts.App && !opts.DB && !opts.ZeroDowntime)
 			disableDB := opts.DB || (!opts.App && !opts.DB && !opts.ZeroDowntime)
 			request := patchAppContinuityRequest{}
@@ -292,7 +268,7 @@ func (c *CLI) newAppContinuityOffCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppContinuityResult(app.ID, response)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.App, "app", false, "Disable only app failover")
 	cmd.Flags().BoolVar(&opts.DB, "db", false, "Disable only database failover")
@@ -367,11 +343,7 @@ func (c *CLI) newAppFailoverRunCommand() *cobra.Command {
 		Aliases: []string{"run"},
 		Short:   "Execute failover to a target runtime",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -398,7 +370,7 @@ func (c *CLI) newAppFailoverRunCommand() *cobra.Command {
 				result.App = &app
 			}
 			return c.renderAppCommandResult(result)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "to", "", "Target runtime name")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Target runtime ID")

@@ -46,9 +46,8 @@ type orphanManifestAdoptResult struct {
 }
 
 func (s *Server) handleAdoptOrphanManifest(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator required")
+	if !ok {
 		return
 	}
 	var req orphanManifestAdoptRequest

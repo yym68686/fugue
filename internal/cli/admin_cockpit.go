@@ -45,11 +45,7 @@ func (c *CLI) newAdminCockpitCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cockpit",
 		Short: "Show a read-only admin cockpit across users, cluster, runtime, edge, and DNS",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			payload := c.loadAdminCockpit(client)
 			if opts.WithUsers {
 				webClient, err := c.newWebClient(opts.Cookie)
@@ -65,7 +61,7 @@ func (c *CLI) newAdminCockpitCommand() *cobra.Command {
 				return c.writeJSON(payload)
 			}
 			return c.renderAdminCockpit(payload, opts.Redacted)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Cookie, "cookie", "", "Optional web session cookie header value for user snapshots")
 	cmd.Flags().BoolVar(&opts.WithUsers, "with-users", false, "Include fugue-web admin users snapshot")

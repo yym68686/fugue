@@ -30,11 +30,7 @@ func (c *CLI) newAdminInvariantListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List registered platform invariants",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			invariants, err := client.ListInvariantDefinitions()
 			if err != nil {
 				return err
@@ -43,7 +39,7 @@ func (c *CLI) newAdminInvariantListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"invariants": invariants})
 			}
 			return writeInvariantDefinitionTable(c.stdout, invariants)
-		},
+		}),
 	}
 }
 
@@ -52,11 +48,7 @@ func (c *CLI) newAdminInvariantShowCommand() *cobra.Command {
 		Use:   "show <invariant-id>",
 		Short: "Show one registered platform invariant",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			invariant, err := client.GetInvariantDefinition(args[0])
 			if err != nil {
 				return err
@@ -65,7 +57,7 @@ func (c *CLI) newAdminInvariantShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"invariant": invariant})
 			}
 			return writeInvariantDefinition(c.stdout, invariant)
-		},
+		}),
 	}
 }
 
@@ -74,11 +66,7 @@ func (c *CLI) newAdminInvariantInventoryCommand() *cobra.Command {
 		Use:   "inventory",
 		Short: "Show the platform control-loop implementation inventory",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			inventory, err := client.GetPlatformControlInventory()
 			if err != nil {
 				return err
@@ -109,7 +97,7 @@ func (c *CLI) newAdminInvariantInventoryCommand() *cobra.Command {
 				return err
 			}
 			return writePlatformLKGPolicyTable(c.stdout, inventory.LKGPolicies)
-		},
+		}),
 	}
 }
 

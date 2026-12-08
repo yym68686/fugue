@@ -167,11 +167,7 @@ func (c *CLI) newFilesVerifyCommand() *cobra.Command {
 		Use:   "verify <app> <absolute-path>",
 		Short: "Compare one declarative file with the live runtime and summarize config drift",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveWorkspaceApp(client, args[0])
 			if err != nil {
 				return err
@@ -191,7 +187,7 @@ func (c *CLI) newFilesVerifyCommand() *cobra.Command {
 				return runErr
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Source, "source", opts.Source, "Filesystem source: auto, persistent, or live")
 	cmd.Flags().StringVar(&opts.Target, "target", opts.Target, "Verification target: serving or ready")
@@ -216,11 +212,7 @@ func (c *CLI) newFilesReconcileCommand() *cobra.Command {
 		Use:   "reconcile <app> <absolute-path>",
 		Short: "Force a redeploy of the current desired config, wait for the new revision, and verify live file checksums",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveWorkspaceApp(client, args[0])
 			if err != nil {
 				return err
@@ -240,7 +232,7 @@ func (c *CLI) newFilesReconcileCommand() *cobra.Command {
 				return runErr
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Source, "source", opts.Source, "Filesystem source: auto, persistent, or live")
 	cmd.Flags().StringVar(&opts.Target, "target", opts.Target, "Validation target after reconcile: serving or ready")

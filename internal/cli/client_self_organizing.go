@@ -183,11 +183,7 @@ func (c *Client) GetControlPlaneStoreStatus() (model.ControlPlaneStoreStatus, er
 }
 
 func (c *Client) PromoteControlPlaneStore(request cliStorePromoteRequest) (storePromotionResponse, error) {
-	var response storePromotionResponse
-	if err := c.doJSON(http.MethodPost, "/v1/admin/control-plane/store/promote", request, &response); err != nil {
-		return storePromotionResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[storePromotionResponse](c, http.MethodPost, "/v1/admin/control-plane/store/promote", request)
 }
 
 func (c *Client) ExplainRoute(hostname string) (model.RouteExplainResponse, error) {

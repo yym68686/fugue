@@ -59,11 +59,7 @@ func (c *CLI) newAdminDNSNodesListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List registered DNS nodes",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.ListDNSNodes(opts.EdgeGroupID)
 			if err != nil {
 				return err
@@ -72,7 +68,7 @@ func (c *CLI) newAdminDNSNodesListCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeDNSNodeTable(c.stdout, response.Nodes)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.EdgeGroupID, "edge-group", "", "Only show DNS nodes in this edge group")
 	return cmd
@@ -84,11 +80,7 @@ func (c *CLI) newAdminDNSNodesGetCommand() *cobra.Command {
 		Aliases: []string{"show"},
 		Short:   "Show one registered DNS node",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.GetDNSNode(args[0])
 			if err != nil {
 				return err
@@ -97,7 +89,7 @@ func (c *CLI) newAdminDNSNodesGetCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeDNSNode(c.stdout, response.Node)
-		},
+		}),
 	}
 }
 
@@ -107,11 +99,7 @@ func (c *CLI) newAdminDNSStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Run read-only DNS delegation preflight",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.DNSDelegationPreflight(opts)
 			if err != nil {
 				return err
@@ -120,7 +108,7 @@ func (c *CLI) newAdminDNSStatusCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeDNSDelegationPreflight(c.stdout, response)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Zone, "zone", defaultZone, "Delegated DNS zone to check")
 	cmd.Flags().StringVar(&opts.ProbeName, "probe-name", "", "A record each DNS node must answer; defaults to d-test.<zone>")
@@ -181,11 +169,7 @@ func (c *CLI) newAdminDNSFullZoneCommand() *cobra.Command {
 	cmd.AddCommand(&cobra.Command{
 		Use:   "preflight",
 		Short: "Run full-zone DNS preflight",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.DNSFullZonePreflight(opts.Zone, opts.DNSSECStatus, opts.MinHealthyNodes)
 			if err != nil {
 				return err
@@ -194,7 +178,7 @@ func (c *CLI) newAdminDNSFullZoneCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"preflight": response})
 			}
 			return writeDNSFullZonePreflight(c.stdout, response)
-		},
+		}),
 	})
 	preflight := cmd.Commands()[0]
 	preflight.Flags().StringVar(&opts.Zone, "zone", opts.Zone, "DNS zone to validate")

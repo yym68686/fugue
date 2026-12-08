@@ -83,11 +83,7 @@ func (c *CLI) newOpsEvidenceCommand() *cobra.Command {
 		Use:   "evidence <operation>",
 		Short: "Show durable evidence captured for an operation",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			evidence, err := client.GetOperationEvidence(args[0], opts.IncludePayload)
 			if err != nil {
 				return err
@@ -96,7 +92,7 @@ func (c *CLI) newOpsEvidenceCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"evidence": evidence})
 			}
 			return writeOperationEvidenceTable(c.stdout, evidence)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.IncludePayload, "include-payload", false, "Include structured evidence payloads")
 	return cmd
@@ -110,11 +106,7 @@ func (c *CLI) newOpsTimelineCommand() *cobra.Command {
 		Use:   "timeline <operation>",
 		Short: "Show an operation timeline with captured evidence",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			timeline, err := client.GetOperationTimeline(args[0], opts.IncludePayload)
 			if err != nil {
 				return err
@@ -123,7 +115,7 @@ func (c *CLI) newOpsTimelineCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"timeline": timeline})
 			}
 			return writeOperationTimelineTable(c.stdout, timeline)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.IncludePayload, "include-payload", false, "Include structured timeline payloads")
 	return cmd
@@ -137,11 +129,7 @@ func (c *CLI) newOpsDebugBundleCommand() *cobra.Command {
 		Use:   "debug-bundle <operation>",
 		Short: "Export a redacted operation debug bundle",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			bundle, err := client.GetOperationDebugBundle(args[0])
 			if err != nil {
 				return err
@@ -165,7 +153,7 @@ func (c *CLI) newOpsDebugBundleCommand() *cobra.Command {
 				return err
 			}
 			return c.writeJSON(map[string]any{"bundle": bundle})
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Output, "output", "", "Write the debug bundle JSON to a local file")
 	return cmd
@@ -283,11 +271,7 @@ func (c *CLI) newOpsShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show one operation",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			op, err := client.GetOperation(args[0])
 			if err != nil {
 				return err
@@ -307,7 +291,7 @@ func (c *CLI) newOpsShowCommand() *cobra.Command {
 				return c.writeJSON(payload)
 			}
 			return renderOperationWithDiagnosis(c.stdout, op, diagnosis)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.ShowSecrets, "show-secrets", false, "Show env values, passwords, and other sensitive fields")
 	return cmd
@@ -322,11 +306,7 @@ func (c *CLI) newOpsExplainCommand() *cobra.Command {
 		Aliases: []string{"diagnose"},
 		Short:   "Explain why an operation is pending, waiting, or failed",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			op, err := client.GetOperation(args[0])
 			if err != nil {
 				return err
@@ -348,7 +328,7 @@ func (c *CLI) newOpsExplainCommand() *cobra.Command {
 				return c.renderRichOperationExplain(buildOperationTimelineView([]model.Operation{op}), buildOperationDiagnosisEvidenceView(diagnosis))
 			}
 			return renderOperationWithDiagnosis(c.stdout, op, &diagnosis)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.ShowSecrets, "show-secrets", false, "Show env values, passwords, and other sensitive fields")
 	return cmd
@@ -502,11 +482,7 @@ func (c *CLI) newOpsAuditCommand() *cobra.Command {
 		Use:     "audit",
 		Aliases: []string{"events"},
 		Short:   "List audit events",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			events, err := client.ListAuditEventsByRequestID(requestID)
 			if err != nil {
 				return err
@@ -515,7 +491,7 @@ func (c *CLI) newOpsAuditCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"audit_events": events})
 			}
 			return writeAuditEventTable(c.stdout, events)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&requestID, "request-id", "", "Filter by the exact server-issued request ID")
 	return cmd

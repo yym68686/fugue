@@ -34,11 +34,7 @@ func (c *CLI) newSourceUploadShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show uploaded source metadata and referencing operations",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			inspection, err := client.GetSourceUpload(args[0])
 			if err != nil {
 				return err
@@ -47,7 +43,7 @@ func (c *CLI) newSourceUploadShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"source_upload": inspection})
 			}
 			return renderSourceUploadInspection(c.stdout, inspection)
-		},
+		}),
 	}
 }
 

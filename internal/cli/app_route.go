@@ -14,11 +14,7 @@ func (c *CLI) newAppRouteShowCommand() *cobra.Command {
 		Aliases: []string{"status", "get"},
 		Short:   "Show the app's primary route",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -48,7 +44,7 @@ func (c *CLI) newAppRouteShowCommand() *cobra.Command {
 			default:
 				return withExitCode(fmt.Errorf("%s", result.Conclusion), ExitCodeSystemFault)
 			}
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&public, "public", false, "Verify stable publication, matching Edge consumer evidence and the public HTTP path (route evidence requires platform admin)")
 	return cmd
@@ -62,11 +58,7 @@ func (c *CLI) newAppRouteCheckCommand() *cobra.Command {
 		Use:   "check <app> <hostname>",
 		Short: "Check whether a primary route hostname and path prefix are available",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -94,7 +86,7 @@ func (c *CLI) newAppRouteCheckCommand() *cobra.Command {
 				kvPair{Key: "current", Value: fmt.Sprintf("%t", availability.Current)},
 				kvPair{Key: "reason", Value: availability.Reason},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.PathPrefix, "path-prefix", "", "Route path prefix to check (default /)")
 	return cmd
@@ -108,11 +100,7 @@ func (c *CLI) newAppRouteSetCommand() *cobra.Command {
 		Use:   "set <app> <hostname>",
 		Short: "Update the app's primary route hostname and path prefix",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -144,7 +132,7 @@ func (c *CLI) newAppRouteSetCommand() *cobra.Command {
 				pairs = append(pairs, kvPair{Key: "reason", Value: value})
 			}
 			return writeKeyValues(c.stdout, pairs...)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.PathPrefix, "path-prefix", "", "Route path prefix to assign (default /)")
 	return cmd

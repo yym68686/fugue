@@ -29,9 +29,8 @@ func (s *Server) handleGetAppDatabaseStatus(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleRecoverAppDatabase(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform.admin is required for host storage recovery")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform.admin is required for host storage recovery")
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedApp(w, r, principal)

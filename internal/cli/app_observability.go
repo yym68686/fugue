@@ -101,11 +101,7 @@ func (c *CLI) newAppObservabilityExportCommand() *cobra.Command {
 		Use:   "export <app>",
 		Short: "Export one app observability bundle as JSON",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -168,7 +164,7 @@ func (c *CLI) newAppObservabilityExportCommand() *cobra.Command {
 				}
 			}
 			return c.writeJSON(bundle)
-		},
+		}),
 	}
 	addAppObservabilityWindowFlags(cmd, &opts.appObservabilityWindowOptions)
 	cmd.Flags().IntVar(&opts.Limit, "limit", opts.Limit, "Maximum logs and request summaries to include")
@@ -186,11 +182,7 @@ func (c *CLI) newAppMetricsCommand() *cobra.Command {
 		Use:   "metrics <app>",
 		Short: "Show app observability metric summaries",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -213,7 +205,7 @@ func (c *CLI) newAppMetricsCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return renderAppObservabilityMetricsSummary(c.stdout, response)
-		},
+		}),
 	}
 	addAppObservabilityWindowFlags(cmd, &opts.appObservabilityWindowOptions)
 	cmd.Flags().StringVar(&opts.Query, "query", "", "Supported metrics query or alias, such as rpm, error_rate, p95_ttfb_ms, or p95 latency")
@@ -226,11 +218,7 @@ func (c *CLI) newAppRequestsCommand() *cobra.Command {
 		Use:   "requests <app>",
 		Short: "List app observability request summaries",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -246,7 +234,7 @@ func (c *CLI) newAppRequestsCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return renderAppObservabilityRequests(c.stdout, response, appObservabilityRequestFields(opts.Fields))
-		},
+		}),
 	}
 	addAppObservabilityWindowFlags(cmd, &opts.appObservabilityWindowOptions)
 	cmd.Flags().IntVar(&opts.Limit, "limit", opts.Limit, "Maximum request summaries to return")
@@ -265,11 +253,7 @@ func (c *CLI) newAppTracesCommand() *cobra.Command {
 		Use:   "traces <app> <trace_id>",
 		Short: "Show one app observability trace",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -282,7 +266,7 @@ func (c *CLI) newAppTracesCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return renderAppObservabilityTrace(c.stdout, response)
-		},
+		}),
 	}
 }
 

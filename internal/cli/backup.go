@@ -161,11 +161,7 @@ func (c *CLI) newBackupBackendListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List backup backends",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			backends, err := client.ListBackupBackends()
 			if err != nil {
 				return err
@@ -174,7 +170,7 @@ func (c *CLI) newBackupBackendListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"backends": backends})
 			}
 			return renderBackupBackends(c.stdout, backends, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -184,11 +180,7 @@ func (c *CLI) newBackupBackendCreateCommand() *cobra.Command {
 		Use:   "create <name>",
 		Short: "Create a backup backend",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			req := backupBackendRequestMap(args[0], opts)
 			backend, err := client.CreateBackupBackend(req)
 			if err != nil {
@@ -198,7 +190,7 @@ func (c *CLI) newBackupBackendCreateCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"backend": backend})
 			}
 			return renderBackupBackend(c.stdout, backend, c.showIDs())
-		},
+		}),
 	}
 	addBackupBackendFlags(cmd, &opts, true)
 	return cmd
@@ -210,11 +202,7 @@ func (c *CLI) newBackupBackendRotateCommand() *cobra.Command {
 		Use:   "rotate <backend>",
 		Short: "Rotate backup backend credentials",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			req := backupBackendRequestMap(args[0], opts)
 			req["rotate_only"] = true
 			backend, err := client.CreateBackupBackend(req)
@@ -225,7 +213,7 @@ func (c *CLI) newBackupBackendRotateCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"backend": backend})
 			}
 			return renderBackupBackend(c.stdout, backend, c.showIDs())
-		},
+		}),
 	}
 	addBackupBackendFlags(cmd, &opts, false)
 	return cmd
@@ -237,11 +225,7 @@ func (c *CLI) newBackupBackendShowCommand() *cobra.Command {
 		Aliases: []string{"get"},
 		Short:   "Show a backup backend",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			backend, err := client.GetBackupBackend(args[0])
 			if err != nil {
 				return err
@@ -250,7 +234,7 @@ func (c *CLI) newBackupBackendShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"backend": backend})
 			}
 			return renderBackupBackend(c.stdout, backend, true)
-		},
+		}),
 	}
 }
 
@@ -260,11 +244,7 @@ func (c *CLI) newBackupBackendDeleteCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete a backup backend",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			backend, err := client.DeleteBackupBackend(args[0])
 			if err != nil {
 				return err
@@ -274,7 +254,7 @@ func (c *CLI) newBackupBackendDeleteCommand() *cobra.Command {
 			}
 			_, _ = fmt.Fprintf(c.stdout, "deleted backup backend %s\n", backend.Name)
 			return nil
-		},
+		}),
 	}
 }
 
@@ -283,11 +263,7 @@ func (c *CLI) newBackupBackendTestCommand() *cobra.Command {
 		Use:   "test <backend>",
 		Short: "Probe backup backend write/read/list/head/delete behavior",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := client.TestBackupBackend(args[0])
 			if err != nil {
 				return err
@@ -297,7 +273,7 @@ func (c *CLI) newBackupBackendTestCommand() *cobra.Command {
 			}
 			_, _ = fmt.Fprintf(c.stdout, "status=%s backend=%s message=%s\n", resp.Status, resp.Backend.Name, resp.Message)
 			return nil
-		},
+		}),
 	}
 }
 
@@ -383,11 +359,7 @@ func (c *CLI) newBackupPolicyListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List backup policies",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			values := url.Values{}
 			addNonEmptyQuery(values, "target_type", opts.TargetType)
 			addNonEmptyQuery(values, "app_id", opts.AppID)
@@ -403,7 +375,7 @@ func (c *CLI) newBackupPolicyListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policies": policies})
 			}
 			return renderBackupPolicies(c.stdout, policies, c.showIDs())
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.TargetType, "target", "", "Target type filter")
 	cmd.Flags().StringVar(&opts.AppID, "app-id", "", "App id filter")
@@ -417,11 +389,7 @@ func (c *CLI) newBackupPolicyShowCommand() *cobra.Command {
 		Use:   "show <policy>",
 		Short: "Show a backup policy",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			policy, err := client.GetBackupPolicy(args[0])
 			if err != nil {
 				return err
@@ -430,7 +398,7 @@ func (c *CLI) newBackupPolicyShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policy": policy})
 			}
 			return renderBackupPolicy(c.stdout, policy, true)
-		},
+		}),
 	}
 }
 
@@ -439,11 +407,7 @@ func (c *CLI) newBackupPolicyEnableCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "enable",
 		Short: "Enable or update a backup policy",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			req, err := backupPolicyRequestMap(opts, true)
 			if err != nil {
 				return err
@@ -456,7 +420,7 @@ func (c *CLI) newBackupPolicyEnableCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policy": policy})
 			}
 			return renderBackupPolicy(c.stdout, policy, c.showIDs())
-		},
+		}),
 	}
 	addBackupPolicyFlags(cmd, &opts)
 	return cmd
@@ -467,11 +431,7 @@ func (c *CLI) newBackupPolicyDisableCommand() *cobra.Command {
 		Use:   "disable <policy>",
 		Short: "Disable a backup policy",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			policy, err := client.PatchBackupPolicy(args[0], map[string]any{"enabled": false})
 			if err != nil {
 				return err
@@ -480,7 +440,7 @@ func (c *CLI) newBackupPolicyDisableCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policy": policy})
 			}
 			return renderBackupPolicy(c.stdout, policy, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -600,11 +560,7 @@ func (c *CLI) newBackupRunStartCommand() *cobra.Command {
 		Use:     "start",
 		Aliases: []string{"create", "run"},
 		Short:   "Start a backup run",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := c.createBackupRunAndMaybeWait(client, backupRunRequestMap(opts), opts.Wait, client.CreateBackupRun)
 			if err != nil {
 				return err
@@ -613,7 +569,7 @@ func (c *CLI) newBackupRunStartCommand() *cobra.Command {
 				return c.writeJSON(resp)
 			}
 			return renderBackupRun(c.stdout, resp.Run, c.showIDs())
-		},
+		}),
 	}
 	addBackupRunFlags(cmd, &opts)
 	return cmd
@@ -624,11 +580,7 @@ func (c *CLI) newBackupRunShowCommand() *cobra.Command {
 		Use:   "show <run>",
 		Short: "Show a backup run",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := client.GetBackupRun(args[0])
 			if err != nil {
 				return err
@@ -640,7 +592,7 @@ func (c *CLI) newBackupRunShowCommand() *cobra.Command {
 				return err
 			}
 			return renderBackupArtifacts(c.stdout, resp.Artifacts, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -783,11 +735,7 @@ func (c *CLI) newBackupArtifactShowCommand() *cobra.Command {
 		Use:   "show <artifact>",
 		Short: "Show a backup artifact",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			artifact, err := client.GetBackupArtifact(args[0])
 			if err != nil {
 				return err
@@ -796,7 +744,7 @@ func (c *CLI) newBackupArtifactShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"artifact": artifact})
 			}
 			return renderBackupArtifact(c.stdout, artifact, true)
-		},
+		}),
 	}
 }
 
@@ -805,11 +753,7 @@ func (c *CLI) newBackupArtifactDeleteCommand() *cobra.Command {
 		Use:   "delete <artifact>",
 		Short: "Mark a backup artifact deleted",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			artifact, err := client.DeleteBackupArtifact(args[0])
 			if err != nil {
 				return err
@@ -819,7 +763,7 @@ func (c *CLI) newBackupArtifactDeleteCommand() *cobra.Command {
 			}
 			_, _ = fmt.Fprintf(c.stdout, "deleted backup artifact %s\n", artifact.ID)
 			return nil
-		},
+		}),
 	}
 }
 
@@ -840,11 +784,7 @@ func (c *CLI) newBackupRestorePlanCommand() *cobra.Command {
 		Use:   "plan <artifact>",
 		Short: "Create a restore plan from a backup artifact",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			plan, err := client.CreateBackupRestorePlan(map[string]any{"artifact_id": args[0], "mode": mode})
 			if err != nil {
 				return err
@@ -853,7 +793,7 @@ func (c *CLI) newBackupRestorePlanCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"plan": plan})
 			}
 			return renderBackupRestorePlan(c.stdout, plan, true)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&mode, "mode", mode, "Restore mode: plan-only, clone, replace, offline-control-plane")
 	return cmd
@@ -864,11 +804,7 @@ func (c *CLI) newBackupRestoreRunCommand() *cobra.Command {
 		Use:   "run <plan>",
 		Short: "Create a restore run from a plan",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			run, err := client.CreateBackupRestoreRun(map[string]any{"plan_id": args[0]})
 			if err != nil {
 				return err
@@ -877,7 +813,7 @@ func (c *CLI) newBackupRestoreRunCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"run": run})
 			}
 			return renderBackupRestoreRun(c.stdout, run, true)
-		},
+		}),
 	}
 }
 
@@ -886,11 +822,7 @@ func (c *CLI) newBackupRestoreListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List restore plans",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			plans, err := client.ListBackupRestorePlans()
 			if err != nil {
 				return err
@@ -899,7 +831,7 @@ func (c *CLI) newBackupRestoreListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"plans": plans})
 			}
 			return renderBackupRestorePlans(c.stdout, plans, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -908,11 +840,7 @@ func (c *CLI) newBackupRestoreOfflineControlPlaneCommand() *cobra.Command {
 		Use:   "control-plane <artifact>",
 		Short: "Create an offline control-plane restore plan",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			plan, err := client.CreateBackupRestorePlan(map[string]any{"artifact_id": args[0], "mode": model.BackupRestoreModeOfflineControlPlane})
 			if err != nil {
 				return err
@@ -925,7 +853,7 @@ func (c *CLI) newBackupRestoreOfflineControlPlaneCommand() *cobra.Command {
 			}
 			_, _ = fmt.Fprintln(c.stdout, "offline restore requires stopping control-plane writers, downloading the artifact, running pg_restore, then verifying store invariants")
 			return nil
-		},
+		}),
 	}
 }
 
@@ -933,11 +861,7 @@ func (c *CLI) newBackupUsageCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "usage",
 		Short: "Show billable and physical backup storage usage",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			usage, err := client.GetBackupUsage()
 			if err != nil {
 				return err
@@ -946,7 +870,7 @@ func (c *CLI) newBackupUsageCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"usage": usage})
 			}
 			return renderBackupUsage(c.stdout, usage)
-		},
+		}),
 	}
 }
 
@@ -954,11 +878,7 @@ func (c *CLI) newAdminBackupStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show platform backup status",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetAdminBackupStatus()
 			if err != nil {
 				return err
@@ -967,7 +887,7 @@ func (c *CLI) newAdminBackupStatusCommand() *cobra.Command {
 				return c.writeJSON(status)
 			}
 			return renderAdminBackupStatus(c.stdout, status, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -976,11 +896,7 @@ func (c *CLI) newAdminBackupEnableCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "enable",
 		Short: "Enable or update the default control-plane backup policy",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			req, err := backupPolicyRequestMap(opts, true)
 			if err != nil {
 				return err
@@ -993,7 +909,7 @@ func (c *CLI) newAdminBackupEnableCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policy": policy})
 			}
 			return renderBackupPolicy(c.stdout, policy, c.showIDs())
-		},
+		}),
 	}
 	addBackupPolicyFlags(cmd, &opts)
 	return cmd
@@ -1004,11 +920,7 @@ func (c *CLI) newAdminBackupRunCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Start a platform backup run",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			resp, err := c.createBackupRunAndMaybeWait(client, backupRunRequestMap(opts), opts.Wait, client.CreateBackupRun)
 			if err != nil {
 				return err
@@ -1017,7 +929,7 @@ func (c *CLI) newAdminBackupRunCommand() *cobra.Command {
 				return c.writeJSON(resp)
 			}
 			return renderBackupRun(c.stdout, resp.Run, c.showIDs())
-		},
+		}),
 	}
 	addBackupRunFlags(cmd, &opts)
 	return cmd
@@ -1032,11 +944,7 @@ func (c *CLI) newAdminBackupShowCommand() *cobra.Command {
 		Use:   "show <id>",
 		Short: "Show a backup run, policy, or artifact",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if run, err := client.GetBackupRun(args[0]); err == nil && run.Run.ID != "" {
 				if c.wantsJSON() {
 					return c.writeJSON(run)
@@ -1057,7 +965,7 @@ func (c *CLI) newAdminBackupShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"artifact": artifact})
 			}
 			return renderBackupArtifact(c.stdout, artifact, true)
-		},
+		}),
 	}
 }
 
@@ -1078,15 +986,7 @@ func (c *CLI) newAppBackupStatusCommand() *cobra.Command {
 		Use:   "status <app>",
 		Short: "Show app backup status",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			status, err := client.GetAppBackupStatus(app.ID)
 			if err != nil {
 				return err
@@ -1100,7 +1000,7 @@ func (c *CLI) newAppBackupStatusCommand() *cobra.Command {
 				return c.writeJSON(status)
 			}
 			return renderAppBackupStatus(c.stdout, status, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -1110,15 +1010,7 @@ func (c *CLI) newAppBackupEnableCommand() *cobra.Command {
 		Use:   "enable <app>",
 		Short: "Enable an app backup policy",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			req, err := backupPolicyRequestMap(opts, true)
 			if err != nil {
 				return err
@@ -1131,7 +1023,7 @@ func (c *CLI) newAppBackupEnableCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policy": policy})
 			}
 			return renderBackupPolicy(c.stdout, policy, c.showIDs())
-		},
+		}),
 	}
 	addBackupPolicyFlags(cmd, &opts)
 	return cmd
@@ -1143,15 +1035,7 @@ func (c *CLI) newAppBackupRunCommand() *cobra.Command {
 		Use:   "run <app>",
 		Short: "Start an app backup run",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			resp, err := c.createBackupRunAndMaybeWait(client, backupRunRequestMap(opts), opts.Wait, func(req map[string]any) (backupRunEnvelope, error) {
 				return client.CreateAppBackupRun(app.ID, req)
 			})
@@ -1162,7 +1046,7 @@ func (c *CLI) newAppBackupRunCommand() *cobra.Command {
 				return c.writeJSON(resp)
 			}
 			return renderBackupRun(c.stdout, resp.Run, c.showIDs())
-		},
+		}),
 	}
 	addBackupRunFlags(cmd, &opts)
 	return cmd
@@ -1216,15 +1100,7 @@ func (c *CLI) newAppBackupShowCommand() *cobra.Command {
 		Use:   "show <app> <backup-run-or-artifact>",
 		Short: "Show an app backup run or artifact",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			if run, err := client.GetBackupRun(args[1]); err == nil && run.Run.ID != "" {
 				if run.Run.AppID != app.ID && run.Run.Target.AppID != app.ID {
 					return fmt.Errorf("backup run %s does not belong to app %s", run.Run.ID, app.Name)
@@ -1245,7 +1121,7 @@ func (c *CLI) newAppBackupShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"artifact": artifact})
 			}
 			return renderBackupArtifact(c.stdout, artifact, true)
-		},
+		}),
 	}
 }
 
@@ -1270,15 +1146,7 @@ func (c *CLI) newAppRestorePlanCommand() *cobra.Command {
 		Use:   "plan <app>",
 		Short: "Create an app restore plan from a backup artifact",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			artifact, err := client.GetBackupArtifact(opts.ArtifactID)
 			if err != nil {
 				return err
@@ -1299,7 +1167,7 @@ func (c *CLI) newAppRestorePlanCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"plan": plan})
 			}
 			return renderBackupRestorePlan(c.stdout, plan, true)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.ArtifactID, "from", "", "Backup artifact id")
 	cmd.Flags().StringVar(&opts.Mode, "mode", opts.Mode, "Restore mode: plan-only, clone, replace")
@@ -1318,15 +1186,7 @@ func (c *CLI) newAppRestoreVerifyCommand() *cobra.Command {
 		Use:   "verify <app>",
 		Short: "Verify an app restore plan or source artifact belongs to the app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			switch {
 			case strings.TrimSpace(opts.ArtifactID) != "":
 				artifact, err := client.GetBackupArtifact(opts.ArtifactID)
@@ -1357,7 +1217,7 @@ func (c *CLI) newAppRestoreVerifyCommand() *cobra.Command {
 			default:
 				return fmt.Errorf("one of --from or --plan is required")
 			}
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.ArtifactID, "from", "", "Backup artifact id")
 	cmd.Flags().StringVar(&opts.PlanID, "plan", "", "Restore plan id")
@@ -1376,15 +1236,7 @@ func (c *CLI) newAppRestoreRunCommand() *cobra.Command {
 		Use:   "run <app>",
 		Short: "Record an app restore run from a restore plan",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			plan, err := findBackupRestorePlan(client, opts.PlanID)
 			if err != nil {
 				return err
@@ -1404,7 +1256,7 @@ func (c *CLI) newAppRestoreRunCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"run": run})
 			}
 			return renderBackupRestoreRun(c.stdout, run, true)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.PlanID, "plan", "", "Restore plan id")
 	cmd.Flags().StringVar(&opts.Mode, "mode", "", "Restore mode override: clone or replace")

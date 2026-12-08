@@ -15,9 +15,7 @@ const nodeDeepHealthReportMaxAge = 15 * time.Minute
 const nodeDeepHealthReportStaleReason = "report_stale"
 
 func (s *Server) handleListNodeDeepHealth(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	results, err := s.listNodeDeepHealthResults(time.Now().UTC())
@@ -32,9 +30,7 @@ func (s *Server) handleListNodeDeepHealth(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleGetNodeDeepHealth(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	result, err := s.store.GetNodeDeepHealthResult(r.PathValue("node_updater_id"))

@@ -33,15 +33,7 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 		Use:   "import <app>",
 		Short: "Import a dump into the app managed Postgres database",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			dumpBytes, err := os.ReadFile(opts.DumpPath)
 			if err != nil {
 				return fmt.Errorf("read dump: %w", err)
@@ -62,7 +54,7 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 				}
 			}
 			return c.renderAppDatabaseImportStatus(response.App, job, "import")
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.DumpPath, "dump", "", "Dump file to import")
 	cmd.Flags().StringVar(&opts.Label, "label", "", "Import label")
@@ -75,57 +67,33 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 		Use:   "status <app>",
 		Short: "Show the latest app database import job",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppDatabaseImport(app.ID)
 			if err != nil {
 				return err
 			}
 			return c.renderAppDatabaseImportStatus(response.App, response.Job, "status")
-		},
+		}),
 	}
 
 	retryCmd := &cobra.Command{
 		Use:   "retry <app>",
 		Short: "Retry the latest failed app database import job",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.RetryAppDatabaseImport(app.ID, model.AppDatabaseImportRetryRequest{})
 			if err != nil {
 				return err
 			}
 			return c.renderAppDatabaseImportStatus(response.App, response.Job, "retry")
-		},
+		}),
 	}
 
 	verifyCmd := &cobra.Command{
 		Use:   "verify <app>",
 		Short: "Verify the app database is reachable after import",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			jobResp, jobErr := client.GetAppDatabaseImport(app.ID)
 			if jobErr == nil && jobResp.Job != nil {
 				if jobResp.Job.Status != model.OperationStatusCompleted {
@@ -149,7 +117,7 @@ func (c *CLI) newAppDatabaseImportCommand() *cobra.Command {
 				kvPair{Key: "host", Value: response.Host},
 				kvPair{Key: "row_count", Value: fmt.Sprintf("%d", response.RowCount)},
 			)
-		},
+		}),
 	}
 
 	cmd.AddCommand(statusCmd, retryCmd, verifyCmd)
@@ -170,21 +138,13 @@ func (c *CLI) newAppDatabaseAccessShowCommand() *cobra.Command {
 		Use:   "show <app>",
 		Short: "Show app database access grants",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.ListAppDatabaseAccessGrants(app.ID)
 			if err != nil {
 				return err
 			}
 			return c.renderAppDatabaseAccessResponse(response.App, response.Grants)
-		},
+		}),
 	}
 	return cmd
 }
@@ -200,15 +160,7 @@ func (c *CLI) newAppDatabaseAccessCreateCommand() *cobra.Command {
 		Use:   "create <app>",
 		Short: "Create an app database access grant",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			mode := normalizeCLIAppDatabaseAccessMode(opts.Mode)
 			if mode == "" {
 				return fmt.Errorf("mode must be read-write")
@@ -222,7 +174,7 @@ func (c *CLI) newAppDatabaseAccessCreateCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppDatabaseAccessGrantCreate(app, response, opts.Listen)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Label, "label", "", "Grant label")
 	cmd.Flags().StringVar(&opts.Mode, "mode", opts.Mode, "Access mode: read-write")
@@ -236,15 +188,7 @@ func (c *CLI) newAppDatabaseAccessRevokeCommand() *cobra.Command {
 		Use:   "revoke <app> <grant-id>",
 		Short: "Revoke an app database access grant",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.RevokeAppDatabaseAccessGrant(app.ID, args[1])
 			if err != nil {
 				return err
@@ -261,7 +205,7 @@ func (c *CLI) newAppDatabaseAccessRevokeCommand() *cobra.Command {
 				kvPair{Key: "grant_id", Value: strings.TrimSpace(args[1])},
 				kvPair{Key: "removed", Value: fmt.Sprintf("%t", response.Removed)},
 			)
-		},
+		}),
 	}
 	return cmd
 }
@@ -276,20 +220,12 @@ func (c *CLI) newAppDatabaseAccessTunnelCommand() *cobra.Command {
 		Use:   "tunnel <app>",
 		Short: "Start a local tunnel to the app managed Postgres database",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			if strings.TrimSpace(opts.GrantID) == "" || strings.TrimSpace(opts.Token) == "" {
 				return fmt.Errorf("--grant-id and --token are required")
 			}
 			return c.serveAppDatabaseTunnel(cmd.Context(), client, app.ID, strings.TrimSpace(opts.GrantID), strings.TrimSpace(opts.Token), strings.TrimSpace(opts.Listen))
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.GrantID, "grant-id", "", "Access grant ID")
 	cmd.Flags().StringVar(&opts.Token, "token", "", "Access grant secret")

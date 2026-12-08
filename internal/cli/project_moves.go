@@ -50,15 +50,7 @@ fugue app move-project dataocean --to dataocean --create-project --confirm
 fugue app move-project api --to backend --include-bound-services --on-conflict rename --confirm
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			targetProjectID, targetProjectName, err := c.resolveProjectMoveTarget(client, opts.ProjectID, opts.ProjectName, opts.CreateProject)
 			if err != nil {
 				return err
@@ -79,7 +71,7 @@ fugue app move-project api --to backend --include-bound-services --on-conflict r
 				return err
 			}
 			return c.renderProjectMovePlan(plan)
-		},
+		}),
 	}
 	addProjectOwnershipMoveFlags(cmd, &opts, "Create the target project when --to names a project that does not exist")
 	return cmd
@@ -102,11 +94,7 @@ fugue service move-project shared-db --to analytics --dry-run
 fugue service move-project shared-db --to analytics --on-conflict rename --confirm
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			service, err := c.resolveNamedService(client, args[0])
 			if err != nil {
 				return err
@@ -129,7 +117,7 @@ fugue service move-project shared-db --to analytics --on-conflict rename --confi
 				return err
 			}
 			return c.renderProjectMovePlan(plan)
-		},
+		}),
 	}
 	addProjectOwnershipMoveFlags(cmd, &opts, "Create the target project when --to names a project that does not exist")
 	_ = cmd.Flags().MarkHidden("include-owned-services")

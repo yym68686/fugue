@@ -63,11 +63,7 @@ func (c *CLI) newProjectHostRouteStatusCommand() *cobra.Command {
 		Use:   "status <project>",
 		Short: "Check fresh publication evidence for a hostname plan (platform admin)",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -84,7 +80,7 @@ func (c *CLI) newProjectHostRouteStatusCommand() *cobra.Command {
 				return fmt.Errorf("server did not return a hostname preflight result")
 			}
 			return c.writeJSON(status)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&file, "plan", "", "JSON plan file; - reads stdin")
 	cmd.Flags().BoolVar(&preflight, "preflight", false, "Also evaluate the reviewed plan's write gates without applying it")

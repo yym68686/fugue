@@ -101,11 +101,7 @@ func (c *CLI) newAdminArtifactListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List platform artifacts",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			artifacts, err := client.ListPlatformArtifacts(opts.Kind, opts.Scope, opts.Status, opts.Limit)
 			if err != nil {
 				return err
@@ -114,7 +110,7 @@ func (c *CLI) newAdminArtifactListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"artifacts": artifacts})
 			}
 			return writePlatformArtifactTable(c.stdout, artifacts)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Kind, "kind", "", "Artifact kind")
 	cmd.Flags().StringVar(&opts.Scope, "scope", "", "Scope key")
@@ -129,11 +125,7 @@ func (c *CLI) newAdminArtifactShowCommand() *cobra.Command {
 		Aliases: []string{"inspect"},
 		Short:   "Show platform artifact metadata",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			artifact, err := client.GetPlatformArtifact(args[0])
 			if err != nil {
 				return err
@@ -142,7 +134,7 @@ func (c *CLI) newAdminArtifactShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"artifact": artifact})
 			}
 			return writePlatformArtifact(c.stdout, artifact)
-		},
+		}),
 	}
 }
 
@@ -151,11 +143,7 @@ func (c *CLI) newAdminArtifactDiffCommand() *cobra.Command {
 		Use:   "diff <generation-a> <generation-b>",
 		Short: "Compare two artifact generations without printing values",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			left, err := client.GetPlatformArtifact(args[0])
 			if err != nil {
 				return err
@@ -168,7 +156,7 @@ func (c *CLI) newAdminArtifactDiffCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"left": left, "right": right, "diff": platformArtifactSafeDiff(left, right)})
 			}
 			return writePlatformArtifactDiff(c.stdout, left, right)
-		},
+		}),
 	}
 }
 
@@ -178,11 +166,7 @@ func (c *CLI) newAdminArtifactValidateCommand() *cobra.Command {
 		Use:   "validate <artifact-id-or-generation>",
 		Short: "Validate a platform artifact",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.ValidatePlatformArtifact(args[0], opts.DryRun)
 			if err != nil {
 				return err
@@ -191,7 +175,7 @@ func (c *CLI) newAdminArtifactValidateCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writePlatformArtifactValidation(c.stdout, response)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", opts.DryRun, "Only validate without updating artifact status")
 	return cmd
@@ -382,11 +366,7 @@ func (c *CLI) newAdminArtifactConsumersCommand() *cobra.Command {
 		Use:   "consumers <artifact-id-or-generation>",
 		Short: "List consumers for an artifact scope",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			consumers, err := client.ListPlatformArtifactConsumers(args[0])
 			if err != nil {
 				return err
@@ -395,7 +375,7 @@ func (c *CLI) newAdminArtifactConsumersCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"consumers": consumers})
 			}
 			return writePlatformConsumers(c.stdout, consumers)
-		},
+		}),
 	}
 }
 
@@ -404,11 +384,7 @@ func (c *CLI) newAdminArtifactLKGCommand() *cobra.Command {
 		Use:   "lkg <artifact-id-or-generation>",
 		Short: "Show last-known-good snapshot for an artifact scope",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			lkg, err := client.GetPlatformArtifactLKG(args[0])
 			if err != nil {
 				return err
@@ -417,7 +393,7 @@ func (c *CLI) newAdminArtifactLKGCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"lkg": lkg})
 			}
 			return writePlatformLKG(c.stdout, lkg)
-		},
+		}),
 	}
 }
 
@@ -431,11 +407,7 @@ func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List subsystem failure contracts",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			contracts, err := client.ListSubsystemFailureContracts()
 			if err != nil {
 				return err
@@ -444,17 +416,13 @@ func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"contracts": contracts})
 			}
 			return writeFailureContractTable(c.stdout, contracts)
-		},
+		}),
 	})
 	cmd.AddCommand(&cobra.Command{
 		Use:   "show <subsystem>",
 		Short: "Show one subsystem failure contract",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			contract, err := client.GetSubsystemFailureContract(args[0])
 			if err != nil {
 				return err
@@ -463,7 +431,7 @@ func (c *CLI) newAdminFailureContractCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"contract": contract})
 			}
 			return writeFailureContract(c.stdout, contract)
-		},
+		}),
 	})
 	return cmd
 }

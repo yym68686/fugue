@@ -16,9 +16,8 @@ import (
 const clusterNodeFilesystemPressureHighWatermarkPercent = 85.0
 
 func (s *Server) handleListClusterNodePolicies(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect cluster node policy")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect cluster node policy")
+	if !ok {
 		return
 	}
 	statuses, err := s.loadClusterNodePolicyStatuses(r.Context(), principal)
@@ -30,9 +29,8 @@ func (s *Server) handleListClusterNodePolicies(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleGetClusterNodePolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect cluster node policy")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect cluster node policy")
+	if !ok {
 		return
 	}
 	nodeName := strings.TrimSpace(r.PathValue("name"))
@@ -55,9 +53,8 @@ func (s *Server) handleGetClusterNodePolicy(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleGetClusterNodePolicyStatus(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect cluster node policy")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect cluster node policy")
+	if !ok {
 		return
 	}
 	statuses, err := s.loadClusterNodePolicyStatuses(r.Context(), principal)

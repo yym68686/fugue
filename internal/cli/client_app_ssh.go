@@ -74,33 +74,17 @@ func (c *Client) DeleteSSHKey(id string) (model.SSHKey, error) {
 }
 
 func (c *Client) GetAppSSH(appID string) (appSSHResponse, error) {
-	var response appSSHResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", appID, "ssh"), nil, &response); err != nil {
-		return appSSHResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appSSHResponse](c, http.MethodGet, path.Join("/v1/apps", appID, "ssh"), nil)
 }
 
 func (c *Client) PatchAppSSH(appID string, request patchAppSSHRequest) (appSSHResponse, error) {
-	var response appSSHResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", appID, "ssh"), request, &response); err != nil {
-		return appSSHResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appSSHResponse](c, http.MethodPatch, path.Join("/v1/apps", appID, "ssh"), request)
 }
 
 func (c *Client) RotateAppSSHPort(appID string) (appSSHResponse, error) {
-	var response appSSHResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", appID, "ssh", "rotate-port"), nil, &response); err != nil {
-		return appSSHResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appSSHResponse](c, http.MethodPost, path.Join("/v1/apps", appID, "ssh", "rotate-port"), nil)
 }
 
 func (c *Client) DiagnoseAppSSH(appID string) (appSSHDiagnosisResponse, error) {
-	var response appSSHDiagnosisResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", appID, "ssh", "diagnose"), nil, &response); err != nil {
-		return appSSHDiagnosisResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appSSHDiagnosisResponse](c, http.MethodGet, path.Join("/v1/apps", appID, "ssh", "diagnose"), nil)
 }

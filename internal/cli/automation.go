@@ -84,11 +84,7 @@ func (c *CLI) newAutomationListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List visible user automation policies",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, projectID, err := c.resolveFilterSelections(client)
 			if err != nil {
 				return err
@@ -101,7 +97,7 @@ func (c *CLI) newAutomationListCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeAutomationPolicyTable(c.stdout, response.Policies)
-		},
+		}),
 	}
 }
 
@@ -155,15 +151,7 @@ fugue automation create api --name "API unavailable recovery"
 fugue automation create api --name "API unavailable recovery" --mode shadow --window 2m --status-code 503,504
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			request, err := buildCreateAutomationPolicyRequest(app, opts)
 			if err != nil {
 				return err
@@ -183,7 +171,7 @@ fugue automation create api --name "API unavailable recovery" --mode shadow --wi
 				return c.writeJSON(model.AutomationPolicyResponse{Policy: policy})
 			}
 			return writeAutomationPolicy(c.stdout, policy)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Name, "name", "", "Policy name")
 	cmd.Flags().StringVar(&opts.Description, "description", "", "Policy description")

@@ -470,6 +470,16 @@ func (c *CLI) closeOutputFile() {
 	c.outputFile = nil
 }
 
+func (c *CLI) runWithClient(fn func(cmd *cobra.Command, args []string, client *Client) error) func(*cobra.Command, []string) error {
+	return func(cmd *cobra.Command, args []string) error {
+		client, err := c.newClient()
+		if err != nil {
+			return err
+		}
+		return fn(cmd, args, client)
+	}
+}
+
 func (c *CLI) newClient() (*Client, error) {
 	if c.connectionErr != nil && firstNonEmpty(c.root.BaseURL, os.Getenv("FUGUE_BASE_URL"), os.Getenv("FUGUE_API_URL")) == "" {
 		return nil, fmt.Errorf("invalid saved context: %w; use FUGUE_CONTEXT=none or an explicit --base-url to recover", c.connectionErr)

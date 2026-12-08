@@ -104,9 +104,8 @@ type diagnosticTarget struct {
 }
 
 func (s *Server) handleStartAppDiagnosticSession(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator access required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator access required")
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
@@ -267,9 +266,8 @@ func (s *Server) handleGetAppDiagnosticSessionValue(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) handleCancelAppDiagnosticSession(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator access required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator access required")
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)

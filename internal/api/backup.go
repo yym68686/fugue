@@ -1736,10 +1736,6 @@ func (s *Server) backupBackendIDForScope(w http.ResponseWriter, principal model.
 	return backend.ID, true
 }
 
-func (s *Server) validateTenantBackupBackend(tenantID, idOrName string) error {
-	return (backupworker.Targets{Store: s.store}).ValidateBackend(tenantID, idOrName)
-}
-
 func (s *Server) validateTenantBackupTarget(tenantID, projectID, appID string, target model.BackupTarget) error {
 	return (backupworker.Targets{Store: s.store}).ValidateTarget(tenantID, projectID, appID, target)
 }

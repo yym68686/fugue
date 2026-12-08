@@ -34,11 +34,7 @@ func (c *CLI) newAppNetworkShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show the app network mode and policy",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -48,7 +44,7 @@ func (c *CLI) newAppNetworkShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppNetworkState(app, nil, true)
-		},
+		}),
 	}
 }
 
@@ -190,15 +186,7 @@ func (c *CLI) newAppNetworkClearCommand() *cobra.Command {
 		Use:   "clear <app>",
 		Short: "Clear the app network mode and explicit policy",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, alreadyCurrent, err := deployUpdatedAppSpec(client, app.ID, func(spec *model.AppSpec) error {
 				spec.NetworkMode = ""
 				spec.NetworkPolicy = nil
@@ -212,7 +200,7 @@ func (c *CLI) newAppNetworkClearCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppNetworkState(response.App, response.Operation, alreadyCurrent)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd

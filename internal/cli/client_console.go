@@ -54,10 +54,6 @@ type appPatchResponse struct {
 	Operation      *model.Operation `json:"operation,omitempty"`
 }
 
-func (c *Client) GetConsoleGallery() (consoleGalleryResponse, error) {
-	return c.GetConsoleGalleryWithLiveStatus(false)
-}
-
 func (c *Client) GetConsoleGalleryWithLiveStatus(includeLiveStatus bool) (consoleGalleryResponse, error) {
 	var response consoleGalleryResponse
 	relative := "/v1/console/gallery"
@@ -68,10 +64,6 @@ func (c *Client) GetConsoleGalleryWithLiveStatus(includeLiveStatus bool) (consol
 		return consoleGalleryResponse{}, err
 	}
 	return response, nil
-}
-
-func (c *Client) GetConsoleProject(id string) (consoleProjectDetailResponse, error) {
-	return c.GetConsoleProjectWithLiveStatus(id, false)
 }
 
 func (c *Client) GetConsoleProjectWithLiveStatus(id string, includeLiveStatus bool) (consoleProjectDetailResponse, error) {

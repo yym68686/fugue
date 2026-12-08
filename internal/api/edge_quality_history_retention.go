@@ -47,14 +47,6 @@ func (s *Server) carryPreparedHistoricalQuality(ctx context.Context, projection 
 	return ctx.Err()
 }
 
-// Comparison history is audit data, not the current serving selection. Never
-// replace it with a learning receipt or a receipt that only remembers an order.
-// Replaying at the original clock preserves the original evaluator semantics.
-func replayablePhysicalHistory(raw json.RawMessage, hostname string) (edgequality.Receipt, time.Time, bool) {
-	receipt, _, at, ok := replayablePhysicalHistorySelection(raw, hostname)
-	return receipt, at, ok
-}
-
 const replayablePhysicalHistoryCacheLimit = 2048
 
 type replayablePhysicalHistoryCacheKey struct {

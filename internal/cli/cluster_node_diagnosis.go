@@ -41,11 +41,7 @@ func (c *CLI) newAdminClusterServiceShowCommand() *cobra.Command {
 		Use:   "show <namespace> <name>",
 		Short: "Show one cluster service",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			service, err := client.GetClusterService(args[0], args[1])
 			if err != nil {
 				return err
@@ -54,7 +50,7 @@ func (c *CLI) newAdminClusterServiceShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"service": service})
 			}
 			return writeClusterServiceDetail(c.stdout, service)
-		},
+		}),
 	}
 }
 
@@ -63,11 +59,7 @@ func (c *CLI) newAdminClusterNodeInspectCommand() *cobra.Command {
 		Use:   "inspect <node>",
 		Short: "Collect disk, kubelet journal, metrics, and related event evidence for one node",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			diagnosis, err := client.GetClusterNodeDiagnosis(args[0], "all")
 			if err != nil {
 				return err
@@ -76,7 +68,7 @@ func (c *CLI) newAdminClusterNodeInspectCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"diagnosis": diagnosis})
 			}
 			return renderClusterNodeDiagnosis(c.stdout, diagnosis)
-		},
+		}),
 	}
 }
 
@@ -85,11 +77,7 @@ func (c *CLI) newAdminClusterNodeDiskCommand() *cobra.Command {
 		Use:   "disk <node>",
 		Short: "Show node filesystem totals and the largest host paths without SSH",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			diagnosis, err := client.GetClusterNodeDiagnosis(args[0], "disk")
 			if err != nil {
 				return err
@@ -104,7 +92,7 @@ func (c *CLI) newAdminClusterNodeDiskCommand() *cobra.Command {
 				return err
 			}
 			return renderClusterNodeDiskDiagnosis(c.stdout, diagnosis)
-		},
+		}),
 	}
 }
 
@@ -113,11 +101,7 @@ func (c *CLI) newAdminClusterNodeJournalCommand() *cobra.Command {
 		Use:   "journal <node>",
 		Short: "Show recent kubelet eviction and metrics evidence from the host journal",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			diagnosis, err := client.GetClusterNodeDiagnosis(args[0], "journal")
 			if err != nil {
 				return err
@@ -132,7 +116,7 @@ func (c *CLI) newAdminClusterNodeJournalCommand() *cobra.Command {
 				return err
 			}
 			return renderClusterNodeJournalDiagnosis(c.stdout, diagnosis)
-		},
+		}),
 	}
 }
 
@@ -141,11 +125,7 @@ func (c *CLI) newAdminClusterNodeMetricsCommand() *cobra.Command {
 		Use:   "metrics <node>",
 		Short: "Explain why node CPU, memory, or storage metrics are present or missing",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			diagnosis, err := client.GetClusterNodeDiagnosis(args[0], "metrics")
 			if err != nil {
 				return err
@@ -160,7 +140,7 @@ func (c *CLI) newAdminClusterNodeMetricsCommand() *cobra.Command {
 				return err
 			}
 			return renderClusterNodeMetricsDiagnosis(c.stdout, diagnosis)
-		},
+		}),
 	}
 }
 

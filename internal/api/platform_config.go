@@ -42,9 +42,8 @@ type platformConfigLineageDependency struct {
 }
 
 func (s *Server) handleCompilePlatformConfig(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var request platformConfigCompileRequest
@@ -89,9 +88,8 @@ type platformConfigCompileArtifactsRequest struct {
 // artifacts. It deliberately does not read business tables or accept inline
 // serving configuration, so a caller can replay the exact stored inputs.
 func (s *Server) handleCompilePlatformConfigFromArtifacts(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var request platformConfigCompileArtifactsRequest
@@ -207,9 +205,7 @@ func decodeCompilerArtifactContent(artifact model.PlatformArtifact, output any) 
 }
 
 func (s *Server) handlePlatformConfigEnvironmentImportPreview(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	generation := strings.TrimSpace(r.URL.Query().Get("generation"))
@@ -237,9 +233,8 @@ type platformConfigEnvironmentImportRequest struct {
 }
 
 func (s *Server) handlePlatformConfigEnvironmentImport(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var request platformConfigEnvironmentImportRequest
@@ -313,9 +308,7 @@ func resultIntentDigest(intent platformconfig.PlatformIntent) string {
 }
 
 func (s *Server) handleGetPlatformArtifactLineage(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	artifact, err := s.store.GetPlatformArtifact(r.PathValue("artifact_id"))
@@ -341,9 +334,7 @@ func (s *Server) handleGetPlatformArtifactLineage(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleGetPlatformHostnameLineage(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	hostname := normalizeExternalAppDomain(r.URL.Query().Get("hostname"))

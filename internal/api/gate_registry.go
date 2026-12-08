@@ -12,9 +12,7 @@ import (
 )
 
 func (s *Server) handleListGatePolicies(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	policies := s.gatePolicyRegistry()
@@ -22,9 +20,7 @@ func (s *Server) handleListGatePolicies(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleGetGatePolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	policy, ok := gatePolicyByID(s.gatePolicyRegistry(), r.PathValue("gate_id"))
@@ -36,9 +32,8 @@ func (s *Server) handleGetGatePolicy(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePromoteGatePolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var req model.GatePolicyPromoteRequest

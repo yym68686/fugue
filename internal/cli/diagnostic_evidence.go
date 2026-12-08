@@ -82,11 +82,7 @@ func (c *CLI) newLogsCollectCommand() *cobra.Command {
 		Use:   "collect <app>",
 		Short: "Collect app, control-plane, and operation log fragments into one result",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if _, err := resolveLogsQueryTimeWindow(opts.Since, opts.Until, time.Now().UTC()); err != nil {
 				return withExitCode(err, ExitCodeUserInput)
 			}
@@ -100,7 +96,7 @@ func (c *CLI) newLogsCollectCommand() *cobra.Command {
 				return c.writeJSON(sanitized)
 			}
 			return renderDiagnosticEvidenceResult(c.stdout, sanitized)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Since, "since", "", "Requested time window label for the investigation, for example 1h")
 	cmd.Flags().StringVar(&opts.Until, "until", "", "Upper time bound for the investigation, for example 15m or an RFC3339 timestamp")

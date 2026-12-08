@@ -11,9 +11,8 @@ import (
 )
 
 func (s *Server) handlePatchAppSource(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() && !principal.HasScope("app.write") && !principal.HasScope("app.deploy") {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.write or app.deploy scope")
+	principal, ok := requireAppWriteOrDeploy(w, r)
+	if !ok {
 		return
 	}
 

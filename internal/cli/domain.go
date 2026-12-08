@@ -78,11 +78,7 @@ func (c *CLI) newDomainPrimaryShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show the app's primary domain",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -115,7 +111,7 @@ func (c *CLI) newDomainPrimaryShowCommand() *cobra.Command {
 				}
 			}
 			return writeKeyValues(c.stdout, pairs...)
-		},
+		}),
 	}
 }
 
@@ -129,15 +125,7 @@ func (c *CLI) newDomainListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List custom domains for an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			domains, err := client.ListAppDomains(app.ID)
 			if err != nil {
 				return err
@@ -149,7 +137,7 @@ func (c *CLI) newDomainListCommand() *cobra.Command {
 				})
 			}
 			return writeDomainTable(c.stdout, domains)
-		},
+		}),
 	}
 }
 
@@ -159,15 +147,7 @@ func (c *CLI) newDomainCheckCommand() *cobra.Command {
 		Aliases: []string{"status", "availability"},
 		Short:   "Check whether a custom domain can be attached",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			availability, err := client.GetAppDomainAvailability(app.ID, args[1])
 			if err != nil {
 				return err
@@ -187,7 +167,7 @@ func (c *CLI) newDomainCheckCommand() *cobra.Command {
 				kvPair{Key: "current", Value: fmt.Sprintf("%t", availability.Current)},
 				kvPair{Key: "reason", Value: availability.Reason},
 			)
-		},
+		}),
 	}
 }
 
@@ -200,15 +180,7 @@ func (c *CLI) newDomainAddCommand() *cobra.Command {
 		Aliases: []string{"attach", "connect"},
 		Short:   "Attach a custom domain to an app",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.PutAppDomain(app.ID, args[1], appDomainMutationRequest{
 				DNSMode:   dnsMode,
 				DNSZoneID: dnsZoneID,
@@ -223,7 +195,7 @@ func (c *CLI) newDomainAddCommand() *cobra.Command {
 				Availability:   &response.Availability,
 				AlreadyCurrent: response.AlreadyCurrent,
 			})
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&dnsMode, "dns", "", "DNS mode: external, managed, or manual")
 	cmd.Flags().StringVar(&dnsZoneID, "dns-zone-id", "", "Hosted DNS zone ID for managed/manual mode")
@@ -238,15 +210,7 @@ func (c *CLI) newDomainVerifyCommand() *cobra.Command {
 		Use:   "verify <app> <hostname>",
 		Short: "Re-check DNS verification for a custom domain",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.VerifyAppDomain(app.ID, args[1], appDomainMutationRequest{
 				DNSMode:   dnsMode,
 				Overwrite: overwrite,
@@ -259,7 +223,7 @@ func (c *CLI) newDomainVerifyCommand() *cobra.Command {
 				Domain:   &response.Domain,
 				Verified: response.Verified,
 			})
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&dnsMode, "dns", "", "DNS mode: external, managed, or manual")
 	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "Allow managed DNS record replacement when safe")
@@ -272,15 +236,7 @@ func (c *CLI) newDomainDiagnoseCommand() *cobra.Command {
 		Aliases: []string{"diagnosis"},
 		Short:   "Show DNS, TLS, and shared certificate health for a custom domain",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppDomainDiagnosis(app.ID, args[1])
 			if err != nil {
 				return err
@@ -289,7 +245,7 @@ func (c *CLI) newDomainDiagnoseCommand() *cobra.Command {
 				AppID:     app.ID,
 				Diagnosis: response.Diagnosis,
 			})
-		},
+		}),
 	}
 }
 
@@ -300,15 +256,7 @@ func (c *CLI) newDomainRepairCommand() *cobra.Command {
 		Use:   "repair <app> <hostname>",
 		Short: "Re-verify and repair a custom domain's DNS and shared TLS state",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.RepairAppDomain(app.ID, args[1], appDomainRepairRequest{
 				DNSMode:   dnsMode,
 				Overwrite: overwrite,
@@ -321,7 +269,7 @@ func (c *CLI) newDomainRepairCommand() *cobra.Command {
 				Domain:    &response.Domain,
 				Diagnosis: response.Diagnosis,
 			})
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&dnsMode, "dns", "", "DNS mode: external, managed, or manual")
 	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "Allow managed DNS record replacement when safe")
@@ -334,15 +282,7 @@ func (c *CLI) newDomainRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove", "detach"},
 		Short:   "Remove a custom domain from an app",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			domain, err := client.DeleteAppDomain(app.ID, args[1])
 			if err != nil {
 				return err
@@ -352,7 +292,7 @@ func (c *CLI) newDomainRemoveCommand() *cobra.Command {
 				Domain:  &domain,
 				Removed: true,
 			})
-		},
+		}),
 	}
 }
 

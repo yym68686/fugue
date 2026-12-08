@@ -31,11 +31,7 @@ func (c *CLI) newAdminGateListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List platform gate policies",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			policies, err := client.ListGatePolicies()
 			if err != nil {
 				return err
@@ -44,7 +40,7 @@ func (c *CLI) newAdminGateListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policies": policies})
 			}
 			return writeGatePolicyTable(c.stdout, policies)
-		},
+		}),
 	}
 }
 
@@ -53,11 +49,7 @@ func (c *CLI) newAdminGateShowCommand() *cobra.Command {
 		Use:   "show <gate-id>",
 		Short: "Show one gate policy",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			policy, err := client.GetGatePolicy(args[0])
 			if err != nil {
 				return err
@@ -66,7 +58,7 @@ func (c *CLI) newAdminGateShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"policy": policy})
 			}
 			return writeGatePolicy(c.stdout, policy)
-		},
+		}),
 	}
 }
 

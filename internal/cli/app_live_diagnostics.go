@@ -38,15 +38,7 @@ func (c *CLI) newAppDiagnosticsStartCommand() *cobra.Command {
 		Use:   "start <app>",
 		Short: "Start a temporary digest-addressed diagnostic probe",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.StartAppDiagnosticSession(app.ID, request)
 			if err != nil {
 				return err
@@ -80,7 +72,7 @@ func (c *CLI) newAppDiagnosticsStartCommand() *cobra.Command {
 				return fmt.Errorf("diagnostic session %s failed: %s", response.Session.ID, response.Session.FailureReason)
 			}
 			return nil
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&request.Kind, "kind", request.Kind, "Probe kind (cpu-profile)")
 	cmd.Flags().IntVar(&request.DurationSeconds, "duration", request.DurationSeconds, "Profile duration in seconds (5-120)")

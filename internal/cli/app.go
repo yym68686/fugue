@@ -196,15 +196,7 @@ func (c *CLI) newAppStatusCommand() *cobra.Command {
 		Aliases: []string{"show", "get", "info"},
 		Short:   "Show app status",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			finalApp, err := client.GetApp(app.ID)
 			if err != nil {
 				return err
@@ -236,7 +228,7 @@ func (c *CLI) newAppStatusCommand() *cobra.Command {
 				return err
 			}
 			return writeOperationTableWithApps(c.stdout, activeOps, mapAppNames([]model.App{finalApp}))
-		},
+		}),
 	}
 }
 
@@ -305,15 +297,7 @@ func (c *CLI) newAppRestartCommand() *cobra.Command {
 		Use:   "restart <app>",
 		Short: "Restart an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.RestartApp(app.ID)
 			if err != nil {
 				return err
@@ -328,7 +312,7 @@ func (c *CLI) newAppRestartCommand() *cobra.Command {
 			}
 			finalResult.App = finalApp
 			return c.renderAppCommandResult(finalResult)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for operation completion")
 	return cmd
@@ -340,15 +324,7 @@ func (c *CLI) newAppScaleCommand() *cobra.Command {
 		Use:   "scale <app>",
 		Short: "Scale an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.ScaleApp(app.ID, opts.Replicas)
 			if err != nil {
 				return err
@@ -365,7 +341,7 @@ func (c *CLI) newAppScaleCommand() *cobra.Command {
 				result.App = &app
 			}
 			return c.renderAppCommandResult(result)
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.Replicas, "replicas", 0, "Desired replica count")
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for operation completion")
@@ -385,11 +361,7 @@ func (c *CLI) newAppRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -419,7 +391,7 @@ func (c *CLI) newAppRemoveCommand() *cobra.Command {
 				}
 			}
 			return c.renderAppCommandResult(result)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for operation completion")
 	cmd.Flags().BoolVar(&opts.Force, "force", false, "Abort in-flight work before deleting and purge the app when possible")
@@ -433,15 +405,7 @@ func (c *CLI) newAppMoveCommand() *cobra.Command {
 		Aliases: []string{"migrate"},
 		Short:   "Move an app to another runtime",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			if strings.TrimSpace(opts.RuntimeName) == "" && strings.TrimSpace(opts.RuntimeID) == "" {
 				return fmt.Errorf("target runtime is required")
 			}
@@ -504,7 +468,7 @@ func (c *CLI) newAppMoveCommand() *cobra.Command {
 				result.App = &app
 			}
 			return c.renderAppCommandResult(result)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "to", "", "Target runtime name")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Target runtime ID")
@@ -523,15 +487,7 @@ func (c *CLI) newAppStartCommand() *cobra.Command {
 		Use:   "start <app>",
 		Short: "Start a stopped app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			replicas := opts.Replicas
 			if replicas <= 0 {
 				replicas = 1
@@ -552,7 +508,7 @@ func (c *CLI) newAppStartCommand() *cobra.Command {
 				result.App = &app
 			}
 			return c.renderAppCommandResult(result)
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&opts.Replicas, "replicas", opts.Replicas, "Replica count to start with")
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for operation completion")
@@ -567,15 +523,7 @@ func (c *CLI) newAppStopCommand() *cobra.Command {
 		Use:   "stop <app>",
 		Short: "Stop an app without deleting it",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.DisableApp(app.ID)
 			if err != nil {
 				return err
@@ -594,7 +542,7 @@ func (c *CLI) newAppStopCommand() *cobra.Command {
 				result.Operation = finalOp
 			}
 			return c.renderAppCommandResult(result)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for operation completion")
 	return cmd
@@ -609,15 +557,7 @@ func (c *CLI) newAppRuntimeLogsCommand() *cobra.Command {
 		Use:   "runtime <app>",
 		Short: "Read runtime logs",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			return c.renderRuntimeLogs(client, app.ID, runtimeLogsOptions{
 				Component: opts.Component,
 				Pod:       opts.Pod,
@@ -625,7 +565,7 @@ func (c *CLI) newAppRuntimeLogsCommand() *cobra.Command {
 				Previous:  opts.Previous,
 				Grep:      opts.Grep,
 			}, opts.Follow)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Follow, "follow", false, "Follow logs in real time")
 	cmd.Flags().StringVar(&opts.Component, "component", opts.Component, "Runtime component: app or postgres")
@@ -642,17 +582,9 @@ func (c *CLI) newAppBuildLogsCommand() *cobra.Command {
 		Use:   "build <app>",
 		Short: "Read build logs",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			return c.renderBuildLogs(client, app.ID, opts)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Follow, "follow", false, "Follow logs in real time")
 	cmd.Flags().StringVar(&opts.OperationID, "operation", "", "Specific build operation ID")
@@ -1071,4 +1003,14 @@ func (c *CLI) renderAppCommandResult(result appCommandResult) error {
 		pairs = append(pairs, kvPair{Key: "already_deleting", Value: "true"})
 	}
 	return writeKeyValues(c.stdout, pairs...)
+}
+
+func (c *CLI) runWithNamedApp(fn func(cmd *cobra.Command, args []string, client *Client, app model.App) error) func(*cobra.Command, []string) error {
+	return c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
+		app, err := c.resolveNamedApp(client, args[0])
+		if err != nil {
+			return err
+		}
+		return fn(cmd, args, client, app)
+	})
 }

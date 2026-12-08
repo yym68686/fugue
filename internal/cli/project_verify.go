@@ -38,11 +38,7 @@ func (c *CLI) newProjectVerifyCommand() *cobra.Command {
 		Use:   "verify <project>",
 		Short: "Run basic HTTP acceptance checks against project routes",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			_, detail, _, err := c.loadConsoleProjectOverview(client, args[0], true)
 			if err != nil {
 				return err
@@ -55,7 +51,7 @@ func (c *CLI) newProjectVerifyCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"checks": results})
 			}
 			return renderProjectVerifyResults(c.stdout, results)
-		},
+		}),
 	}
 	cmd.Flags().StringArrayVar(&opts.Paths, "path", opts.Paths, "HTTP path to verify on each public service route (repeatable)")
 	cmd.Flags().StringArrayVar(&opts.Services, "service", nil, "Limit checks to specific service/app names (repeatable)")

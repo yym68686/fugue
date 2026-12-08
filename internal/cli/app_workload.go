@@ -34,11 +34,7 @@ func (c *CLI) newAppWorkloadShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show the app workload class",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -48,7 +44,7 @@ func (c *CLI) newAppWorkloadShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppWorkloadState(app, nil, false)
-		},
+		}),
 	}
 }
 
@@ -102,15 +98,7 @@ func (c *CLI) newAppWorkloadClearCommand() *cobra.Command {
 		Aliases: []string{"unset", "delete", "remove"},
 		Short:   "Clear the explicit workload class",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, alreadyCurrent, err := deployUpdatedAppSpec(client, app.ID, func(spec *model.AppSpec) error {
 				spec.WorkloadClass = ""
 				return nil
@@ -123,7 +111,7 @@ func (c *CLI) newAppWorkloadClearCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppWorkloadState(response.App, response.Operation, alreadyCurrent)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd

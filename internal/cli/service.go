@@ -59,11 +59,7 @@ func (c *CLI) newServiceListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List visible backing services",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, projectID, err := c.resolveFilterSelections(client)
 			if err != nil {
 				return err
@@ -98,7 +94,7 @@ func (c *CLI) newServiceListCommand() *cobra.Command {
 				runtimeNames = c.loadRuntimeNames(client)
 			}
 			return writeServiceTableWithContext(c.stdout, filtered, projectNames, appNames, runtimeNames, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -209,11 +205,7 @@ func (c *CLI) newServiceShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status", "info"},
 		Short:   "Show a backing service",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			service, err := c.resolveNamedService(client, args[0])
 			if err != nil {
 				return err
@@ -230,7 +222,7 @@ func (c *CLI) newServiceShowCommand() *cobra.Command {
 				return c.writeJSON(payload)
 			}
 			return c.renderBackingServiceDetail(client, service)
-		},
+		}),
 	}
 }
 
@@ -246,11 +238,7 @@ func (c *CLI) newServiceMoveCommand() *cobra.Command {
 		Aliases: []string{"migrate"},
 		Short:   "Move a backing service to another runtime",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if strings.TrimSpace(opts.RuntimeName) == "" && strings.TrimSpace(opts.RuntimeID) == "" {
 				return fmt.Errorf("target runtime is required")
 			}
@@ -322,7 +310,7 @@ func (c *CLI) newServiceMoveCommand() *cobra.Command {
 				}
 			}
 			return c.renderBackingServiceDetail(client, service)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "to", "", "Target runtime name")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Target runtime ID")
@@ -346,11 +334,7 @@ func (c *CLI) newServiceLocalizeCommand() *cobra.Command {
 		Aliases: []string{"migrate-storage"},
 		Short:   "Move a managed Postgres backing service primary to one local instance",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			service, err := c.resolveNamedService(client, args[0])
 			if err != nil {
 				return err
@@ -430,7 +414,7 @@ func (c *CLI) newServiceLocalizeCommand() *cobra.Command {
 				}
 			}
 			return c.renderBackingServiceDetail(client, service)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.RuntimeName, "to", "", "Target runtime name")
 	cmd.Flags().StringVar(&opts.RuntimeID, "runtime-id", "", "Target runtime ID")
@@ -448,11 +432,7 @@ func (c *CLI) newServiceRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete a backing service",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			service, err := c.resolveNamedService(client, args[0])
 			if err != nil {
 				return err
@@ -472,6 +452,6 @@ func (c *CLI) newServiceRemoveCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprintln(c.stdout, "deleted=true")
 			return err
-		},
+		}),
 	}
 }

@@ -33,11 +33,7 @@ func (c *CLI) newAdminTrafficOverrideListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List staged and revoked traffic overrides",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			overrides, err := client.ListTrafficOverrides()
 			if err != nil {
 				return err
@@ -46,7 +42,7 @@ func (c *CLI) newAdminTrafficOverrideListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"overrides": overrides})
 			}
 			return writeTrafficOverrideTable(c.stdout, overrides)
-		},
+		}),
 	}
 }
 
@@ -55,11 +51,7 @@ func (c *CLI) newAdminTrafficOverrideGetCommand() *cobra.Command {
 		Use:   "get <hostname>",
 		Short: "Show one signed traffic override",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			override, err := client.GetTrafficOverride(args[0])
 			if err != nil {
 				return err
@@ -68,7 +60,7 @@ func (c *CLI) newAdminTrafficOverrideGetCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"override": override})
 			}
 			return writeTrafficOverride(c.stdout, override)
-		},
+		}),
 	}
 }
 
@@ -140,11 +132,7 @@ func (c *CLI) newAdminTrafficOverrideRevokeCommand() *cobra.Command {
 		Use:   "revoke <hostname>",
 		Short: "Write a signed override revocation with CAS",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			override, err := client.RevokeTrafficOverride(args[0], opts.Reason, opts.ExpectedGeneration)
 			if err != nil {
 				return err
@@ -153,7 +141,7 @@ func (c *CLI) newAdminTrafficOverrideRevokeCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"override": override})
 			}
 			return writeTrafficOverride(c.stdout, override)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Reason, "reason", "", "Auditable revocation reason")
 	cmd.Flags().Uint64Var(&opts.ExpectedGeneration, "expected-generation", 0, "Current generation for CAS")
@@ -172,11 +160,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyStatusCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "status",
 		Short: "Show signing key IDs without secret material",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetTrafficOverrideSigningKey()
 			if err != nil {
 				return err
@@ -185,7 +169,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyStatusCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"signing_key": status})
 			}
 			return writeTrafficOverrideSigningKey(c.stdout, status)
-		},
+		}),
 	}
 }
 
@@ -194,11 +178,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyRotateCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rotate",
 		Short: "Rotate the signing key and retain one previous verifier key",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.RotateTrafficOverrideSigningKey(expected)
 			if err != nil {
 				return err
@@ -207,7 +187,7 @@ func (c *CLI) newAdminTrafficOverrideSigningKeyRotateCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"signing_key": status})
 			}
 			return writeTrafficOverrideSigningKey(c.stdout, status)
-		},
+		}),
 	}
 	cmd.Flags().Uint64Var(&expected, "expected-generation", 0, "Current signing key generation for CAS")
 	_ = cmd.MarkFlagRequired("expected-generation")

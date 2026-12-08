@@ -31,11 +31,7 @@ func (c *CLI) newAdminRobustnessStatusCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show server-side robustness status",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetRobustnessStatus(opts.Subject)
 			if err != nil {
 				return err
@@ -44,7 +40,7 @@ func (c *CLI) newAdminRobustnessStatusCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"status": status})
 			}
 			return writeRobustnessStatus(c.stdout, status)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional hostname, app, node, or subsystem to include in the check")
 	return cmd
@@ -104,11 +100,7 @@ func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List current robustness incidents",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			incidents, err := client.ListRobustnessIncidents(opts.Subject)
 			if err != nil {
 				return err
@@ -117,17 +109,13 @@ func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"incidents": incidents})
 			}
 			return writeRobustnessIncidentTable(c.stdout, incidents)
-		},
+		}),
 	}
 	show := &cobra.Command{
 		Use:   "show <incident-id>",
 		Short: "Show one current robustness incident",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			incident, _, err := client.GetRobustnessIncident(args[0], opts.Subject)
 			if err != nil {
 				return err
@@ -136,7 +124,7 @@ func (c *CLI) newAdminRobustnessIncidentsCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"incident": incident})
 			}
 			return writeRobustnessIncident(c.stdout, incident)
-		},
+		}),
 	}
 	list.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
 	show.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
@@ -150,11 +138,7 @@ func (c *CLI) newAdminRobustnessRepairPlanCommand() *cobra.Command {
 		Use:   "repair-plan <incident-id>",
 		Short: "Plan a robustness repair without changing state",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			plan, err := client.PlanRobustnessRepair(args[0], opts.Subject)
 			if err != nil {
 				return err
@@ -163,7 +147,7 @@ func (c *CLI) newAdminRobustnessRepairPlanCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"plan": plan})
 			}
 			return writeRobustnessRepairPlan(c.stdout, plan)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
 	return cmd
@@ -178,11 +162,7 @@ func (c *CLI) newAdminRobustnessRepairCommand() *cobra.Command {
 		Use:   "repair <incident-id>",
 		Short: "Run a robustness repair when an automatic safe action exists",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			plan, err := client.RunRobustnessRepair(args[0], opts.Subject, model.RobustnessRepairRequest{DryRun: opts.DryRun})
 			if err != nil {
 				return err
@@ -191,7 +171,7 @@ func (c *CLI) newAdminRobustnessRepairCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"plan": plan})
 			}
 			return writeRobustnessRepairPlan(c.stdout, plan)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Subject, "subject", "", "Optional subject scope")
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", true, "Only plan the repair; non-dry-run repairs require server-side safe automation")

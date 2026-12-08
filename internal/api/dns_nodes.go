@@ -70,9 +70,8 @@ type dnsDelegationProbeResult struct {
 }
 
 func (s *Server) handleListDNSNodes(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect DNS nodes")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect DNS nodes")
+	if !ok {
 		return
 	}
 	nodes, err := s.store.ListDNSNodes(r.URL.Query().Get("edge_group_id"))
@@ -95,9 +94,7 @@ func (s *Server) handleListDNSNodes(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetDNSNode(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect DNS nodes")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect DNS nodes"); !ok {
 		return
 	}
 	node, err := s.store.GetDNSNode(r.PathValue("dns_node_id"))
@@ -223,9 +220,8 @@ func (s *Server) enrichDNSHeartbeatFromClusterNode(ctx context.Context, req dnsH
 }
 
 func (s *Server) handleDNSDelegationPreflight(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can run DNS delegation preflight")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can run DNS delegation preflight")
+	if !ok {
 		return
 	}
 	response := s.buildDNSDelegationPreflight(r.Context(), principal, s.dnsDelegationPreflightOptionsFromRequest(r))

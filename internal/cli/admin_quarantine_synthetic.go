@@ -22,11 +22,7 @@ func (c *CLI) newAdminQuarantineCommand() *cobra.Command {
 		Use:   "explain <node-or-edge>",
 		Short: "Explain the latest quarantine/deep-health record for a node or edge",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			results, err := client.ListNodeDeepHealthResults()
 			if err != nil {
 				return err
@@ -39,7 +35,7 @@ func (c *CLI) newAdminQuarantineCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"result": result})
 			}
 			return writeNodeDeepHealth(c.stdout, result)
-		},
+		}),
 	})
 	return cmd
 }

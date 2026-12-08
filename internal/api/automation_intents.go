@@ -83,9 +83,8 @@ func (s *Server) handleGetAutomationActionIntent(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleEvaluateAutomationPolicyReplay(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var request model.EvaluateAutomationPolicyRequest

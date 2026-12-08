@@ -63,11 +63,7 @@ func (c *Client) QueryAppDatabase(id string, statement string, maxRows int, time
 	if timeout > 0 {
 		req["timeout_ms"] = timeout.Milliseconds()
 	}
-	var response appDatabaseQueryResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "database", "query"), req, &response); err != nil {
-		return appDatabaseQueryResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDatabaseQueryResponse](c, http.MethodPost, path.Join("/v1/apps", id, "database", "query"), req)
 }
 
 func (c *Client) RequestAppInternalHTTP(id string, opts appRequestOptions) (rawHTTPDiagnostic, error) {
@@ -95,11 +91,7 @@ func (c *Client) RequestAppInternalHTTP(id string, opts appRequestOptions) (rawH
 	if opts.MaxBodyBytes > 0 {
 		req["max_body_bytes"] = opts.MaxBodyBytes
 	}
-	var response rawHTTPDiagnostic
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "request"), req, &response); err != nil {
-		return rawHTTPDiagnostic{}, err
-	}
-	return response, nil
+	return doJSONValue[rawHTTPDiagnostic](c, http.MethodPost, path.Join("/v1/apps", id, "request"), req)
 }
 
 func (c *Client) RequestAppInternalHTTPStream(id string, opts appRequestStreamOptions) ([]model.HTTPStreamProbe, error) {

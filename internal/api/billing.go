@@ -92,9 +92,8 @@ func (s *Server) handleResumeBillingWorkload(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleUpdateBilling(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator required")
+	if !ok {
 		return
 	}
 
@@ -135,9 +134,8 @@ func (s *Server) handleUpdateBilling(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleTopUpBilling(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator required")
+	if !ok {
 		return
 	}
 
@@ -180,9 +178,8 @@ func (s *Server) handleTopUpBilling(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetBillingBalance(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin access required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform admin access required")
+	if !ok {
 		return
 	}
 

@@ -31,11 +31,7 @@ Open an interactive terminal console over the control-plane API.
 Keyboard and mouse navigation share the same resource views.
 JSON and plain output retain their existing script contracts.
 `),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if !once && !c.wantsJSON() && c.shouldUseInteractiveMonitor(opts.Plain) {
 				target := tui.Target{Kind: "workspace", Name: "Workspace"}
 				if opts.Project != "" {
@@ -66,7 +62,7 @@ JSON and plain output retain their existing script contracts.
 			model := cliconsole.NewModel(view)
 			_, err = fmt.Fprint(c.stdout, cliconsole.NewRenderer(envIntDefault("COLUMNS", 100), cliterminal.Palette{Level: cliterminal.ColorNone}).Render(model))
 			return err
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Project, "project", "", "Open a specific project by name or id")
 	cmd.Flags().BoolVar(&opts.Admin, "admin", false, "Include admin overview data")

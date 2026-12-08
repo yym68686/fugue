@@ -64,9 +64,7 @@ type edgeAuthorityReadResponse struct {
 }
 
 func (s *Server) handleAdminListEdgeAuthorities(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect Edge Control authority")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect Edge Control authority"); !ok {
 		return
 	}
 

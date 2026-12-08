@@ -94,10 +94,6 @@ func observeAssignedDNSRouteSources(ctx context.Context, lookup func() (consumer
 	return model.PlatformConsumerDNSRouteSourcesResponse{Assignment: before.Assignment, Release: before.Release, Snapshot: snapshot}, nil
 }
 
-func (s *Server) assignedDNSRouteSourceOwnerWithReader(claims platformcontrol.PlatformComponentIdentityClaims, artifactID, setID string, loadArtifact func(string) (model.PlatformArtifact, error)) (consumerArtifactLookup, error) {
-	return s.assignedDNSRouteSourceOwnerContext(context.Background(), claims, artifactID, setID, loadArtifact)
-}
-
 func (s *Server) assignedDNSRouteSourceOwnerContext(ctx context.Context, claims platformcontrol.PlatformComponentIdentityClaims, artifactID, setID string, loadArtifact func(string) (model.PlatformArtifact, error)) (consumerArtifactLookup, error) {
 	items, err := s.resolveExactDNSSet(ctx, claims, setID, newConsumerArtifactReader(loadArtifact))
 	if err != nil {

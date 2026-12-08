@@ -22,9 +22,8 @@ import (
 )
 
 func (s *Server) handleGetRobustnessStatus(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	status, err := s.buildRobustnessStatus(r, principal, r.URL.Query().Get("subject"))
@@ -36,9 +35,8 @@ func (s *Server) handleGetRobustnessStatus(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleCheckRobustnessSubject(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	status, err := s.buildRobustnessStatus(r, principal, r.PathValue("subject"))
@@ -50,9 +48,8 @@ func (s *Server) handleCheckRobustnessSubject(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleListRobustnessIncidents(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	status, err := s.buildRobustnessStatus(r, principal, r.URL.Query().Get("subject"))
@@ -67,9 +64,8 @@ func (s *Server) handleListRobustnessIncidents(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleGetRobustnessIncident(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	status, err := s.buildRobustnessStatus(r, principal, r.URL.Query().Get("subject"))
@@ -89,9 +85,8 @@ func (s *Server) handleGetRobustnessIncident(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handlePlanRobustnessRepair(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	status, err := s.buildRobustnessStatus(r, principal, r.URL.Query().Get("subject"))
@@ -109,9 +104,8 @@ func (s *Server) handlePlanRobustnessRepair(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleRunRobustnessRepair(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	req := model.RobustnessRepairRequest{DryRun: true}

@@ -23,9 +23,7 @@ const (
 )
 
 func (s *Server) handleListAutomationPolicies(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 
@@ -66,9 +64,7 @@ func (s *Server) handleListAutomationPolicies(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleGetAutomationPolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	policyID := strings.TrimSpace(r.PathValue("policy_id"))

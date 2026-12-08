@@ -28,11 +28,7 @@ func (c *CLI) newAppSyncStatusCommand() *cobra.Command {
 		Aliases: []string{"show", "get"},
 		Short:   "Show source sync status for an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -101,7 +97,7 @@ func (c *CLI) newAppSyncStatusCommand() *cobra.Command {
 				)
 			}
 			return writeKeyValues(c.stdout, pairs...)
-		},
+		}),
 	}
 }
 
@@ -164,11 +160,7 @@ func (c *CLI) newAppSyncRunCommand() *cobra.Command {
 		Aliases: []string{"rebuild", "now"},
 		Short:   "Run a source sync for an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -211,7 +203,7 @@ func (c *CLI) newAppSyncRunCommand() *cobra.Command {
 				kvPair{Key: "build_strategy", Value: response.Build.BuildStrategy},
 				kvPair{Key: "image_ref", Value: firstNonEmpty(response.Build.ResolvedImageRef, response.Build.ImageRef)},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Branch, "branch", "", "Override the source branch")
 	cmd.Flags().StringVar(&opts.ImageRef, "image", "", "Override the source image reference")
@@ -229,11 +221,7 @@ func (c *CLI) newAppSyncResumeCommand() *cobra.Command {
 		Use:   "resume <app>",
 		Short: "Resume automatic source sync for an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -260,7 +248,7 @@ func (c *CLI) newAppSyncResumeCommand() *cobra.Command {
 				kvPair{Key: "source_ref", Value: sourceRef(model.AppOriginSource(response.App))},
 				kvPair{Key: "source_sync_phase", Value: sourceSyncPhase(response.App.Status.SourceSync)},
 			)
-		},
+		}),
 	}
 }
 

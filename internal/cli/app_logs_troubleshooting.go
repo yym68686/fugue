@@ -44,15 +44,7 @@ For app-owned business log tables, prefer "app logs table". The old
 "app logs query --table/--sql/--file" form is still accepted for compatibility.
 `),
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			if appLogsQueryUsesBusinessTable(cmd, tableOpts) {
 				if appLogsQueryHasObservabilityOnlyFlags(cmd) {
 					return fmt.Errorf("--grep, --level, and --trace cannot be combined with app-owned business log table query flags")
@@ -70,7 +62,7 @@ For app-owned business log tables, prefer "app logs table". The old
 				return c.writeJSON(response)
 			}
 			return renderAppObservabilityLogs(c.stdout, response)
-		},
+		}),
 	}
 	addAppObservabilityWindowFlags(cmd, &obsOpts.appObservabilityWindowOptions)
 	cmd.Flags().IntVar(&obsOpts.Limit, "limit", obsOpts.Limit, "Maximum log entries to return")
@@ -92,17 +84,9 @@ func (c *CLI) newAppLogsTableCommand() *cobra.Command {
 		Use:   "table <app>",
 		Short: "Query app-owned business log tables with time-window filters",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			return c.runAppLogsTableQuery(client, app.ID, opts)
-		},
+		}),
 	}
 	addAppLogTableQueryFlags(cmd, &opts, true)
 	return cmd
@@ -177,15 +161,7 @@ func (c *CLI) newAppLogsPodsCommand() *cobra.Command {
 		Use:   "pods <app>",
 		Short: "Show current and recent runtime pod groups for an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			inventory, err := client.GetAppRuntimePods(app.ID, opts.Component)
 			if err != nil {
 				return err
@@ -197,7 +173,7 @@ func (c *CLI) newAppLogsPodsCommand() *cobra.Command {
 				c.progressf("warning=%s", warning)
 			}
 			return renderAppRuntimePodInventory(c.stdout, inventory)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Component, "component", opts.Component, "Runtime component: app or postgres")
 	return cmd

@@ -707,10 +707,6 @@ func (c *Client) CreateProject(tenantID, name, description string, defaultRuntim
 	return response.Project, nil
 }
 
-func (c *Client) PatchProject(id string, name, description *string) (model.Project, error) {
-	return c.PatchProjectFields(id, name, description, nil, false)
-}
-
 func (c *Client) PatchProjectFields(id string, name, description, defaultRuntimeID *string, clearDefaultRuntimeID bool) (model.Project, error) {
 	request := map[string]any{}
 	if name != nil {
@@ -747,11 +743,7 @@ func (c *Client) DeleteProjectDetailed(id string, cascade bool) (projectDeleteRe
 	if cascade {
 		relative += "?cascade=true"
 	}
-	var response projectDeleteResponse
-	if err := c.doJSON(http.MethodDelete, relative, nil, &response); err != nil {
-		return projectDeleteResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[projectDeleteResponse](c, http.MethodDelete, relative, nil)
 }
 
 func (c *Client) SplitProject(id string, request projectSplitRequest) (projectMovePlan, error) {
@@ -803,19 +795,11 @@ func (c *Client) DeleteProjectRuntimeReservation(projectID, runtimeID string) (m
 }
 
 func (c *Client) ListProjectImageUsage() (projectImageUsageResponse, error) {
-	var response projectImageUsageResponse
-	if err := c.doJSON(http.MethodGet, "/v1/projects/image-usage", nil, &response); err != nil {
-		return projectImageUsageResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[projectImageUsageResponse](c, http.MethodGet, "/v1/projects/image-usage", nil)
 }
 
 func (c *Client) GetProjectRouteTable(projectID string) (projectRouteTableResponse, error) {
-	var response projectRouteTableResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/projects", projectID, "routes"), nil, &response); err != nil {
-		return projectRouteTableResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[projectRouteTableResponse](c, http.MethodGet, path.Join("/v1/projects", projectID, "routes"), nil)
 }
 
 func (c *Client) PutProjectRouteTable(projectID string, table model.ProjectRouteTable) (projectRouteTableResponse, error) {
@@ -831,11 +815,7 @@ func (c *Client) PutProjectRouteTable(projectID string, table model.ProjectRoute
 }
 
 func (c *Client) DeleteProjectRouteTable(projectID string) (projectRouteTableResponse, error) {
-	var response projectRouteTableResponse
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/projects", projectID, "routes"), nil, &response); err != nil {
-		return projectRouteTableResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[projectRouteTableResponse](c, http.MethodDelete, path.Join("/v1/projects", projectID, "routes"), nil)
 }
 
 func (c *Client) GetAppRouteAvailability(id, hostname, pathPrefix string) (appRouteAvailability, error) {
@@ -867,11 +847,7 @@ func (c *Client) PatchAppRoute(id, hostname, pathPrefix string) (appRoutePatchRe
 }
 
 func (c *Client) ListAppBindings(id string) (appBindingsResponse, error) {
-	var response appBindingsResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", id, "bindings"), nil, &response); err != nil {
-		return appBindingsResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appBindingsResponse](c, http.MethodGet, path.Join("/v1/apps", id, "bindings"), nil)
 }
 
 func (c *Client) CreateAppBinding(id, serviceID, alias string, env map[string]string) (appBindingMutationResponse, error) {
@@ -884,35 +860,19 @@ func (c *Client) CreateAppBinding(id, serviceID, alias string, env map[string]st
 	if len(env) > 0 {
 		request["env"] = env
 	}
-	var response appBindingMutationResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "bindings"), request, &response); err != nil {
-		return appBindingMutationResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appBindingMutationResponse](c, http.MethodPost, path.Join("/v1/apps", id, "bindings"), request)
 }
 
 func (c *Client) DeleteAppBinding(id, bindingID string) (appBindingMutationResponse, error) {
-	var response appBindingMutationResponse
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/apps", id, "bindings", bindingID), nil, &response); err != nil {
-		return appBindingMutationResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appBindingMutationResponse](c, http.MethodDelete, path.Join("/v1/apps", id, "bindings", bindingID), nil)
 }
 
 func (c *Client) GetAppImages(id string) (appImageInventoryResponse, error) {
-	var response appImageInventoryResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", id, "images"), nil, &response); err != nil {
-		return appImageInventoryResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appImageInventoryResponse](c, http.MethodGet, path.Join("/v1/apps", id, "images"), nil)
 }
 
 func (c *Client) GetAppImageTracking(id string) (appImageTrackingResponse, error) {
-	var response appImageTrackingResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", id, "image-tracking"), nil, &response); err != nil {
-		return appImageTrackingResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appImageTrackingResponse](c, http.MethodGet, path.Join("/v1/apps", id, "image-tracking"), nil)
 }
 
 func (c *Client) GetAppImageTrackingHistory(id string, limit int) (appImageTrackingHistoryResponse, error) {
@@ -922,19 +882,11 @@ func (c *Client) GetAppImageTrackingHistory(id string, limit int) (appImageTrack
 		query.Set("limit", fmt.Sprintf("%d", limit))
 		relative += "?" + query.Encode()
 	}
-	var response appImageTrackingHistoryResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appImageTrackingHistoryResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appImageTrackingHistoryResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) GetAppImageTrackingDiagnosis(id string) (appImageTrackingDiagnosisResponse, error) {
-	var response appImageTrackingDiagnosisResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", id, "image-tracking", "diagnosis"), nil, &response); err != nil {
-		return appImageTrackingDiagnosisResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appImageTrackingDiagnosisResponse](c, http.MethodGet, path.Join("/v1/apps", id, "image-tracking", "diagnosis"), nil)
 }
 
 func (c *Client) PutAppImageTracking(id, imageRef string, enabled bool) (appImageTrackingResponse, error) {
@@ -963,15 +915,6 @@ func (c *Client) SyncAppImage(id, imageRef, event, deliveryID string) (appImageS
 	}
 	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "image-sync"), request, &response); err != nil {
 		return appImageSyncResponse{}, err
-	}
-	return response, nil
-}
-
-func (c *Client) RedeployAppImage(id, imageRef string) (appImageRedeployResponse, error) {
-	var response appImageRedeployResponse
-	request := map[string]string{"image_ref": strings.TrimSpace(imageRef)}
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "images", "redeploy"), request, &response); err != nil {
-		return appImageRedeployResponse{}, err
 	}
 	return response, nil
 }
@@ -1017,11 +960,7 @@ func (c *Client) DeleteAppImage(id, imageRef string) (appImageDeleteResponse, er
 }
 
 func (c *Client) RebuildApp(id string, request rebuildPlanRequest) (appRebuildResponse, error) {
-	var response appRebuildResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "rebuild"), request, &response); err != nil {
-		return appRebuildResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appRebuildResponse](c, http.MethodPost, path.Join("/v1/apps", id, "rebuild"), request)
 }
 
 func (c *Client) DeployApp(id string, spec *model.AppSpec) (operationResponse, error) {
@@ -1040,11 +979,7 @@ func (c *Client) DeployAppWithWorkspace(id string, spec *model.AppSpec, workspac
 	if len(request) > 0 {
 		body = request
 	}
-	var response operationResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "deploy"), body, &response); err != nil {
-		return operationResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[operationResponse](c, http.MethodPost, path.Join("/v1/apps", id, "deploy"), body)
 }
 
 type appDatabaseRecoveryResponse struct {
@@ -1066,11 +1001,7 @@ func (c *Client) RecoverBackingService(id string, dryRun bool, opts databaseLoca
 		"storage_size":       strings.TrimSpace(opts.StorageSize),
 		"storage_class_name": strings.TrimSpace(opts.StorageClassName),
 	}
-	var response backingServiceRecoveryResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/backing-services", id, "recover"), request, &response); err != nil {
-		return backingServiceRecoveryResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[backingServiceRecoveryResponse](c, http.MethodPost, path.Join("/v1/backing-services", id, "recover"), request)
 }
 
 func (c *Client) RecoverAppDatabase(id string, dryRun bool, targetRuntimeID, targetNodeName string) (appDatabaseRecoveryResponse, error) {
@@ -1081,11 +1012,7 @@ func (c *Client) RecoverAppDatabase(id string, dryRun bool, targetRuntimeID, tar
 	if strings.TrimSpace(targetNodeName) != "" {
 		request["target_node_name"] = strings.TrimSpace(targetNodeName)
 	}
-	var response appDatabaseRecoveryResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "database", "recover"), request, &response); err != nil {
-		return appDatabaseRecoveryResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDatabaseRecoveryResponse](c, http.MethodPost, path.Join("/v1/apps", id, "database", "recover"), request)
 }
 
 func (c *Client) PatchAppStartupCommand(id string, startupCommand *string) (appPatchResponse, error) {
@@ -1093,23 +1020,7 @@ func (c *Client) PatchAppStartupCommand(id string, startupCommand *string) (appP
 	if startupCommand != nil {
 		request["startup_command"] = strings.TrimSpace(*startupCommand)
 	}
-	var response appPatchResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", id), request, &response); err != nil {
-		return appPatchResponse{}, err
-	}
-	return response, nil
-}
-
-func (c *Client) PatchAppPersistentStorage(id string, storage *model.AppPersistentStorageSpec) (appPatchResponse, error) {
-	request := map[string]any{}
-	if storage != nil {
-		request["persistent_storage"] = storage
-	}
-	var response appPatchResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", id), request, &response); err != nil {
-		return appPatchResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appPatchResponse](c, http.MethodPatch, path.Join("/v1/apps", id), request)
 }
 
 func (c *Client) PatchAppVolumeReplication(id string, replication *model.AppVolumeReplicationSpec) (appPatchResponse, error) {
@@ -1119,11 +1030,7 @@ func (c *Client) PatchAppVolumeReplication(id string, replication *model.AppVolu
 	} else {
 		request["volume_replication"] = &model.AppVolumeReplicationSpec{Mode: model.AppVolumeReplicationModeDisabled}
 	}
-	var response appPatchResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", id), request, &response); err != nil {
-		return appPatchResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appPatchResponse](c, http.MethodPatch, path.Join("/v1/apps", id), request)
 }
 
 func (c *Client) PatchAppRightSizing(id string, rightSizing *model.AppRightSizingSpec) (appPatchResponse, error) {
@@ -1131,11 +1038,7 @@ func (c *Client) PatchAppRightSizing(id string, rightSizing *model.AppRightSizin
 	if rightSizing != nil {
 		request["right_sizing"] = rightSizing
 	}
-	var response appPatchResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", id), request, &response); err != nil {
-		return appPatchResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appPatchResponse](c, http.MethodPatch, path.Join("/v1/apps", id), request)
 }
 
 func (c *Client) PatchAppOriginSource(id string, originSource *model.AppSource) (appPatchResponse, error) {
@@ -1143,19 +1046,11 @@ func (c *Client) PatchAppOriginSource(id string, originSource *model.AppSource) 
 	if originSource != nil {
 		request["origin_source"] = originSource
 	}
-	var response appPatchResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", id, "source"), request, &response); err != nil {
-		return appPatchResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appPatchResponse](c, http.MethodPatch, path.Join("/v1/apps", id, "source"), request)
 }
 
 func (c *Client) DisableApp(id string) (appDisableResponse, error) {
-	var response appDisableResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "disable"), nil, &response); err != nil {
-		return appDisableResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appDisableResponse](c, http.MethodPost, path.Join("/v1/apps", id, "disable"), nil)
 }
 
 func (c *Client) MoveAppProject(id string, request appProjectMoveRequest) (projectMovePlan, error) {
@@ -1175,30 +1070,18 @@ func (c *Client) FailoverApp(id, targetRuntimeID string) (operationResponse, err
 	if len(request) > 0 {
 		body = request
 	}
-	var response operationResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "failover"), body, &response); err != nil {
-		return operationResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[operationResponse](c, http.MethodPost, path.Join("/v1/apps", id, "failover"), body)
 }
 
 func (c *Client) PatchAppContinuity(id string, request patchAppContinuityRequest) (appContinuityResponse, error) {
-	var response appContinuityResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", id, "continuity"), request, &response); err != nil {
-		return appContinuityResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[appContinuityResponse](c, http.MethodPatch, path.Join("/v1/apps", id, "continuity"), request)
 }
 
 func (c *Client) SwitchoverAppDatabase(id, targetRuntimeID string) (operationResponse, error) {
 	request := map[string]string{
 		"target_runtime_id": strings.TrimSpace(targetRuntimeID),
 	}
-	var response operationResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "database", "switchover"), request, &response); err != nil {
-		return operationResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[operationResponse](c, http.MethodPost, path.Join("/v1/apps", id, "database", "switchover"), request)
 }
 
 type databaseLocalizeRequest struct {
@@ -1229,11 +1112,7 @@ func (c *Client) LocalizeAppDatabaseWithOptions(id string, opts databaseLocalize
 	if strings.TrimSpace(opts.StorageClassName) != "" {
 		request["storage_class_name"] = strings.TrimSpace(opts.StorageClassName)
 	}
-	var response operationResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "database", "localize"), request, &response); err != nil {
-		return operationResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[operationResponse](c, http.MethodPost, path.Join("/v1/apps", id, "database", "localize"), request)
 }
 
 func (c *Client) ListBackingServices() ([]model.BackingService, error) {
@@ -1324,11 +1203,7 @@ func (c *Client) setBackingServiceSuspended(id string, suspended bool) (backingS
 	if suspended {
 		action = "suspend"
 	}
-	var response backingServiceLifecycleResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/backing-services", id, action), nil, &response); err != nil {
-		return backingServiceLifecycleResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[backingServiceLifecycleResponse](c, http.MethodPost, path.Join("/v1/backing-services", id, action), nil)
 }
 
 func (c *Client) ListOrphanManagedApps() ([]orphanManagedApp, error) {
@@ -1340,11 +1215,7 @@ func (c *Client) ListOrphanManagedApps() ([]orphanManagedApp, error) {
 }
 
 func (c *Client) AdoptOrphanManagedApp(appID string) (orphanManagedAppAdoptResponse, error) {
-	var response orphanManagedAppAdoptResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/backing-services/orphans", appID, "adopt"), nil, &response); err != nil {
-		return orphanManagedAppAdoptResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[orphanManagedAppAdoptResponse](c, http.MethodPost, path.Join("/v1/backing-services/orphans", appID, "adopt"), nil)
 }
 
 func (c *Client) SuspendOrphanManagedApp(appID string) (orphanManagedAppLifecycleResponse, error) {
@@ -1360,11 +1231,7 @@ func (c *Client) setOrphanManagedAppSuspended(appID string, suspended bool) (orp
 	if suspended {
 		action = "suspend"
 	}
-	var response orphanManagedAppLifecycleResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/backing-services/orphans", appID, action), nil, &response); err != nil {
-		return orphanManagedAppLifecycleResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[orphanManagedAppLifecycleResponse](c, http.MethodPost, path.Join("/v1/backing-services/orphans", appID, action), nil)
 }
 
 func (c *Client) DeleteOrphanManagedApp(appID, backupArtifactID string) (orphanManagedAppDeleteResponse, error) {
@@ -1533,11 +1400,7 @@ func (c *Client) RotateAPIKey(id string, request *rotateAPIKeyRequest) (apiKeySe
 	if request != nil {
 		body = request
 	}
-	var response apiKeySecretResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/api-keys", id, "rotate"), body, &response); err != nil {
-		return apiKeySecretResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[apiKeySecretResponse](c, http.MethodPost, path.Join("/v1/api-keys", id, "rotate"), body)
 }
 
 func (c *Client) DisableAPIKey(id string) (model.APIKey, error) {
@@ -1561,11 +1424,7 @@ func (c *Client) EnableAPIKey(id string) (model.APIKey, error) {
 }
 
 func (c *Client) DeleteAPIKey(id string) (deleteAPIKeyResponse, error) {
-	var response deleteAPIKeyResponse
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/api-keys", id), nil, &response); err != nil {
-		return deleteAPIKeyResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[deleteAPIKeyResponse](c, http.MethodDelete, path.Join("/v1/api-keys", id), nil)
 }
 
 func (c *Client) ListNodeKeys() ([]model.NodeKey, error) {
@@ -1588,27 +1447,15 @@ func (c *Client) CreateNodeKey(tenantID, label string) (nodeKeySecretResponse, e
 	if len(request) > 0 {
 		body = request
 	}
-	var response nodeKeySecretResponse
-	if err := c.doJSON(http.MethodPost, "/v1/node-keys", body, &response); err != nil {
-		return nodeKeySecretResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[nodeKeySecretResponse](c, http.MethodPost, "/v1/node-keys", body)
 }
 
 func (c *Client) GetNodeKeyUsages(id string) (nodeKeyUsagesResponse, error) {
-	var response nodeKeyUsagesResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/node-keys", id, "usages"), nil, &response); err != nil {
-		return nodeKeyUsagesResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[nodeKeyUsagesResponse](c, http.MethodGet, path.Join("/v1/node-keys", id, "usages"), nil)
 }
 
 func (c *Client) RevokeNodeKey(id string) (revokeNodeKeyResponse, error) {
-	var response revokeNodeKeyResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/node-keys", id, "revoke"), nil, &response); err != nil {
-		return revokeNodeKeyResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[revokeNodeKeyResponse](c, http.MethodPost, path.Join("/v1/node-keys", id, "revoke"), nil)
 }
 
 func (c *Client) GetRuntime(id string) (model.Runtime, error) {
@@ -1620,27 +1467,15 @@ func (c *Client) GetRuntime(id string) (model.Runtime, error) {
 }
 
 func (c *Client) CreateRuntime(request createRuntimeRequest) (runtimeCreateResponse, error) {
-	var response runtimeCreateResponse
-	if err := c.doJSON(http.MethodPost, "/v1/runtimes", request, &response); err != nil {
-		return runtimeCreateResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[runtimeCreateResponse](c, http.MethodPost, "/v1/runtimes", request)
 }
 
 func (c *Client) DeleteRuntime(id string) (runtimeDeleteResponse, error) {
-	var response runtimeDeleteResponse
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/runtimes", id), nil, &response); err != nil {
-		return runtimeDeleteResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[runtimeDeleteResponse](c, http.MethodDelete, path.Join("/v1/runtimes", id), nil)
 }
 
 func (c *Client) GetRuntimeSharing(id string) (runtimeSharingResponse, error) {
-	var response runtimeSharingResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/runtimes", id, "sharing"), nil, &response); err != nil {
-		return runtimeSharingResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[runtimeSharingResponse](c, http.MethodGet, path.Join("/v1/runtimes", id, "sharing"), nil)
 }
 
 func (c *Client) GrantRuntimeAccess(id, tenantID string) (model.RuntimeAccessGrant, error) {
@@ -1708,11 +1543,7 @@ func (c *Client) CreateEnrollmentToken(tenantID, label string, ttlSeconds int) (
 	if strings.TrimSpace(label) != "" {
 		request["label"] = strings.TrimSpace(label)
 	}
-	var response enrollmentTokenSecretResponse
-	if err := c.doJSON(http.MethodPost, "/v1/runtimes/enroll-tokens", request, &response); err != nil {
-		return enrollmentTokenSecretResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[enrollmentTokenSecretResponse](c, http.MethodPost, "/v1/runtimes/enroll-tokens", request)
 }
 
 func (c *Client) ListClusterNodes() ([]model.ClusterNode, error) {
@@ -1748,11 +1579,7 @@ func (c *Client) GetClusterNodePolicyStatus() (model.ClusterNodePolicyStatusSumm
 }
 
 func (c *Client) SetClusterNodePolicy(nodeName string, request setClusterNodePolicyRequest) (setClusterNodePolicyResponse, error) {
-	var response setClusterNodePolicyResponse
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/cluster/nodes", strings.TrimSpace(nodeName), "policy"), request, &response); err != nil {
-		return setClusterNodePolicyResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[setClusterNodePolicyResponse](c, http.MethodPatch, path.Join("/v1/cluster/nodes", strings.TrimSpace(nodeName), "policy"), request)
 }
 
 func (c *Client) GetControlPlaneStatus() (model.ControlPlaneStatus, error) {
@@ -1788,11 +1615,7 @@ func (c *Client) DownloadSourceUploadArchive(id, downloadToken string) (model.So
 }
 
 func (c *Client) GetDiscoveryBundle() (model.DiscoveryBundle, error) {
-	var response model.DiscoveryBundle
-	if err := c.doJSON(http.MethodGet, "/v1/discovery/bundle", nil, &response); err != nil {
-		return model.DiscoveryBundle{}, err
-	}
-	return response, nil
+	return doJSONValue[model.DiscoveryBundle](c, http.MethodGet, "/v1/discovery/bundle", nil)
 }
 
 func (c *Client) ListNodeUpdaters() ([]model.NodeUpdater, error) {
@@ -1918,19 +1741,11 @@ func (c *Client) TopUpBilling(tenantID string, amountCents int64, note string) (
 }
 
 func (c *Client) DeleteTenant(id string) (deleteTenantResponse, error) {
-	var response deleteTenantResponse
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/tenants", id), nil, &response); err != nil {
-		return deleteTenantResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[deleteTenantResponse](c, http.MethodDelete, path.Join("/v1/tenants", id), nil)
 }
 
 func (c *Client) InspectGitHubTemplate(request inspectGitHubTemplateRequest) (inspectGitHubTemplateResponse, error) {
-	var response inspectGitHubTemplateResponse
-	if err := c.doJSON(http.MethodPost, "/v1/templates/inspect-github", request, &response); err != nil {
-		return inspectGitHubTemplateResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[inspectGitHubTemplateResponse](c, http.MethodPost, "/v1/templates/inspect-github", request)
 }
 
 func (c *Client) GetJoinClusterScript() (string, error) {

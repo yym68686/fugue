@@ -197,10 +197,6 @@ func (s *Server) currentDNSFactSourceWithReaders(ctx context.Context, node strin
 	return *selected, nil
 }
 
-func (s *Server) dnsFactSourceForConsumer(ctx context.Context, node string, fact model.PlatformConsumerInstance, claims platformcontrol.PlatformComponentIdentityClaims) (dnsFactSource, error) {
-	return s.dnsFactSourceForConsumerWithReaders(ctx, node, fact, claims, s.store.NewPlatformArtifactReadOnlySessionContext(ctx), nil)
-}
-
 func (s *Server) dnsFactSourceForConsumerWithReaders(ctx context.Context, node string, fact model.PlatformConsumerInstance, claims platformcontrol.PlatformComponentIdentityClaims, loadArtifact func(string) (model.PlatformArtifact, error), readBinding routeartifact.BindingReader) (dnsFactSource, error) {
 	fail := func(reason string) (dnsFactSource, error) {
 		observeCapture(ctx, captureEvent{Stage: "source_assignment_rejected", Node: node, Rejection: reason, ErrorClass: captureErrorClass(ctx.Err())})

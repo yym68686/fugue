@@ -58,9 +58,8 @@ type managedPostgresOrphanLifecycleRequest struct {
 }
 
 func (s *Server) handleListManagedPostgresOrphans(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator access is required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator access is required")
+	if !ok {
 		return
 	}
 
@@ -118,9 +117,8 @@ func (s *Server) handleListManagedPostgresOrphans(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleAdoptManagedPostgresOrphan(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator access is required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator access is required")
+	if !ok {
 		return
 	}
 	appID := strings.TrimSpace(r.PathValue("app_id"))
@@ -236,9 +234,8 @@ func (s *Server) handleResumeManagedPostgresOrphan(w http.ResponseWriter, r *htt
 }
 
 func (s *Server) handleManagedPostgresOrphanLifecycle(w http.ResponseWriter, r *http.Request, suspended bool) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator access is required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator access is required")
+	if !ok {
 		return
 	}
 	appID := strings.TrimSpace(r.PathValue("app_id"))
@@ -324,9 +321,8 @@ func (s *Server) handleManagedPostgresOrphanLifecycle(w http.ResponseWriter, r *
 }
 
 func (s *Server) handleDeleteManagedPostgresOrphan(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator access is required")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator access is required")
+	if !ok {
 		return
 	}
 	appID := strings.TrimSpace(r.PathValue("app_id"))

@@ -975,9 +975,8 @@ func (s *Server) handleCancelDataTransfer(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleSweepDataWorkspaceGC(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform administrator required for shared namespace GC")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform administrator required for shared namespace GC")
+	if !ok {
 		return
 	}
 	workspace, ok := s.loadAuthorizedDataWorkspaceForRole(w, r, principal, model.DataWorkspaceAccessRoleAdmin)

@@ -32,11 +32,7 @@ func (c *CLI) newAdminReleaseGuardSignalsListCommand() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List active release guard signals",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			status, err := client.GetReleaseGuardStatus("")
 			if err != nil {
 				return err
@@ -45,7 +41,7 @@ func (c *CLI) newAdminReleaseGuardSignalsListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"signals": status.ReleaseSignals, "status": status})
 			}
 			return writeReleaseSignalTable(c.stdout, status.ReleaseSignals)
-		},
+		}),
 	}
 }
 

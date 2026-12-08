@@ -30,11 +30,7 @@ func (c *CLI) newAppSourceShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show the app's source definition",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -53,7 +49,7 @@ func (c *CLI) newAppSourceShowCommand() *cobra.Command {
 				})
 			}
 			return writeAppSource(c.stdout, app.Name, model.AppOriginSource(app), model.AppBuildSource(app), app.Spec.ImageMirrorLimit)
-		},
+		}),
 	}
 }
 

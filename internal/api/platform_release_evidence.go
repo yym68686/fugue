@@ -57,9 +57,8 @@ type platformReleaseEvidence struct {
 }
 
 func (s *Server) handleAdminGetPlatformReleaseEvidence(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can inspect platform release evidence")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can inspect platform release evidence")
+	if !ok {
 		return
 	}
 	releaseEpoch := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("release_epoch")))

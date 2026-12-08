@@ -37,9 +37,8 @@ func writeAppStaticEdgeRouting(w http.ResponseWriter, app model.App) {
 }
 
 func (s *Server) handlePutAppStaticEdgeRouting(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required for platform DNS routing")
+	principal, ok := requirePlatformAdminMessage(w, r, "platform admin required for platform DNS routing")
+	if !ok {
 		return
 	}
 	var req struct {

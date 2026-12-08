@@ -53,11 +53,7 @@ func (c *CLI) newAppResourcesShowCommand() *cobra.Command {
 		Aliases: []string{"get", "status"},
 		Short:   "Show explicit app resources and right-sizing policy",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			app, err := c.resolveNamedApp(client, args[0])
 			if err != nil {
 				return err
@@ -67,7 +63,7 @@ func (c *CLI) newAppResourcesShowCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppResourcesState(app, nil, false)
-		},
+		}),
 	}
 }
 
@@ -155,15 +151,7 @@ func (c *CLI) newAppResourcesClearCommand() *cobra.Command {
 		Aliases: []string{"unset", "delete", "remove"},
 		Short:   "Clear explicit app resource requests and limits",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, alreadyCurrent, err := deployUpdatedAppSpec(client, app.ID, func(spec *model.AppSpec) error {
 				spec.Resources = nil
 				return nil
@@ -176,7 +164,7 @@ func (c *CLI) newAppResourcesClearCommand() *cobra.Command {
 				return err
 			}
 			return c.renderAppResourcesState(response.App, response.Operation, alreadyCurrent)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd
@@ -188,15 +176,7 @@ func (c *CLI) newAppResourcesRecommendCommand() *cobra.Command {
 		Use:   "recommend <app>",
 		Short: "Show resource capacity and request recommendations",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppResourceRecommendation(app.ID, opts.WindowHours, opts.MinSamples)
 			if err != nil {
 				return err
@@ -205,7 +185,7 @@ func (c *CLI) newAppResourcesRecommendCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeResourceRecommendationTable(c.stdout, response.Recommendation)
-		},
+		}),
 	}
 	bindAppResourcesWindowFlags(cmd, &opts)
 	return cmd
@@ -217,15 +197,7 @@ func (c *CLI) newAppResourcesApplyCommand() *cobra.Command {
 		Use:   "apply <app>",
 		Short: "Queue a deploy operation with recommended request targets",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.ApplyAppResourceRecommendation(app.ID, opts.WindowHours, opts.MinSamples)
 			if err != nil {
 				return err
@@ -275,7 +247,7 @@ func (c *CLI) newAppResourcesApplyCommand() *cobra.Command {
 				}
 			}
 			return nil
-		},
+		}),
 	}
 	bindAppResourcesWindowFlags(cmd, &opts)
 	cmd.Flags().BoolVar(&opts.Wait, "wait", false, "Wait for the deploy operation to complete")
@@ -328,15 +300,7 @@ func (c *CLI) newAppResourcesAutoCommand() *cobra.Command {
 		Use:   "auto <app>",
 		Short: "Configure automatic right-sizing for an app",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			mode := model.NormalizeAppRightSizingMode(opts.Mode)
 			if mode == "" {
 				return fmt.Errorf("mode must be disabled, recommend, or auto")
@@ -354,7 +318,7 @@ func (c *CLI) newAppResourcesAutoCommand() *cobra.Command {
 			}
 			result := appCommandResult{App: &response.App, Operation: response.Operation}
 			return c.renderAppCommandResult(result)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Mode, "mode", opts.Mode, "Right-sizing mode: disabled, recommend, or auto")
 	bindAppResourcesWindowFlags(cmd, &opts)

@@ -11,11 +11,7 @@ import (
 )
 
 func (c *Client) ListAutomationPolicies() (model.AutomationPolicyListResponse, error) {
-	var response model.AutomationPolicyListResponse
-	if err := c.doJSON(http.MethodGet, "/v1/admin/automations", nil, &response); err != nil {
-		return model.AutomationPolicyListResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[model.AutomationPolicyListResponse](c, http.MethodGet, "/v1/admin/automations", nil)
 }
 
 func (c *Client) GetAutomationPolicy(policyID string) (model.AutomationPolicy, error) {
@@ -47,11 +43,7 @@ func (c *Client) ListUserAutomationPolicies(tenantID, projectID string) (model.A
 	if encoded := values.Encode(); encoded != "" {
 		relative += "?" + encoded
 	}
-	var response model.AutomationPolicyListResponse
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return model.AutomationPolicyListResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[model.AutomationPolicyListResponse](c, http.MethodGet, relative, nil)
 }
 
 func (c *Client) GetUserAutomationPolicy(policyID string) (model.AutomationPolicy, error) {
@@ -106,9 +98,5 @@ func (c *Client) DeleteUserAutomationPolicy(policyID string, expectedGeneration 
 	}
 	relative := "/v1/automations/" + url.PathEscape(policyID) +
 		"?expected_generation=" + url.QueryEscape(strconv.FormatInt(expectedGeneration, 10))
-	var response model.DeleteAutomationPolicyResponse
-	if err := c.doJSON(http.MethodDelete, relative, nil, &response); err != nil {
-		return model.DeleteAutomationPolicyResponse{}, err
-	}
-	return response, nil
+	return doJSONValue[model.DeleteAutomationPolicyResponse](c, http.MethodDelete, relative, nil)
 }

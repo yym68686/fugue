@@ -83,9 +83,8 @@ type appObservabilityRequestQueryOptions struct {
 }
 
 func (s *Server) handleGetAppObservabilityMetricsSummary(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
@@ -129,9 +128,8 @@ func (s *Server) handleGetAppObservabilityMetricsSummary(w http.ResponseWriter, 
 }
 
 func (s *Server) handleGetAppObservabilityMetricsTimeseries(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
@@ -320,9 +318,8 @@ func (s *Server) queryAppObservabilityMetricsTimeseries(ctx context.Context, app
 }
 
 func (s *Server) handleQueryAppObservabilityMetrics(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
@@ -376,9 +373,8 @@ func (s *Server) handleQueryAppObservabilityMetrics(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) handleQueryAppObservabilityLogs(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
@@ -422,9 +418,8 @@ func (s *Server) handleQueryAppObservabilityLogs(w http.ResponseWriter, r *http.
 }
 
 func (s *Server) handleListAppObservabilityRequests(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
@@ -476,9 +471,8 @@ func (s *Server) handleListAppObservabilityRequests(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) handleStreamAppObservabilityRequests(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
@@ -639,9 +633,8 @@ func (s *Server) handleStreamAppObservabilityRequests(w http.ResponseWriter, r *
 }
 
 func (s *Server) handleGetAppObservabilityTrace(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)
@@ -686,9 +679,8 @@ func (s *Server) handleGetAppObservabilityTrace(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleGetAppObservabilityDiagnosis(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principalCanReadAppObservability(principal) {
-		httpx.WriteError(w, http.StatusForbidden, "missing app.observability.read scope")
+	principal, ok := requireAppObservabilityRead(w, r)
+	if !ok {
 		return
 	}
 	app, allowed := s.loadAuthorizedAppMetadata(w, r, principal)

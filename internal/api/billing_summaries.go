@@ -9,9 +9,7 @@ import (
 )
 
 func (s *Server) handleListBillingSummaries(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can list billing summaries")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can list billing summaries"); !ok {
 		return
 	}
 	ids := make([]string, 0)

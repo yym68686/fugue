@@ -41,11 +41,7 @@ func (c *CLI) newDNSZoneAddCommand() *cobra.Command {
 		Use:   "add <zone>",
 		Short: "Create a hosted DNS zone",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			tenantID, projectID, err := c.resolveFilterSelections(client)
 			if err != nil {
 				return err
@@ -66,7 +62,7 @@ func (c *CLI) newDNSZoneAddCommand() *cobra.Command {
 				pairs = append(pairs, kvPair{Key: "set_nameservers", Value: strings.Join(zone.ExpectedNameservers, ", ")})
 			}
 			return writeKeyValues(c.stdout, pairs...)
-		},
+		}),
 	}
 }
 
@@ -76,11 +72,7 @@ func (c *CLI) newDNSZoneListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List hosted DNS zones",
 		Args:    cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			zones, err := client.ListHostedDNSZones()
 			if err != nil {
 				return err
@@ -89,7 +81,7 @@ func (c *CLI) newDNSZoneListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"zones": zones})
 			}
 			return writeHostedDNSZoneTable(c.stdout, zones)
-		},
+		}),
 	}
 }
 
@@ -98,11 +90,7 @@ func (c *CLI) newDNSZoneShowCommand() *cobra.Command {
 		Use:   "show <zone>",
 		Short: "Show a hosted DNS zone",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			zone, err := client.GetHostedDNSZone(args[0])
 			if err != nil {
 				return err
@@ -111,7 +99,7 @@ func (c *CLI) newDNSZoneShowCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"zone": zone})
 			}
 			return writeKeyValues(c.stdout, hostedDNSZoneKeyValues(zone)...)
-		},
+		}),
 	}
 }
 
@@ -122,11 +110,7 @@ func (c *CLI) newDNSZonePreflightCommand() *cobra.Command {
 		Aliases: []string{"diagnose"},
 		Short:   "Check hosted DNS delegation and node health",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.HostedDNSZonePreflight(args[0], minHealthy)
 			if err != nil {
 				return err
@@ -141,7 +125,7 @@ func (c *CLI) newDNSZonePreflightCommand() *cobra.Command {
 				return err
 			}
 			return writeDNSDelegationPreflight(c.stdout, response.Preflight)
-		},
+		}),
 	}
 	cmd.Flags().IntVar(&minHealthy, "min-healthy-nodes", 0, "Minimum healthy DNS nodes required")
 	return cmd
@@ -153,11 +137,7 @@ func (c *CLI) newDNSZoneDeleteCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete a hosted DNS zone",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.DeleteHostedDNSZone(args[0])
 			if err != nil {
 				return err
@@ -170,7 +150,7 @@ func (c *CLI) newDNSZoneDeleteCommand() *cobra.Command {
 				kvPair{Key: "zone", Value: response.Zone.ZoneName},
 				kvPair{Key: "id", Value: response.Zone.ID},
 			)
-		},
+		}),
 	}
 }
 
@@ -195,11 +175,7 @@ func (c *CLI) newDNSRecordListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List hosted DNS records",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			records, err := client.ListHostedDNSRecords(args[0])
 			if err != nil {
 				return err
@@ -208,7 +184,7 @@ func (c *CLI) newDNSRecordListCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"records": records})
 			}
 			return writeHostedDNSRecordTable(c.stdout, records)
-		},
+		}),
 	}
 }
 
@@ -218,11 +194,7 @@ func (c *CLI) newDNSRecordAddCommand() *cobra.Command {
 		Use:   "add <zone> <name> <type> <value...>",
 		Short: "Create a hosted DNS record",
 		Args:  cobra.MinimumNArgs(4),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			req := opts.createRequest(args[1], args[2], args[3:])
 			record, err := client.CreateHostedDNSRecord(args[0], req)
 			if err != nil {
@@ -232,7 +204,7 @@ func (c *CLI) newDNSRecordAddCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"record": record})
 			}
 			return writeKeyValues(c.stdout, hostedDNSRecordKeyValues(record)...)
-		},
+		}),
 	}
 	addHostedDNSRecordFlags(cmd, &opts, true)
 	return cmd
@@ -244,11 +216,7 @@ func (c *CLI) newDNSRecordEditCommand() *cobra.Command {
 		Use:   "edit <zone> <record-id-or-name>",
 		Short: "Edit a hosted DNS record",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			recordID, err := resolveHostedDNSRecordID(client, args[0], args[1], opts.RecordType)
 			if err != nil {
 				return err
@@ -262,7 +230,7 @@ func (c *CLI) newDNSRecordEditCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"record": record})
 			}
 			return writeKeyValues(c.stdout, hostedDNSRecordKeyValues(record)...)
-		},
+		}),
 	}
 	addHostedDNSRecordFlags(cmd, &opts, false)
 	cmd.Flags().StringVar(&opts.RecordType, "type", "", "Record type when resolving a record name")
@@ -276,11 +244,7 @@ func (c *CLI) newDNSRecordDeleteCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Delete a hosted DNS record",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			recordID, err := resolveHostedDNSRecordID(client, args[0], args[1], recordType)
 			if err != nil {
 				return err
@@ -298,7 +262,7 @@ func (c *CLI) newDNSRecordDeleteCommand() *cobra.Command {
 				kvPair{Key: "name", Value: response.Record.Name},
 				kvPair{Key: "type", Value: response.Record.Type},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&recordType, "type", "", "Record type when resolving a record name")
 	return cmd
@@ -310,11 +274,7 @@ func (c *CLI) newDNSRecordDiagnoseCommand() *cobra.Command {
 		Use:   "diagnose <zone> <record-id-or-name>",
 		Short: "Show hosted DNS record publish and flattening diagnostics",
 		Args:  cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			recordID, err := resolveHostedDNSRecordID(client, args[0], args[1], recordType)
 			if err != nil {
 				return err
@@ -333,7 +293,7 @@ func (c *CLI) newDNSRecordDiagnoseCommand() *cobra.Command {
 				return writeKeyValues(c.stdout, hostedDNSRecordKeyValues(record)...)
 			}
 			return fmt.Errorf("record %s not found", args[1])
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&recordType, "type", "", "Record type when resolving a record name")
 	return cmd

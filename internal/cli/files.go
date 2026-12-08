@@ -59,15 +59,7 @@ func (c *CLI) newFilesListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List declarative files configured on an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.GetAppFiles(app.ID)
 			if err != nil {
 				return err
@@ -76,7 +68,7 @@ func (c *CLI) newFilesListCommand() *cobra.Command {
 				AppID: app.ID,
 				Files: response.Files,
 			})
-		},
+		}),
 	}
 }
 
@@ -86,15 +78,7 @@ func (c *CLI) newFilesReadCommand() *cobra.Command {
 		Aliases: []string{"read", "cat"},
 		Short:   "Read one declarative app file",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			filePath, err := normalizeAppFilePath(args[1])
 			if err != nil {
 				return err
@@ -118,7 +102,7 @@ func (c *CLI) newFilesReadCommand() *cobra.Command {
 			}
 			_, err = fmt.Fprint(c.stdout, appFile.Content)
 			return err
-		},
+		}),
 	}
 }
 
@@ -137,15 +121,7 @@ This updates the app spec and triggers a deploy operation rather than writing
 directly into a running container.
 `),
 		Args: cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			filePath, err := normalizeAppFilePath(args[1])
 			if err != nil {
 				return err
@@ -173,7 +149,7 @@ directly into a running container.
 				Operation:      response.Operation,
 				AlreadyCurrent: response.AlreadyCurrent,
 			}, filePath)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Content, "content", "", "Inline file content")
 	cmd.Flags().StringVar(&opts.FromFile, "from-file", "", "Read file content from a local path")
@@ -190,15 +166,7 @@ func (c *CLI) newFilesRemoveCommand() *cobra.Command {
 		Aliases: []string{"rm", "remove"},
 		Short:   "Remove one or more declarative app files",
 		Args:    cobra.MinimumNArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			paths, err := normalizeAppFilePaths(args[1:])
 			if err != nil {
 				return err
@@ -216,7 +184,7 @@ func (c *CLI) newFilesRemoveCommand() *cobra.Command {
 				Operation:      response.Operation,
 				AlreadyCurrent: response.AlreadyCurrent,
 			}, paths...)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd

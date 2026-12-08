@@ -117,9 +117,7 @@ type githubWorkflowRun struct {
 }
 
 func (s *Server) handleGetControlPlaneStatus(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 

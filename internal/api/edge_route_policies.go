@@ -30,9 +30,7 @@ type putEdgeRoutePolicyRequest struct {
 }
 
 func (s *Server) handleListEdgeRoutePolicies(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage edge route policies")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage edge route policies"); !ok {
 		return
 	}
 	policies, err := s.store.ListEdgeRoutePolicies()
@@ -52,9 +50,7 @@ func (s *Server) handleListEdgeRoutePolicies(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleGetEdgeRoutePolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage edge route policies")
+	if _, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage edge route policies"); !ok {
 		return
 	}
 	policy, err := s.store.GetEdgeRoutePolicy(r.PathValue("hostname"))
@@ -71,9 +67,8 @@ func (s *Server) handleGetEdgeRoutePolicy(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handlePutEdgeRoutePolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage edge route policies")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage edge route policies")
+	if !ok {
 		return
 	}
 
@@ -282,9 +277,8 @@ func (s *Server) validateEdgeRoutePolicyExclusions(edgeIDs, edgeGroupIDs []strin
 }
 
 func (s *Server) handleDeleteEdgeRoutePolicy(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "only platform admin can manage edge route policies")
+	principal, ok := requirePlatformAdminMessage(w, r, "only platform admin can manage edge route policies")
+	if !ok {
 		return
 	}
 	hostname := normalizeExternalAppDomain(r.PathValue("hostname"))

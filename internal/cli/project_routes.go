@@ -35,11 +35,7 @@ func (c *CLI) newProjectRoutesShowCommand() *cobra.Command {
 		Aliases: []string{"get", "ls", "list"},
 		Short:   "Show project domains, entrypoints, and compiled routes",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -52,7 +48,7 @@ func (c *CLI) newProjectRoutesShowCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs())
-		},
+		}),
 	}
 }
 
@@ -110,11 +106,7 @@ func (c *CLI) newProjectRoutesDeleteCommand() *cobra.Command {
 		Aliases: []string{"clear", "remove", "rm"},
 		Short:   "Delete the explicit project route table and fall back to legacy app routes",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			project, err := c.resolveNamedProject(client, args[0])
 			if err != nil {
 				return err
@@ -130,7 +122,7 @@ func (c *CLI) newProjectRoutesDeleteCommand() *cobra.Command {
 				return err
 			}
 			return renderProjectRouteTable(c.stdout, response.RouteTable, c.showIDs())
-		},
+		}),
 	}
 }
 

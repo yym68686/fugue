@@ -12,9 +12,7 @@ import (
 )
 
 func (s *Server) handleListInvariantDefinitions(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, model.InvariantDefinitionListResponse{
@@ -24,9 +22,7 @@ func (s *Server) handleListInvariantDefinitions(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) handleGetInvariantDefinition(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	definition, ok := platformcontrol.InvariantDefinitionByID(r.PathValue("invariant_id"))
@@ -38,9 +34,7 @@ func (s *Server) handleGetInvariantDefinition(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleGetPlatformControlInventory(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	inventory, err := s.buildPlatformControlInventory()
@@ -52,9 +46,7 @@ func (s *Server) handleGetPlatformControlInventory(w http.ResponseWriter, r *htt
 }
 
 func (s *Server) handleListAutomaticActionContracts(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, model.AutomaticActionContractListResponse{
@@ -64,9 +56,7 @@ func (s *Server) handleListAutomaticActionContracts(w http.ResponseWriter, r *ht
 }
 
 func (s *Server) handleGetAutomaticActionContract(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	if _, ok := requirePlatformAdmin(w, r); !ok {
 		return
 	}
 	contract, ok := platformcontrol.AutomaticActionContractByID(r.PathValue("contract_id"))
@@ -78,9 +68,8 @@ func (s *Server) handleGetAutomaticActionContract(w http.ResponseWriter, r *http
 }
 
 func (s *Server) handleEvaluateActionSafety(w http.ResponseWriter, r *http.Request) {
-	principal := mustPrincipal(r)
-	if !principal.IsPlatformAdmin() {
-		httpx.WriteError(w, http.StatusForbidden, "platform admin required")
+	principal, ok := requirePlatformAdmin(w, r)
+	if !ok {
 		return
 	}
 	var request model.ActionSafetyRequest

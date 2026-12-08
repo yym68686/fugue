@@ -31,11 +31,7 @@ func (c *CLI) newProjectOverviewCommand() *cobra.Command {
 		Aliases: []string{"status"},
 		Short:   "Show project live overview",
 		Args:    cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			if len(args) == 0 {
 				gallery, err := client.GetConsoleGalleryWithLiveStatus(opts.Live)
 				if err != nil {
@@ -85,7 +81,7 @@ func (c *CLI) newProjectOverviewCommand() *cobra.Command {
 				return err
 			}
 			return renderProjectOverviewExtras(c.stdout, extras)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Live, "live", opts.Live, "Include live runtime status in project snapshots")
 	cmd.Flags().BoolVar(&opts.Services, "with-services", opts.Services, "Include backing service inventory")
@@ -99,11 +95,7 @@ func (c *CLI) newProjectAppsCommand() *cobra.Command {
 		Use:   "apps <project>",
 		Short: "List apps in a project with live context",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			_, detail, _, err := c.loadConsoleProjectOverview(client, args[0], true)
 			if err != nil {
 				return err
@@ -112,7 +104,7 @@ func (c *CLI) newProjectAppsCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"apps": detail.Apps})
 			}
 			return writeAppTable(c.stdout, detail.Apps)
-		},
+		}),
 	}
 }
 
@@ -122,11 +114,7 @@ func (c *CLI) newProjectOpsCommand() *cobra.Command {
 		Aliases: []string{"operations"},
 		Short:   "List project operations with app context",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			_, detail, _, err := c.loadConsoleProjectOverview(client, args[0], true)
 			if err != nil {
 				return err
@@ -135,7 +123,7 @@ func (c *CLI) newProjectOpsCommand() *cobra.Command {
 				return c.writeJSON(map[string]any{"operations": detail.Operations})
 			}
 			return writeOperationTableWithApps(c.stdout, detail.Operations, mapAppNames(detail.Apps))
-		},
+		}),
 	}
 }
 
@@ -150,11 +138,7 @@ func (c *CLI) newProjectWatchCommand() *cobra.Command {
 		Use:   "watch [project]",
 		Short: "Watch project overview changes",
 		Args:  cobra.MaximumNArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			if opts.Monitor.Interval <= 0 {
@@ -177,7 +161,7 @@ func (c *CLI) newProjectWatchCommand() *cobra.Command {
 				return c.watchProjectPolling(ctx, client, args, opts.Interval, opts.Live)
 			}
 			return c.watchProjectStream(ctx, client, args, opts.Live)
-		},
+		}),
 	}
 	cmd.Flags().DurationVar(&opts.Interval, "interval", opts.Interval, "Polling interval")
 	cmd.Flags().BoolVar(&opts.Poll, "poll", false, "Use polling instead of the default server-sent events stream")

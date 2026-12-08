@@ -19,11 +19,7 @@ func (c *CLI) newFindCommand() *cobra.Command {
 		Aliases: []string{"search"},
 		Short:   "Search visible tenants, projects, apps, domains, services, runtimes, and operations",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithClient(func(cmd *cobra.Command, args []string, client *Client) error {
 			response, err := client.SearchResources(args[0], normalizeFindTypes(types), limit)
 			if err != nil {
 				return err
@@ -32,7 +28,7 @@ func (c *CLI) newFindCommand() *cobra.Command {
 				return c.writeJSON(response)
 			}
 			return writeFindResponse(c.stdout, response)
-		},
+		}),
 	}
 	cmd.Flags().StringArrayVar(&types, "type", nil, "Restrict resource kind; repeat or pass comma-separated values")
 	cmd.Flags().IntVar(&limit, "limit", 50, "Maximum results to return")

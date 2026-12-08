@@ -29,15 +29,7 @@ func (c *CLI) newAppServiceListCommand() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List service bindings for an app",
 		Args:    cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			response, err := client.ListAppBindings(app.ID)
 			if err != nil {
 				return err
@@ -59,7 +51,7 @@ func (c *CLI) newAppServiceListCommand() *cobra.Command {
 				return err
 			}
 			return writeBindingTable(c.stdout, response.Bindings, response.BackingServices)
-		},
+		}),
 	}
 }
 
@@ -74,15 +66,7 @@ func (c *CLI) newAppServiceAttachCommand() *cobra.Command {
 		Aliases: []string{"bind"},
 		Short:   "Attach a backing service to an app",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			service, err := c.resolveNamedService(client, args[1])
 			if err != nil {
 				return err
@@ -114,7 +98,7 @@ func (c *CLI) newAppServiceAttachCommand() *cobra.Command {
 				kvPair{Key: "alias", Value: response.Binding.Alias},
 				kvPair{Key: "operation_id", Value: response.Operation.ID},
 			)
-		},
+		}),
 	}
 	cmd.Flags().StringVar(&opts.Alias, "alias", "", "Binding alias used to namespace credentials")
 	cmd.Flags().StringArrayVarP(&opts.Env, "env", "e", nil, "Extra KEY=VALUE env pairs to inject with the binding")
@@ -131,15 +115,7 @@ func (c *CLI) newAppServiceDetachCommand() *cobra.Command {
 		Aliases: []string{"unbind"},
 		Short:   "Detach a backing service from an app",
 		Args:    cobra.ExactArgs(2),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := c.newClient()
-			if err != nil {
-				return err
-			}
-			app, err := c.resolveNamedApp(client, args[0])
-			if err != nil {
-				return err
-			}
+		RunE: c.runWithNamedApp(func(cmd *cobra.Command, args []string, client *Client, app model.App) error {
 			bindings, err := client.ListAppBindings(app.ID)
 			if err != nil {
 				return err
@@ -170,7 +146,7 @@ func (c *CLI) newAppServiceDetachCommand() *cobra.Command {
 				kvPair{Key: "service_name", Value: service.Name},
 				kvPair{Key: "operation_id", Value: response.Operation.ID},
 			)
-		},
+		}),
 	}
 	cmd.Flags().BoolVar(&opts.Wait, "wait", opts.Wait, "Wait for the deploy operation to complete")
 	return cmd
