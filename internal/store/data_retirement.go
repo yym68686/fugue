@@ -18,11 +18,11 @@ var ErrDataWorkspaceRetiring = errors.New("data workspace is retiring; new refer
 // The normal progress-update path only needs the immutable workspace identity.
 // Do not read large manifests or signed transfer plans just to check a freeze.
 func (s *Store) dataTransferWorkspaceID(id string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var workspaceID string
-	err := s.db.QueryRowContext(ctx, `SELECT workspace_id FROM fugue_data_transfers WHERE id=$1`, id).Scan(&workspaceID)
-	return workspaceID, mapDBErr(err)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (string, error) {
+		var workspaceID string
+		err := s.db.QueryRowContext(ctx, `SELECT workspace_id FROM fugue_data_transfers WHERE id=$1`, id).Scan(&workspaceID)
+		return workspaceID, mapDBErr(err)
+	})
 }
 
 func (s *Store) checkDataBackupTargetActive(target model.BackupTarget, tenant string) error {
@@ -51,15 +51,15 @@ func (s *Store) checkDataBackupTargetActive(target model.BackupTarget, tenant st
 }
 
 func (s *Store) DataWorkspaceRetirement(id string) (model.StorageMaintenanceJob, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var raw []byte
-	var j model.StorageMaintenanceJob
-	if err := s.db.QueryRowContext(ctx, `SELECT body FROM fugue_storage_maintenance_jobs WHERE kind='workspace-retire' AND scope_id=$1 AND body->>'execute'='true' ORDER BY updated_at DESC LIMIT 1`, id).Scan(&raw); err != nil {
-		return j, mapDBErr(err)
-	}
-	err := json.Unmarshal(raw, &j)
-	return j, err
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.StorageMaintenanceJob, error) {
+		var raw []byte
+		var j model.StorageMaintenanceJob
+		if err := s.db.QueryRowContext(ctx, `SELECT body FROM fugue_storage_maintenance_jobs WHERE kind='workspace-retire' AND scope_id=$1 AND body->>'execute'='true' ORDER BY updated_at DESC LIMIT 1`, id).Scan(&raw); err != nil {
+			return j, mapDBErr(err)
+		}
+		err := json.Unmarshal(raw, &j)
+		return j, err
+	})
 }
 
 func (s *Store) checkDataWorkspaceActive(id string) error {

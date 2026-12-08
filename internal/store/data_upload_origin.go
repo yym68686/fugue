@@ -34,48 +34,48 @@ func (s *Store) UpdateDataTransferUploadOrigins(v model.DataTransfer, origins []
 	if err != nil {
 		return model.DataTransfer{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	var updated model.DataTransfer
-	acquired, err := s.withAdvisoryLock(ctx, DataReferenceLock, func(ctx context.Context, conn *sql.Conn) error {
-		tx, err := conn.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		var retiring bool
-		err = tx.QueryRowContext(ctx, `
+	return withTimeoutValue(s, 30*time.Second, func(ctx context.Context) (model.DataTransfer, error) {
+		var updated model.DataTransfer
+		acquired, err := s.withAdvisoryLock(ctx, DataReferenceLock, func(ctx context.Context, conn *sql.Conn) error {
+			tx, err := conn.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer tx.Rollback()
+			var retiring bool
+			err = tx.QueryRowContext(ctx, `
 SELECT EXISTS (
 	SELECT 1 FROM fugue_storage_maintenance_jobs j
 	WHERE j.kind='workspace-retire' AND j.scope_id=t.workspace_id AND j.body->>'execute'='true'
 )
 FROM fugue_data_transfers t WHERE t.id=$1 AND t.workspace_id=$2`, v.ID, v.WorkspaceID).Scan(&retiring)
-		if err != nil {
-			return mapDBErr(err)
-		}
-		if retiring {
-			return ErrDataWorkspaceRetiring
-		}
-		next, err := workspacetransfer.Update(ctx, tx, v)
-		if err != nil {
-			return err
-		}
-		var accepted bool
-		if err := tx.QueryRowContext(ctx, `
+			if err != nil {
+				return mapDBErr(err)
+			}
+			if retiring {
+				return ErrDataWorkspaceRetiring
+			}
+			next, err := workspacetransfer.Update(ctx, tx, v)
+			if err != nil {
+				return err
+			}
+			var accepted bool
+			if err := tx.QueryRowContext(ctx, `
 SELECT fugue_workspace_upload_origin.record_v1($1,$2,$3::jsonb)`, next.ID, next.UpdatedAt, batch).Scan(&accepted); err != nil {
-			return fmt.Errorf("persist multipart upload origin: %w", err)
+				return fmt.Errorf("persist multipart upload origin: %w", err)
+			}
+			if !accepted {
+				return ErrConflict
+			}
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+			updated = next
+			return nil
+		})
+		if err == nil && !acquired {
+			err = ErrConflict
 		}
-		if !accepted {
-			return ErrConflict
-		}
-		if err := tx.Commit(); err != nil {
-			return err
-		}
-		updated = next
-		return nil
+		return updated, err
 	})
-	if err == nil && !acquired {
-		err = ErrConflict
-	}
-	return updated, err
 }

@@ -36,10 +36,6 @@ func (s *Store) ListPlatformRuntimeFacts(ctx context.Context, filter PlatformRun
 	if filter.Limit < 1 || filter.Limit > 1000 {
 		return nil, ErrInvalidInput
 	}
-	return s.pgListPlatformRuntimeFacts(ctx, filter)
-}
-
-func (s *Store) pgListPlatformRuntimeFacts(ctx context.Context, filter PlatformRuntimeFactFilter) ([]model.AuditEvent, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	args := []any{}

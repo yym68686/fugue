@@ -220,28 +220,6 @@ func (s *Store) RecordAppMigrationLedger(ledger model.AppMigrationLedger) (model
 	return ledger, nil
 }
 
-func (s *Store) ListAppMigrationLedgers(filter model.OperationEvidenceFilter) ([]model.AppMigrationLedger, error) {
-	filter.Types = []string{
-		model.OperationEvidenceTypeMigrationStarted,
-		model.OperationEvidenceTypeMigrationCompleted,
-		model.OperationEvidenceTypeMigrationFailed,
-	}
-	filter.IncludeMigrationLedger = true
-	filter.Limit = unboundedMigrationEvidenceLimit
-	ledgers, err := s.listAppMigrationLedgerArchive(filter)
-	if err != nil {
-		return nil, err
-	}
-	out := append([]model.AppMigrationLedger(nil), ledgers...)
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
-			return out[i].ID > out[j].ID
-		}
-		return out[i].UpdatedAt.After(out[j].UpdatedAt)
-	})
-	return out, nil
-}
-
 func (s *Store) LatestAppMigrationLedger(operationID string) (model.AppMigrationLedger, bool, error) {
 	return s.pgLatestAppMigrationLedgerArchive(operationID)
 }

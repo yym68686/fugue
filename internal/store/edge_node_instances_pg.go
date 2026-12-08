@@ -21,23 +21,23 @@ const (
 )
 
 func (s *Store) pgVerifyEdgeInstanceFencing() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return fmt.Errorf("begin edge instance migration verification: %w", err)
-	}
-	defer tx.Rollback()
-	if err := verifyEdgeInstanceMigrationReceipt(ctx, tx); err != nil {
-		return err
-	}
-	if err := edgeactivationpg.VerifySnapshot(ctx, tx); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit edge instance migration verification: %w", err)
-	}
-	return nil
+	return s.withTimeout(30*time.Second, func(ctx context.Context) error {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			return fmt.Errorf("begin edge instance migration verification: %w", err)
+		}
+		defer tx.Rollback()
+		if err := verifyEdgeInstanceMigrationReceipt(ctx, tx); err != nil {
+			return err
+		}
+		if err := edgeactivationpg.VerifySnapshot(ctx, tx); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit edge instance migration verification: %w", err)
+		}
+		return nil
+	})
 }
 
 type edgeInstanceMigrationReceipt struct {
@@ -99,7 +99,7 @@ func (s *Store) pgListEdgeNodeInstances(edgeGroupID string) ([]model.EdgeNodeIns
 }
 
 func (s *Store) pgUpdateEdgeInstanceHeartbeatAt(instance model.EdgeNodeInstance, _ time.Time) (model.EdgeNodeInstance, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return edgeactivationpg.UpdateHeartbeat(ctx, s.db, instance)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.EdgeNodeInstance, error) {
+		return edgeactivationpg.UpdateHeartbeat(ctx, s.db, instance)
+	})
 }

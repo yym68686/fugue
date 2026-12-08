@@ -40,9 +40,9 @@ func (s *Store) rememberCompilerDNSInput(snapshot platformconfig.RuntimeSnapshot
 // holds byte positions and hashes, never receipt bodies or validation results.
 // Cold/legacy inputs retain the full verified read path.
 func (s *Store) GetPlatformCompilerInputDNSSelections(digest string, needed func(CompilerDNSSelectionSummary) bool) (CompilerInputDNSSelections, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return s.GetPlatformCompilerInputDNSSelectionsContext(ctx, digest, needed)
+	return withTimeoutValue(s, 30*time.Second, func(ctx context.Context) (CompilerInputDNSSelections, error) {
+		return s.GetPlatformCompilerInputDNSSelectionsContext(ctx, digest, needed)
+	})
 }
 
 // GetPlatformCompilerInputDNSSelectionsContext lets an explicitly bounded

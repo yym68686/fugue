@@ -35,35 +35,6 @@ func (s *Store) bindAppReleaseWorkload(ctx context.Context, expected model.AppRe
 	if err := ctx.Err(); err != nil {
 		return model.AppRelease{}, err
 	}
-	return s.pgBindAppReleaseWorkload(ctx, expected, workload, source)
-}
-
-func bindReleaseWorkload(current, expected model.AppRelease, op model.Operation, workload model.AppReleaseWorkload) (model.AppRelease, error) {
-	if current.AppID != expected.AppID || current.TenantID != expected.TenantID || op.AppID != current.AppID ||
-		op.TenantID != current.TenantID || op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
-		return model.AppRelease{}, ErrConflict
-	}
-	if current.RevisionWorkload != nil {
-		prior := *current.RevisionWorkload
-		prior.BoundAt = time.Time{}
-		if prior != workload {
-			return model.AppRelease{}, ErrConflict
-		}
-		return current, nil
-	}
-	if !current.UpdatedAt.Equal(expected.UpdatedAt) || current.Role != model.AppReleaseRoleCandidate ||
-		current.Status != model.AppReleaseStatusCreating || op.Status != model.OperationStatusRunning ||
-		current.DeploymentName != workload.DeploymentName || current.ServiceName != workload.ServiceName ||
-		current.RuntimeID != workload.RuntimeID || current.ResolvedImageRef != workload.ImageRef {
-		return model.AppRelease{}, ErrConflict
-	}
-	workload.BoundAt = time.Now().UTC().Truncate(time.Microsecond)
-	current.RevisionWorkload = &workload
-	current.UpdatedAt = workload.BoundAt
-	return current, nil
-}
-
-func (s *Store) pgBindAppReleaseWorkload(ctx context.Context, expected model.AppRelease, workload model.AppReleaseWorkload, source *model.Operation) (model.AppRelease, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -100,4 +71,29 @@ func (s *Store) pgBindAppReleaseWorkload(ctx context.Context, expected model.App
 		return model.AppRelease{}, mapDBErr(err)
 	}
 	return bound, nil
+}
+
+func bindReleaseWorkload(current, expected model.AppRelease, op model.Operation, workload model.AppReleaseWorkload) (model.AppRelease, error) {
+	if current.AppID != expected.AppID || current.TenantID != expected.TenantID || op.AppID != current.AppID ||
+		op.TenantID != current.TenantID || op.Type != model.OperationTypeDeploy || op.DesiredSpec == nil {
+		return model.AppRelease{}, ErrConflict
+	}
+	if current.RevisionWorkload != nil {
+		prior := *current.RevisionWorkload
+		prior.BoundAt = time.Time{}
+		if prior != workload {
+			return model.AppRelease{}, ErrConflict
+		}
+		return current, nil
+	}
+	if !current.UpdatedAt.Equal(expected.UpdatedAt) || current.Role != model.AppReleaseRoleCandidate ||
+		current.Status != model.AppReleaseStatusCreating || op.Status != model.OperationStatusRunning ||
+		current.DeploymentName != workload.DeploymentName || current.ServiceName != workload.ServiceName ||
+		current.RuntimeID != workload.RuntimeID || current.ResolvedImageRef != workload.ImageRef {
+		return model.AppRelease{}, ErrConflict
+	}
+	workload.BoundAt = time.Now().UTC().Truncate(time.Microsecond)
+	current.RevisionWorkload = &workload
+	current.UpdatedAt = workload.BoundAt
+	return current, nil
 }

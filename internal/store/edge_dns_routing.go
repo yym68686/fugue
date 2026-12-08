@@ -13,17 +13,6 @@ import (
 
 func (s *Store) ListEdgeDNSRoutingDecisions(hostname string) ([]model.EdgeDNSRoutingDecision, error) {
 	hostname = edgeactivation.NormalizeHostname(hostname)
-	return s.pgListEdgeDNSRoutingDecisions(hostname)
-}
-
-func (s *Store) UpsertEdgeDNSRoutingDecisions(decisions []model.EdgeDNSRoutingDecision) error {
-	if len(decisions) == 0 {
-		return nil
-	}
-	return s.pgUpsertEdgeDNSRoutingDecisions(decisions)
-}
-
-func (s *Store) pgListEdgeDNSRoutingDecisions(hostname string) ([]model.EdgeDNSRoutingDecision, error) {
 	if err := s.ensureDatabaseReady(); err != nil {
 		return nil, err
 	}
@@ -80,7 +69,10 @@ WHERE 1=1
 	return decisions, nil
 }
 
-func (s *Store) pgUpsertEdgeDNSRoutingDecisions(decisions []model.EdgeDNSRoutingDecision) error {
+func (s *Store) UpsertEdgeDNSRoutingDecisions(decisions []model.EdgeDNSRoutingDecision) error {
+	if len(decisions) == 0 {
+		return nil
+	}
 	if err := s.ensureDatabaseReady(); err != nil {
 		return err
 	}

@@ -56,13 +56,13 @@ FROM fugue_edge_nodes`
 }
 
 func (s *Store) pgEdgeGroupExists(edgeGroupID string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var exists bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM fugue_edge_groups WHERE id = $1)`, edgeGroupID).Scan(&exists); err != nil {
-		return false, fmt.Errorf("check edge group existence: %w", err)
-	}
-	return exists, nil
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (bool, error) {
+		var exists bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM fugue_edge_groups WHERE id = $1)`, edgeGroupID).Scan(&exists); err != nil {
+			return false, fmt.Errorf("check edge group existence: %w", err)
+		}
+		return exists, nil
+	})
 }
 
 func (s *Store) pgGetEdgeNode(edgeID string) (model.EdgeNode, model.EdgeGroup, error) {
@@ -125,23 +125,23 @@ func (s *Store) pgCreateEdgeNodeToken(node model.EdgeNode) (model.EdgeNode, stri
 }
 
 func (s *Store) pgRecordEdgeRouteSync(edgeID string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	now := time.Now().UTC()
-	result, err := s.db.ExecContext(ctx, `
+	return s.withTimeout(10*time.Second, func(ctx context.Context) error {
+		now := time.Now().UTC()
+		result, err := s.db.ExecContext(ctx, `
 UPDATE fugue_edge_nodes SET last_seen_at = $2, updated_at = $2 WHERE id = $1
 `, edgeID, now)
-	if err != nil {
-		return mapDBErr(err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("check edge route sync activity update: %w", err)
-	}
-	if affected == 0 {
-		return ErrNotFound
-	}
-	return nil
+		if err != nil {
+			return mapDBErr(err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("check edge route sync activity update: %w", err)
+		}
+		if affected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (s *Store) pgUpdateEdgeHeartbeat(node model.EdgeNode) (model.EdgeNode, model.EdgeGroup, error) {

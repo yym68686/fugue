@@ -25,12 +25,6 @@ func (s *Store) GetActiveManagedPostgresLifecycleOperation(
 	if tenantID == "" || appID == "" || serviceID == "" || !isManagedPostgresLifecycleOperationType(operationType) {
 		return model.Operation{}, false, ErrInvalidInput
 	}
-	return s.pgGetActiveManagedPostgresLifecycleOperation(tenantID, appID, serviceID, operationType)
-}
-
-func (s *Store) pgGetActiveManagedPostgresLifecycleOperation(
-	tenantID, appID, serviceID, operationType string,
-) (model.Operation, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 

@@ -11,70 +11,69 @@ import (
 )
 
 func (s *Store) pgListHostedZones(tenantID string, platformAdmin bool) ([]model.HostedZone, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.HostedZone, error) {
 
-	query := hostedZoneSelect() + ` WHERE status <> $1`
-	args := []any{model.HostedZoneStatusDeleted}
-	if !platformAdmin {
-		args = append(args, strings.TrimSpace(tenantID))
-		query += fmt.Sprintf(" AND tenant_id = $%d", len(args))
-	}
-	query += ` ORDER BY zone_name ASC`
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list hosted dns zones: %w", err)
-	}
-	defer rows.Close()
-	zones := []model.HostedZone{}
-	for rows.Next() {
-		zone, err := scanHostedZone(rows)
-		if err != nil {
-			return nil, err
+		query := hostedZoneSelect() + ` WHERE status <> $1`
+		args := []any{model.HostedZoneStatusDeleted}
+		if !platformAdmin {
+			args = append(args, strings.TrimSpace(tenantID))
+			query += fmt.Sprintf(" AND tenant_id = $%d", len(args))
 		}
-		zones = append(zones, zone)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate hosted dns zones: %w", err)
-	}
-	return zones, nil
+		query += ` ORDER BY zone_name ASC`
+		rows, err := s.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("list hosted dns zones: %w", err)
+		}
+		defer rows.Close()
+		zones := []model.HostedZone{}
+		for rows.Next() {
+			zone, err := scanHostedZone(rows)
+			if err != nil {
+				return nil, err
+			}
+			zones = append(zones, zone)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("iterate hosted dns zones: %w", err)
+		}
+		return zones, nil
+	})
 }
 
 func (s *Store) pgGetHostedZoneByName(zoneName string) (model.HostedZone, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	zone, err := scanHostedZone(s.db.QueryRowContext(ctx, hostedZoneSelect()+`
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.HostedZone, error) {
+		zone, err := scanHostedZone(s.db.QueryRowContext(ctx, hostedZoneSelect()+`
 WHERE lower(zone_name) = lower($1)
   AND status <> $2
 `, zoneName, model.HostedZoneStatusDeleted))
-	if err != nil {
-		return model.HostedZone{}, mapDBErr(err)
-	}
-	return zone, nil
+		if err != nil {
+			return model.HostedZone{}, mapDBErr(err)
+		}
+		return zone, nil
+	})
 }
 
 func (s *Store) pgPutHostedZone(zone model.HostedZone, actors []model.Principal) (model.HostedZone, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	parentNSJSON, err := marshalJSON(zone.ParentNameservers)
-	if err != nil {
-		return model.HostedZone{}, err
-	}
-	expectedNSJSON, err := marshalJSON(zone.ExpectedNameservers)
-	if err != nil {
-		return model.HostedZone{}, err
-	}
-	now := time.Now().UTC()
-	if zone.CreatedAt.IsZero() {
-		zone.CreatedAt = now
-	}
-	zone.UpdatedAt = now
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.HostedZone{}, err
-	}
-	defer tx.Rollback()
-	row := tx.QueryRowContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.HostedZone, error) {
+		parentNSJSON, err := marshalJSON(zone.ParentNameservers)
+		if err != nil {
+			return model.HostedZone{}, err
+		}
+		expectedNSJSON, err := marshalJSON(zone.ExpectedNameservers)
+		if err != nil {
+			return model.HostedZone{}, err
+		}
+		now := time.Now().UTC()
+		if zone.CreatedAt.IsZero() {
+			zone.CreatedAt = now
+		}
+		zone.UpdatedAt = now
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.HostedZone{}, err
+		}
+		defer tx.Rollback()
+		row := tx.QueryRowContext(ctx, `
 INSERT INTO fugue_dns_zones (
 	id, tenant_id, project_id, zone_name, status, delegation_status,
 	parent_nameservers_json, expected_nameservers_json, created_by,
@@ -90,106 +89,107 @@ RETURNING id, tenant_id, project_id, zone_name, status, delegation_status,
 	parent_nameservers_json, expected_nameservers_json, created_by,
 	last_checked_at, last_message, created_at, updated_at
 `, zone.ID, zone.TenantID, zone.ProjectID, zone.ZoneName, zone.Status, zone.DelegationStatus,
-		parentNSJSON, expectedNSJSON, zone.CreatedBy, zone.LastCheckedAt, zone.LastMessage, zone.CreatedAt, zone.UpdatedAt)
-	stored, err := scanHostedZone(row)
-	if err == sql.ErrNoRows {
-		return model.HostedZone{}, ErrConflict
-	}
-	if err != nil {
-		return model.HostedZone{}, mapDBErr(err)
-	}
-	var event *model.AuditEvent
-	if zone.ID == stored.ID {
-		event = mutationEvent(actors, "dns.zone.create", "dns_zone", stored.ID, stored.TenantID)
-	}
-	return stored, s.commitMutation(ctx, tx, event)
+			parentNSJSON, expectedNSJSON, zone.CreatedBy, zone.LastCheckedAt, zone.LastMessage, zone.CreatedAt, zone.UpdatedAt)
+		stored, err := scanHostedZone(row)
+		if err == sql.ErrNoRows {
+			return model.HostedZone{}, ErrConflict
+		}
+		if err != nil {
+			return model.HostedZone{}, mapDBErr(err)
+		}
+		var event *model.AuditEvent
+		if zone.ID == stored.ID {
+			event = mutationEvent(actors, "dns.zone.create", "dns_zone", stored.ID, stored.TenantID)
+		}
+		return stored, s.commitMutation(ctx, tx, event)
+	})
 }
 
 func (s *Store) pgUpdateHostedZoneStatus(zone model.HostedZone) (model.HostedZone, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	parent, err := marshalJSON(zone.ParentNameservers)
-	if err != nil {
-		return model.HostedZone{}, err
-	}
-	expected, err := marshalJSON(zone.ExpectedNameservers)
-	if err != nil {
-		return model.HostedZone{}, err
-	}
-	stored, err := scanHostedZone(s.db.QueryRowContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.HostedZone, error) {
+		parent, err := marshalJSON(zone.ParentNameservers)
+		if err != nil {
+			return model.HostedZone{}, err
+		}
+		expected, err := marshalJSON(zone.ExpectedNameservers)
+		if err != nil {
+			return model.HostedZone{}, err
+		}
+		stored, err := scanHostedZone(s.db.QueryRowContext(ctx, `
 UPDATE fugue_dns_zones SET status=$1, delegation_status=$2, parent_nameservers_json=$3,
 expected_nameservers_json=$4, last_message=$5, last_checked_at=$6, updated_at=clock_timestamp()
 WHERE id=$7 AND tenant_id=$8 AND project_id=$9 AND updated_at=$10 AND status <> 'deleted'
 RETURNING id, tenant_id, project_id, zone_name, status, delegation_status,
  parent_nameservers_json, expected_nameservers_json, created_by, last_checked_at, last_message, created_at, updated_at`,
-		zone.Status, zone.DelegationStatus, parent, expected, zone.LastMessage, zone.LastCheckedAt, zone.ID, zone.TenantID, zone.ProjectID, zone.UpdatedAt))
-	if err == sql.ErrNoRows {
-		return model.HostedZone{}, ErrConflict
-	}
-	return stored, mapDBErr(err)
+			zone.Status, zone.DelegationStatus, parent, expected, zone.LastMessage, zone.LastCheckedAt, zone.ID, zone.TenantID, zone.ProjectID, zone.UpdatedAt))
+		if err == sql.ErrNoRows {
+			return model.HostedZone{}, ErrConflict
+		}
+		return stored, mapDBErr(err)
+	})
 }
 
 func (s *Store) pgDeleteHostedZone(expected model.HostedZone, actors []model.Principal) (model.HostedZone, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.HostedZone{}, fmt.Errorf("begin delete hosted dns zone transaction: %w", err)
-	}
-	defer tx.Rollback()
-	zone, err := scanHostedZone(tx.QueryRowContext(ctx, hostedZoneSelect()+`
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.HostedZone, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.HostedZone{}, fmt.Errorf("begin delete hosted dns zone transaction: %w", err)
+		}
+		defer tx.Rollback()
+		zone, err := scanHostedZone(tx.QueryRowContext(ctx, hostedZoneSelect()+`
 WHERE id=$1 AND status <> $2 AND tenant_id=$3 AND project_id=$4
 FOR UPDATE
 `, expected.ID, model.HostedZoneStatusDeleted, expected.TenantID, expected.ProjectID))
-	if err != nil {
-		return model.HostedZone{}, mapDBErr(err)
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE fugue_dns_zones SET status = $2, updated_at = $3 WHERE id = $1`, zone.ID, model.HostedZoneStatusDeleted, time.Now().UTC()); err != nil {
-		return model.HostedZone{}, fmt.Errorf("mark hosted dns zone deleted: %w", err)
-	}
-	if err := s.commitMutation(ctx, tx, mutationEvent(actors, "dns.zone.delete", "dns_zone", zone.ID, zone.TenantID)); err != nil {
-		return model.HostedZone{}, fmt.Errorf("commit delete hosted dns zone transaction: %w", err)
-	}
-	return zone, nil
+		if err != nil {
+			return model.HostedZone{}, mapDBErr(err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE fugue_dns_zones SET status = $2, updated_at = $3 WHERE id = $1`, zone.ID, model.HostedZoneStatusDeleted, time.Now().UTC()); err != nil {
+			return model.HostedZone{}, fmt.Errorf("mark hosted dns zone deleted: %w", err)
+		}
+		if err := s.commitMutation(ctx, tx, mutationEvent(actors, "dns.zone.delete", "dns_zone", zone.ID, zone.TenantID)); err != nil {
+			return model.HostedZone{}, fmt.Errorf("commit delete hosted dns zone transaction: %w", err)
+		}
+		return zone, nil
+	})
 }
 
 func (s *Store) pgListDNSRecords(zoneID string) ([]model.DNSRecord, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, dnsRecordSelect()+`
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DNSRecord, error) {
+		rows, err := s.db.QueryContext(ctx, dnsRecordSelect()+`
 WHERE zone_id = $1
   AND status <> $2
 ORDER BY fqdn ASC, type ASC, id ASC
 `, zoneID, model.DNSRecordStatusDisabled)
-	if err != nil {
-		return nil, fmt.Errorf("list hosted dns records: %w", err)
-	}
-	defer rows.Close()
-	records := []model.DNSRecord{}
-	for rows.Next() {
-		record, err := scanDNSRecord(rows)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("list hosted dns records: %w", err)
 		}
-		records = append(records, record)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate hosted dns records: %w", err)
-	}
-	return records, nil
+		defer rows.Close()
+		records := []model.DNSRecord{}
+		for rows.Next() {
+			record, err := scanDNSRecord(rows)
+			if err != nil {
+				return nil, err
+			}
+			records = append(records, record)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("iterate hosted dns records: %w", err)
+		}
+		return records, nil
+	})
 }
 
 func (s *Store) pgGetDNSRecord(zoneID, recordID string) (model.DNSRecord, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	record, err := scanDNSRecord(s.db.QueryRowContext(ctx, dnsRecordSelect()+`
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DNSRecord, error) {
+		record, err := scanDNSRecord(s.db.QueryRowContext(ctx, dnsRecordSelect()+`
 WHERE zone_id = $1
   AND id = $2
 `, zoneID, recordID))
-	if err != nil {
-		return model.DNSRecord{}, mapDBErr(err)
-	}
-	return record, nil
+		if err != nil {
+			return model.DNSRecord{}, mapDBErr(err)
+		}
+		return record, nil
+	})
 }
 
 func (s *Store) pgPutDNSRecord(zone model.HostedZone, record model.DNSRecord, overwrite bool) (model.DNSRecord, error) {
@@ -202,93 +202,93 @@ func (s *Store) pgPutDNSRecord(zone model.HostedZone, record model.DNSRecord, ov
 // Patches must read the current row inside this transaction, not carry an
 // unlocked copy of reconciled fields across the lock boundary.
 func (s *Store) pgWriteDNSRecord(zone model.HostedZone, overwrite bool, prepare func(context.Context, *sql.Tx) (model.DNSRecord, error)) (model.DNSRecord, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DNSRecord{}, fmt.Errorf("begin put hosted dns record transaction: %w", err)
-	}
-	defer tx.Rollback()
-	if _, err := scanHostedZone(tx.QueryRowContext(ctx, hostedZoneSelect()+`
+	return withTimeoutValue(s, 15*time.Second, func(ctx context.Context) (model.DNSRecord, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.DNSRecord{}, fmt.Errorf("begin put hosted dns record transaction: %w", err)
+		}
+		defer tx.Rollback()
+		if _, err := scanHostedZone(tx.QueryRowContext(ctx, hostedZoneSelect()+`
 WHERE id = $1
   AND status NOT IN ($2, 'pending_ownership') AND tenant_id=$3 AND project_id=$4
 FOR UPDATE
 `, zone.ID, model.HostedZoneStatusDeleted, zone.TenantID, zone.ProjectID)); err != nil {
-		return model.DNSRecord{}, mapDBErr(err)
-	}
-	record, err := prepare(ctx, tx)
-	if err != nil {
-		return model.DNSRecord{}, err
-	}
-	existingRecords, err := pgListDNSRecordsTx(ctx, tx, zone.ID)
-	if err != nil {
-		return model.DNSRecord{}, err
-	}
-	if err := validateDNSRecordConflicts(record, existingRecords, overwrite); err != nil {
-		return model.DNSRecord{}, err
-	}
-	stored, err := pgUpsertDNSRecordTx(ctx, tx, record)
-	if err != nil {
-		return model.DNSRecord{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.DNSRecord{}, fmt.Errorf("commit put hosted dns record transaction: %w", err)
-	}
-	return stored, nil
+			return model.DNSRecord{}, mapDBErr(err)
+		}
+		record, err := prepare(ctx, tx)
+		if err != nil {
+			return model.DNSRecord{}, err
+		}
+		existingRecords, err := pgListDNSRecordsTx(ctx, tx, zone.ID)
+		if err != nil {
+			return model.DNSRecord{}, err
+		}
+		if err := validateDNSRecordConflicts(record, existingRecords, overwrite); err != nil {
+			return model.DNSRecord{}, err
+		}
+		stored, err := pgUpsertDNSRecordTx(ctx, tx, record)
+		if err != nil {
+			return model.DNSRecord{}, err
+		}
+		if err := tx.Commit(); err != nil {
+			return model.DNSRecord{}, fmt.Errorf("commit put hosted dns record transaction: %w", err)
+		}
+		return stored, nil
+	})
 }
 
 func (s *Store) pgDeleteDNSRecord(zoneID, recordID string) (model.DNSRecord, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	record, err := scanDNSRecord(s.db.QueryRowContext(ctx, dnsRecordSelect()+`
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DNSRecord, error) {
+		record, err := scanDNSRecord(s.db.QueryRowContext(ctx, dnsRecordSelect()+`
 WHERE zone_id = $1
   AND id = $2
 `, zoneID, recordID))
-	if err != nil {
-		return model.DNSRecord{}, mapDBErr(err)
-	}
-	if _, err := s.db.ExecContext(ctx, `DELETE FROM fugue_dns_records WHERE zone_id = $1 AND id = $2`, zoneID, recordID); err != nil {
-		return model.DNSRecord{}, fmt.Errorf("delete hosted dns record: %w", err)
-	}
-	return record, nil
+		if err != nil {
+			return model.DNSRecord{}, mapDBErr(err)
+		}
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM fugue_dns_records WHERE zone_id = $1 AND id = $2`, zoneID, recordID); err != nil {
+			return model.DNSRecord{}, fmt.Errorf("delete hosted dns record: %w", err)
+		}
+		return record, nil
+	})
 }
 
 func (s *Store) pgDeleteDNSRecordsBySourceRef(zoneID, source, sourceRefType, sourceRefID string) ([]model.DNSRecord, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, dnsRecordSelect()+`
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DNSRecord, error) {
+		rows, err := s.db.QueryContext(ctx, dnsRecordSelect()+`
 WHERE zone_id = $1
   AND source = $2
   AND source_ref_type = $3
   AND source_ref_id = $4
 `, zoneID, source, sourceRefType, sourceRefID)
-	if err != nil {
-		return nil, fmt.Errorf("list hosted dns records by source ref: %w", err)
-	}
-	records := []model.DNSRecord{}
-	for rows.Next() {
-		record, err := scanDNSRecord(rows)
 		if err != nil {
-			rows.Close()
-			return nil, err
+			return nil, fmt.Errorf("list hosted dns records by source ref: %w", err)
 		}
-		records = append(records, record)
-	}
-	if err := rows.Err(); err != nil {
+		records := []model.DNSRecord{}
+		for rows.Next() {
+			record, err := scanDNSRecord(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			records = append(records, record)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("iterate hosted dns records by source ref: %w", err)
+		}
 		rows.Close()
-		return nil, fmt.Errorf("iterate hosted dns records by source ref: %w", err)
-	}
-	rows.Close()
-	if _, err := s.db.ExecContext(ctx, `
+		if _, err := s.db.ExecContext(ctx, `
 DELETE FROM fugue_dns_records
 WHERE zone_id = $1
   AND source = $2
   AND source_ref_type = $3
   AND source_ref_id = $4
 `, zoneID, source, sourceRefType, sourceRefID); err != nil {
-		return nil, fmt.Errorf("delete hosted dns records by source ref: %w", err)
-	}
-	return records, nil
+			return nil, fmt.Errorf("delete hosted dns records by source ref: %w", err)
+		}
+		return records, nil
+	})
 }
 
 func pgListDNSRecordsTx(ctx context.Context, tx *sql.Tx, zoneID string) ([]model.DNSRecord, error) {

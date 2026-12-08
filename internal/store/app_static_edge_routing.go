@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fugue/internal/model"
 	"time"
 )
@@ -25,22 +26,17 @@ func (s *Store) SetAppStaticEdgeRouting(id, revision string, routing *model.AppS
 		app.UpdatedAt = time.Now().UTC()
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.App{}, err
-	}
-	defer tx.Rollback()
-	app, err := s.pgGetAppTx(ctx, tx, id, true)
-	if err != nil {
-		return app, mapDBErr(err)
-	}
-	if err = update(&app); err != nil {
-		return model.App{}, err
-	}
-	if err = s.pgUpdateAppTx(ctx, tx, app); err != nil {
-		return model.App{}, mapDBErr(err)
-	}
-	return app, tx.Commit()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.App, error) {
+		app, err := s.pgGetAppTx(ctx, tx, id, true)
+		if err != nil {
+			return app, mapDBErr(err)
+		}
+		if err = update(&app); err != nil {
+			return model.App{}, err
+		}
+		if err = s.pgUpdateAppTx(ctx, tx, app); err != nil {
+			return model.App{}, mapDBErr(err)
+		}
+		return app, nil
+	})
 }

@@ -58,34 +58,34 @@ func (s *Store) ListAppRecoveries(appID string) ([]model.AppRecoveryRecord, erro
 	if err := s.ensureDatabaseReady(); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT record_json FROM fugue_app_recoveries WHERE app_id=$1 ORDER BY id DESC`, appID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw []byte
-		var r model.AppRecoveryRecord
-		if err := rows.Scan(&raw); err != nil {
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.AppRecoveryRecord, error) {
+		rows, err := s.db.QueryContext(ctx, `SELECT record_json FROM fugue_app_recoveries WHERE app_id=$1 ORDER BY id DESC`, appID)
+		if err != nil {
 			return nil, err
 		}
-		if err := json.Unmarshal(raw, &r); err != nil {
-			return nil, err
+		defer rows.Close()
+		for rows.Next() {
+			var raw []byte
+			var r model.AppRecoveryRecord
+			if err := rows.Scan(&raw); err != nil {
+				return nil, err
+			}
+			if err := json.Unmarshal(raw, &r); err != nil {
+				return nil, err
+			}
+			out = append(out, r)
 		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+		return out, rows.Err()
+	})
 }
 
 func (s *Store) AppRecoveryHeld(appID string) (bool, error) {
 	if err := s.ensureDatabaseReady(); err != nil {
 		return false, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return pgRecoveryHeld(ctx, s.db, appID)
+	return withTimeoutValue(s, 5*time.Second, func(ctx context.Context) (bool, error) {
+		return pgRecoveryHeld(ctx, s.db, appID)
+	})
 }
 
 func pgRecoveryHeld(ctx context.Context, q interface {
@@ -118,131 +118,125 @@ func (s *Store) recoveryGuardedTx(ctx context.Context, appID string) (*sql.Tx, e
 
 // Serialize intent, hold, operations and cutover on the same app row.
 func (s *Store) mutateAppRecovery(appID string, traffic bool, fn func(*storeProjection) error) error {
-
 	if err := s.ensureDatabaseReady(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	app, err := s.pgGetAppTx(ctx, tx, appID, true)
-	if err != nil {
-		return mapDBErr(err)
-	}
-	st := storeProjection{Apps: []model.App{app}}
-	rows, err := tx.QueryContext(ctx, `SELECT record_json FROM fugue_app_recoveries WHERE app_id=$1 FOR UPDATE`, appID)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var raw []byte
-		var r model.AppRecoveryRecord
-		if err := rows.Scan(&raw); err != nil {
-			rows.Close()
-			return err
+	return s.withTx(15*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+		app, err := s.pgGetAppTx(ctx, tx, appID, true)
+		if err != nil {
+			return mapDBErr(err)
 		}
-		if err := json.Unmarshal(raw, &r); err != nil {
-			rows.Close()
-			return err
-		}
-		st.AppRecoveries = append(st.AppRecoveries, r)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	rows, err = tx.QueryContext(ctx, `SELECT id, status FROM fugue_operations WHERE app_id=$1 AND status IN ('pending','running','waiting-agent')`, appID)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var op model.Operation
-		op.AppID = appID
-		if err := rows.Scan(&op.ID, &op.Status); err != nil {
-			rows.Close()
-			return err
-		}
-		st.Operations = append(st.Operations, op)
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return err
-	}
-	if traffic {
-		releases, err := apprelease.ReleasesForRecovery(ctx, tx, appID)
+		st := storeProjection{Apps: []model.App{app}}
+		rows, err := tx.QueryContext(ctx, `SELECT record_json FROM fugue_app_recoveries WHERE app_id=$1 FOR UPDATE`, appID)
 		if err != nil {
 			return err
 		}
-		st.AppReleases = append(st.AppReleases, releases...)
-		p, e := apprelease.TrafficPolicyForUpdate(ctx, tx, appID)
-		if e == nil {
-			st.AppTrafficPolicies = append(st.AppTrafficPolicies, p)
-		} else if e != sql.ErrNoRows {
-			return e
-		}
-	}
-	beforeJSON, _ := json.Marshal(st)
-	var before storeProjection
-	if err := json.Unmarshal(beforeJSON, &before); err != nil {
-		return err
-	}
-	if err := fn(&st); err != nil {
-		return err
-	}
-	if !activeRecovery(before.AppRecoveries, appID) && activeRecovery(st.AppRecoveries, appID) {
-		now := time.Now().UTC()
-		billing, err := s.pgEnsureTenantBillingRecordTx(ctx, tx, app.TenantID, true, now)
-		if err != nil {
-			return err
-		}
-		capacityState, err := s.pgLoadTenantBillingStateTx(ctx, tx, app.TenantID)
-		if err != nil {
-			return err
-		}
-		if err := validateRecoveryCapacity(&capacityState, app, billing); err != nil {
-			return err
-		}
-	}
-	if !reflect.DeepEqual(before.Apps, st.Apps) {
-		if err := s.pgUpdateAppTx(ctx, tx, st.Apps[0]); err != nil {
-			return err
-		}
-	}
-	for _, r := range st.AppRecoveries {
-		raw, err := json.Marshal(r)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_app_recoveries (id,app_id,active,record_json) VALUES ($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET active=EXCLUDED.active,record_json=EXCLUDED.record_json`, r.ID, r.AppID, r.Active, raw); err != nil {
-			return err
-		}
-	}
-	if traffic {
-		repository := s.appReleases()
-		for _, r := range st.AppReleases {
-			i := findAppReleaseByID(before.AppReleases, r.ID)
-			if i < 0 {
-				_, err = repository.CreateTx(ctx, tx, r)
-			} else if !reflect.DeepEqual(before.AppReleases[i], r) {
-				_, err = repository.UpdateTx(ctx, tx, r)
+		for rows.Next() {
+			var raw []byte
+			var r model.AppRecoveryRecord
+			if err := rows.Scan(&raw); err != nil {
+				rows.Close()
+				return err
 			}
+			if err := json.Unmarshal(raw, &r); err != nil {
+				rows.Close()
+				return err
+			}
+			st.AppRecoveries = append(st.AppRecoveries, r)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		rows, err = tx.QueryContext(ctx, `SELECT id, status FROM fugue_operations WHERE app_id=$1 AND status IN ('pending','running','waiting-agent')`, appID)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var op model.Operation
+			op.AppID = appID
+			if err := rows.Scan(&op.ID, &op.Status); err != nil {
+				rows.Close()
+				return err
+			}
+			st.Operations = append(st.Operations, op)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		if traffic {
+			releases, err := apprelease.ReleasesForRecovery(ctx, tx, appID)
 			if err != nil {
 				return err
 			}
+			st.AppReleases = append(st.AppReleases, releases...)
+			p, e := apprelease.TrafficPolicyForUpdate(ctx, tx, appID)
+			if e == nil {
+				st.AppTrafficPolicies = append(st.AppTrafficPolicies, p)
+			} else if e != sql.ErrNoRows {
+				return e
+			}
 		}
-		for _, p := range st.AppTrafficPolicies {
-			if _, err := repository.SyncTrafficPolicyTx(ctx, tx, p, time.Time{}); err != nil {
+		beforeJSON, _ := json.Marshal(st)
+		var before storeProjection
+		if err := json.Unmarshal(beforeJSON, &before); err != nil {
+			return err
+		}
+		if err := fn(&st); err != nil {
+			return err
+		}
+		if !activeRecovery(before.AppRecoveries, appID) && activeRecovery(st.AppRecoveries, appID) {
+			now := time.Now().UTC()
+			billing, err := s.pgEnsureTenantBillingRecordTx(ctx, tx, app.TenantID, true, now)
+			if err != nil {
+				return err
+			}
+			capacityState, err := s.pgLoadTenantBillingStateTx(ctx, tx, app.TenantID)
+			if err != nil {
+				return err
+			}
+			if err := validateRecoveryCapacity(&capacityState, app, billing); err != nil {
 				return err
 			}
 		}
-	}
-	return tx.Commit()
+		if !reflect.DeepEqual(before.Apps, st.Apps) {
+			if err := s.pgUpdateAppTx(ctx, tx, st.Apps[0]); err != nil {
+				return err
+			}
+		}
+		for _, r := range st.AppRecoveries {
+			raw, err := json.Marshal(r)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_app_recoveries (id,app_id,active,record_json) VALUES ($1,$2,$3,$4) ON CONFLICT(id) DO UPDATE SET active=EXCLUDED.active,record_json=EXCLUDED.record_json`, r.ID, r.AppID, r.Active, raw); err != nil {
+				return err
+			}
+		}
+		if traffic {
+			repository := s.appReleases()
+			for _, r := range st.AppReleases {
+				i := findAppReleaseByID(before.AppReleases, r.ID)
+				if i < 0 {
+					_, err = repository.CreateTx(ctx, tx, r)
+				} else if !reflect.DeepEqual(before.AppReleases[i], r) {
+					_, err = repository.UpdateTx(ctx, tx, r)
+				}
+				if err != nil {
+					return err
+				}
+			}
+			for _, p := range st.AppTrafficPolicies {
+				if _, err := repository.SyncTrafficPolicyTx(ctx, tx, p, time.Time{}); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) StartAppRecovery(app model.App, req model.AppRecoveryStartRequest) (model.AppRecoveryRecord, error) {

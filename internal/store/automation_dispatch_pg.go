@@ -160,59 +160,59 @@ RETURNING `+automationActionDispatchSelectColumns,
 func (s *Store) pgListAutomationActionDispatches(
 	filter AutomationActionDispatchFilter,
 ) ([]model.AutomationActionDispatch, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.AutomationActionDispatch, error) {
 
-	args := make([]any, 0, 6)
-	clauses := make([]string, 0, 5)
-	if filter.TenantID != "" {
-		args = append(args, filter.TenantID)
-		clauses = append(clauses, fmt.Sprintf("tenant_id = $%d", len(args)))
-	}
-	if filter.ProjectID != "" {
-		args = append(args, filter.ProjectID)
-		clauses = append(clauses, fmt.Sprintf("project_id = $%d", len(args)))
-	}
-	if filter.PolicyID != "" {
-		args = append(args, filter.PolicyID)
-		clauses = append(clauses, fmt.Sprintf("policy_id = $%d", len(args)))
-	}
-	if filter.AppID != "" {
-		args = append(args, filter.AppID)
-		clauses = append(clauses, fmt.Sprintf("scope_type = 'app' AND scope_id = $%d", len(args)))
-	}
-	if filter.Status != "" {
-		args = append(args, filter.Status)
-		clauses = append(clauses, fmt.Sprintf("status = $%d", len(args)))
-	}
-	query := `SELECT ` + automationActionDispatchSelectColumns + `
+		args := make([]any, 0, 6)
+		clauses := make([]string, 0, 5)
+		if filter.TenantID != "" {
+			args = append(args, filter.TenantID)
+			clauses = append(clauses, fmt.Sprintf("tenant_id = $%d", len(args)))
+		}
+		if filter.ProjectID != "" {
+			args = append(args, filter.ProjectID)
+			clauses = append(clauses, fmt.Sprintf("project_id = $%d", len(args)))
+		}
+		if filter.PolicyID != "" {
+			args = append(args, filter.PolicyID)
+			clauses = append(clauses, fmt.Sprintf("policy_id = $%d", len(args)))
+		}
+		if filter.AppID != "" {
+			args = append(args, filter.AppID)
+			clauses = append(clauses, fmt.Sprintf("scope_type = 'app' AND scope_id = $%d", len(args)))
+		}
+		if filter.Status != "" {
+			args = append(args, filter.Status)
+			clauses = append(clauses, fmt.Sprintf("status = $%d", len(args)))
+		}
+		query := `SELECT ` + automationActionDispatchSelectColumns + `
 FROM fugue_automation_action_dispatches`
-	if len(clauses) > 0 {
-		query += `
+		if len(clauses) > 0 {
+			query += `
 WHERE ` + strings.Join(clauses, " AND ")
-	}
-	args = append(args, filter.Limit)
-	query += fmt.Sprintf(`
+		}
+		args = append(args, filter.Limit)
+		query += fmt.Sprintf(`
 ORDER BY created_at DESC, id DESC
 LIMIT $%d`, len(args))
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list automation dispatches: %w", err)
-	}
-	defer rows.Close()
-	dispatches := make([]model.AutomationActionDispatch, 0)
-	for rows.Next() {
-		dispatch, err := scanAutomationActionDispatch(rows)
+		rows, err := s.db.QueryContext(ctx, query, args...)
 		if err != nil {
-			return nil, fmt.Errorf("scan automation dispatch: %w", err)
+			return nil, fmt.Errorf("list automation dispatches: %w", err)
 		}
-		dispatches = append(dispatches, dispatch)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate automation dispatches: %w", err)
-	}
-	return dispatches, nil
+		defer rows.Close()
+		dispatches := make([]model.AutomationActionDispatch, 0)
+		for rows.Next() {
+			dispatch, err := scanAutomationActionDispatch(rows)
+			if err != nil {
+				return nil, fmt.Errorf("scan automation dispatch: %w", err)
+			}
+			dispatches = append(dispatches, dispatch)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, fmt.Errorf("iterate automation dispatches: %w", err)
+		}
+		return dispatches, nil
+	})
 }
 
 func (s *Store) pgGetAutomationActionDispatch(
@@ -220,36 +220,36 @@ func (s *Store) pgGetAutomationActionDispatch(
 	tenantID string,
 	platformAdmin bool,
 ) (model.AutomationActionDispatch, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	query := `SELECT ` + automationActionDispatchSelectColumns + `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.AutomationActionDispatch, error) {
+		query := `SELECT ` + automationActionDispatchSelectColumns + `
 FROM fugue_automation_action_dispatches
 WHERE id = $1`
-	args := []any{id}
-	if !platformAdmin {
-		args = append(args, tenantID)
-		query += ` AND tenant_id = $2`
-	}
-	dispatch, err := scanAutomationActionDispatch(s.db.QueryRowContext(ctx, query, args...))
-	if err != nil {
-		return model.AutomationActionDispatch{}, mapDBErr(err)
-	}
-	return dispatch, nil
+		args := []any{id}
+		if !platformAdmin {
+			args = append(args, tenantID)
+			query += ` AND tenant_id = $2`
+		}
+		dispatch, err := scanAutomationActionDispatch(s.db.QueryRowContext(ctx, query, args...))
+		if err != nil {
+			return model.AutomationActionDispatch{}, mapDBErr(err)
+		}
+		return dispatch, nil
+	})
 }
 
 func (s *Store) pgGetAutomationActionDispatchByIntent(
 	intentID string,
 ) (model.AutomationActionDispatch, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	dispatch, err := scanAutomationActionDispatch(s.db.QueryRowContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.AutomationActionDispatch, error) {
+		dispatch, err := scanAutomationActionDispatch(s.db.QueryRowContext(ctx, `
 SELECT `+automationActionDispatchSelectColumns+`
 FROM fugue_automation_action_dispatches
 WHERE intent_id = $1`, intentID))
-	if err != nil {
-		return model.AutomationActionDispatch{}, mapDBErr(err)
-	}
-	return dispatch, nil
+		if err != nil {
+			return model.AutomationActionDispatch{}, mapDBErr(err)
+		}
+		return dispatch, nil
+	})
 }
 
 func (s *Store) pgClaimAutomationActionDispatch(
@@ -404,18 +404,17 @@ func (s *Store) pgValidateAutomationActionDispatchFence(
 	version int64,
 	now time.Time,
 ) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var (
-		subjectKey string
-		status     string
-		rowToken   int64
-		rowVersion int64
-		expires    time.Time
-		lease      sql.NullTime
-		lastToken  int64
-	)
-	err := s.db.QueryRowContext(ctx, `
+	return s.withTimeout(10*time.Second, func(ctx context.Context) error {
+		var (
+			subjectKey string
+			status     string
+			rowToken   int64
+			rowVersion int64
+			expires    time.Time
+			lease      sql.NullTime
+			lastToken  int64
+		)
+		err := s.db.QueryRowContext(ctx, `
 SELECT d.tenant_id || E'\n' || d.scope_type || E'\n' || d.scope_id || E'\n' ||
 	d.action_type || E'\n' || d.subject,
 	d.status, d.fencing_token, d.version, d.expires_at, d.lease_expires_at,
@@ -427,21 +426,22 @@ SELECT d.tenant_id || E'\n' || d.scope_type || E'\n' || d.scope_id || E'\n' ||
 	), 0)
 FROM fugue_automation_action_dispatches d
 WHERE d.id = $1`,
-		id,
-	).Scan(&subjectKey, &status, &rowToken, &rowVersion, &expires, &lease, &lastToken)
-	if err != nil {
-		return mapDBErr(err)
-	}
-	if status != model.AutomationActionDispatchStatusClaimed &&
-		status != model.AutomationActionDispatchStatusExecuting {
-		return ErrConflict
-	}
-	if rowToken != fencingToken || rowVersion != version ||
-		!expires.After(now) || !lease.Valid || !lease.Time.After(now) ||
-		lastToken != fencingToken || strings.TrimSpace(subjectKey) == "" {
-		return ErrConflict
-	}
-	return nil
+			id,
+		).Scan(&subjectKey, &status, &rowToken, &rowVersion, &expires, &lease, &lastToken)
+		if err != nil {
+			return mapDBErr(err)
+		}
+		if status != model.AutomationActionDispatchStatusClaimed &&
+			status != model.AutomationActionDispatchStatusExecuting {
+			return ErrConflict
+		}
+		if rowToken != fencingToken || rowVersion != version ||
+			!expires.After(now) || !lease.Valid || !lease.Time.After(now) ||
+			lastToken != fencingToken || strings.TrimSpace(subjectKey) == "" {
+			return ErrConflict
+		}
+		return nil
+	})
 }
 
 func pgGetAutomationActionIntentByIDTx(

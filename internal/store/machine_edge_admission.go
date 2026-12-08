@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"time"
 
 	"fugue/internal/model"
@@ -9,25 +10,20 @@ import (
 )
 
 func (s *Store) AdmitMachineEdgeEnrollment(name, id string) (model.Machine, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Machine{}, err
-	}
-	defer tx.Rollback()
-	m, found, err := machines.FindByClusterNodeName(ctx, tx, name, true)
-	if err != nil {
-		return m, err
-	}
-	if !found {
-		return m, ErrNotFound
-	}
-	if err = machines.ApplyEdgeAdmission(&m, id); err != nil {
-		return m, err
-	}
-	if err = machines.Upsert(ctx, tx, m); err != nil {
-		return m, err
-	}
-	return m, tx.Commit()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.Machine, error) {
+		m, found, err := machines.FindByClusterNodeName(ctx, tx, name, true)
+		if err != nil {
+			return m, err
+		}
+		if !found {
+			return m, ErrNotFound
+		}
+		if err = machines.ApplyEdgeAdmission(&m, id); err != nil {
+			return m, err
+		}
+		if err = machines.Upsert(ctx, tx, m); err != nil {
+			return m, err
+		}
+		return m, nil
+	})
 }

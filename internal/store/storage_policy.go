@@ -14,10 +14,6 @@ func (s *Store) StoragePolicy() StoragePolicy {
 	return s.storagePolicy.Policy()
 }
 
-func ParseStoragePolicy(raw []byte) (StoragePolicy, error) {
-	return storagepolicy.Parse(raw)
-}
-
 func (s *Store) RunStoragePolicy(ctx context.Context, path string) {
 	if path == "" {
 		return

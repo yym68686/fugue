@@ -14,19 +14,6 @@ func (s *Store) RecordResourceUsageSamples(samples []model.ResourceUsageSample, 
 	if len(samples) == 0 && pruneBefore.IsZero() {
 		return nil
 	}
-	return s.pgRecordResourceUsageSamples(samples, pruneBefore)
-}
-
-func (s *Store) ListResourceUsageSamples(tenantID, targetKind, targetID string, since time.Time) ([]model.ResourceUsageSample, error) {
-	targetKind = strings.TrimSpace(targetKind)
-	targetID = strings.TrimSpace(targetID)
-	if targetKind == "" || targetID == "" {
-		return nil, ErrInvalidInput
-	}
-	return s.pgListResourceUsageSamples(tenantID, targetKind, targetID, since)
-}
-
-func (s *Store) pgRecordResourceUsageSamples(samples []model.ResourceUsageSample, pruneBefore time.Time) error {
 	if err := s.ensureDatabaseReady(); err != nil {
 		return err
 	}
@@ -83,7 +70,12 @@ ON CONFLICT (id) DO NOTHING
 	return nil
 }
 
-func (s *Store) pgListResourceUsageSamples(tenantID, targetKind, targetID string, since time.Time) ([]model.ResourceUsageSample, error) {
+func (s *Store) ListResourceUsageSamples(tenantID, targetKind, targetID string, since time.Time) ([]model.ResourceUsageSample, error) {
+	targetKind = strings.TrimSpace(targetKind)
+	targetID = strings.TrimSpace(targetID)
+	if targetKind == "" || targetID == "" {
+		return nil, ErrInvalidInput
+	}
 	if err := s.ensureDatabaseReady(); err != nil {
 		return nil, err
 	}

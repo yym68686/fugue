@@ -40,7 +40,7 @@ func (s *Store) HasVerifiedProducerPublication(scope, policyRelease string) (boo
 	if scope == "" || policyRelease == "" {
 		return false, ErrInvalidInput
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return pgHasVerifiedProducerPublication(ctx, s.db, scope, policyRelease)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (bool, error) {
+		return pgHasVerifiedProducerPublication(ctx, s.db, scope, policyRelease)
+	})
 }

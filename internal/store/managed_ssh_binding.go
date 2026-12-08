@@ -50,40 +50,6 @@ func (stateStore *Store) PrepareManagedSSHBinding(tenantID, appID, identityID, e
 	if !validManagedSSHHostname(hostname) || start < 1 || end > 65535 || end < start {
 		return model.ManagedSSHPublicBinding{}, ErrInvalidInput
 	}
-	return stateStore.pgPrepareManagedSSHBinding(tenantID, appID, identityID, expectedLegacyDigest, hostname, start, end)
-}
-
-func newManagedSSHBinding(app model.App, identityID, expectedLegacyDigest, hostname string, start, end int, legacy model.AppSSHEndpoint, used map[int]bool) (model.ManagedSSHPublicBinding, error) {
-	binding := model.ManagedSSHPublicBinding{ID: model.NewID("sshbinding"), TenantID: app.TenantID, AppID: app.ID, IdentityID: identityID, Hostname: hostname, RuntimeID: app.Spec.RuntimeID, CreatedAt: time.Now().UTC()}
-	if legacy.ID != "" {
-		if legacy.AppID != app.ID || legacy.TenantID != app.TenantID || expectedLegacyDigest != model.AppSSHRouteDigest(legacy) || used[legacy.PublicPort] {
-			return binding, ErrConflict
-		}
-		binding.ID, binding.Hostname, binding.PublicPort = legacy.ID, legacy.Hostname, legacy.PublicPort
-		binding.RuntimeID, binding.RuntimeType, binding.EdgeGroupID = legacy.RuntimeID, legacy.RuntimeType, legacy.EdgeGroupID
-		binding.LegacyRouteDigest = expectedLegacyDigest
-	} else {
-		if expectedLegacyDigest != "" {
-			return binding, ErrConflict
-		}
-		for port := start; port <= end; port++ {
-			if !used[port] {
-				binding.PublicPort = port
-				break
-			}
-		}
-		if binding.PublicPort == 0 {
-			return binding, ErrConflict
-		}
-		binding.LegacyRouteDigest = model.AppSSHRouteDigest(model.AppSSHEndpoint{ID: binding.ID, TenantID: app.TenantID, AppID: app.ID, Hostname: hostname, PublicPort: binding.PublicPort, RuntimeID: binding.RuntimeID, Status: model.AppSSHEndpointStatusDisabled})
-	}
-	if !validManagedSSHBinding(binding) {
-		return model.ManagedSSHPublicBinding{}, ErrInvalidInput
-	}
-	return binding, nil
-}
-
-func (stateStore *Store) pgPrepareManagedSSHBinding(tenantID, appID, identityID, expectedLegacyDigest, hostname string, start, end int) (model.ManagedSSHPublicBinding, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	transaction, err := stateStore.db.BeginTx(ctx, nil)
@@ -149,6 +115,36 @@ func (stateStore *Store) pgPrepareManagedSSHBinding(tenantID, appID, identityID,
 		return binding, mapDBErr(err)
 	}
 	return binding, transaction.Commit()
+}
+
+func newManagedSSHBinding(app model.App, identityID, expectedLegacyDigest, hostname string, start, end int, legacy model.AppSSHEndpoint, used map[int]bool) (model.ManagedSSHPublicBinding, error) {
+	binding := model.ManagedSSHPublicBinding{ID: model.NewID("sshbinding"), TenantID: app.TenantID, AppID: app.ID, IdentityID: identityID, Hostname: hostname, RuntimeID: app.Spec.RuntimeID, CreatedAt: time.Now().UTC()}
+	if legacy.ID != "" {
+		if legacy.AppID != app.ID || legacy.TenantID != app.TenantID || expectedLegacyDigest != model.AppSSHRouteDigest(legacy) || used[legacy.PublicPort] {
+			return binding, ErrConflict
+		}
+		binding.ID, binding.Hostname, binding.PublicPort = legacy.ID, legacy.Hostname, legacy.PublicPort
+		binding.RuntimeID, binding.RuntimeType, binding.EdgeGroupID = legacy.RuntimeID, legacy.RuntimeType, legacy.EdgeGroupID
+		binding.LegacyRouteDigest = expectedLegacyDigest
+	} else {
+		if expectedLegacyDigest != "" {
+			return binding, ErrConflict
+		}
+		for port := start; port <= end; port++ {
+			if !used[port] {
+				binding.PublicPort = port
+				break
+			}
+		}
+		if binding.PublicPort == 0 {
+			return binding, ErrConflict
+		}
+		binding.LegacyRouteDigest = model.AppSSHRouteDigest(model.AppSSHEndpoint{ID: binding.ID, TenantID: app.TenantID, AppID: app.ID, Hostname: hostname, PublicPort: binding.PublicPort, RuntimeID: binding.RuntimeID, Status: model.AppSSHEndpointStatusDisabled})
+	}
+	if !validManagedSSHBinding(binding) {
+		return model.ManagedSSHPublicBinding{}, ErrInvalidInput
+	}
+	return binding, nil
 }
 
 func validManagedSSHHostname(hostname string) bool {

@@ -84,7 +84,29 @@ func (s *Store) MoveAppProject(id string, opts AppProjectMoveOptions) (ProjectMo
 	if id == "" {
 		return ProjectMovePlan{}, ErrInvalidInput
 	}
-	return s.pgMoveAppProject(id, opts)
+	return withTxValue(s, 15*time.Second, func(ctx context.Context, tx *sql.Tx) (ProjectMovePlan, error) {
+
+		app, err := s.pgGetAppTx(ctx, tx, id, false)
+		if err != nil {
+			return ProjectMovePlan{}, mapDBErr(err)
+		}
+		state, err := s.pgLoadProjectMoveTenantStateTx(ctx, tx, app.TenantID, !opts.DryRun)
+		if err != nil {
+			return ProjectMovePlan{}, err
+		}
+		before := cloneProjectMoveState(state)
+		plan, err := buildAppProjectMovePlanState(&state, id, opts, !opts.DryRun)
+		if err != nil {
+			return plan, err
+		}
+		if opts.DryRun {
+			return plan, nil
+		}
+		if err := s.pgPersistProjectMoveStateDiffTx(ctx, tx, before, state); err != nil {
+			return plan, err
+		}
+		return plan, nil
+	})
 }
 
 func (s *Store) MoveBackingServiceProject(id string, opts BackingServiceProjectMoveOptions) (ProjectMovePlan, error) {
@@ -92,7 +114,29 @@ func (s *Store) MoveBackingServiceProject(id string, opts BackingServiceProjectM
 	if id == "" {
 		return ProjectMovePlan{}, ErrInvalidInput
 	}
-	return s.pgMoveBackingServiceProject(id, opts)
+	return withTxValue(s, 15*time.Second, func(ctx context.Context, tx *sql.Tx) (ProjectMovePlan, error) {
+
+		service, err := s.pgGetBackingServiceTx(ctx, tx, id, !opts.DryRun)
+		if err != nil {
+			return ProjectMovePlan{}, mapDBErr(err)
+		}
+		state, err := s.pgLoadProjectMoveTenantStateTx(ctx, tx, service.TenantID, !opts.DryRun)
+		if err != nil {
+			return ProjectMovePlan{}, err
+		}
+		before := cloneProjectMoveState(state)
+		plan, err := buildBackingServiceProjectMovePlanState(&state, id, opts, !opts.DryRun)
+		if err != nil {
+			return plan, err
+		}
+		if opts.DryRun {
+			return plan, nil
+		}
+		if err := s.pgPersistProjectMoveStateDiffTx(ctx, tx, before, state); err != nil {
+			return plan, err
+		}
+		return plan, nil
+	})
 }
 
 func (s *Store) PlanProjectSplit(projectID string, opts ProjectSplitOptions) (ProjectMovePlan, error) {
@@ -105,7 +149,33 @@ func (s *Store) SplitProject(projectID string, opts ProjectSplitOptions) (Projec
 	if projectID == "" {
 		return ProjectMovePlan{}, ErrInvalidInput
 	}
-	return s.pgSplitProject(projectID, opts)
+	return withTxValue(s, 15*time.Second, func(ctx context.Context, tx *sql.Tx) (ProjectMovePlan, error) {
+
+		project, err := scanProject(tx.QueryRowContext(ctx, `
+SELECT id, tenant_id, name, slug, description, default_runtime_id, created_at, updated_at
+FROM fugue_projects
+WHERE id = $1
+`, projectID))
+		if err != nil {
+			return ProjectMovePlan{}, mapDBErr(err)
+		}
+		state, err := s.pgLoadProjectMoveTenantStateTx(ctx, tx, project.TenantID, !opts.DryRun)
+		if err != nil {
+			return ProjectMovePlan{}, err
+		}
+		before := cloneProjectMoveState(state)
+		plan, err := buildProjectSplitPlanState(&state, projectID, opts, !opts.DryRun)
+		if err != nil {
+			return plan, err
+		}
+		if opts.DryRun {
+			return plan, nil
+		}
+		if err := s.pgPersistProjectMoveStateDiffTx(ctx, tx, before, state); err != nil {
+			return plan, err
+		}
+		return plan, nil
+	})
 }
 
 func buildAppProjectMovePlanState(state *storeProjection, appID string, opts AppProjectMoveOptions, apply bool) (ProjectMovePlan, error) {
@@ -900,112 +970,6 @@ func displayNameOrID(name, id string) string {
 		return strings.TrimSpace(name)
 	}
 	return strings.TrimSpace(id)
-}
-
-func (s *Store) pgMoveAppProject(id string, opts AppProjectMoveOptions) (ProjectMovePlan, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ProjectMovePlan{}, fmt.Errorf("begin move app project transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	app, err := s.pgGetAppTx(ctx, tx, id, false)
-	if err != nil {
-		return ProjectMovePlan{}, mapDBErr(err)
-	}
-	state, err := s.pgLoadProjectMoveTenantStateTx(ctx, tx, app.TenantID, !opts.DryRun)
-	if err != nil {
-		return ProjectMovePlan{}, err
-	}
-	before := cloneProjectMoveState(state)
-	plan, err := buildAppProjectMovePlanState(&state, id, opts, !opts.DryRun)
-	if err != nil {
-		return plan, err
-	}
-	if opts.DryRun {
-		return plan, nil
-	}
-	if err := s.pgPersistProjectMoveStateDiffTx(ctx, tx, before, state); err != nil {
-		return plan, err
-	}
-	if err := tx.Commit(); err != nil {
-		return plan, fmt.Errorf("commit move app project transaction: %w", err)
-	}
-	return plan, nil
-}
-
-func (s *Store) pgMoveBackingServiceProject(id string, opts BackingServiceProjectMoveOptions) (ProjectMovePlan, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ProjectMovePlan{}, fmt.Errorf("begin move backing service project transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	service, err := s.pgGetBackingServiceTx(ctx, tx, id, !opts.DryRun)
-	if err != nil {
-		return ProjectMovePlan{}, mapDBErr(err)
-	}
-	state, err := s.pgLoadProjectMoveTenantStateTx(ctx, tx, service.TenantID, !opts.DryRun)
-	if err != nil {
-		return ProjectMovePlan{}, err
-	}
-	before := cloneProjectMoveState(state)
-	plan, err := buildBackingServiceProjectMovePlanState(&state, id, opts, !opts.DryRun)
-	if err != nil {
-		return plan, err
-	}
-	if opts.DryRun {
-		return plan, nil
-	}
-	if err := s.pgPersistProjectMoveStateDiffTx(ctx, tx, before, state); err != nil {
-		return plan, err
-	}
-	if err := tx.Commit(); err != nil {
-		return plan, fmt.Errorf("commit move backing service project transaction: %w", err)
-	}
-	return plan, nil
-}
-
-func (s *Store) pgSplitProject(projectID string, opts ProjectSplitOptions) (ProjectMovePlan, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return ProjectMovePlan{}, fmt.Errorf("begin split project transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	project, err := scanProject(tx.QueryRowContext(ctx, `
-SELECT id, tenant_id, name, slug, description, default_runtime_id, created_at, updated_at
-FROM fugue_projects
-WHERE id = $1
-`, projectID))
-	if err != nil {
-		return ProjectMovePlan{}, mapDBErr(err)
-	}
-	state, err := s.pgLoadProjectMoveTenantStateTx(ctx, tx, project.TenantID, !opts.DryRun)
-	if err != nil {
-		return ProjectMovePlan{}, err
-	}
-	before := cloneProjectMoveState(state)
-	plan, err := buildProjectSplitPlanState(&state, projectID, opts, !opts.DryRun)
-	if err != nil {
-		return plan, err
-	}
-	if opts.DryRun {
-		return plan, nil
-	}
-	if err := s.pgPersistProjectMoveStateDiffTx(ctx, tx, before, state); err != nil {
-		return plan, err
-	}
-	if err := tx.Commit(); err != nil {
-		return plan, fmt.Errorf("commit split project transaction: %w", err)
-	}
-	return plan, nil
 }
 
 func (s *Store) pgLoadProjectMoveTenantStateTx(ctx context.Context, tx *sql.Tx, tenantID string, forUpdate bool) (storeProjection, error) {

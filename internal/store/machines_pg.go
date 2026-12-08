@@ -15,70 +15,52 @@ import (
 )
 
 func (s *Store) pgGetMachineByClusterNodeName(name string) (model.Machine, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.Machine, error) {
 
-	if machine, found, err := machines.FindByClusterNodeName(ctx, s.db, name, false); err != nil {
-		return model.Machine{}, err
-	} else if found {
-		return machine, nil
-	}
+		if machine, found, err := machines.FindByClusterNodeName(ctx, s.db, name, false); err != nil {
+			return model.Machine{}, err
+		} else if found {
+			return machine, nil
+		}
 
-	runtimeObj, found, err := s.pgFindNodeRuntimeByClusterNodeNameTx(ctx, nil, name, false)
-	if err != nil {
-		return model.Machine{}, err
-	}
-	if !found {
-		return model.Machine{}, ErrNotFound
-	}
-	return machineFromRuntime(runtimeObj, nil, runtimeObj.UpdatedAt), nil
+		runtimeObj, found, err := s.pgFindNodeRuntimeByClusterNodeNameTx(ctx, nil, name, false)
+		if err != nil {
+			return model.Machine{}, err
+		}
+		if !found {
+			return model.Machine{}, ErrNotFound
+		}
+		return machineFromRuntime(runtimeObj, nil, runtimeObj.UpdatedAt), nil
+	})
 }
 
 func (s *Store) pgEnsureMachineForRuntime(runtimeID string) (model.Machine, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.Machine, error) {
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Machine{}, fmt.Errorf("begin ensure machine for runtime transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	runtimeObj, err := s.pgGetRuntimeTx(ctx, tx, runtimeID, true)
-	if err != nil {
-		return model.Machine{}, err
-	}
-	if runtimeObj.Type != model.RuntimeTypeManagedOwned && runtimeObj.Type != model.RuntimeTypeExternalOwned {
-		return model.Machine{}, ErrConflict
-	}
-	machine, err := s.pgUpsertMachineFromRuntimeTx(ctx, tx, runtimeObj)
-	if err != nil {
-		return model.Machine{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Machine{}, fmt.Errorf("commit ensure machine for runtime transaction: %w", err)
-	}
-	return machine, nil
+		runtimeObj, err := s.pgGetRuntimeTx(ctx, tx, runtimeID, true)
+		if err != nil {
+			return model.Machine{}, err
+		}
+		if runtimeObj.Type != model.RuntimeTypeManagedOwned && runtimeObj.Type != model.RuntimeTypeExternalOwned {
+			return model.Machine{}, ErrConflict
+		}
+		machine, err := s.pgUpsertMachineFromRuntimeTx(ctx, tx, runtimeObj)
+		if err != nil {
+			return model.Machine{}, err
+		}
+		return machine, nil
+	})
 }
 
 func (s *Store) pgEnsurePlatformMachineForClusterNode(nodeName, endpoint string, labels map[string]string, machineName, machineFingerprint string) (model.Machine, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.Machine, error) {
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Machine{}, fmt.Errorf("begin ensure platform machine transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	machine, err := s.pgUpsertPlatformClusterMachineTx(ctx, tx, "", nodeName, endpoint, labels, machineName, machineFingerprint)
-	if err != nil {
-		return model.Machine{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Machine{}, fmt.Errorf("commit ensure platform machine transaction: %w", err)
-	}
-	return machine, nil
+		machine, err := s.pgUpsertPlatformClusterMachineTx(ctx, tx, "", nodeName, endpoint, labels, machineName, machineFingerprint)
+		if err != nil {
+			return model.Machine{}, err
+		}
+		return machine, nil
+	})
 }
 
 func (s *Store) pgSetMachinePolicyWithEdgeGroup(name string, policy model.MachinePolicy, edgeGroupID string) (model.Machine, error) {
@@ -86,72 +68,54 @@ func (s *Store) pgSetMachinePolicyWithEdgeGroup(name string, policy model.Machin
 }
 
 func (s *Store) pgSetMachinePolicyWithEdgeEnrollment(name string, policy model.MachinePolicy, edgeGroupID string, enrollment *model.EdgeNodeEnrollment) (model.Machine, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.Machine, error) {
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Machine{}, fmt.Errorf("begin set machine policy transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	machine, found, err := machines.FindByClusterNodeName(ctx, tx, name, true)
-	if err != nil {
-		return model.Machine{}, err
-	}
-	if !found {
-		runtimeObj, runtimeFound, err := s.pgFindNodeRuntimeByClusterNodeNameTx(ctx, tx, name, true)
+		machine, found, err := machines.FindByClusterNodeName(ctx, tx, name, true)
 		if err != nil {
 			return model.Machine{}, err
 		}
-		if !runtimeFound {
-			return model.Machine{}, ErrNotFound
+		if !found {
+			runtimeObj, runtimeFound, err := s.pgFindNodeRuntimeByClusterNodeNameTx(ctx, tx, name, true)
+			if err != nil {
+				return model.Machine{}, err
+			}
+			if !runtimeFound {
+				return model.Machine{}, ErrNotFound
+			}
+			machine, err = s.pgUpsertMachineFromRuntimeTx(ctx, tx, runtimeObj)
+			if err != nil {
+				return model.Machine{}, err
+			}
 		}
-		machine, err = s.pgUpsertMachineFromRuntimeTx(ctx, tx, runtimeObj)
-		if err != nil {
-			return model.Machine{}, err
-		}
-	}
 
-	if err := machines.ApplyEdgeEnrollment(&machine, edgeGroupID); err != nil {
-		return model.Machine{}, err
-	}
-	if enrollment != nil {
-		raw, err := json.Marshal(enrollment)
-		if err != nil {
+		if err := machines.ApplyEdgeEnrollment(&machine, edgeGroupID); err != nil {
 			return model.Machine{}, err
 		}
-		machine.Labels[model.MachineEdgeEnrollmentLabel] = string(raw)
-	}
-	machine.Policy = nodeplacement.NormalizePolicy(machine.Scope, policy)
-	machine.UpdatedAt = time.Now().UTC()
-	if err := machines.Upsert(ctx, tx, machine); err != nil {
-		return model.Machine{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Machine{}, fmt.Errorf("commit set machine policy transaction: %w", err)
-	}
-	return machine, nil
+		if enrollment != nil {
+			raw, err := json.Marshal(enrollment)
+			if err != nil {
+				return model.Machine{}, err
+			}
+			machine.Labels[model.MachineEdgeEnrollmentLabel] = string(raw)
+		}
+		machine.Policy = nodeplacement.NormalizePolicy(machine.Scope, policy)
+		machine.UpdatedAt = time.Now().UTC()
+		if err := machines.Upsert(ctx, tx, machine); err != nil {
+			return model.Machine{}, err
+		}
+		return machine, nil
+	})
 }
 
 func (s *Store) pgAttachPlatformClusterMachine(key model.NodeKey, nodeName, endpoint string, labels map[string]string, machineName, machineFingerprint string) (model.Machine, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.Machine, error) {
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Machine{}, fmt.Errorf("begin attach platform cluster machine transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	machine, err := s.pgUpsertPlatformClusterMachineTx(ctx, tx, key.ID, nodeName, endpoint, labels, machineName, machineFingerprint)
-	if err != nil {
-		return model.Machine{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.Machine{}, fmt.Errorf("commit attach platform cluster machine transaction: %w", err)
-	}
-	return machine, nil
+		machine, err := s.pgUpsertPlatformClusterMachineTx(ctx, tx, key.ID, nodeName, endpoint, labels, machineName, machineFingerprint)
+		if err != nil {
+			return model.Machine{}, err
+		}
+		return machine, nil
+	})
 }
 
 func (s *Store) pgFindNodeRuntimeByClusterNodeNameTx(ctx context.Context, tx *sql.Tx, name string, forUpdate bool) (model.Runtime, bool, error) {

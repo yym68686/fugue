@@ -40,44 +40,40 @@ func (s *Store) CreateSourceUploadSession(v model.SourceUploadSession) (model.So
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return v, err
-	}
-	defer tx.Rollback()
-	// Serialize quota checks and retries for one tenant, across API replicas.
-	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 90217))`, v.TenantID); err != nil {
-		return v, err
-	}
-	var raw []byte
-	err = tx.QueryRowContext(ctx, `SELECT document FROM fugue_source_upload_sessions WHERE tenant_id=$1 AND request_id=$2`, v.TenantID, v.RequestID).Scan(&raw)
-	if err == nil {
-		var old model.SourceUploadSession
-		if err = json.Unmarshal(raw, &old); err == nil {
-			err = same(old)
+	return withTxValue(s, 30*time.Second, func(ctx context.Context, tx *sql.Tx) (model.SourceUploadSession, error) {
+		var err error
+		// Serialize quota checks and retries for one tenant, across API replicas.
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 90217))`, v.TenantID); err != nil {
+			return v, err
 		}
-		return v, err
-	}
-	if err != sql.ErrNoRows {
-		return v, err
-	}
-	var active int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM fugue_source_upload_sessions WHERE tenant_id=$1 AND document->>'state'='uploading' AND (document->>'expires_at')::timestamptz>now()`, v.TenantID).Scan(&active); err != nil {
-		return v, err
-	}
-	if active >= 4 {
-		return v, ErrConflict
-	}
-	raw, err = json.Marshal(v)
-	if err != nil {
-		return v, err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_source_upload_sessions (id,tenant_id,request_id,document) VALUES ($1,$2,$3,$4)`, v.ID, v.TenantID, v.RequestID, raw); err != nil {
-		return v, mapDBErr(err)
-	}
-	return v, tx.Commit()
+		var raw []byte
+		err = tx.QueryRowContext(ctx, `SELECT document FROM fugue_source_upload_sessions WHERE tenant_id=$1 AND request_id=$2`, v.TenantID, v.RequestID).Scan(&raw)
+		if err == nil {
+			var old model.SourceUploadSession
+			if err = json.Unmarshal(raw, &old); err == nil {
+				err = same(old)
+			}
+			return v, err
+		}
+		if err != sql.ErrNoRows {
+			return v, err
+		}
+		var active int
+		if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM fugue_source_upload_sessions WHERE tenant_id=$1 AND document->>'state'='uploading' AND (document->>'expires_at')::timestamptz>now()`, v.TenantID).Scan(&active); err != nil {
+			return v, err
+		}
+		if active >= 4 {
+			return v, ErrConflict
+		}
+		raw, err = json.Marshal(v)
+		if err != nil {
+			return v, err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO fugue_source_upload_sessions (id,tenant_id,request_id,document) VALUES ($1,$2,$3,$4)`, v.ID, v.TenantID, v.RequestID, raw); err != nil {
+			return v, mapDBErr(err)
+		}
+		return v, nil
+	})
 }
 
 // withSourceSession holds a row lock for writes. Archive and chunk writes use
@@ -88,38 +84,34 @@ func (s *Store) withSourceSession(id string, write bool, fn func(*model.SourceUp
 		return v, ErrInvalidInput
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return v, err
-	}
-	defer tx.Rollback()
-	var raw []byte
-	query := `SELECT document FROM fugue_source_upload_sessions WHERE id=$1`
-	if write {
-		query += ` FOR UPDATE`
-	}
-	if err = tx.QueryRowContext(ctx, query, id).Scan(&raw); err != nil {
-		return v, mapDBErr(err)
-	}
-	if err = json.Unmarshal(raw, &v); err != nil {
-		return v, err
-	}
-	if err = fn(&v, tx); err != nil {
-		return v, err
-	}
-	if write {
-		v.UpdatedAt = time.Now().UTC()
-		raw, err = json.Marshal(v)
-		if err != nil {
+	return withTxValue(s, 2*time.Minute, func(ctx context.Context, tx *sql.Tx) (model.SourceUploadSession, error) {
+		var err error
+		var raw []byte
+		query := `SELECT document FROM fugue_source_upload_sessions WHERE id=$1`
+		if write {
+			query += ` FOR UPDATE`
+		}
+		if err = tx.QueryRowContext(ctx, query, id).Scan(&raw); err != nil {
+			return v, mapDBErr(err)
+		}
+		if err = json.Unmarshal(raw, &v); err != nil {
 			return v, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE fugue_source_upload_sessions SET document=$2 WHERE id=$1`, id, raw); err != nil {
+		if err = fn(&v, tx); err != nil {
 			return v, err
 		}
-	}
-	return v, tx.Commit()
+		if write {
+			v.UpdatedAt = time.Now().UTC()
+			raw, err = json.Marshal(v)
+			if err != nil {
+				return v, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE fugue_source_upload_sessions SET document=$2 WHERE id=$1`, id, raw); err != nil {
+				return v, err
+			}
+		}
+		return v, nil
+	})
 }
 func (s *Store) GetSourceUploadSession(id string) (model.SourceUploadSession, error) {
 	return s.withSourceSession(id, false, func(*model.SourceUploadSession, *sql.Tx) error { return nil })
@@ -127,15 +119,15 @@ func (s *Store) GetSourceUploadSession(id string) (model.SourceUploadSession, er
 func (s *Store) GetSourceUploadRequest(tenantID, requestID string) (model.SourceUploadSession, error) {
 	var v model.SourceUploadSession
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var raw []byte
-	err := s.db.QueryRowContext(ctx, `SELECT document FROM fugue_source_upload_sessions WHERE tenant_id=$1 AND request_id=$2`, tenantID, requestID).Scan(&raw)
-	if err != nil {
-		return v, mapDBErr(err)
-	}
-	err = json.Unmarshal(raw, &v)
-	return v, err
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.SourceUploadSession, error) {
+		var raw []byte
+		err := s.db.QueryRowContext(ctx, `SELECT document FROM fugue_source_upload_sessions WHERE tenant_id=$1 AND request_id=$2`, tenantID, requestID).Scan(&raw)
+		if err != nil {
+			return v, mapDBErr(err)
+		}
+		err = json.Unmarshal(raw, &v)
+		return v, err
+	})
 }
 func (s *Store) PutSourceUploadChunk(id string, index int, digest string, data []byte) (model.SourceUploadSession, error) {
 	sum := sha256.Sum256(data)
@@ -272,19 +264,14 @@ func (s *Store) CreateSourceSessionOperation(op model.Operation, sessionID strin
 // Expired incomplete chunks and assembled chunks are disposable. Receipts and
 // referenced immutable archives are kept for recovery; this never removes them.
 func (s *Store) CleanupSourceUploadChunks() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	// Lock expired rows to fence concurrent PUT/complete before chunk deletion.
-	if _, err = tx.ExecContext(ctx, `UPDATE fugue_source_upload_sessions SET document=jsonb_set(document,'{state}','"expired"'::jsonb) - 'chunks' WHERE document->>'state'='uploading' AND (document->>'expires_at')::timestamptz <= now()`); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM fugue_source_upload_chunks c USING fugue_source_upload_sessions s WHERE c.session_id=s.id AND (s.document->>'state'='expired' OR COALESCE(s.document->>'upload_id','')<>'')`); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.withTx(30*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+		// Lock expired rows to fence concurrent PUT/complete before chunk deletion.
+		if _, err := tx.ExecContext(ctx, `UPDATE fugue_source_upload_sessions SET document=jsonb_set(document,'{state}','"expired"'::jsonb) - 'chunks' WHERE document->>'state'='uploading' AND (document->>'expires_at')::timestamptz <= now()`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_source_upload_chunks c USING fugue_source_upload_sessions s WHERE c.session_id=s.id AND (s.document->>'state'='expired' OR COALESCE(s.document->>'upload_id','')<>'')`); err != nil {
+			return err
+		}
+		return nil
+	})
 }

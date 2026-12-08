@@ -62,73 +62,63 @@ func (s *Store) SyncManagedAppObservedStatus(appID, phase string, replicas int, 
 }
 
 func (s *Store) updateManagedAppObservedStatus(appID, phase string, replicas int, message string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	app, err := s.pgGetApp(appID)
-	if err != nil {
+	return s.withTimeout(15*time.Second, func(ctx context.Context) error {
+		app, err := s.pgGetApp(appID)
+		if err != nil {
+			return err
+		}
+		changed := app.Status.Phase != phase || app.Status.CurrentReplicas != replicas || app.Status.LastMessage != strings.TrimSpace(message)
+		if !changed {
+			return nil
+		}
+		app.Status.Phase = phase
+		app.Status.CurrentReplicas = replicas
+		app.Status.LastMessage = strings.TrimSpace(message)
+		now := time.Now().UTC()
+		app.Status.ObservedAt = &now
+		app.Status.UpdatedAt = now
+		statusJSON, err := marshalJSON(app.Status)
+		if err != nil {
+			return err
+		}
+		_, err = s.db.ExecContext(ctx, `UPDATE fugue_apps SET status_json = $2, updated_at = $3 WHERE id = $1`, app.ID, statusJSON, app.UpdatedAt)
 		return err
-	}
-	changed := app.Status.Phase != phase || app.Status.CurrentReplicas != replicas || app.Status.LastMessage != strings.TrimSpace(message)
-	if !changed {
-		return nil
-	}
-	app.Status.Phase = phase
-	app.Status.CurrentReplicas = replicas
-	app.Status.LastMessage = strings.TrimSpace(message)
-	now := time.Now().UTC()
-	app.Status.ObservedAt = &now
-	app.Status.UpdatedAt = now
-	statusJSON, err := marshalJSON(app.Status)
-	if err != nil {
-		return err
-	}
-	_, err = s.db.ExecContext(ctx, `UPDATE fugue_apps SET status_json = $2, updated_at = $3 WHERE id = $1`, app.ID, statusJSON, app.UpdatedAt)
-	return err
+	})
 }
 
 func (s *Store) pgSyncManagedAppRuntimeStatus(appID string, currentReleaseStartedAt, currentReleaseReadyAt *time.Time, services []ManagedBackingServiceRuntimeStatus) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
+	return s.withTx(15*time.Second, func(ctx context.Context, tx *sql.Tx) error {
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	app, err := s.pgGetAppTx(ctx, tx, appID, true)
-	if err != nil {
-		return mapDBErr(err)
-	}
-	now := time.Now().UTC()
-	if syncAppReleaseRuntimeStatus(&app, currentReleaseStartedAt, currentReleaseReadyAt, now) {
-		if err := s.pgUpdateAppRuntimeStatusTx(ctx, tx, app); err != nil {
-			return err
-		}
-	}
-
-	for _, serviceStatus := range services {
-		if strings.TrimSpace(serviceStatus.ServiceID) == "" {
-			continue
-		}
-		service, err := s.pgGetBackingServiceTx(ctx, tx, serviceStatus.ServiceID, true)
+		app, err := s.pgGetAppTx(ctx, tx, appID, true)
 		if err != nil {
-			if errors.Is(mapDBErr(err), ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
 			return mapDBErr(err)
 		}
-		if syncBackingServiceRuntimeStatus(&service, serviceStatus.CurrentRuntimeStartedAt, serviceStatus.CurrentRuntimeReadyAt, now) {
-			if err := s.pgUpdateBackingServiceRuntimeStatusTx(ctx, tx, service); err != nil {
+		now := time.Now().UTC()
+		if syncAppReleaseRuntimeStatus(&app, currentReleaseStartedAt, currentReleaseReadyAt, now) {
+			if err := s.pgUpdateAppRuntimeStatusTx(ctx, tx, app); err != nil {
 				return err
 			}
 		}
-	}
 
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	return nil
+		for _, serviceStatus := range services {
+			if strings.TrimSpace(serviceStatus.ServiceID) == "" {
+				continue
+			}
+			service, err := s.pgGetBackingServiceTx(ctx, tx, serviceStatus.ServiceID, true)
+			if err != nil {
+				if errors.Is(mapDBErr(err), ErrNotFound) || errors.Is(err, sql.ErrNoRows) {
+					continue
+				}
+				return mapDBErr(err)
+			}
+			if syncBackingServiceRuntimeStatus(&service, serviceStatus.CurrentRuntimeStartedAt, serviceStatus.CurrentRuntimeReadyAt, now) {
+				if err := s.pgUpdateBackingServiceRuntimeStatusTx(ctx, tx, service); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) pgUpdateAppRuntimeStatusTx(ctx context.Context, tx *sql.Tx, app model.App) error {

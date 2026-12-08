@@ -12,42 +12,36 @@ import (
 )
 
 func (s *Store) pgCreateAppDatabaseImportJob(job model.AppDatabaseImportJob) (model.AppDatabaseImportJob, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.AppDatabaseImportJob{}, fmt.Errorf("begin database import create transaction: %w", err)
-	}
-	defer tx.Rollback()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.AppDatabaseImportJob, error) {
 
-	app, err := s.pgGetAppTx(ctx, tx, job.AppID, true)
-	if err != nil {
-		return model.AppDatabaseImportJob{}, mapDBErr(err)
-	}
-	if isDeletedApp(app) || strings.TrimSpace(app.TenantID) != job.TenantID {
-		return model.AppDatabaseImportJob{}, ErrNotFound
-	}
-	if err := s.pgValidateAppDatabaseImportRunnableTx(ctx, tx, app); err != nil {
-		return model.AppDatabaseImportJob{}, err
-	}
-	if err := validateAppDatabaseImportRetry(ctx, tx, job); err != nil {
-		return model.AppDatabaseImportJob{}, err
-	}
+		app, err := s.pgGetAppTx(ctx, tx, job.AppID, true)
+		if err != nil {
+			return model.AppDatabaseImportJob{}, mapDBErr(err)
+		}
+		if isDeletedApp(app) || strings.TrimSpace(app.TenantID) != job.TenantID {
+			return model.AppDatabaseImportJob{}, ErrNotFound
+		}
+		if err := s.pgValidateAppDatabaseImportRunnableTx(ctx, tx, app); err != nil {
+			return model.AppDatabaseImportJob{}, err
+		}
+		if err := validateAppDatabaseImportRetry(ctx, tx, job); err != nil {
+			return model.AppDatabaseImportJob{}, err
+		}
 
-	now := time.Now().UTC()
-	if strings.TrimSpace(job.ID) == "" {
-		job.ID = model.NewID("dbimport")
-	}
-	if job.CreatedAt.IsZero() {
-		job.CreatedAt = now
-	}
-	job.UpdatedAt = now
-	logsJSON, err := marshalNullableJSON(job.Logs)
-	if err != nil {
-		return model.AppDatabaseImportJob{}, err
-	}
+		now := time.Now().UTC()
+		if strings.TrimSpace(job.ID) == "" {
+			job.ID = model.NewID("dbimport")
+		}
+		if job.CreatedAt.IsZero() {
+			job.CreatedAt = now
+		}
+		job.UpdatedAt = now
+		logsJSON, err := marshalNullableJSON(job.Logs)
+		if err != nil {
+			return model.AppDatabaseImportJob{}, err
+		}
 
-	created, err := scanAppDatabaseImportJob(tx.QueryRowContext(ctx, `
+		created, err := scanAppDatabaseImportJob(tx.QueryRowContext(ctx, `
 INSERT INTO fugue_app_database_import_jobs (
 	id, tenant_id, app_id, source_upload_id, source_upload_filename, source_upload_sha256,
 	label, format, clean, status, result_message, error_message, retry_count, retry_of_job_id,
@@ -62,58 +56,56 @@ JOIN fugue_source_uploads AS u ON u.id = $4 AND u.tenant_id = a.tenant_id
 WHERE a.id = $2 AND a.tenant_id = $3
 RETURNING id, tenant_id, app_id, source_upload_id, source_upload_filename, source_upload_sha256, label, format, clean, status, result_message, error_message, retry_count, retry_of_job_id, logs_json, requested_by_type, requested_by_id, created_at, updated_at, started_at, completed_at
 `, job.ID, job.AppID, job.TenantID, job.SourceUploadID, job.SourceUploadFilename, job.SourceUploadSHA256, job.Label, job.Format, job.Clean, job.Status, strings.TrimSpace(job.ResultMessage), strings.TrimSpace(job.ErrorMessage), job.RetryCount, job.RetryOfJobID, logsJSON, job.RequestedByType, job.RequestedByID, job.CreatedAt, job.UpdatedAt, job.StartedAt, job.CompletedAt))
-	if err != nil {
-		return model.AppDatabaseImportJob{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.AppDatabaseImportJob{}, fmt.Errorf("commit database import create transaction: %w", err)
-	}
-	return redactAppDatabaseImportJob(created), nil
+		if err != nil {
+			return model.AppDatabaseImportJob{}, mapDBErr(err)
+		}
+		return redactAppDatabaseImportJob(created), nil
+	})
 }
 
 func (s *Store) pgListAppDatabaseImportJobs(appID string) ([]model.AppDatabaseImportJob, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.AppDatabaseImportJob, error) {
 
-	if _, err := s.pgGetAppMetadata(strings.TrimSpace(appID)); err != nil {
-		return nil, err
-	}
+		if _, err := s.pgGetAppMetadata(strings.TrimSpace(appID)); err != nil {
+			return nil, err
+		}
 
-	rows, err := s.db.QueryContext(ctx, `
+		rows, err := s.db.QueryContext(ctx, `
 SELECT id, tenant_id, app_id, source_upload_id, source_upload_filename, source_upload_sha256, label, format, clean, status, result_message, error_message, retry_count, retry_of_job_id, logs_json, requested_by_type, requested_by_id, created_at, updated_at, started_at, completed_at
 FROM fugue_app_database_import_jobs
 WHERE app_id = $1
 ORDER BY created_at DESC, id DESC
 `, strings.TrimSpace(appID))
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-
-	jobs := []model.AppDatabaseImportJob{}
-	for rows.Next() {
-		job, err := scanAppDatabaseImportJob(rows)
 		if err != nil {
-			return nil, err
+			return nil, mapDBErr(err)
 		}
-		jobs = append(jobs, redactAppDatabaseImportJob(job))
-	}
-	return jobs, mapDBErr(rows.Err())
+		defer rows.Close()
+
+		jobs := []model.AppDatabaseImportJob{}
+		for rows.Next() {
+			job, err := scanAppDatabaseImportJob(rows)
+			if err != nil {
+				return nil, err
+			}
+			jobs = append(jobs, redactAppDatabaseImportJob(job))
+		}
+		return jobs, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) pgGetAppDatabaseImportJob(appID, jobID string) (model.AppDatabaseImportJob, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.AppDatabaseImportJob, error) {
 
-	job, err := scanAppDatabaseImportJob(s.db.QueryRowContext(ctx, `
+		job, err := scanAppDatabaseImportJob(s.db.QueryRowContext(ctx, `
 SELECT id, tenant_id, app_id, source_upload_id, source_upload_filename, source_upload_sha256, label, format, clean, status, result_message, error_message, retry_count, retry_of_job_id, logs_json, requested_by_type, requested_by_id, created_at, updated_at, started_at, completed_at
 FROM fugue_app_database_import_jobs
 WHERE app_id = $1 AND id = $2
 `, strings.TrimSpace(appID), strings.TrimSpace(jobID)))
-	if err != nil {
-		return model.AppDatabaseImportJob{}, mapDBErr(err)
-	}
-	return redactAppDatabaseImportJob(job), nil
+		if err != nil {
+			return model.AppDatabaseImportJob{}, mapDBErr(err)
+		}
+		return redactAppDatabaseImportJob(job), nil
+	})
 }
 
 const appDatabaseImportPendingPredicate = `
@@ -131,35 +123,35 @@ LIMIT $2
 `
 
 func (s *Store) pgListPendingAppDatabaseImportJobs(limit int) ([]model.AppDatabaseImportJob, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.AppDatabaseImportJob, error) {
 
-	if limit <= 0 {
-		limit = 10
-	}
-	rows, err := s.db.QueryContext(ctx, `
+		if limit <= 0 {
+			limit = 10
+		}
+		rows, err := s.db.QueryContext(ctx, `
 SELECT id, tenant_id, app_id, source_upload_id, source_upload_filename, source_upload_sha256, label, format, clean, status, result_message, error_message, retry_count, retry_of_job_id, logs_json, requested_by_type, requested_by_id, created_at, updated_at, started_at, completed_at
 `+appDatabaseImportPendingPredicate, model.OperationStatusPending, limit, model.TenantStatusAccessHeld)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-
-	jobs := []model.AppDatabaseImportJob{}
-	for rows.Next() {
-		job, err := scanAppDatabaseImportJob(rows)
 		if err != nil {
-			return nil, err
+			return nil, mapDBErr(err)
 		}
-		jobs = append(jobs, redactAppDatabaseImportJob(job))
-	}
-	return jobs, mapDBErr(rows.Err())
+		defer rows.Close()
+
+		jobs := []model.AppDatabaseImportJob{}
+		for rows.Next() {
+			job, err := scanAppDatabaseImportJob(rows)
+			if err != nil {
+				return nil, err
+			}
+			jobs = append(jobs, redactAppDatabaseImportJob(job))
+		}
+		return jobs, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) pgClaimAppDatabaseImportJob(jobID string) (model.AppDatabaseImportJob, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return s.claimAppDatabaseImport(ctx, jobID, AppDatabaseImportAPIWriter, "")
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.AppDatabaseImportJob, error) {
+		return s.claimAppDatabaseImport(ctx, jobID, AppDatabaseImportAPIWriter, "")
+	})
 }
 
 func (s *Store) claimAppDatabaseImport(ctx context.Context, jobID string, writer AppDatabaseImportWriter, attempt string) (model.AppDatabaseImportJob, error) {
@@ -256,27 +248,27 @@ VALUES ($1, jsonb_build_object('attempt', $2::text, 'phase', 'preparing')::text,
 }
 
 func (s *Store) pgValidateAppDatabaseImportRunnable(appID string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("begin database import validation transaction: %w", err)
-	}
-	defer tx.Rollback()
-	app, err := s.pgGetAppTx(ctx, tx, strings.TrimSpace(appID), true)
-	if err != nil {
-		return mapDBErr(err)
-	}
-	if isDeletedApp(app) {
-		return ErrNotFound
-	}
-	if err := s.pgValidateAppDatabaseImportRunnableTx(ctx, tx, app); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit database import validation transaction: %w", err)
-	}
-	return nil
+	return s.withTimeout(10*time.Second, func(ctx context.Context) error {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("begin database import validation transaction: %w", err)
+		}
+		defer tx.Rollback()
+		app, err := s.pgGetAppTx(ctx, tx, strings.TrimSpace(appID), true)
+		if err != nil {
+			return mapDBErr(err)
+		}
+		if isDeletedApp(app) {
+			return ErrNotFound
+		}
+		if err := s.pgValidateAppDatabaseImportRunnableTx(ctx, tx, app); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit database import validation transaction: %w", err)
+		}
+		return nil
+	})
 }
 
 func (s *Store) pgValidateAppDatabaseImportRunnableTx(ctx context.Context, tx *sql.Tx, app model.App) error {
@@ -318,9 +310,9 @@ SELECT EXISTS (
 }
 
 func (s *Store) pgAppendAppDatabaseImportJobLog(jobID, message string) (model.AppDatabaseImportJob, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return s.appendAppDatabaseImportLog(ctx, jobID, message, AppDatabaseImportAPIWriter, "")
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.AppDatabaseImportJob, error) {
+		return s.appendAppDatabaseImportLog(ctx, jobID, message, AppDatabaseImportAPIWriter, "")
+	})
 }
 
 func (s *Store) appendAppDatabaseImportLog(ctx context.Context, jobID, message string, writer AppDatabaseImportWriter, attempt string) (model.AppDatabaseImportJob, error) {
@@ -377,9 +369,9 @@ RETURNING id, tenant_id, app_id, source_upload_id, source_upload_filename, sourc
 }
 
 func (s *Store) pgCompleteAppDatabaseImportJob(jobID, status, message, errorMessage string) (model.AppDatabaseImportJob, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return s.completeAppDatabaseImport(ctx, jobID, status, message, errorMessage, AppDatabaseImportAPIWriter, "")
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.AppDatabaseImportJob, error) {
+		return s.completeAppDatabaseImport(ctx, jobID, status, message, errorMessage, AppDatabaseImportAPIWriter, "")
+	})
 }
 
 func (s *Store) completeAppDatabaseImport(ctx context.Context, jobID, status, message, errorMessage string, writer AppDatabaseImportWriter, attempt string) (model.AppDatabaseImportJob, error) {
@@ -473,33 +465,33 @@ RETURNING id, tenant_id, app_id, source_upload_id, source_upload_filename, sourc
 }
 
 func (s *Store) pgListAppDatabaseAccessGrants(appID string) ([]model.AppDatabaseAccessGrant, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.AppDatabaseAccessGrant, error) {
 
-	if _, err := s.pgGetAppMetadata(strings.TrimSpace(appID)); err != nil {
-		return nil, err
-	}
+		if _, err := s.pgGetAppMetadata(strings.TrimSpace(appID)); err != nil {
+			return nil, err
+		}
 
-	rows, err := s.db.QueryContext(ctx, `
+		rows, err := s.db.QueryContext(ctx, `
 SELECT id, tenant_id, app_id, label, mode, status, token_prefix, token_hash, requested_by_type, requested_by_id, expires_at, revoked_at, last_used_at, created_at, updated_at
 FROM fugue_app_database_access_grants
 WHERE app_id = $1
 ORDER BY created_at DESC, id DESC
 `, strings.TrimSpace(appID))
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-
-	grants := []model.AppDatabaseAccessGrant{}
-	for rows.Next() {
-		grant, err := scanAppDatabaseAccessGrant(rows)
 		if err != nil {
-			return nil, err
+			return nil, mapDBErr(err)
 		}
-		grants = append(grants, redactAppDatabaseAccessGrant(grant))
-	}
-	return grants, mapDBErr(rows.Err())
+		defer rows.Close()
+
+		grants := []model.AppDatabaseAccessGrant{}
+		for rows.Next() {
+			grant, err := scanAppDatabaseAccessGrant(rows)
+			if err != nil {
+				return nil, err
+			}
+			grants = append(grants, redactAppDatabaseAccessGrant(grant))
+		}
+		return grants, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) pgCreateAppDatabaseAccessGrant(grant model.AppDatabaseAccessGrant, secret string) (model.AppDatabaseAccessGrant, string, error) {
@@ -537,63 +529,54 @@ RETURNING id, tenant_id, app_id, label, mode, status, token_prefix, token_hash, 
 }
 
 func (s *Store) pgRevokeAppDatabaseAccessGrant(appID, grantID string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (bool, error) {
 
-	now := time.Now().UTC()
-	result, err := s.db.ExecContext(ctx, `
+		now := time.Now().UTC()
+		result, err := s.db.ExecContext(ctx, `
 UPDATE fugue_app_database_access_grants
 SET status = $3, revoked_at = COALESCE(revoked_at, $4), updated_at = $4
 WHERE app_id = $1 AND id = $2
 `, strings.TrimSpace(appID), strings.TrimSpace(grantID), model.AppDatabaseAccessGrantStatusRevoked, now)
-	if err != nil {
-		return false, mapDBErr(err)
-	}
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	return affected > 0, nil
+		if err != nil {
+			return false, mapDBErr(err)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		return affected > 0, nil
+	})
 }
 
 func (s *Store) pgAuthenticateAppDatabaseAccessGrant(appID, grantID, secret string) (model.AppDatabaseAccessGrant, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.AppDatabaseAccessGrant, error) {
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.AppDatabaseAccessGrant{}, fmt.Errorf("begin database access authentication transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	grant, err := scanAppDatabaseAccessGrant(tx.QueryRowContext(ctx, `
+		grant, err := scanAppDatabaseAccessGrant(tx.QueryRowContext(ctx, `
 SELECT id, tenant_id, app_id, label, mode, status, token_prefix, token_hash, requested_by_type, requested_by_id, expires_at, revoked_at, last_used_at, created_at, updated_at
 FROM fugue_app_database_access_grants
 WHERE app_id = $1 AND id = $2 AND token_hash = $3
 FOR UPDATE
 `, strings.TrimSpace(appID), strings.TrimSpace(grantID), model.HashSecret(strings.TrimSpace(secret))))
-	if err != nil {
-		return model.AppDatabaseAccessGrant{}, mapDBErr(err)
-	}
-	normalizeAppDatabaseAccessGrantForRead(&grant)
-	if grant.Status != model.AppDatabaseAccessGrantStatusActive {
-		return model.AppDatabaseAccessGrant{}, ErrConflict
-	}
+		if err != nil {
+			return model.AppDatabaseAccessGrant{}, mapDBErr(err)
+		}
+		normalizeAppDatabaseAccessGrantForRead(&grant)
+		if grant.Status != model.AppDatabaseAccessGrantStatusActive {
+			return model.AppDatabaseAccessGrant{}, ErrConflict
+		}
 
-	now := time.Now().UTC()
-	grant.LastUsedAt = &now
-	grant.UpdatedAt = now
-	if _, err := tx.ExecContext(ctx, `
+		now := time.Now().UTC()
+		grant.LastUsedAt = &now
+		grant.UpdatedAt = now
+		if _, err := tx.ExecContext(ctx, `
 UPDATE fugue_app_database_access_grants
 SET last_used_at = $2, updated_at = $2
 WHERE id = $1
 `, grant.ID, now); err != nil {
-		return model.AppDatabaseAccessGrant{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.AppDatabaseAccessGrant{}, fmt.Errorf("commit database access authentication transaction: %w", err)
-	}
-	return redactAppDatabaseAccessGrant(grant), nil
+			return model.AppDatabaseAccessGrant{}, mapDBErr(err)
+		}
+		return redactAppDatabaseAccessGrant(grant), nil
+	})
 }
 
 func scanAppDatabaseImportJob(scanner sqlScanner) (model.AppDatabaseImportJob, error) {

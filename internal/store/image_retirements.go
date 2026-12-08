@@ -11,27 +11,26 @@ import (
 // archive has no foreign key to apps/images, so deleting metadata never erases
 // the positive retirement authority. Live rows take precedence when revived.
 func (s *Store) ListImageRetirements() ([]model.Image, error) {
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT image_json FROM fugue_image_retirements ORDER BY image_id,digest`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.Image{}
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.Image, error) {
+		rows, err := s.db.QueryContext(ctx, `SELECT image_json FROM fugue_image_retirements ORDER BY image_id,digest`)
+		if err != nil {
 			return nil, err
 		}
-		var item model.Image
-		if err := json.Unmarshal(raw, &item); err != nil {
-			return nil, err
+		defer rows.Close()
+		out := []model.Image{}
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return nil, err
+			}
+			var item model.Image
+			if err := json.Unmarshal(raw, &item); err != nil {
+				return nil, err
+			}
+			out = append(out, item)
 		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
+		return out, rows.Err()
+	})
 }
 func (s *Store) ListImagesWithRetirementAuthority() ([]model.Image, error) {
 	images, err := s.ListImages(model.ImageFilter{PlatformAdmin: true})

@@ -42,10 +42,6 @@ func (s *Store) RecoveredBackupRetirement(ctx context.Context, id string, req mo
 		(req.Confirmation != "" && !backupRetirementDigestValid(req.Confirmation)) {
 		return model.RecoveredBackupRetirement{}, ErrInvalidInput
 	}
-	return s.pgRecoveredBackupRetirement(ctx, id, req, actor)
-}
-
-func (s *Store) pgRecoveredBackupRetirement(ctx context.Context, id string, req model.RecoveredBackupRetirementRequest, actor model.Principal) (model.RecoveredBackupRetirement, error) {
 	var result model.RecoveredBackupRetirement
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()

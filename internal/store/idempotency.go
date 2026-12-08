@@ -42,8 +42,8 @@ func (s *Store) ReleaseIdempotencyRecord(scope, tenantID, key string) error {
 }
 
 func (s *Store) GetIdempotencyRecord(scope, tenantID, key string) (model.IdempotencyRecord, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	record, err := scanIdempotencyRecord(s.db.QueryRowContext(ctx, `SELECT scope, tenant_id, key, request_hash, status, app_id, operation_id, created_at, updated_at FROM fugue_idempotency_keys WHERE scope=$1 AND tenant_id=$2 AND key=$3`, scope, tenantID, key))
-	return record, mapDBErr(err)
+	return withTimeoutValue(s, 5*time.Second, func(ctx context.Context) (model.IdempotencyRecord, error) {
+		record, err := scanIdempotencyRecord(s.db.QueryRowContext(ctx, `SELECT scope, tenant_id, key, request_hash, status, app_id, operation_id, created_at, updated_at FROM fugue_idempotency_keys WHERE scope=$1 AND tenant_id=$2 AND key=$3`, scope, tenantID, key))
+		return record, mapDBErr(err)
+	})
 }

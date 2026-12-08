@@ -86,24 +86,22 @@ func (s *Store) ListImageCandidateOperationsByAppsWithTiming(tenantID string, pl
 }
 
 func (s *Store) listImageCandidateOperationsByApps(tenantID string, platformAdmin bool, appIDs []string, timing *SQLReadTiming) (map[string][]model.Operation, error) {
-
 	ids := sortedTrimmedStringKeys(trimmedStringSet(appIDs))
 	if len(ids) == 0 {
 		return map[string][]model.Operation{}, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	args := make([]any, 0, len(ids)+1)
-	for _, id := range ids {
-		args = append(args, id)
-	}
-	// The projection contains exactly the operations with a desired source.
-	predicate := fmt.Sprintf("app_id IN (%s)", sqlPlaceholderList(1, len(ids)))
-	if !platformAdmin {
-		args = append(args, tenantID)
-		predicate += fmt.Sprintf(" AND tenant_id = $%d", len(args))
-	}
-	query := `WITH inputs AS (
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (map[string][]model.Operation, error) {
+		args := make([]any, 0, len(ids)+1)
+		for _, id := range ids {
+			args = append(args, id)
+		}
+		// The projection contains exactly the operations with a desired source.
+		predicate := fmt.Sprintf("app_id IN (%s)", sqlPlaceholderList(1, len(ids)))
+		if !platformAdmin {
+			args = append(args, tenantID)
+			predicate += fmt.Sprintf(" AND tenant_id = $%d", len(args))
+		}
+		query := `WITH inputs AS (
  SELECT operation_id AS id, tenant_id, type, status, app_id, image, source,
    created_at, updated_at, started_at, completed_at
  FROM fugue_image_candidate_operations WHERE ` + predicate + `
@@ -116,39 +114,40 @@ func (s *Store) listImageCandidateOperationsByApps(tenantID string, platformAdmi
 )
 SELECT id,tenant_id,type,status,app_id,image,source,created_at,updated_at,started_at,completed_at
 FROM ranked WHERE first_input=1 OR latest_input=1 OR (status='completed' AND completed_input=1) ORDER BY app_id,created_at,id`
-	reader, release, err := acquireSQLRead(ctx, s.db, timing)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	queryStarted := time.Now()
-	rows, err := reader.QueryContext(ctx, query, args...)
-	if timing != nil {
-		timing.Query += time.Since(queryStarted)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	result := make(map[string][]model.Operation, len(ids))
-	for {
-		started := time.Now()
-		next := rows.Next()
-		if timing != nil {
-			timing.Rows += time.Since(started)
+		reader, release, err := acquireSQLRead(ctx, s.db, timing)
+		if err != nil {
+			return nil, err
 		}
-		if !next {
-			break
-		}
-		started = time.Now()
-		op, err := scanImageOperation(rows)
+		defer release()
+		queryStarted := time.Now()
+		rows, err := reader.QueryContext(ctx, query, args...)
 		if timing != nil {
-			timing.Decode += time.Since(started)
+			timing.Query += time.Since(queryStarted)
 		}
 		if err != nil {
 			return nil, err
 		}
-		result[op.AppID] = append(result[op.AppID], op)
-	}
-	return result, rows.Err()
+		defer rows.Close()
+		result := make(map[string][]model.Operation, len(ids))
+		for {
+			started := time.Now()
+			next := rows.Next()
+			if timing != nil {
+				timing.Rows += time.Since(started)
+			}
+			if !next {
+				break
+			}
+			started = time.Now()
+			op, err := scanImageOperation(rows)
+			if timing != nil {
+				timing.Decode += time.Since(started)
+			}
+			if err != nil {
+				return nil, err
+			}
+			result[op.AppID] = append(result[op.AppID], op)
+		}
+		return result, rows.Err()
+	})
 }

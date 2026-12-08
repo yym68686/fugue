@@ -11,10 +11,9 @@ import (
 type DataDeletionBlocker = contract.DataDeletionBlocker
 
 func (s *Store) InspectDataDeletion(ws model.DataWorkspace, snapshot *model.DataSnapshot) ([]DataDeletionBlocker, error) {
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return queryDataDeletionBlockers(ctx, s.db, ws, snapshot)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]DataDeletionBlocker, error) {
+		return queryDataDeletionBlockers(ctx, s.db, ws, snapshot)
+	})
 }
 
 type dataDeletionQueryer interface {

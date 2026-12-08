@@ -1,12 +1,14 @@
 package store
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
-	"strings"
-	"time"
-
 	"fugue/internal/model"
 	"fugue/internal/store/internal/edgeactivation"
+	"fugue/internal/store/internal/edgeactivationpg"
+	"strings"
+	"time"
 )
 
 func validateEdgeExclusionClearMaterial(activation model.EdgeActivationState, instances []model.EdgeNodeInstance, epochs []model.EdgeActiveEpoch, edgeIDs, edgeGroupIDs []string, now time.Time) error {
@@ -100,5 +102,29 @@ func (s *Store) CheckEdgeRoutePolicyClearEvidence(hostname string, edgeIDs, edge
 	if hostname == "" {
 		return ErrInvalidInput
 	}
-	return s.pgCheckEdgeRoutePolicyClearEvidence(hostname, edgeIDs, edgeGroupIDs)
+	return s.withTimeout(10*time.Second, func(ctx context.Context) error {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+		if err != nil {
+			return fmt.Errorf("begin edge exclusion evidence snapshot: %w", err)
+		}
+		defer tx.Rollback()
+		if _, err := scanEdgeRoutePolicy(tx.QueryRowContext(ctx, `SELECT `+edgeRoutePolicySelectColumns+` FROM fugue_edge_route_policies WHERE lower(hostname)=lower($1)`, hostname)); err != nil {
+			return mapDBErr(err)
+		}
+		if err := s.pgValidateEdgeExclusionClearTx(ctx, tx, edgeIDs, edgeGroupIDs, false); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit edge exclusion evidence snapshot: %w", err)
+		}
+		return nil
+	})
+}
+
+func (s *Store) pgValidateEdgeExclusionClearTx(ctx context.Context, tx *sql.Tx, edgeIDs, edgeGroupIDs []string, lock bool) error {
+	evidence, err := edgeactivationpg.ReadExclusionEvidence(ctx, tx, lock)
+	if err != nil {
+		return err
+	}
+	return validateEdgeExclusionClearMaterial(evidence.Activation, evidence.Instances, evidence.Epochs, edgeIDs, edgeGroupIDs, evidence.ObservedAt)
 }

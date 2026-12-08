@@ -63,7 +63,25 @@ func (stateStore *Store) PutManagedSSHIntent(tenantID, appID string, expected ui
 	}
 	now := time.Now().UTC()
 	intent := model.ManagedSSHIntent{TenantID: tenantID, AppID: appID, Generation: expected + 1, Spec: spec, CreatedAt: now, UpdatedAt: now}
-	return stateStore.pgPutManagedSSHIntent(intent, expected)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	raw, err := json.Marshal(intent)
+	if err != nil {
+		return model.ManagedSSHIntent{}, err
+	}
+	var result []byte
+	if expected == 0 {
+		err = stateStore.db.QueryRowContext(ctx, `INSERT INTO fugue_managed_ssh_intents(app_id,tenant_id,generation,body) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING RETURNING body`, intent.AppID, intent.TenantID, intent.Generation, string(raw)).Scan(&result)
+	} else {
+		err = stateStore.db.QueryRowContext(ctx, `UPDATE fugue_managed_ssh_intents SET generation=$3, body=jsonb_set($4::jsonb,'{created_at}',body->'created_at') WHERE app_id=$1 AND tenant_id=$2 AND generation=$5 AND body->'spec'->>'identity_id'=$6 RETURNING body`, intent.AppID, intent.TenantID, intent.Generation, string(raw), expected, intent.Spec.IdentityID).Scan(&result)
+	}
+	if errors.Is(mapDBErr(err), ErrNotFound) {
+		return model.ManagedSSHIntent{}, ErrConflict
+	}
+	if err != nil {
+		return model.ManagedSSHIntent{}, mapDBErr(err)
+	}
+	return decodeManagedSSHIntent(result)
 }
 
 func (stateStore *Store) ListManagedSSHIntents() ([]model.ManagedSSHIntent, error) {
@@ -87,28 +105,6 @@ func (stateStore *Store) ListManagedSSHIntents() ([]model.ManagedSSHIntent, erro
 		intents = append(intents, intent)
 	}
 	return intents, rows.Err()
-}
-
-func (stateStore *Store) pgPutManagedSSHIntent(intent model.ManagedSSHIntent, expected uint64) (model.ManagedSSHIntent, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	raw, err := json.Marshal(intent)
-	if err != nil {
-		return model.ManagedSSHIntent{}, err
-	}
-	var result []byte
-	if expected == 0 {
-		err = stateStore.db.QueryRowContext(ctx, `INSERT INTO fugue_managed_ssh_intents(app_id,tenant_id,generation,body) VALUES($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING RETURNING body`, intent.AppID, intent.TenantID, intent.Generation, string(raw)).Scan(&result)
-	} else {
-		err = stateStore.db.QueryRowContext(ctx, `UPDATE fugue_managed_ssh_intents SET generation=$3, body=jsonb_set($4::jsonb,'{created_at}',body->'created_at') WHERE app_id=$1 AND tenant_id=$2 AND generation=$5 AND body->'spec'->>'identity_id'=$6 RETURNING body`, intent.AppID, intent.TenantID, intent.Generation, string(raw), expected, intent.Spec.IdentityID).Scan(&result)
-	}
-	if errors.Is(mapDBErr(err), ErrNotFound) {
-		return model.ManagedSSHIntent{}, ErrConflict
-	}
-	if err != nil {
-		return model.ManagedSSHIntent{}, mapDBErr(err)
-	}
-	return decodeManagedSSHIntent(result)
 }
 
 func decodeManagedSSHIntent(raw []byte) (model.ManagedSSHIntent, error) {

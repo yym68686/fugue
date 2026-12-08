@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
@@ -41,23 +42,18 @@ func (s *Store) RecordImportBuildResult(expected model.Operation, spec model.App
 		return op, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Operation{}, err
-	}
-	defer tx.Rollback()
-	op, err := s.pgGetOperationTx(ctx, tx, expected.ID, true)
-	if err != nil {
-		return model.Operation{}, mapDBErr(err)
-	}
-	op, err = apply(op)
-	if err != nil {
-		return model.Operation{}, err
-	}
-	if err = s.pgUpdateOperationTx(ctx, tx, op); err != nil {
-		return model.Operation{}, err
-	}
-	return op, tx.Commit()
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.Operation, error) {
+		op, err := s.pgGetOperationTx(ctx, tx, expected.ID, true)
+		if err != nil {
+			return model.Operation{}, mapDBErr(err)
+		}
+		op, err = apply(op)
+		if err != nil {
+			return model.Operation{}, err
+		}
+		if err = s.pgUpdateOperationTx(ctx, tx, op); err != nil {
+			return model.Operation{}, err
+		}
+		return op, nil
+	})
 }

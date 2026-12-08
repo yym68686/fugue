@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 	"time"
@@ -11,62 +12,49 @@ import (
 )
 
 func (s *Store) SyncManagedOwnedClusterRuntimeStatuses(nodeReadyByName map[string]bool) (int, error) {
-	return s.pgSyncManagedOwnedClusterRuntimeStatuses(nodeReadyByName)
-}
+	return withTxValue(s, 15*time.Second, func(ctx context.Context, tx *sql.Tx) (int, error) {
 
-func (s *Store) pgSyncManagedOwnedClusterRuntimeStatuses(nodeReadyByName map[string]bool) (int, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return 0, fmt.Errorf("begin sync managed-owned cluster runtimes transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	rows, err := tx.QueryContext(ctx, `
+		rows, err := tx.QueryContext(ctx, `
 SELECT id, tenant_id, name, machine_name, type, access_mode, public_offer_json, pool_mode, connection_mode, status, endpoint, labels_json, node_key_id, cluster_node_name, fingerprint_prefix, fingerprint_hash, agent_key_prefix, agent_key_hash, last_seen_at, last_heartbeat_at, created_at, updated_at
 FROM fugue_runtimes
 WHERE type = $1
   AND COALESCE(cluster_node_name, '') <> ''
 FOR UPDATE
 `, model.RuntimeTypeManagedOwned)
-	if err != nil {
-		return 0, fmt.Errorf("list managed-owned cluster runtimes: %w", err)
-	}
-	defer rows.Close()
-
-	runtimes := make([]model.Runtime, 0)
-	for rows.Next() {
-		runtimeObj, err := scanRuntime(rows)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf("list managed-owned cluster runtimes: %w", err)
 		}
-		runtimes = append(runtimes, runtimeObj)
-	}
-	if err := rows.Err(); err != nil {
-		return 0, fmt.Errorf("iterate managed-owned cluster runtimes: %w", err)
-	}
+		defer rows.Close()
 
-	now := time.Now().UTC()
-	count := 0
-	for _, runtimeObj := range runtimes {
-		runtimeChanged := syncManagedOwnedClusterRuntimeStatus(&runtimeObj, nodeReadyByName, now)
-		if runtimeChanged {
-			if err := s.pgUpdateRuntimeTx(ctx, tx, runtimeObj); err != nil {
+		runtimes := make([]model.Runtime, 0)
+		for rows.Next() {
+			runtimeObj, err := scanRuntime(rows)
+			if err != nil {
 				return 0, err
 			}
-			count++
+			runtimes = append(runtimes, runtimeObj)
 		}
-		if err := machines.SyncManagedOwnedStatus(ctx, tx, runtimeObj); err != nil {
-			return 0, err
+		if err := rows.Err(); err != nil {
+			return 0, fmt.Errorf("iterate managed-owned cluster runtimes: %w", err)
 		}
-	}
 
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit sync managed-owned cluster runtimes transaction: %w", err)
-	}
-	return count, nil
+		now := time.Now().UTC()
+		count := 0
+		for _, runtimeObj := range runtimes {
+			runtimeChanged := syncManagedOwnedClusterRuntimeStatus(&runtimeObj, nodeReadyByName, now)
+			if runtimeChanged {
+				if err := s.pgUpdateRuntimeTx(ctx, tx, runtimeObj); err != nil {
+					return 0, err
+				}
+				count++
+			}
+			if err := machines.SyncManagedOwnedStatus(ctx, tx, runtimeObj); err != nil {
+				return 0, err
+			}
+		}
+
+		return count, nil
+	})
 }
 
 func syncManagedOwnedClusterRuntimeStatus(runtimeObj *model.Runtime, nodeReadyByName map[string]bool, now time.Time) bool {

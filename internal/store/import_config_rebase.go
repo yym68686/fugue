@@ -150,35 +150,35 @@ func mergeInterveningConfiguration(base, desired, current map[string]json.RawMes
 // The app and operation are read and the merged snapshot is persisted in one
 // transaction. A failed/cancelled operation can never be revived by this path.
 func (s *Store) RebaseDeployOperationForExecution(id string) (model.Operation, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.Operation{}, err
-	}
-	defer tx.Rollback()
-	op, err := s.pgGetOperationTx(ctx, tx, id, true)
-	if err != nil {
-		return model.Operation{}, mapDBErr(err)
-	}
-	if op.Type != model.OperationTypeDeploy || op.ConfigBaseSpec == nil {
+	return withTimeoutValue(s, 15*time.Second, func(ctx context.Context) (model.Operation, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.Operation{}, err
+		}
+		defer tx.Rollback()
+		op, err := s.pgGetOperationTx(ctx, tx, id, true)
+		if err != nil {
+			return model.Operation{}, mapDBErr(err)
+		}
+		if op.Type != model.OperationTypeDeploy || op.ConfigBaseSpec == nil {
+			return op, nil
+		}
+		if op.Status != model.OperationStatusPending && op.Status != model.OperationStatusRunning {
+			return model.Operation{}, ErrConflict
+		}
+		app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
+		if err != nil {
+			return model.Operation{}, mapDBErr(err)
+		}
+		if err = rebaseImportDeployConfiguration(&op, app, op.ConfigBaseSpec); err != nil {
+			return model.Operation{}, err
+		}
+		if err = s.pgUpdateOperationTx(ctx, tx, op); err != nil {
+			return model.Operation{}, err
+		}
+		if err = tx.Commit(); err != nil {
+			return model.Operation{}, err
+		}
 		return op, nil
-	}
-	if op.Status != model.OperationStatusPending && op.Status != model.OperationStatusRunning {
-		return model.Operation{}, ErrConflict
-	}
-	app, err := s.pgGetAppTx(ctx, tx, op.AppID, true)
-	if err != nil {
-		return model.Operation{}, mapDBErr(err)
-	}
-	if err = rebaseImportDeployConfiguration(&op, app, op.ConfigBaseSpec); err != nil {
-		return model.Operation{}, err
-	}
-	if err = s.pgUpdateOperationTx(ctx, tx, op); err != nil {
-		return model.Operation{}, err
-	}
-	if err = tx.Commit(); err != nil {
-		return model.Operation{}, err
-	}
-	return op, nil
+	})
 }

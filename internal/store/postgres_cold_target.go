@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"time"
@@ -51,31 +52,23 @@ func (s *Store) commitRecoveryPostgresTarget(operationID, expected string, next 
 		return nil
 	}
 	var saved model.BackingService
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return saved, err
-	}
-	defer tx.Rollback()
-	op, err := s.pgGetOperationTx(ctx, tx, operationID, true)
-	if err != nil {
-		return saved, mapDBErr(err)
-	}
-	svc, err := s.pgGetBackingServiceTx(ctx, tx, op.ServiceID, true)
-	if err != nil {
-		return saved, mapDBErr(err)
-	}
-	if err := validate(op, svc); err != nil {
-		return saved, err
-	}
-	svc.Spec.Postgres = model.CloneAppPostgresSpec(&next)
-	svc.UpdatedAt = time.Now().UTC()
-	if err := s.pgUpdateBackingServiceTx(ctx, tx, svc); err != nil {
-		return saved, err
-	}
-	if err := tx.Commit(); err != nil {
-		return saved, err
-	}
-	return svc, nil
+	return withTxValue(s, 20*time.Second, func(ctx context.Context, tx *sql.Tx) (model.BackingService, error) {
+		op, err := s.pgGetOperationTx(ctx, tx, operationID, true)
+		if err != nil {
+			return saved, mapDBErr(err)
+		}
+		svc, err := s.pgGetBackingServiceTx(ctx, tx, op.ServiceID, true)
+		if err != nil {
+			return saved, mapDBErr(err)
+		}
+		if err := validate(op, svc); err != nil {
+			return saved, err
+		}
+		svc.Spec.Postgres = model.CloneAppPostgresSpec(&next)
+		svc.UpdatedAt = time.Now().UTC()
+		if err := s.pgUpdateBackingServiceTx(ctx, tx, svc); err != nil {
+			return saved, err
+		}
+		return svc, nil
+	})
 }

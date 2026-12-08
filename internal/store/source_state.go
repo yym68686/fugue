@@ -17,10 +17,6 @@ func marshalOperationSourceState(op model.Operation) ([]byte, error) {
 	return operationread.MarshalOperationSource(op)
 }
 
-func decodeOperationConfigBase(raw []byte) (*model.AppSpec, error) {
-	return operationread.DecodeConfigBase(raw)
-}
-
 func decodeOperationSourceState(raw []byte) (*model.AppSource, *model.AppSource, error) {
 	return operationread.DecodeOperationSource(raw)
 }

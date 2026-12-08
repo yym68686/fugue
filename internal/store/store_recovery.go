@@ -37,14 +37,14 @@ func (s *Store) CreateProtectiveBackup(targetStore, generation string) (string, 
 		return "", ErrInvalidInput
 	}
 	path := filepath.Join(backupDir, name+".dump")
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--file", path, s.databaseURL)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		_ = os.Remove(path)
-		return "", fmt.Errorf("pg_dump protective backup failed: %w: %s", err, strings.TrimSpace(string(output)))
-	}
-	return path, nil
+	return withTimeoutValue(s, 2*time.Minute, func(ctx context.Context) (string, error) {
+		cmd := exec.CommandContext(ctx, "pg_dump", "--format=custom", "--file", path, s.databaseURL)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			_ = os.Remove(path)
+			return "", fmt.Errorf("pg_dump protective backup failed: %w: %s", err, strings.TrimSpace(string(output)))
+		}
+		return path, nil
+	})
 }
 
 func (s *Store) VerifyControlPlanePermissions(requiredGrants []string) ([]model.StoreInvariantCheck, error) {
@@ -52,67 +52,67 @@ func (s *Store) VerifyControlPlanePermissions(requiredGrants []string) ([]model.
 		return nil, ErrInvalidInput
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := s.CheckReadiness(ctx); err != nil {
-		return []model.StoreInvariantCheck{{
-			Name:    "permission_verification",
-			Pass:    false,
-			Message: err.Error(),
-		}}, nil
-	}
-	if len(requiredGrants) == 0 {
-		requiredGrants = recoverygrant.Defaults()
-	}
-	checks := make([]model.StoreInvariantCheck, 0, len(requiredGrants)+1)
-	for _, grant := range requiredGrants {
-		tableName, privilege, ok := recoverygrant.Parse(grant)
-		if !ok {
-			checks = append(checks, model.StoreInvariantCheck{Name: "grant_" + safeBackupName(grant), Pass: false, Message: "required grant must be table:privilege"})
-			continue
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.StoreInvariantCheck, error) {
+		if err := s.CheckReadiness(ctx); err != nil {
+			return []model.StoreInvariantCheck{{
+				Name:    "permission_verification",
+				Pass:    false,
+				Message: err.Error(),
+			}}, nil
 		}
-		var pass bool
-		if err := s.db.QueryRowContext(ctx, `SELECT has_table_privilege(current_user, $1, $2)`, tableName, privilege).Scan(&pass); err != nil {
-			checks = append(checks, model.StoreInvariantCheck{Name: "grant_" + tableName + "_" + privilege, Pass: false, Message: err.Error()})
-			continue
+		if len(requiredGrants) == 0 {
+			requiredGrants = recoverygrant.Defaults()
 		}
-		checks = append(checks, model.StoreInvariantCheck{Name: "grant_" + tableName + "_" + privilege, Pass: pass, Message: "current service account " + privilege + " on " + tableName})
-	}
-	sequenceCheck := model.StoreInvariantCheck{Name: "grant_sequences_usage", Pass: true, Message: "no database sequences require nextval grants"}
-	rows, err := s.db.QueryContext(ctx, `SELECT sequence_schema || '.' || sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public' ORDER BY sequence_name`)
-	if err != nil {
-		sequenceCheck.Pass = false
-		sequenceCheck.Message = err.Error()
-		checks = append(checks, sequenceCheck)
-		return checks, nil
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var sequenceName string
-		if err := rows.Scan(&sequenceName); err != nil {
+		checks := make([]model.StoreInvariantCheck, 0, len(requiredGrants)+1)
+		for _, grant := range requiredGrants {
+			tableName, privilege, ok := recoverygrant.Parse(grant)
+			if !ok {
+				checks = append(checks, model.StoreInvariantCheck{Name: "grant_" + safeBackupName(grant), Pass: false, Message: "required grant must be table:privilege"})
+				continue
+			}
+			var pass bool
+			if err := s.db.QueryRowContext(ctx, `SELECT has_table_privilege(current_user, $1, $2)`, tableName, privilege).Scan(&pass); err != nil {
+				checks = append(checks, model.StoreInvariantCheck{Name: "grant_" + tableName + "_" + privilege, Pass: false, Message: err.Error()})
+				continue
+			}
+			checks = append(checks, model.StoreInvariantCheck{Name: "grant_" + tableName + "_" + privilege, Pass: pass, Message: "current service account " + privilege + " on " + tableName})
+		}
+		sequenceCheck := model.StoreInvariantCheck{Name: "grant_sequences_usage", Pass: true, Message: "no database sequences require nextval grants"}
+		rows, err := s.db.QueryContext(ctx, `SELECT sequence_schema || '.' || sequence_name FROM information_schema.sequences WHERE sequence_schema = 'public' ORDER BY sequence_name`)
+		if err != nil {
 			sequenceCheck.Pass = false
 			sequenceCheck.Message = err.Error()
-			continue
+			checks = append(checks, sequenceCheck)
+			return checks, nil
 		}
-		var pass bool
-		if err := s.db.QueryRowContext(ctx, `SELECT has_sequence_privilege(current_user, $1, 'USAGE')`, sequenceName).Scan(&pass); err != nil || !pass {
-			sequenceCheck.Pass = false
-			if err != nil {
+		defer rows.Close()
+		for rows.Next() {
+			var sequenceName string
+			if err := rows.Scan(&sequenceName); err != nil {
+				sequenceCheck.Pass = false
 				sequenceCheck.Message = err.Error()
-			} else {
-				sequenceCheck.Message = "current service account lacks nextval usage on " + sequenceName
+				continue
 			}
-			break
+			var pass bool
+			if err := s.db.QueryRowContext(ctx, `SELECT has_sequence_privilege(current_user, $1, 'USAGE')`, sequenceName).Scan(&pass); err != nil || !pass {
+				sequenceCheck.Pass = false
+				if err != nil {
+					sequenceCheck.Message = err.Error()
+				} else {
+					sequenceCheck.Message = "current service account lacks nextval usage on " + sequenceName
+				}
+				break
+			}
+			sequenceCheck.Count++
+			sequenceCheck.Message = "current service account can use sequences for nextval"
 		}
-		sequenceCheck.Count++
-		sequenceCheck.Message = "current service account can use sequences for nextval"
-	}
-	if err := rows.Err(); err != nil {
-		sequenceCheck.Pass = false
-		sequenceCheck.Message = err.Error()
-	}
-	checks = append(checks, sequenceCheck)
-	return checks, nil
+		if err := rows.Err(); err != nil {
+			sequenceCheck.Pass = false
+			sequenceCheck.Message = err.Error()
+		}
+		checks = append(checks, sequenceCheck)
+		return checks, nil
+	})
 }
 
 func safeBackupName(raw string) string {

@@ -43,7 +43,26 @@ func uniqueSortedTrafficOverrideStrings(values []string) []string {
 const trafficOverrideMaxLifetime = 24 * time.Hour
 
 func (s *Store) ListTrafficOverrides() ([]model.TrafficOverride, error) {
-	return s.pgListTrafficOverrides()
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.TrafficOverride, error) {
+		rows, err := s.db.QueryContext(ctx, `SELECT artifact_json FROM fugue_traffic_overrides ORDER BY hostname`)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		out := []model.TrafficOverride{}
+		for rows.Next() {
+			var raw []byte
+			if err := rows.Scan(&raw); err != nil {
+				return nil, err
+			}
+			var override model.TrafficOverride
+			if err := json.Unmarshal(raw, &override); err != nil {
+				return nil, err
+			}
+			out = append(out, override)
+		}
+		return out, rows.Err()
+	})
 }
 
 func (s *Store) GetTrafficOverride(hostname string) (model.TrafficOverride, error) {
@@ -51,7 +70,17 @@ func (s *Store) GetTrafficOverride(hostname string) (model.TrafficOverride, erro
 	if err != nil {
 		return model.TrafficOverride{}, err
 	}
-	return s.pgGetTrafficOverride(hostname)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.TrafficOverride, error) {
+		var raw []byte
+		if err := s.db.QueryRowContext(ctx, `SELECT artifact_json FROM fugue_traffic_overrides WHERE hostname=$1`, hostname).Scan(&raw); err != nil {
+			return model.TrafficOverride{}, mapDBErr(err)
+		}
+		var override model.TrafficOverride
+		if err := json.Unmarshal(raw, &override); err != nil {
+			return model.TrafficOverride{}, err
+		}
+		return override, nil
+	})
 }
 
 func (s *Store) PutTrafficOverrideCAS(candidate model.TrafficOverride, expectedGeneration uint64) (model.TrafficOverride, error) {
@@ -69,7 +98,46 @@ func (s *Store) PutTrafficOverrideCAS(candidate model.TrafficOverride, expectedG
 	if err := trafficoverride.VerifyWithKeyring(candidate, keyring); err != nil {
 		return model.TrafficOverride{}, ErrInvalidInput
 	}
-	return s.pgPutTrafficOverrideCAS(candidate, expectedGeneration)
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.TrafficOverride, error) {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "traffic-override:"+candidate.Hostname); err != nil {
+			return model.TrafficOverride{}, err
+		}
+		var currentGeneration uint64
+		var createdAt time.Time
+		err = tx.QueryRowContext(ctx, `SELECT generation,created_at FROM fugue_traffic_overrides WHERE hostname=$1 FOR UPDATE`, candidate.Hostname).Scan(&currentGeneration, &createdAt)
+		switch {
+		case err == sql.ErrNoRows:
+			if expectedGeneration != 0 {
+				return model.TrafficOverride{}, ErrConflict
+			}
+		case err != nil:
+			return model.TrafficOverride{}, mapDBErr(err)
+		default:
+			if currentGeneration != expectedGeneration {
+				return model.TrafficOverride{}, ErrConflict
+			}
+			candidate.CreatedAt = createdAt
+		}
+		raw, err := json.Marshal(candidate)
+		if err != nil {
+			return model.TrafficOverride{}, err
+		}
+		if expectedGeneration == 0 {
+			_, err = tx.ExecContext(ctx, `INSERT INTO fugue_traffic_overrides (hostname,generation,state,artifact_json,expires_at,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, candidate.Hostname, candidate.Generation, candidate.State, raw, candidate.ExpiresAt, candidate.CreatedAt, candidate.UpdatedAt)
+		} else {
+			var result sql.Result
+			result, err = tx.ExecContext(ctx, `UPDATE fugue_traffic_overrides SET generation=$2,state=$3,artifact_json=$4,expires_at=$5,updated_at=$6 WHERE hostname=$1 AND generation=$7`, candidate.Hostname, candidate.Generation, candidate.State, raw, candidate.ExpiresAt, candidate.UpdatedAt, expectedGeneration)
+			if err == nil {
+				if rows, _ := result.RowsAffected(); rows != 1 {
+					return model.TrafficOverride{}, ErrConflict
+				}
+			}
+		}
+		if err != nil {
+			return model.TrafficOverride{}, mapDBErr(err)
+		}
+		return candidate, nil
+	})
 }
 
 func (s *Store) GetTrafficOverrideSigningKeyring() (model.TrafficOverrideSigningKeyring, error) {
@@ -84,7 +152,27 @@ func (s *Store) GetTrafficOverrideSigningKeyring() (model.TrafficOverrideSigning
 }
 
 func (s *Store) RotateTrafficOverrideSigningKeyring(expectedGeneration uint64) (model.TrafficOverrideSigningKeyring, error) {
-	return s.pgRotateTrafficOverrideSigningKeyring(expectedGeneration)
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.TrafficOverrideSigningKeyring, error) {
+		current, err := scanTrafficOverrideSigningKeyring(tx.QueryRowContext(ctx, `SELECT schema,generation,current_key_id,current_private_key,current_public_key,previous_key_id,previous_private_key,previous_public_key,created_at,rotated_at,updated_at FROM fugue_traffic_override_signing_keys WHERE singleton=true FOR UPDATE`))
+		if err != nil {
+			return model.TrafficOverrideSigningKeyring{}, err
+		}
+		if current.Generation != expectedGeneration {
+			return model.TrafficOverrideSigningKeyring{}, ErrConflict
+		}
+		next, err := rotateTrafficOverrideSigningKeyring(current, time.Now().UTC())
+		if err != nil {
+			return model.TrafficOverrideSigningKeyring{}, err
+		}
+		result, err := tx.ExecContext(ctx, `UPDATE fugue_traffic_override_signing_keys SET schema=$1,generation=$2,current_key_id=$3,current_private_key=$4,current_public_key=$5,previous_key_id=$6,previous_private_key=$7,previous_public_key=$8,rotated_at=$9,updated_at=$9 WHERE singleton=true AND generation=$10`, next.Schema, next.Generation, next.CurrentKeyID, next.CurrentPrivateKey, next.CurrentPublicKey, next.PreviousKeyID, next.PreviousPrivateKey, next.PreviousPublicKey, next.RotatedAt, expectedGeneration)
+		if err != nil {
+			return model.TrafficOverrideSigningKeyring{}, mapDBErr(err)
+		}
+		if rows, _ := result.RowsAffected(); rows != 1 {
+			return model.TrafficOverrideSigningKeyring{}, ErrConflict
+		}
+		return next, nil
+	})
 }
 
 func normalizeTrafficOverride(candidate model.TrafficOverride, now time.Time) (model.TrafficOverride, error) {
@@ -207,68 +295,31 @@ func (s *Store) pgEnsureTrafficOverrideSigningKeyring() error {
 	} else if !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "traffic-override-signing-key"); err != nil {
-		return err
-	}
-	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_traffic_override_signing_keys WHERE singleton=true)`).Scan(&exists); err != nil {
-		return err
-	}
-	if !exists {
-		keyring, err := newTrafficOverrideSigningKeyring(time.Now().UTC())
-		if err != nil {
+	return s.withTx(10*time.Second, func(ctx context.Context, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "traffic-override-signing-key"); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_traffic_override_signing_keys (singleton,schema,generation,current_key_id,current_private_key,current_public_key,previous_key_id,previous_private_key,previous_public_key,created_at,rotated_at,updated_at) VALUES (true,$1,$2,$3,$4,$5,'','','',$6,NULL,$6)`, keyring.Schema, keyring.Generation, keyring.CurrentKeyID, keyring.CurrentPrivateKey, keyring.CurrentPublicKey, keyring.CreatedAt); err != nil {
-			return mapDBErr(err)
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fugue_traffic_override_signing_keys WHERE singleton=true)`).Scan(&exists); err != nil {
+			return err
 		}
-	}
-	return tx.Commit()
+		if !exists {
+			keyring, err := newTrafficOverrideSigningKeyring(time.Now().UTC())
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_traffic_override_signing_keys (singleton,schema,generation,current_key_id,current_private_key,current_public_key,previous_key_id,previous_private_key,previous_public_key,created_at,rotated_at,updated_at) VALUES (true,$1,$2,$3,$4,$5,'','','',$6,NULL,$6)`, keyring.Schema, keyring.Generation, keyring.CurrentKeyID, keyring.CurrentPrivateKey, keyring.CurrentPublicKey, keyring.CreatedAt); err != nil {
+				return mapDBErr(err)
+			}
+		}
+		return nil
+	})
 }
 
 func (s *Store) pgGetTrafficOverrideSigningKeyring() (model.TrafficOverrideSigningKeyring, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return scanTrafficOverrideSigningKeyring(s.db.QueryRowContext(ctx, `SELECT schema,generation,current_key_id,current_private_key,current_public_key,previous_key_id,previous_private_key,previous_public_key,created_at,rotated_at,updated_at FROM fugue_traffic_override_signing_keys WHERE singleton=true`))
-}
-
-func (s *Store) pgRotateTrafficOverrideSigningKeyring(expectedGeneration uint64) (model.TrafficOverrideSigningKeyring, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.TrafficOverrideSigningKeyring{}, err
-	}
-	defer tx.Rollback()
-	current, err := scanTrafficOverrideSigningKeyring(tx.QueryRowContext(ctx, `SELECT schema,generation,current_key_id,current_private_key,current_public_key,previous_key_id,previous_private_key,previous_public_key,created_at,rotated_at,updated_at FROM fugue_traffic_override_signing_keys WHERE singleton=true FOR UPDATE`))
-	if err != nil {
-		return model.TrafficOverrideSigningKeyring{}, err
-	}
-	if current.Generation != expectedGeneration {
-		return model.TrafficOverrideSigningKeyring{}, ErrConflict
-	}
-	next, err := rotateTrafficOverrideSigningKeyring(current, time.Now().UTC())
-	if err != nil {
-		return model.TrafficOverrideSigningKeyring{}, err
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE fugue_traffic_override_signing_keys SET schema=$1,generation=$2,current_key_id=$3,current_private_key=$4,current_public_key=$5,previous_key_id=$6,previous_private_key=$7,previous_public_key=$8,rotated_at=$9,updated_at=$9 WHERE singleton=true AND generation=$10`, next.Schema, next.Generation, next.CurrentKeyID, next.CurrentPrivateKey, next.CurrentPublicKey, next.PreviousKeyID, next.PreviousPrivateKey, next.PreviousPublicKey, next.RotatedAt, expectedGeneration)
-	if err != nil {
-		return model.TrafficOverrideSigningKeyring{}, mapDBErr(err)
-	}
-	if rows, _ := result.RowsAffected(); rows != 1 {
-		return model.TrafficOverrideSigningKeyring{}, ErrConflict
-	}
-	if err := tx.Commit(); err != nil {
-		return model.TrafficOverrideSigningKeyring{}, err
-	}
-	return next, nil
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.TrafficOverrideSigningKeyring, error) {
+		return scanTrafficOverrideSigningKeyring(s.db.QueryRowContext(ctx, `SELECT schema,generation,current_key_id,current_private_key,current_public_key,previous_key_id,previous_private_key,previous_public_key,created_at,rotated_at,updated_at FROM fugue_traffic_override_signing_keys WHERE singleton=true`))
+	})
 }
 
 func scanTrafficOverrideSigningKeyring(row interface{ Scan(...any) error }) (model.TrafficOverrideSigningKeyring, error) {
@@ -281,92 +332,4 @@ func scanTrafficOverrideSigningKeyring(row interface{ Scan(...any) error }) (mod
 		keyring.RotatedAt = rotatedAt.Time
 	}
 	return keyring, nil
-}
-
-func (s *Store) pgListTrafficOverrides() ([]model.TrafficOverride, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT artifact_json FROM fugue_traffic_overrides ORDER BY hostname`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []model.TrafficOverride{}
-	for rows.Next() {
-		var raw []byte
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		var override model.TrafficOverride
-		if err := json.Unmarshal(raw, &override); err != nil {
-			return nil, err
-		}
-		out = append(out, override)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) pgGetTrafficOverride(hostname string) (model.TrafficOverride, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var raw []byte
-	if err := s.db.QueryRowContext(ctx, `SELECT artifact_json FROM fugue_traffic_overrides WHERE hostname=$1`, hostname).Scan(&raw); err != nil {
-		return model.TrafficOverride{}, mapDBErr(err)
-	}
-	var override model.TrafficOverride
-	if err := json.Unmarshal(raw, &override); err != nil {
-		return model.TrafficOverride{}, err
-	}
-	return override, nil
-}
-
-func (s *Store) pgPutTrafficOverrideCAS(candidate model.TrafficOverride, expectedGeneration uint64) (model.TrafficOverride, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.TrafficOverride{}, err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "traffic-override:"+candidate.Hostname); err != nil {
-		return model.TrafficOverride{}, err
-	}
-	var currentGeneration uint64
-	var createdAt time.Time
-	err = tx.QueryRowContext(ctx, `SELECT generation,created_at FROM fugue_traffic_overrides WHERE hostname=$1 FOR UPDATE`, candidate.Hostname).Scan(&currentGeneration, &createdAt)
-	switch {
-	case err == sql.ErrNoRows:
-		if expectedGeneration != 0 {
-			return model.TrafficOverride{}, ErrConflict
-		}
-	case err != nil:
-		return model.TrafficOverride{}, mapDBErr(err)
-	default:
-		if currentGeneration != expectedGeneration {
-			return model.TrafficOverride{}, ErrConflict
-		}
-		candidate.CreatedAt = createdAt
-	}
-	raw, err := json.Marshal(candidate)
-	if err != nil {
-		return model.TrafficOverride{}, err
-	}
-	if expectedGeneration == 0 {
-		_, err = tx.ExecContext(ctx, `INSERT INTO fugue_traffic_overrides (hostname,generation,state,artifact_json,expires_at,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, candidate.Hostname, candidate.Generation, candidate.State, raw, candidate.ExpiresAt, candidate.CreatedAt, candidate.UpdatedAt)
-	} else {
-		var result sql.Result
-		result, err = tx.ExecContext(ctx, `UPDATE fugue_traffic_overrides SET generation=$2,state=$3,artifact_json=$4,expires_at=$5,updated_at=$6 WHERE hostname=$1 AND generation=$7`, candidate.Hostname, candidate.Generation, candidate.State, raw, candidate.ExpiresAt, candidate.UpdatedAt, expectedGeneration)
-		if err == nil {
-			if rows, _ := result.RowsAffected(); rows != 1 {
-				return model.TrafficOverride{}, ErrConflict
-			}
-		}
-	}
-	if err != nil {
-		return model.TrafficOverride{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.TrafficOverride{}, err
-	}
-	return candidate, nil
 }

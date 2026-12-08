@@ -16,8 +16,8 @@ func (s *Store) RestoreLostImageAvailability(id, tenant, digest string) error {
 		return ErrInvalidInput
 	}
 	now := time.Now().UTC()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_, err := s.db.ExecContext(ctx, `UPDATE fugue_images SET lifecycle_state=$4, updated_at=$5 WHERE id=$1 AND tenant_id=$2 AND canonical_digest=$3 AND lifecycle_state=$6`, id, tenant, digest, model.ImageLifecycleAvailable, now, model.ImageLifecycleLost)
-	return mapDBErr(err)
+	return s.withTimeout(10*time.Second, func(ctx context.Context) error {
+		_, err := s.db.ExecContext(ctx, `UPDATE fugue_images SET lifecycle_state=$4, updated_at=$5 WHERE id=$1 AND tenant_id=$2 AND canonical_digest=$3 AND lifecycle_state=$6`, id, tenant, digest, model.ImageLifecycleAvailable, now, model.ImageLifecycleLost)
+		return mapDBErr(err)
+	})
 }

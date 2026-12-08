@@ -29,7 +29,93 @@ func (s *Store) AdoptOrphanManagedApp(snapshot model.App) (model.App, bool, erro
 	if err != nil {
 		return model.App{}, false, err
 	}
-	return s.pgAdoptOrphanManagedApp(prepared)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return model.App{}, false, fmt.Errorf("begin adopt orphan managed app transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	exists, err := s.pgTenantExistsTx(ctx, tx, prepared.App.TenantID)
+	if err != nil {
+		return model.App{}, false, err
+	}
+	if !exists {
+		return model.App{}, false, ErrNotFound
+	}
+	belongs, err := s.pgProjectBelongsToTenantTx(ctx, tx, prepared.App.ProjectID, prepared.App.TenantID)
+	if err != nil {
+		return model.App{}, false, err
+	}
+	if !belongs {
+		return model.App{}, false, ErrNotFound
+	}
+	deleteRequested, err := s.pgProjectDeleteRequestedTx(ctx, tx, prepared.App.ProjectID)
+	if err != nil {
+		return model.App{}, false, err
+	}
+	if deleteRequested {
+		return model.App{}, false, ErrConflict
+	}
+	if err := s.pgValidateOrphanAdoptionRuntimeVisibilityTx(ctx, tx, prepared); err != nil {
+		return model.App{}, false, err
+	}
+	var inFlightCount int
+	if err := tx.QueryRowContext(ctx, `
+SELECT COUNT(1)
+FROM fugue_operations
+WHERE app_id = $1
+  AND status IN ($2, $3, $4)
+`, prepared.App.ID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).Scan(&inFlightCount); err != nil {
+		return model.App{}, false, fmt.Errorf("count in-flight orphan app operations: %w", err)
+	}
+	if inFlightCount > 0 {
+		return model.App{}, false, ErrConflict
+	}
+
+	existing, err := s.pgGetAppTx(ctx, tx, prepared.App.ID, true)
+	appExists := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return model.App{}, false, err
+	}
+	if appExists {
+		if !isDeletedApp(existing) {
+			if orphanAdoptionEquivalent(existing, prepared) {
+				return cloneOrphanAdoptedApp(existing), true, nil
+			}
+			return model.App{}, false, ErrConflict
+		}
+		mergeOrphanTombstoneMetadata(&prepared.App, existing)
+	}
+	// Settle the pre-adoption interval before inserting the retained database
+	// into the billing projection, so adoption does not meter it retroactively.
+	if _, _, _, err := s.pgAccrueTenantBillingTx(ctx, tx, prepared.App.TenantID, time.Now().UTC()); err != nil {
+		return model.App{}, false, err
+	}
+
+	if appExists {
+		if err := s.pgUpdateAppTx(ctx, tx, orphanAdoptionAppForPersist(prepared.App)); err != nil {
+			return model.App{}, false, mapDBErr(err)
+		}
+	} else if err := s.pgInsertOrphanAdoptedAppTx(ctx, tx, prepared.App); err != nil {
+		return model.App{}, false, err
+	}
+	for _, service := range prepared.Services {
+		if err := s.pgInsertBackingServiceTx(ctx, tx, service); err != nil {
+			return model.App{}, false, err
+		}
+	}
+	for _, binding := range prepared.Bindings {
+		if err := s.pgInsertServiceBindingTx(ctx, tx, binding); err != nil {
+			return model.App{}, false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return model.App{}, false, fmt.Errorf("commit adopt orphan managed app transaction: %w", err)
+	}
+	return orphanAdoptionResult(prepared), false, nil
 }
 
 // VerifyAdoptedOrphanManagedApp is a read-only idempotency check for callers
@@ -41,7 +127,19 @@ func (s *Store) VerifyAdoptedOrphanManagedApp(snapshot model.App) (model.App, er
 	if err != nil {
 		return model.App{}, err
 	}
-	return s.pgVerifyAdoptedOrphanManagedApp(prepared)
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.App, error) {
+		existing, err := s.pgGetAppTx(ctx, tx, prepared.App.ID, true)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return model.App{}, ErrConflict
+			}
+			return model.App{}, err
+		}
+		if isDeletedApp(existing) || !orphanAdoptionEquivalent(existing, prepared) {
+			return model.App{}, ErrConflict
+		}
+		return cloneOrphanAdoptedApp(existing), nil
+	})
 }
 
 func prepareOrphanManagedAppAdoption(snapshot model.App, now time.Time) (orphanManagedAppAdoption, error) {
@@ -322,120 +420,6 @@ func canonicalOrphanAdoptedBinding(binding model.ServiceBinding) model.ServiceBi
 	binding.CreatedAt = time.Time{}
 	binding.UpdatedAt = time.Time{}
 	return binding
-}
-
-func (s *Store) pgAdoptOrphanManagedApp(prepared orphanManagedAppAdoption) (model.App, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.App{}, false, fmt.Errorf("begin adopt orphan managed app transaction: %w", err)
-	}
-	defer tx.Rollback()
-
-	exists, err := s.pgTenantExistsTx(ctx, tx, prepared.App.TenantID)
-	if err != nil {
-		return model.App{}, false, err
-	}
-	if !exists {
-		return model.App{}, false, ErrNotFound
-	}
-	belongs, err := s.pgProjectBelongsToTenantTx(ctx, tx, prepared.App.ProjectID, prepared.App.TenantID)
-	if err != nil {
-		return model.App{}, false, err
-	}
-	if !belongs {
-		return model.App{}, false, ErrNotFound
-	}
-	deleteRequested, err := s.pgProjectDeleteRequestedTx(ctx, tx, prepared.App.ProjectID)
-	if err != nil {
-		return model.App{}, false, err
-	}
-	if deleteRequested {
-		return model.App{}, false, ErrConflict
-	}
-	if err := s.pgValidateOrphanAdoptionRuntimeVisibilityTx(ctx, tx, prepared); err != nil {
-		return model.App{}, false, err
-	}
-	var inFlightCount int
-	if err := tx.QueryRowContext(ctx, `
-SELECT COUNT(1)
-FROM fugue_operations
-WHERE app_id = $1
-  AND status IN ($2, $3, $4)
-`, prepared.App.ID, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).Scan(&inFlightCount); err != nil {
-		return model.App{}, false, fmt.Errorf("count in-flight orphan app operations: %w", err)
-	}
-	if inFlightCount > 0 {
-		return model.App{}, false, ErrConflict
-	}
-
-	existing, err := s.pgGetAppTx(ctx, tx, prepared.App.ID, true)
-	appExists := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return model.App{}, false, err
-	}
-	if appExists {
-		if !isDeletedApp(existing) {
-			if orphanAdoptionEquivalent(existing, prepared) {
-				return cloneOrphanAdoptedApp(existing), true, nil
-			}
-			return model.App{}, false, ErrConflict
-		}
-		mergeOrphanTombstoneMetadata(&prepared.App, existing)
-	}
-	// Settle the pre-adoption interval before inserting the retained database
-	// into the billing projection, so adoption does not meter it retroactively.
-	if _, _, _, err := s.pgAccrueTenantBillingTx(ctx, tx, prepared.App.TenantID, time.Now().UTC()); err != nil {
-		return model.App{}, false, err
-	}
-
-	if appExists {
-		if err := s.pgUpdateAppTx(ctx, tx, orphanAdoptionAppForPersist(prepared.App)); err != nil {
-			return model.App{}, false, mapDBErr(err)
-		}
-	} else if err := s.pgInsertOrphanAdoptedAppTx(ctx, tx, prepared.App); err != nil {
-		return model.App{}, false, err
-	}
-	for _, service := range prepared.Services {
-		if err := s.pgInsertBackingServiceTx(ctx, tx, service); err != nil {
-			return model.App{}, false, err
-		}
-	}
-	for _, binding := range prepared.Bindings {
-		if err := s.pgInsertServiceBindingTx(ctx, tx, binding); err != nil {
-			return model.App{}, false, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return model.App{}, false, fmt.Errorf("commit adopt orphan managed app transaction: %w", err)
-	}
-	return orphanAdoptionResult(prepared), false, nil
-}
-
-func (s *Store) pgVerifyAdoptedOrphanManagedApp(prepared orphanManagedAppAdoption) (model.App, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.App{}, fmt.Errorf("begin verify adopted orphan managed app transaction: %w", err)
-	}
-	defer tx.Rollback()
-	existing, err := s.pgGetAppTx(ctx, tx, prepared.App.ID, true)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return model.App{}, ErrConflict
-		}
-		return model.App{}, err
-	}
-	if isDeletedApp(existing) || !orphanAdoptionEquivalent(existing, prepared) {
-		return model.App{}, ErrConflict
-	}
-	if err := tx.Commit(); err != nil {
-		return model.App{}, fmt.Errorf("commit verify adopted orphan managed app transaction: %w", err)
-	}
-	return cloneOrphanAdoptedApp(existing), nil
 }
 
 func (s *Store) pgValidateOrphanAdoptionRuntimeVisibilityTx(

@@ -123,18 +123,18 @@ func (s *Store) pgEnsurePlatformArtifact(ctx context.Context, artifact model.Pla
 }
 
 func (s *Store) pgGetPlatformArtifactByIdentity(kind, scopeKey, generation string) (model.PlatformArtifact, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	artifact, err := scanPlatformArtifact(s.db.QueryRowContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.PlatformArtifact, error) {
+		artifact, err := scanPlatformArtifact(s.db.QueryRowContext(ctx, `
 SELECT id, artifact_kind, scope_key, scope_json, schema_version, generation, generation_sequence, status, content_hash,
 	fugue_platform_artifact_body(content_hash, content_json), validation_results_json, compatibility_floor, metadata_json,
 	created_by_type, created_by_id, provenance_json, created_at, updated_at
 FROM fugue_platform_artifacts
 WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`, kind, scopeKey, generation))
-	if err != nil {
-		return model.PlatformArtifact{}, mapDBErr(err)
-	}
-	return artifact, nil
+		if err != nil {
+			return model.PlatformArtifact{}, mapDBErr(err)
+		}
+		return artifact, nil
+	})
 }
 
 func pgNextPlatformArtifactGenerationSequence(
@@ -245,56 +245,40 @@ func (s *Store) pgGetPlatformArtifactContentContext(parent context.Context, cont
 }
 
 func (s *Store) pgListPlatformArtifactsView(filter model.PlatformArtifactFilter, includeContent bool) ([]model.PlatformArtifact, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	limit := filter.Limit
-	if limit <= 0 {
-		limit = 100
-	}
-	args := []any{}
-	contentColumn := "fugue_platform_artifact_body(content_hash, content_json)"
-	if !includeContent {
-		contentColumn = "NULL::jsonb AS content_json"
-	}
-	query := `SELECT id, artifact_kind, scope_key, scope_json, schema_version, generation, generation_sequence, status, content_hash,
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.PlatformArtifact, error) {
+		limit := filter.Limit
+		if limit <= 0 {
+			limit = 100
+		}
+		args := []any{}
+		contentColumn := "fugue_platform_artifact_body(content_hash, content_json)"
+		if !includeContent {
+			contentColumn = "NULL::jsonb AS content_json"
+		}
+		query := `SELECT id, artifact_kind, scope_key, scope_json, schema_version, generation, generation_sequence, status, content_hash,
 	` + contentColumn + `, validation_results_json, compatibility_floor, metadata_json,
 	created_by_type, created_by_id, provenance_json, created_at, updated_at
 FROM fugue_platform_artifacts WHERE true`
-	if filter.ArtifactKind != "" {
-		args = append(args, filter.ArtifactKind)
-		query += " AND artifact_kind = $" + formatStoreArgIndex(len(args))
-	}
-	if filter.ScopeKey != "" {
-		args = append(args, filter.ScopeKey)
-		query += " AND scope_key = $" + formatStoreArgIndex(len(args))
-	}
-	if filter.Status != "" {
-		args = append(args, filter.Status)
-		query += " AND status = $" + formatStoreArgIndex(len(args))
-	}
-	if filter.Generation != "" {
-		args = append(args, filter.Generation)
-		query += " AND generation = $" + formatStoreArgIndex(len(args))
-	}
-	args = append(args, limit)
-	query += " ORDER BY updated_at DESC, id ASC LIMIT $" + formatStoreArgIndex(len(args))
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	artifacts := []model.PlatformArtifact{}
-	for rows.Next() {
-		artifact, err := scanPlatformArtifact(rows)
-		if err != nil {
-			return nil, err
+		if filter.ArtifactKind != "" {
+			args = append(args, filter.ArtifactKind)
+			query += " AND artifact_kind = $" + formatStoreArgIndex(len(args))
 		}
-		artifacts = append(artifacts, artifact)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, mapDBErr(err)
-	}
-	return artifacts, nil
+		if filter.ScopeKey != "" {
+			args = append(args, filter.ScopeKey)
+			query += " AND scope_key = $" + formatStoreArgIndex(len(args))
+		}
+		if filter.Status != "" {
+			args = append(args, filter.Status)
+			query += " AND status = $" + formatStoreArgIndex(len(args))
+		}
+		if filter.Generation != "" {
+			args = append(args, filter.Generation)
+			query += " AND generation = $" + formatStoreArgIndex(len(args))
+		}
+		args = append(args, limit)
+		query += " ORDER BY updated_at DESC, id ASC LIMIT $" + formatStoreArgIndex(len(args))
+		return queryList(ctx, s.db, scanPlatformArtifact, query, args...)
+	})
 }
 
 func (s *Store) pgGetPlatformArtifact(ctx context.Context, idOrGeneration string) (model.PlatformArtifact, error) {
@@ -1734,39 +1718,23 @@ ORDER BY id LIMIT 2`, id, artifact, expected.ArtifactKind, expected.ScopeKey, ge
 }
 
 func (s *Store) pgListPlatformReleaseMessages(kind, scopeKey string, since time.Time, limit int) ([]model.PlatformReleaseMessage, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if limit <= 0 {
-		limit = 50
-	}
-	args := []any{kind, scopeKey}
-	query := `SELECT id, release_id, artifact_id, artifact_kind, scope_key, scope_json, generation,
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.PlatformReleaseMessage, error) {
+		if limit <= 0 {
+			limit = 50
+		}
+		args := []any{kind, scopeKey}
+		query := `SELECT id, release_id, artifact_id, artifact_kind, scope_key, scope_json, generation,
 	release_channel, message_type, created_at, expires_at, ack_count
 FROM fugue_platform_release_messages
 WHERE artifact_kind = $1 AND scope_key = $2`
-	if !since.IsZero() {
-		args = append(args, since)
-		query += " AND created_at > $" + formatStoreArgIndex(len(args))
-	}
-	args = append(args, limit)
-	query += " ORDER BY created_at DESC, id ASC LIMIT $" + formatStoreArgIndex(len(args))
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	messages := []model.PlatformReleaseMessage{}
-	for rows.Next() {
-		message, err := scanPlatformReleaseMessage(rows)
-		if err != nil {
-			return nil, err
+		if !since.IsZero() {
+			args = append(args, since)
+			query += " AND created_at > $" + formatStoreArgIndex(len(args))
 		}
-		messages = append(messages, message)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, mapDBErr(err)
-	}
-	return messages, nil
+		args = append(args, limit)
+		query += " ORDER BY created_at DESC, id ASC LIMIT $" + formatStoreArgIndex(len(args))
+		return queryList(ctx, s.db, scanPlatformReleaseMessage, query, args...)
+	})
 }
 
 func (s *Store) pgCreatePlatformExpectedConsumerSet(parent context.Context, set model.PlatformExpectedConsumerSet) (model.PlatformExpectedConsumerSet, error) {
@@ -1918,25 +1886,24 @@ WHERE TRUE`
 }
 
 func (s *Store) pgUpsertPlatformConsumerHeartbeat(consumer model.PlatformConsumerInstance) (model.PlatformConsumerInstance, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	supportedKindsJSON, err := marshalJSON(consumer.SupportedKinds)
-	if err != nil {
-		return model.PlatformConsumerInstance{}, err
-	}
-	compatibilityCapabilitiesJSON, err := marshalJSON(consumer.CompatibilityCapabilities)
-	if err != nil {
-		return model.PlatformConsumerInstance{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.PlatformConsumerInstance{}, err
-	}
-	defer tx.Rollback()
-	if err := pgLockPromotionScope(ctx, tx, consumer.ScopeKey, false); err != nil {
-		return model.PlatformConsumerInstance{}, err
-	}
-	out, err := scanPlatformConsumerInstance(tx.QueryRowContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.PlatformConsumerInstance, error) {
+		supportedKindsJSON, err := marshalJSON(consumer.SupportedKinds)
+		if err != nil {
+			return model.PlatformConsumerInstance{}, err
+		}
+		compatibilityCapabilitiesJSON, err := marshalJSON(consumer.CompatibilityCapabilities)
+		if err != nil {
+			return model.PlatformConsumerInstance{}, err
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.PlatformConsumerInstance{}, err
+		}
+		defer tx.Rollback()
+		if err := pgLockPromotionScope(ctx, tx, consumer.ScopeKey, false); err != nil {
+			return model.PlatformConsumerInstance{}, err
+		}
+		out, err := scanPlatformConsumerInstance(tx.QueryRowContext(ctx, `
 INSERT INTO fugue_platform_consumer_instances (
 	id, consumer_id, credential_id, token_id, component, node_id, artifact_kind, scope_key,
 	release_set_id, expected_consumer_set_id, fencing_token, supported_kinds_json,
@@ -1987,22 +1954,23 @@ RETURNING id, consumer_id, credential_id, token_id, component, node_id, artifact
 	sequence, issued_at, nonce, generation_sequence, evidence_hash, identity_verified,
 	desired_generation, actual_generation, candidate_generation, lkg_generation, apply_status, probe_status,
 	serving_lkg, lkg_expired, last_error, last_heartbeat_at, updated_at`,
-		consumer.ID, consumer.ConsumerID, consumer.CredentialID, consumer.TokenID, consumer.Component, consumer.NodeID, consumer.ArtifactKind, consumer.ScopeKey,
-		consumer.ReleaseSetID, consumer.ExpectedConsumerSetID, consumer.FencingToken, supportedKindsJSON,
-		consumer.ProtocolVersion, consumer.SchemaVersion, compatibilityCapabilitiesJSON,
-		consumer.Sequence, consumer.IssuedAt, consumer.Nonce, consumer.GenerationSequence, consumer.EvidenceHash, consumer.IdentityVerified,
-		consumer.DesiredGeneration, consumer.ActualGeneration, consumer.CandidateGeneration, consumer.LKGGeneration, consumer.ApplyStatus, consumer.ProbeStatus,
-		consumer.ServingLKG, consumer.LKGExpired, consumer.LastError, consumer.LastHeartbeatAt, consumer.UpdatedAt))
-	if err != nil {
-		if mapDBErr(err) == ErrNotFound {
-			return model.PlatformConsumerInstance{}, ErrConflict
+			consumer.ID, consumer.ConsumerID, consumer.CredentialID, consumer.TokenID, consumer.Component, consumer.NodeID, consumer.ArtifactKind, consumer.ScopeKey,
+			consumer.ReleaseSetID, consumer.ExpectedConsumerSetID, consumer.FencingToken, supportedKindsJSON,
+			consumer.ProtocolVersion, consumer.SchemaVersion, compatibilityCapabilitiesJSON,
+			consumer.Sequence, consumer.IssuedAt, consumer.Nonce, consumer.GenerationSequence, consumer.EvidenceHash, consumer.IdentityVerified,
+			consumer.DesiredGeneration, consumer.ActualGeneration, consumer.CandidateGeneration, consumer.LKGGeneration, consumer.ApplyStatus, consumer.ProbeStatus,
+			consumer.ServingLKG, consumer.LKGExpired, consumer.LastError, consumer.LastHeartbeatAt, consumer.UpdatedAt))
+		if err != nil {
+			if mapDBErr(err) == ErrNotFound {
+				return model.PlatformConsumerInstance{}, ErrConflict
+			}
+			return model.PlatformConsumerInstance{}, mapDBErr(err)
 		}
-		return model.PlatformConsumerInstance{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.PlatformConsumerInstance{}, err
-	}
-	return out, nil
+		if err := tx.Commit(); err != nil {
+			return model.PlatformConsumerInstance{}, err
+		}
+		return out, nil
+	})
 }
 
 func (s *Store) pgAcceptTrustedPlatformConsumerHeartbeat(
@@ -2018,41 +1986,41 @@ func (s *Store) pgAcceptTrustedPlatformConsumerHeartbeat(
 	if err != nil {
 		return model.PlatformConsumerInstance{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if len(observation) == 1 {
-		ctx = runtimeobservation.CopyDatabaseOperation(ctx, observation[0])
-		ctx = copyPlatformInputFailureObservation(ctx, observation[0])
-	}
-	proof, pins, err := s.prepareCompilerInputConsumer(ctx, compilerInputConsumerIntent{expectedID: expectedSetID, heartbeat: &heartbeat, bytes: size})
-	if err != nil {
-		return model.PlatformConsumerInstance{}, err
-	}
-	var out model.PlatformConsumerInstance
-	var rollbackScope bool
-	err = retryConsumerAdmissionLock(ctx, func(ctx context.Context) error {
-		return s.consumePreparedCompilerInput(ctx, proof, pins, false, func(ctx context.Context, tx *sql.Tx) error {
-			lockHeartbeat := heartbeat
-			lockHeartbeat.ArtifactKind = proof.consumerKind
-			var err error
-			rollbackScope, err = pgLockConsumerHeartbeatScope(ctx, tx, claims, lockHeartbeat)
-			return err
-		}, func(ctx context.Context, tx *sql.Tx) error {
-			// Recheck freshness/identity expiry at acceptance, including
-			// after lock contention. Do not reuse the first attempt's time.
-			acceptAt := time.Now().UTC()
-			if receivedAt.After(acceptAt) {
-				acceptAt = receivedAt
-			}
-			var err error
-			if err = s.acceptPhysicalWorker(ctx, tx, claims, observation...); err != nil {
+	return withTimeoutValue(s, time.Minute, func(ctx context.Context) (model.PlatformConsumerInstance, error) {
+		if len(observation) == 1 {
+			ctx = runtimeobservation.CopyDatabaseOperation(ctx, observation[0])
+			ctx = copyPlatformInputFailureObservation(ctx, observation[0])
+		}
+		proof, pins, err := s.prepareCompilerInputConsumer(ctx, compilerInputConsumerIntent{expectedID: expectedSetID, heartbeat: &heartbeat, bytes: size})
+		if err != nil {
+			return model.PlatformConsumerInstance{}, err
+		}
+		var out model.PlatformConsumerInstance
+		var rollbackScope bool
+		err = retryConsumerAdmissionLock(ctx, func(ctx context.Context) error {
+			return s.consumePreparedCompilerInput(ctx, proof, pins, false, func(ctx context.Context, tx *sql.Tx) error {
+				lockHeartbeat := heartbeat
+				lockHeartbeat.ArtifactKind = proof.consumerKind
+				var err error
+				rollbackScope, err = pgLockConsumerHeartbeatScope(ctx, tx, claims, lockHeartbeat)
 				return err
-			}
-			out, err = s.pgAcceptTrustedPlatformConsumerHeartbeatInTransaction(ctx, tx, claims, expectedSetID, heartbeat, acceptAt, policy, auditKeyring, rollbackScope)
-			return err
+			}, func(ctx context.Context, tx *sql.Tx) error {
+				// Recheck freshness/identity expiry at acceptance, including
+				// after lock contention. Do not reuse the first attempt's time.
+				acceptAt := time.Now().UTC()
+				if receivedAt.After(acceptAt) {
+					acceptAt = receivedAt
+				}
+				var err error
+				if err = s.acceptPhysicalWorker(ctx, tx, claims, observation...); err != nil {
+					return err
+				}
+				out, err = s.pgAcceptTrustedPlatformConsumerHeartbeatInTransaction(ctx, tx, claims, expectedSetID, heartbeat, acceptAt, policy, auditKeyring, rollbackScope)
+				return err
+			})
 		})
+		return out, err
 	})
-	return out, err
 }
 
 func pgLockConsumerHeartbeatScope(ctx context.Context, tx *sql.Tx, claims platformcontrol.PlatformComponentIdentityClaims, heartbeat platformcontrol.PlatformConsumerHeartbeatEnvelope) (bool, error) {
@@ -2338,9 +2306,8 @@ RETURNING id, consumer_id, credential_id, token_id, component, node_id, artifact
 }
 
 func (s *Store) pgListPlatformConsumers(kind, scopeKey string) ([]model.PlatformConsumerInstance, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.PlatformConsumerInstance, error) {
+		return queryList(ctx, s.db, scanPlatformConsumerInstance, `
 SELECT id, consumer_id, credential_id, token_id, component, node_id, artifact_kind, scope_key,
 	release_set_id, expected_consumer_set_id, fencing_token, supported_kinds_json,
 	protocol_version, schema_version, compatibility_capabilities_json,
@@ -2350,22 +2317,7 @@ SELECT id, consumer_id, credential_id, token_id, component, node_id, artifact_ki
 FROM fugue_platform_consumer_instances
 WHERE artifact_kind = $1 AND scope_key = $2
 ORDER BY updated_at DESC, consumer_id ASC`, kind, scopeKey)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	consumers := []model.PlatformConsumerInstance{}
-	for rows.Next() {
-		consumer, err := scanPlatformConsumerInstance(rows)
-		if err != nil {
-			return nil, err
-		}
-		consumers = append(consumers, consumer)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, mapDBErr(err)
-	}
-	return consumers, nil
+	})
 }
 
 func (s *Store) pgListPlatformAuthorityConsumers(ctx context.Context, kind, nodeID string, limit int) ([]model.PlatformConsumerInstance, error) {
@@ -2425,9 +2377,8 @@ LIMIT 1`, kind, scopeKey))
 }
 
 func (s *Store) pgListPlatformLKGHistory(kind, scopeKey string, limit int) ([]model.PlatformLKGSnapshot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.PlatformLKGSnapshot, error) {
+		return queryList(ctx, s.db, scanPlatformLKGSnapshot, `
 SELECT id, artifact_id, artifact_kind, scope_key, scope_json, schema_version,
 	generation, generation_sequence, content_hash, artifact_provenance_json,
 	verified_by_release_id, verification_evidence_hash, snapshot_provenance_json,
@@ -2436,22 +2387,7 @@ FROM fugue_platform_lkg_snapshot_history
 WHERE artifact_kind = $1 AND scope_key = $2
 ORDER BY updated_at DESC, created_at DESC, generation_sequence DESC, id DESC
 LIMIT $3`, kind, scopeKey, limit)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	history := make([]model.PlatformLKGSnapshot, 0, limit)
-	for rows.Next() {
-		snapshot, err := scanPlatformLKGSnapshot(rows)
-		if err != nil {
-			return nil, err
-		}
-		history = append(history, snapshot)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, mapDBErr(err)
-	}
-	return history, nil
+	})
 }
 
 func scanPlatformArtifact(scanner sqlScanner) (model.PlatformArtifact, error) {

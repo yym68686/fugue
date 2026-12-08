@@ -24,7 +24,33 @@ func (s *Store) ListStaticEdgeRegistrations(filter StaticEdgeRegistrationFilter)
 	if !filter.PlatformAdmin && filter.TenantID == "" {
 		return nil, fmt.Errorf("%w: tenant ID is required", ErrInvalidInput)
 	}
-	return s.pgListStaticEdgeRegistrations(filter)
+	if err := s.ensureDatabaseReady(); err != nil {
+		return nil, err
+	}
+	args := []any{}
+	clauses := []string{"1=1"}
+	if filter.TenantID != "" {
+		args = append(args, filter.TenantID)
+		clauses = append(clauses, fmt.Sprintf("tenant_id = $%d", len(args)))
+	}
+	if filter.ProjectID != "" {
+		args = append(args, filter.ProjectID)
+		clauses = append(clauses, fmt.Sprintf("project_id = $%d", len(args)))
+	}
+	rows, err := s.db.QueryContext(context.Background(), `SELECT `+staticEdgeRegistrationSelectColumns+` FROM fugue_static_edge_registrations WHERE `+strings.Join(clauses, " AND ")+` ORDER BY project_id, lower(name), id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list static edge registrations: %w", err)
+	}
+	defer rows.Close()
+	out := []model.StaticEdgeRegistration{}
+	for rows.Next() {
+		registration, err := scanStaticEdgeRegistration(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, registration)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) GetStaticEdgeRegistration(id, tenantID string, platformAdmin bool) (model.StaticEdgeRegistration, error) {
@@ -33,7 +59,16 @@ func (s *Store) GetStaticEdgeRegistration(id, tenantID string, platformAdmin boo
 	if id == "" || (!platformAdmin && tenantID == "") {
 		return model.StaticEdgeRegistration{}, ErrInvalidInput
 	}
-	return s.pgGetStaticEdgeRegistration(id, tenantID, platformAdmin)
+	if err := s.ensureDatabaseReady(); err != nil {
+		return model.StaticEdgeRegistration{}, err
+	}
+	query := `SELECT ` + staticEdgeRegistrationSelectColumns + ` FROM fugue_static_edge_registrations WHERE id = $1`
+	args := []any{id}
+	if !platformAdmin {
+		query += " AND tenant_id = $2"
+		args = append(args, tenantID)
+	}
+	return scanStaticEdgeRegistration(s.db.QueryRowContext(context.Background(), query, args...))
 }
 
 func (s *Store) CreateStaticEdgeRegistration(registration model.StaticEdgeRegistration) (model.StaticEdgeRegistration, error) {
@@ -41,7 +76,16 @@ func (s *Store) CreateStaticEdgeRegistration(registration model.StaticEdgeRegist
 	if err != nil {
 		return model.StaticEdgeRegistration{}, err
 	}
-	return s.pgCreateStaticEdgeRegistration(registration)
+	if err := s.ensureDatabaseReady(); err != nil {
+		return model.StaticEdgeRegistration{}, err
+	}
+	now := time.Now().UTC()
+	registration.ID = model.NewID("static_edge")
+	registration.CreatedAt, registration.UpdatedAt = now, now
+	row := s.db.QueryRowContext(context.Background(), `INSERT INTO fugue_static_edge_registrations (`+staticEdgeRegistrationSelectColumns+`) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14 FROM fugue_projects WHERE id=$3 AND tenant_id=$2 RETURNING `+staticEdgeRegistrationSelectColumns,
+		registration.ID, registration.TenantID, registration.ProjectID, registration.Name, registration.EdgeID, registration.Transport, registration.ManagerURL,
+		registration.CertificateFingerprint, registration.SigningKeyID, registration.PossessionProofDigest, registration.Status, registration.LastProofAt, registration.CreatedAt, registration.UpdatedAt)
+	return scanStaticEdgeRegistration(row)
 }
 
 func (s *Store) UpdateStaticEdgeRegistrationProof(id, tenantID, digest, signingKeyID string, ready bool) (model.StaticEdgeRegistration, error) {
@@ -52,7 +96,31 @@ func (s *Store) UpdateStaticEdgeRegistrationProof(id, tenantID, digest, signingK
 	if err := validateStaticEdgeProof(digest, signingKeyID); err != nil {
 		return model.StaticEdgeRegistration{}, err
 	}
-	return s.pgUpdateStaticEdgeRegistrationProof(id, tenantID, digest, signingKeyID, ready)
+	if err := s.ensureDatabaseReady(); err != nil {
+		return model.StaticEdgeRegistration{}, err
+	}
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return model.StaticEdgeRegistration{}, err
+	}
+	defer tx.Rollback()
+	current, err := scanStaticEdgeRegistration(tx.QueryRowContext(context.Background(), `SELECT `+staticEdgeRegistrationSelectColumns+` FROM fugue_static_edge_registrations WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, id, tenantID))
+	if err != nil {
+		return model.StaticEdgeRegistration{}, err
+	}
+	if current.Status == model.StaticEdgeStatusRevoked {
+		return model.StaticEdgeRegistration{}, ErrConflict
+	}
+	status := model.StaticEdgeStatusPending
+	if ready {
+		status = model.StaticEdgeStatusReady
+	}
+	now := time.Now().UTC()
+	updated, err := scanStaticEdgeRegistration(tx.QueryRowContext(context.Background(), `UPDATE fugue_static_edge_registrations SET possession_proof_digest=$3, signing_key_id=$4, status=$5, last_proof_at=$6, updated_at=$6 WHERE id=$1 AND tenant_id=$2 RETURNING `+staticEdgeRegistrationSelectColumns, id, tenantID, digest, signingKeyID, status, now))
+	if err != nil {
+		return model.StaticEdgeRegistration{}, err
+	}
+	return updated, tx.Commit()
 }
 
 func (s *Store) RevokeStaticEdgeRegistration(id, tenantID string, platformAdmin bool) (model.StaticEdgeRegistration, error) {
@@ -124,90 +192,6 @@ func cloneStaticEdgeRegistration(in model.StaticEdgeRegistration) model.StaticEd
 
 const staticEdgeRegistrationSelectColumns = `id, tenant_id, project_id, name, edge_id, transport, manager_url,
 certificate_fingerprint, signing_key_id, possession_proof_digest, status, last_proof_at, created_at, updated_at`
-
-func (s *Store) pgListStaticEdgeRegistrations(filter StaticEdgeRegistrationFilter) ([]model.StaticEdgeRegistration, error) {
-	if err := s.ensureDatabaseReady(); err != nil {
-		return nil, err
-	}
-	args := []any{}
-	clauses := []string{"1=1"}
-	if filter.TenantID != "" {
-		args = append(args, filter.TenantID)
-		clauses = append(clauses, fmt.Sprintf("tenant_id = $%d", len(args)))
-	}
-	if filter.ProjectID != "" {
-		args = append(args, filter.ProjectID)
-		clauses = append(clauses, fmt.Sprintf("project_id = $%d", len(args)))
-	}
-	rows, err := s.db.QueryContext(context.Background(), `SELECT `+staticEdgeRegistrationSelectColumns+` FROM fugue_static_edge_registrations WHERE `+strings.Join(clauses, " AND ")+` ORDER BY project_id, lower(name), id`, args...)
-	if err != nil {
-		return nil, fmt.Errorf("list static edge registrations: %w", err)
-	}
-	defer rows.Close()
-	out := []model.StaticEdgeRegistration{}
-	for rows.Next() {
-		registration, err := scanStaticEdgeRegistration(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, registration)
-	}
-	return out, rows.Err()
-}
-
-func (s *Store) pgGetStaticEdgeRegistration(id, tenantID string, platformAdmin bool) (model.StaticEdgeRegistration, error) {
-	if err := s.ensureDatabaseReady(); err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	query := `SELECT ` + staticEdgeRegistrationSelectColumns + ` FROM fugue_static_edge_registrations WHERE id = $1`
-	args := []any{id}
-	if !platformAdmin {
-		query += " AND tenant_id = $2"
-		args = append(args, tenantID)
-	}
-	return scanStaticEdgeRegistration(s.db.QueryRowContext(context.Background(), query, args...))
-}
-
-func (s *Store) pgCreateStaticEdgeRegistration(registration model.StaticEdgeRegistration) (model.StaticEdgeRegistration, error) {
-	if err := s.ensureDatabaseReady(); err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	now := time.Now().UTC()
-	registration.ID = model.NewID("static_edge")
-	registration.CreatedAt, registration.UpdatedAt = now, now
-	row := s.db.QueryRowContext(context.Background(), `INSERT INTO fugue_static_edge_registrations (`+staticEdgeRegistrationSelectColumns+`) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14 FROM fugue_projects WHERE id=$3 AND tenant_id=$2 RETURNING `+staticEdgeRegistrationSelectColumns,
-		registration.ID, registration.TenantID, registration.ProjectID, registration.Name, registration.EdgeID, registration.Transport, registration.ManagerURL,
-		registration.CertificateFingerprint, registration.SigningKeyID, registration.PossessionProofDigest, registration.Status, registration.LastProofAt, registration.CreatedAt, registration.UpdatedAt)
-	return scanStaticEdgeRegistration(row)
-}
-
-func (s *Store) pgUpdateStaticEdgeRegistrationProof(id, tenantID, digest, signingKeyID string, ready bool) (model.StaticEdgeRegistration, error) {
-	if err := s.ensureDatabaseReady(); err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	tx, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	defer tx.Rollback()
-	current, err := scanStaticEdgeRegistration(tx.QueryRowContext(context.Background(), `SELECT `+staticEdgeRegistrationSelectColumns+` FROM fugue_static_edge_registrations WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, id, tenantID))
-	if err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	if current.Status == model.StaticEdgeStatusRevoked {
-		return model.StaticEdgeRegistration{}, ErrConflict
-	}
-	status := model.StaticEdgeStatusPending
-	if ready {
-		status = model.StaticEdgeStatusReady
-	}
-	now := time.Now().UTC()
-	updated, err := scanStaticEdgeRegistration(tx.QueryRowContext(context.Background(), `UPDATE fugue_static_edge_registrations SET possession_proof_digest=$3, signing_key_id=$4, status=$5, last_proof_at=$6, updated_at=$6 WHERE id=$1 AND tenant_id=$2 RETURNING `+staticEdgeRegistrationSelectColumns, id, tenantID, digest, signingKeyID, status, now))
-	if err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	return updated, tx.Commit()
-}
 
 func (s *Store) pgRevokeStaticEdgeRegistration(id, tenantID string, platformAdmin bool) (model.StaticEdgeRegistration, error) {
 	if err := s.ensureDatabaseReady(); err != nil {

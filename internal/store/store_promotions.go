@@ -1,10 +1,10 @@
 package store
 
 import (
+	"context"
+	"fugue/internal/model"
 	"strings"
 	"time"
-
-	"fugue/internal/model"
 )
 
 func (s *Store) AppendStorePromotion(promotion model.StorePromotion) (model.StorePromotion, error) {
@@ -12,11 +12,48 @@ func (s *Store) AppendStorePromotion(promotion model.StorePromotion) (model.Stor
 	if promotion.SourceKind == "" || promotion.TargetStore == "" || promotion.Generation == "" {
 		return model.StorePromotion{}, ErrInvalidInput
 	}
-	return s.pgAppendStorePromotion(promotion)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.StorePromotion, error) {
+
+		metadataJSON, err := marshalNullableJSON(promotion.Metadata)
+		if err != nil {
+			return model.StorePromotion{}, err
+		}
+		_, err = s.db.ExecContext(ctx, `
+INSERT INTO fugue_store_promotions (
+	id, source_kind, source_fingerprint, target_store, generation,
+	operator_type, operator_id, status, dry_run, backup_ref, rollback_ref,
+	restore_manifest_ref, permission_verification_status, invariant_status,
+	message, metadata_json, started_at, completed_at, created_at, updated_at
+) VALUES (
+	$1, $2, $3, $4, $5,
+	$6, $7, $8, $9, $10, $11,
+	$12, $13, $14,
+	$15, $16, $17, $18, $19, $20
+)`, promotion.ID, promotion.SourceKind, promotion.SourceFingerprint, promotion.TargetStore, promotion.Generation,
+			promotion.OperatorType, promotion.OperatorID, promotion.Status, promotion.DryRun, promotion.BackupRef, promotion.RollbackRef,
+			promotion.RestoreManifestRef, promotion.PermissionVerificationStatus, promotion.InvariantStatus,
+			promotion.Message, metadataJSON, promotion.StartedAt, promotion.CompletedAt, promotion.CreatedAt, promotion.UpdatedAt)
+		if err != nil {
+			return model.StorePromotion{}, mapDBErr(err)
+		}
+		return promotion, nil
+	})
 }
 
 func (s *Store) ListStorePromotions(limit int) ([]model.StorePromotion, error) {
-	return s.pgListStorePromotions(limit)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.StorePromotion, error) {
+		if limit <= 0 {
+			limit = 50
+		}
+		return queryList(ctx, s.db, scanStorePromotion, `
+SELECT id, source_kind, source_fingerprint, target_store, generation,
+	operator_type, operator_id, status, dry_run, backup_ref, rollback_ref,
+	restore_manifest_ref, permission_verification_status, invariant_status,
+	message, metadata_json, started_at, completed_at, created_at, updated_at
+FROM fugue_store_promotions
+ORDER BY updated_at DESC, id ASC
+LIMIT $1`, limit)
+	})
 }
 
 func normalizeStorePromotion(promotion model.StorePromotion) model.StorePromotion {
@@ -52,4 +89,39 @@ func normalizeStorePromotion(promotion model.StorePromotion) model.StorePromotio
 		promotion.Metadata = map[string]string{}
 	}
 	return promotion
+}
+
+func scanStorePromotion(scanner sqlScanner) (model.StorePromotion, error) {
+	var promotion model.StorePromotion
+	var metadataRaw []byte
+	if err := scanner.Scan(
+		&promotion.ID,
+		&promotion.SourceKind,
+		&promotion.SourceFingerprint,
+		&promotion.TargetStore,
+		&promotion.Generation,
+		&promotion.OperatorType,
+		&promotion.OperatorID,
+		&promotion.Status,
+		&promotion.DryRun,
+		&promotion.BackupRef,
+		&promotion.RollbackRef,
+		&promotion.RestoreManifestRef,
+		&promotion.PermissionVerificationStatus,
+		&promotion.InvariantStatus,
+		&promotion.Message,
+		&metadataRaw,
+		&promotion.StartedAt,
+		&promotion.CompletedAt,
+		&promotion.CreatedAt,
+		&promotion.UpdatedAt,
+	); err != nil {
+		return model.StorePromotion{}, mapDBErr(err)
+	}
+	metadata, err := decodeJSONValue[map[string]string](metadataRaw)
+	if err != nil {
+		return model.StorePromotion{}, err
+	}
+	promotion.Metadata = metadata
+	return promotion, nil
 }

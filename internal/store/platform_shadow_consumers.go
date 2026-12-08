@@ -137,25 +137,25 @@ func (s *Store) AcceptPlatformShadowConsumerHeartbeatObserved(observation contex
 
 func (s *Store) ListPlatformShadowConsumers(kind, scope string) ([]model.PlatformConsumerInstance, error) {
 	out := []model.PlatformConsumerInstance{}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT body FROM fugue_platform_shadow_consumers WHERE artifact_kind=$1 AND scope_key=$2 ORDER BY consumer_id`, kind, scope)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var raw []byte
-		var v model.PlatformConsumerInstance
-		if err = rows.Scan(&raw); err != nil {
+	return withTimeoutValue(s, 5*time.Second, func(ctx context.Context) ([]model.PlatformConsumerInstance, error) {
+		rows, err := s.db.QueryContext(ctx, `SELECT body FROM fugue_platform_shadow_consumers WHERE artifact_kind=$1 AND scope_key=$2 ORDER BY consumer_id`, kind, scope)
+		if err != nil {
 			return nil, err
 		}
-		if len(raw) > 65536 || json.Unmarshal(raw, &v) != nil {
-			return nil, ErrConflict
+		defer rows.Close()
+		for rows.Next() {
+			var raw []byte
+			var v model.PlatformConsumerInstance
+			if err = rows.Scan(&raw); err != nil {
+				return nil, err
+			}
+			if len(raw) > 65536 || json.Unmarshal(raw, &v) != nil {
+				return nil, ErrConflict
+			}
+			out = append(out, v)
 		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
+		return out, rows.Err()
+	})
 }
 
 func (s *Store) pgAcceptPlatformShadowConsumerHeartbeat(claims platformcontrol.PlatformComponentIdentityClaims, h platformcontrol.PlatformConsumerHeartbeatEnvelope, at time.Time, audit bundleauth.Keyring, observation ...context.Context) (model.PlatformConsumerInstance, error) {
@@ -163,34 +163,34 @@ func (s *Store) pgAcceptPlatformShadowConsumerHeartbeat(claims platformcontrol.P
 	if err != nil {
 		return model.PlatformConsumerInstance{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-	defer cancel()
-	if len(observation) == 1 {
-		ctx = runtimeobservation.CopyDatabaseOperation(ctx, observation[0])
-		ctx = copyPlatformInputFailureObservation(ctx, observation[0])
-	}
-	proof, pins, err := s.prepareCompilerInputConsumer(ctx, compilerInputConsumerIntent{expectedID: h.ExpectedConsumerSetID, heartbeat: &h, bytes: size})
-	if err != nil {
-		return model.PlatformConsumerInstance{}, err
-	}
-	var out model.PlatformConsumerInstance
-	err = retryConsumerAdmissionLock(ctx, func(ctx context.Context) error {
-		return s.consumePreparedCompilerInput(ctx, proof, pins, false, func(ctx context.Context, tx *sql.Tx) error {
-			return pgLockShadowConsumerHeartbeatScope(ctx, tx, claims)
-		}, func(ctx context.Context, tx *sql.Tx) error {
-			acceptAt := time.Now().UTC()
-			if at.After(acceptAt) {
-				acceptAt = at
-			}
-			var err error
-			if err = s.acceptPhysicalWorker(ctx, tx, claims, observation...); err != nil {
+	return withTimeoutValue(s, time.Minute, func(ctx context.Context) (model.PlatformConsumerInstance, error) {
+		if len(observation) == 1 {
+			ctx = runtimeobservation.CopyDatabaseOperation(ctx, observation[0])
+			ctx = copyPlatformInputFailureObservation(ctx, observation[0])
+		}
+		proof, pins, err := s.prepareCompilerInputConsumer(ctx, compilerInputConsumerIntent{expectedID: h.ExpectedConsumerSetID, heartbeat: &h, bytes: size})
+		if err != nil {
+			return model.PlatformConsumerInstance{}, err
+		}
+		var out model.PlatformConsumerInstance
+		err = retryConsumerAdmissionLock(ctx, func(ctx context.Context) error {
+			return s.consumePreparedCompilerInput(ctx, proof, pins, false, func(ctx context.Context, tx *sql.Tx) error {
+				return pgLockShadowConsumerHeartbeatScope(ctx, tx, claims)
+			}, func(ctx context.Context, tx *sql.Tx) error {
+				acceptAt := time.Now().UTC()
+				if at.After(acceptAt) {
+					acceptAt = at
+				}
+				var err error
+				if err = s.acceptPhysicalWorker(ctx, tx, claims, observation...); err != nil {
+					return err
+				}
+				out, err = s.pgAcceptPlatformShadowConsumerHeartbeatInTransaction(ctx, tx, claims, h, acceptAt, audit)
 				return err
-			}
-			out, err = s.pgAcceptPlatformShadowConsumerHeartbeatInTransaction(ctx, tx, claims, h, acceptAt, audit)
-			return err
+			})
 		})
+		return out, err
 	})
-	return out, err
 }
 
 func pgLockShadowConsumerHeartbeatScope(ctx context.Context, tx *sql.Tx, claims platformcontrol.PlatformComponentIdentityClaims) error {

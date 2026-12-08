@@ -72,26 +72,26 @@ func (s *Store) PreviewBackupRetention(policyID string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `SELECT id,created_at FROM fugue_backup_artifacts WHERE policy_id=$1 AND `+retentionEligibleSQL+` ORDER BY created_at DESC,id DESC`, p.ID)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	rank, now := 0, time.Now().UTC()
-	for rows.Next() {
-		var id string
-		var created time.Time
-		if err := rows.Scan(&id, &created); err != nil {
-			return nil, err
+	return withTimeoutValue(s, 30*time.Second, func(ctx context.Context) ([]string, error) {
+		rows, err := s.db.QueryContext(ctx, `SELECT id,created_at FROM fugue_backup_artifacts WHERE policy_id=$1 AND `+retentionEligibleSQL+` ORDER BY created_at DESC,id DESC`, p.ID)
+		if err != nil {
+			return nil, mapDBErr(err)
 		}
-		if retentionExpired(p, rank, created, now) {
-			ids = append(ids, id)
+		defer rows.Close()
+		rank, now := 0, time.Now().UTC()
+		for rows.Next() {
+			var id string
+			var created time.Time
+			if err := rows.Scan(&id, &created); err != nil {
+				return nil, err
+			}
+			if retentionExpired(p, rank, created, now) {
+				ids = append(ids, id)
+			}
+			rank++
 		}
-		rank++
-	}
-	return ids, mapDBErr(rows.Err())
+		return ids, mapDBErr(rows.Err())
+	})
 }
 
 type backupTransactionDB interface {

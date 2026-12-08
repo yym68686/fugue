@@ -9,7 +9,7 @@ import (
 )
 
 func (s *Store) AdvanceEdgeRemediation(advance model.EdgeRemediationAdvance) (model.EdgeActivationState, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	return edgeactivationpg.AdvanceRemediation(ctx, s.db, advance)
+	return withTimeoutValue(s, 15*time.Second, func(ctx context.Context) (model.EdgeActivationState, error) {
+		return edgeactivationpg.AdvanceRemediation(ctx, s.db, advance)
+	})
 }

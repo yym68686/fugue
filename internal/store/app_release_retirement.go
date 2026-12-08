@@ -51,10 +51,6 @@ func (s *Store) retireDrainedAppRelease(ctx context.Context, previous, stable mo
 	if err := ctx.Err(); err != nil {
 		return model.AppRelease{}, err
 	}
-	return s.pgRetireDrainedAppRelease(ctx, previous, stable, policy, source, workload)
-}
-
-func (s *Store) pgRetireDrainedAppRelease(ctx context.Context, previous, stable model.AppRelease, policy model.AppTrafficPolicy, source *model.Operation, workload *model.AppReleaseWorkload) (model.AppRelease, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)

@@ -46,11 +46,99 @@ func (s *Store) SeedDefaultDataBackendFromEnv() error {
 	if s == nil {
 		return nil
 	}
-	return s.pgSeedDefaultDataBackendFromEnv()
+	backend, credentials, ok := defaultDataBackendConfigFromEnv()
+	if !ok {
+		return nil
+	}
+	return s.withTimeout(10*time.Second, func(ctx context.Context) error {
+		capabilitiesJSON, err := marshalJSON(backend.Capabilities)
+		if err != nil {
+			return err
+		}
+		credentialsJSON, err := marshalJSON(backend.Credentials)
+		if err != nil {
+			return err
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO fugue_data_backends (id, tenant_id, name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at)
+VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)
+ON CONFLICT (id) DO UPDATE SET
+	name = EXCLUDED.name,
+	slug = EXCLUDED.slug,
+	provider = EXCLUDED.provider,
+	bucket = EXCLUDED.bucket,
+	region = EXCLUDED.region,
+	endpoint = EXCLUDED.endpoint,
+	base_url = EXCLUDED.base_url,
+	prefix = EXCLUDED.prefix,
+	status = EXCLUDED.status,
+	capabilities_json = EXCLUDED.capabilities_json,
+	credentials_json = EXCLUDED.credentials_json,
+	updated_at = EXCLUDED.updated_at
+`, backend.ID, backend.Name, backend.Slug, backend.Provider, backend.Bucket, backend.Region, backend.Endpoint, backend.BaseURL, backend.Prefix, backend.Status, capabilitiesJSON, credentialsJSON, backend.UpdatedAt); err != nil {
+			return mapDBErr(err)
+		}
+		if dataBackendCredentialsPresent(credentials) {
+			existing := model.DataBackendSecret{}
+			err := tx.QueryRowContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at
+FROM fugue_data_backend_secrets WHERE backend_id = $1
+`, backend.ID).Scan(&existing.ID, &existing.TenantID, &existing.BackendID, &existing.Ciphertext, &existing.KeyID, &existing.CreatedAt, &existing.UpdatedAt, &existing.LastRotated)
+			if err != nil && !errors.Is(mapDBErr(err), ErrNotFound) {
+				return mapDBErr(err)
+			}
+			if existing.ID == "" {
+				existing = model.DataBackendSecret{ID: model.NewID("data_backend_secret"), BackendID: backend.ID}
+			}
+			secret, err := encryptDataBackendSecret(existing, credentials)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `
+INSERT INTO fugue_data_backend_secrets (id, tenant_id, backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at)
+VALUES ($1, NULL, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (backend_id) DO UPDATE SET
+	ciphertext = EXCLUDED.ciphertext,
+	key_id = EXCLUDED.key_id,
+	updated_at = EXCLUDED.updated_at,
+	last_rotated_at = EXCLUDED.last_rotated_at
+`, secret.ID, secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
+				return mapDBErr(err)
+			}
+		}
+		return tx.Commit()
+	})
 }
 
 func (s *Store) ListDataBackends(tenantID string, platformAdmin bool) ([]model.DataBackend, error) {
-	return s.pgListDataBackends(tenantID, platformAdmin)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DataBackend, error) {
+		query := `SELECT id, COALESCE(tenant_id, ''), name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at FROM fugue_data_backends`
+		args := []any{}
+		if !platformAdmin {
+			args = append(args, tenantID)
+			query += ` WHERE tenant_id IS NULL OR tenant_id = $1`
+		}
+		query += ` ORDER BY name ASC`
+		rows, err := s.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, mapDBErr(err)
+		}
+		defer rows.Close()
+		backends := []model.DataBackend{}
+		for rows.Next() {
+			backend, err := scanDataBackend(rows)
+			if err != nil {
+				return nil, err
+			}
+			backends = append(backends, model.RedactDataBackendCredentials(backend))
+		}
+		return backends, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) GetDataBackend(idOrName, tenantID string, platformAdmin bool) (model.DataBackend, error) {
@@ -66,7 +154,61 @@ func (s *Store) CreateDataBackend(backend model.DataBackend) (model.DataBackend,
 	if backend.Name == "" || backend.Provider == "" {
 		return model.DataBackend{}, ErrInvalidInput
 	}
-	return s.pgCreateDataBackend(backend)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataBackend, error) {
+		backend = normalizeDataBackend(backend)
+		credentials := backend.Credentials
+		backend.Credentials = redactAccessKeyOnly(credentials)
+		if backend.ID == "" {
+			backend.ID = model.NewID("data_backend")
+		}
+		now := time.Now().UTC()
+		if backend.CreatedAt.IsZero() {
+			backend.CreatedAt = now
+		}
+		backend.UpdatedAt = now
+		capabilitiesJSON, err := marshalJSON(backend.Capabilities)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		credentialsJSON, err := marshalJSON(backend.Credentials)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		defer tx.Rollback()
+		created, err := scanDataBackend(tx.QueryRowContext(ctx, `
+INSERT INTO fugue_data_backends (id, tenant_id, name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+RETURNING id, COALESCE(tenant_id, ''), name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at
+`, backend.ID, nullIfEmpty(backend.TenantID), backend.Name, backend.Slug, backend.Provider, backend.Bucket, backend.Region, backend.Endpoint, backend.BaseURL, backend.Prefix, backend.Status, capabilitiesJSON, credentialsJSON, backend.CreatedAt, backend.UpdatedAt))
+		if err != nil {
+			return model.DataBackend{}, mapDBErr(err)
+		}
+		if dataBackendCredentialsPresent(credentials) {
+			secret, err := encryptDataBackendSecret(model.DataBackendSecret{
+				ID:        model.NewID("data_backend_secret"),
+				TenantID:  backend.TenantID,
+				BackendID: backend.ID,
+			}, credentials)
+			if err != nil {
+				return model.DataBackend{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `
+INSERT INTO fugue_data_backend_secrets (id, tenant_id, backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+`, secret.ID, nullIfEmpty(secret.TenantID), secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
+				return model.DataBackend{}, mapDBErr(err)
+			}
+			created.CredentialSecretID = secret.ID
+		}
+		if err := tx.Commit(); err != nil {
+			return model.DataBackend{}, err
+		}
+		return model.RedactDataBackendCredentials(created), nil
+	})
 }
 
 func (s *Store) GetDataBackendForUse(idOrName, tenantID string, platformAdmin bool) (model.DataBackend, error) {
@@ -74,7 +216,30 @@ func (s *Store) GetDataBackendForUse(idOrName, tenantID string, platformAdmin bo
 	if idOrName == "" {
 		return model.DataBackend{}, ErrInvalidInput
 	}
-	return s.pgGetDataBackendForUse(idOrName, tenantID, platformAdmin)
+	backend, err := s.pgGetDataBackend(idOrName, tenantID, platformAdmin, false)
+	if err != nil {
+		return model.DataBackend{}, err
+	}
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataBackend, error) {
+		var secret model.DataBackendSecret
+		err = s.db.QueryRowContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at
+FROM fugue_data_backend_secrets WHERE backend_id = $1
+`, backend.ID).Scan(&secret.ID, &secret.TenantID, &secret.BackendID, &secret.Ciphertext, &secret.KeyID, &secret.CreatedAt, &secret.UpdatedAt, &secret.LastRotated)
+		if err == nil {
+			credentials, decryptErr := decryptDataBackendSecret(secret)
+			if decryptErr != nil {
+				return model.DataBackend{}, decryptErr
+			}
+			backend.CredentialSecretID = secret.ID
+			backend.Credentials = credentials
+			return backend, nil
+		}
+		if errors.Is(mapDBErr(err), ErrNotFound) {
+			return backend, nil
+		}
+		return model.DataBackend{}, mapDBErr(err)
+	})
 }
 
 func (s *Store) DeleteDataBackend(idOrName, tenantID string, platformAdmin bool, actors ...model.Principal) (model.DataBackend, error) {
@@ -85,7 +250,31 @@ func (s *Store) DeleteDataBackend(idOrName, tenantID string, platformAdmin bool,
 	if idOrName == defaultDataBackendID || strings.EqualFold(idOrName, "fugue-default-r2") {
 		return model.DataBackend{}, ErrInvalidInput
 	}
-	return s.pgDeleteDataBackend(idOrName, tenantID, platformAdmin, actors)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataBackend, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		defer tx.Rollback()
+		backend, err := lockManagedBackend(ctx, tx, idOrName, tenantID, platformAdmin)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		if backend.ID == defaultDataBackendID {
+			return model.DataBackend{}, ErrInvalidInput
+		}
+		var inUse bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM fugue_data_workspaces WHERE storage_backend_id = $1 OR (($2='' OR tenant_id=$2) AND (lower(storage_backend_id)=lower($3) OR storage_backend_id=$4)))`, backend.ID, backend.TenantID, backend.Name, backend.Slug).Scan(&inUse); err != nil {
+			return model.DataBackend{}, mapDBErr(err)
+		}
+		if inUse {
+			return model.DataBackend{}, ErrConflict
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_data_backends WHERE id = $1`, backend.ID); err != nil {
+			return model.DataBackend{}, mapDBErr(err)
+		}
+		return model.RedactDataBackendCredentials(backend), s.commitMutation(ctx, tx, mutationEvent(actors, "data.backend.delete", "data_backend", backend.ID, backend.TenantID))
+	})
 }
 
 func (s *Store) RotateDataBackendCredentials(idOrName, tenantID string, platformAdmin bool, credentials model.DataBackendCredentials, actors ...model.Principal) (model.DataBackend, error) {
@@ -93,7 +282,63 @@ func (s *Store) RotateDataBackendCredentials(idOrName, tenantID string, platform
 	if idOrName == "" || !dataBackendCredentialsPresent(credentials) {
 		return model.DataBackend{}, ErrInvalidInput
 	}
-	return s.pgRotateDataBackendCredentials(idOrName, tenantID, platformAdmin, credentials, actors)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataBackend, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		defer tx.Rollback()
+		backend, err := lockManagedBackend(ctx, tx, idOrName, tenantID, platformAdmin)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		now := time.Now().UTC()
+		redacted := redactAccessKeyOnly(credentials)
+		credentialsJSON, err := marshalJSON(redacted)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		rotated, err := scanDataBackend(tx.QueryRowContext(ctx, `
+UPDATE fugue_data_backends SET credentials_json = $2, updated_at = $3 WHERE id = $1
+RETURNING id, COALESCE(tenant_id, ''), name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at
+`, backend.ID, credentialsJSON, now))
+		if err != nil {
+			return model.DataBackend{}, mapDBErr(err)
+		}
+		var existing model.DataBackendSecret
+		err = tx.QueryRowContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at
+FROM fugue_data_backend_secrets WHERE backend_id = $1
+`, backend.ID).Scan(&existing.ID, &existing.TenantID, &existing.BackendID, &existing.Ciphertext, &existing.KeyID, &existing.CreatedAt, &existing.UpdatedAt, &existing.LastRotated)
+		if err != nil && !errors.Is(mapDBErr(err), ErrNotFound) {
+			return model.DataBackend{}, mapDBErr(err)
+		}
+		if errors.Is(mapDBErr(err), ErrNotFound) {
+			existing = model.DataBackendSecret{
+				ID:        model.NewID("data_backend_secret"),
+				TenantID:  backend.TenantID,
+				BackendID: backend.ID,
+				CreatedAt: now,
+			}
+		}
+		existing.LastRotated = now
+		secret, err := encryptDataBackendSecret(existing, credentials)
+		if err != nil {
+			return model.DataBackend{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO fugue_data_backend_secrets (id, tenant_id, backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ON CONFLICT (backend_id) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, key_id = EXCLUDED.key_id, updated_at = EXCLUDED.updated_at, last_rotated_at = EXCLUDED.last_rotated_at
+`, secret.ID, nullIfEmpty(secret.TenantID), secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
+			return model.DataBackend{}, mapDBErr(err)
+		}
+		rotated.CredentialSecretID = secret.ID
+		if err := s.commitMutation(ctx, tx, mutationEvent(actors, "data.backend.credentials.rotate", "data_backend", rotated.ID, rotated.TenantID)); err != nil {
+			return model.DataBackend{}, err
+		}
+		return model.RedactDataBackendCredentials(rotated), nil
+	})
 }
 
 func (s *Store) ListDataWorkspaces(tenantID, projectID string, platformAdmin bool) ([]model.DataWorkspace, error) {
@@ -109,7 +354,40 @@ func (s *Store) GetDataWorkspace(idOrName, tenantID string, platformAdmin bool) 
 }
 
 func (s *Store) ListDataWorkspacesForPrincipal(tenantID, projectID, actorType, actorID string, platformAdmin bool) ([]model.DataWorkspace, error) {
-	return s.pgListDataWorkspacesForPrincipal(tenantID, projectID, actorType, actorID, platformAdmin)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DataWorkspace, error) {
+		if platformAdmin {
+			return s.pgListDataWorkspaces(tenantID, projectID, true)
+		}
+		query := `SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at FROM fugue_data_workspaces`
+		args := []any{tenantID, actorType, actorID}
+		conds := []string{`(tenant_id = $1 OR EXISTS (
+		SELECT 1 FROM fugue_data_workspace_access_grants AS g
+		WHERE g.workspace_id = fugue_data_workspaces.id
+		  AND (
+			(g.subject_type = 'tenant' AND g.subject_id = $1)
+			OR (g.subject_type = 'api-key' AND $2 = 'api-key' AND g.subject_id = $3)
+		  )
+	))`}
+		if projectID != "" {
+			args = append(args, projectID)
+			conds = append(conds, fmt.Sprintf(`project_id = $%d`, len(args)))
+		}
+		query += ` WHERE ` + strings.Join(conds, ` AND `) + ` ORDER BY updated_at DESC`
+		rows, err := s.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, mapDBErr(err)
+		}
+		defer rows.Close()
+		workspaces := []model.DataWorkspace{}
+		for rows.Next() {
+			workspace, err := workspacetransfer.ScanWorkspace(rows)
+			if err != nil {
+				return nil, err
+			}
+			workspaces = append(workspaces, workspace)
+		}
+		return workspaces, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) GetDataWorkspaceForPrincipal(idOrName, tenantID, actorType, actorID string, platformAdmin bool) (model.DataWorkspace, error) {
@@ -117,7 +395,28 @@ func (s *Store) GetDataWorkspaceForPrincipal(idOrName, tenantID, actorType, acto
 	if idOrName == "" {
 		return model.DataWorkspace{}, ErrInvalidInput
 	}
-	return s.pgGetDataWorkspaceForPrincipal(idOrName, tenantID, actorType, actorID, platformAdmin)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataWorkspace, error) {
+		if platformAdmin {
+			return s.pgGetDataWorkspace(idOrName, "", true)
+		}
+		slug := model.Slugify(idOrName)
+		return workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
+FROM fugue_data_workspaces
+WHERE (id = $1 OR name = $1 OR slug = $2)
+  AND (
+	tenant_id = $3
+	OR EXISTS (
+		SELECT 1 FROM fugue_data_workspace_access_grants AS g
+		WHERE g.workspace_id = fugue_data_workspaces.id
+		  AND (
+			(g.subject_type = 'tenant' AND g.subject_id = $3)
+			OR (g.subject_type = 'api-key' AND $4 = 'api-key' AND g.subject_id = $5)
+		  )
+	)
+  )
+`, idOrName, slug, tenantID, actorType, actorID))
+	})
 }
 
 func (s *Store) CreateDataWorkspace(workspace model.DataWorkspace) (model.DataWorkspace, error) {
@@ -125,7 +424,31 @@ func (s *Store) CreateDataWorkspace(workspace model.DataWorkspace) (model.DataWo
 	if workspace.Name == "" {
 		return model.DataWorkspace{}, ErrInvalidInput
 	}
-	return s.pgCreateDataWorkspace(workspace)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataWorkspace, error) {
+		workspace = workspacetransfer.NormalizeWorkspace(workspace)
+		if workspace.ID == "" {
+			workspace.ID = model.NewID("data_ws")
+		}
+		now := time.Now().UTC()
+		if workspace.CreatedAt.IsZero() {
+			workspace.CreatedAt = now
+		}
+		workspace.UpdatedAt = now
+		assetsJSON, err := marshalJSON(workspace.Assets)
+		if err != nil {
+			return model.DataWorkspace{}, err
+		}
+		created, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
+INSERT INTO fugue_data_workspaces (id, tenant_id, project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at)
+SELECT $1, $2, $3, $4, $5, $6, b.id, $8, $9, $10, $11, $11
+FROM (SELECT id FROM fugue_data_backends WHERE id=COALESCE($7::text,$12) AND (tenant_id IS NULL OR tenant_id=$2) FOR KEY SHARE) b
+RETURNING id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
+`, workspace.ID, nullIfEmpty(workspace.TenantID), workspace.ProjectID, workspace.Name, workspace.Slug, workspace.DefaultRegion, nullIfEmpty(workspace.StorageBackendID), workspace.QuotaBytes, workspace.UsedBytes, assetsJSON, workspace.CreatedAt, defaultDataBackendID))
+		if err != nil {
+			return model.DataWorkspace{}, mapDBErr(err)
+		}
+		return created, nil
+	})
 }
 
 func (s *Store) updateDataWorkspace(idOrName, tenantID string, platformAdmin bool, update DataWorkspaceUpdate) (model.DataWorkspace, error) {
@@ -133,11 +456,67 @@ func (s *Store) updateDataWorkspace(idOrName, tenantID string, platformAdmin boo
 	if idOrName == "" {
 		return model.DataWorkspace{}, ErrInvalidInput
 	}
-	return s.pgUpdateDataWorkspace(idOrName, tenantID, platformAdmin, update)
+	current, err := s.pgGetDataWorkspace(idOrName, tenantID, platformAdmin)
+	if err != nil {
+		return model.DataWorkspace{}, err
+	}
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataWorkspace, error) {
+		if update.Name != nil {
+			current.Name = strings.TrimSpace(*update.Name)
+			current.Slug = model.Slugify(current.Name)
+		}
+		if update.ProjectID != nil {
+			current.ProjectID = strings.TrimSpace(*update.ProjectID)
+		}
+		if update.DefaultRegion != nil {
+			current.DefaultRegion = strings.TrimSpace(*update.DefaultRegion)
+		}
+		if update.StorageBackendID != nil {
+			requested := strings.TrimSpace(*update.StorageBackendID)
+			if requested == "" {
+				requested = defaultDataBackendID
+			}
+			current.StorageBackendID, err = workspacetransfer.ResolveEmptyWorkspaceBackend(ctx, s.db, current, requested)
+			if err != nil {
+				return model.DataWorkspace{}, err
+			}
+		}
+		if update.Assets != nil {
+			current.Assets = workspacetransfer.NormalizeAssets(*update.Assets)
+		}
+		if update.QuotaBytes != nil {
+			current.QuotaBytes = *update.QuotaBytes
+		}
+		current.UpdatedAt = time.Now().UTC()
+		assetsJSON, err := marshalJSON(current.Assets)
+		if err != nil {
+			return model.DataWorkspace{}, err
+		}
+		workspace, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
+UPDATE fugue_data_workspaces
+SET project_id = $2, name = $3, slug = $4, default_region = $5, storage_backend_id = b.backend_id, quota_bytes = $7, assets_json = $8, updated_at = $9
+FROM (SELECT id AS backend_id FROM fugue_data_backends WHERE (id=$6 OR name=$6 OR slug=$11) AND (tenant_id IS NULL OR tenant_id=$10) ORDER BY (id=$6) DESC,id LIMIT 1 FOR KEY SHARE) b
+WHERE fugue_data_workspaces.id = $1
+RETURNING id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
+`, current.ID, current.ProjectID, current.Name, current.Slug, current.DefaultRegion, current.StorageBackendID, current.QuotaBytes, assetsJSON, current.UpdatedAt, current.TenantID, model.Slugify(current.StorageBackendID)))
+		return workspace, mapDBErr(err)
+	})
 }
 
 func (s *Store) DeleteDataWorkspace(idOrName, tenantID string, platformAdmin bool) (model.DataWorkspace, error) {
-	return s.pgDeleteDataWorkspace(idOrName, tenantID, platformAdmin)
+	current, err := s.pgGetDataWorkspace(idOrName, tenantID, platformAdmin)
+	if err != nil {
+		return model.DataWorkspace{}, err
+	}
+	return withTxValue(s, 10*time.Second, func(ctx context.Context, tx *sql.Tx) (model.DataWorkspace, error) {
+		if err := guardPGDataDeletion(ctx, tx, current.ID, nil); err != nil {
+			return model.DataWorkspace{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_data_workspaces WHERE id = $1`, current.ID); err != nil {
+			return model.DataWorkspace{}, mapDBErr(err)
+		}
+		return current, nil
+	})
 }
 
 func (s *Store) ListDataSnapshots(workspaceID string, includeDeleted bool) ([]model.DataSnapshot, error) {
@@ -180,11 +559,111 @@ func (s *Store) createDataSnapshot(snapshot model.DataSnapshot) (model.DataSnaps
 	if snapshot.WorkspaceID == "" {
 		return model.DataSnapshot{}, ErrInvalidInput
 	}
-	return s.pgCreateDataSnapshot(snapshot)
+	workspace, err := s.pgGetDataWorkspace(snapshot.WorkspaceID, "", true)
+	if err != nil {
+		return model.DataSnapshot{}, err
+	}
+	snapshot.Manifest = model.NormalizeDataManifest(snapshot.Manifest)
+	snapshot.Version = strings.TrimSpace(snapshot.Version)
+	if snapshot.Version == "" {
+		snapshot.Version = defaultDataSnapshotVersion(time.Now().UTC())
+	}
+	if strings.EqualFold(snapshot.Version, "latest") {
+		return model.DataSnapshot{}, ErrInvalidInput
+	}
+	if snapshot.ID == "" {
+		snapshot.ID = model.NewID("data_snap")
+	}
+	now := time.Now().UTC()
+	if snapshot.CreatedAt.IsZero() {
+		snapshot.CreatedAt = now
+	}
+	snapshot.TenantID = workspace.TenantID
+	snapshot.ProjectID = workspace.ProjectID
+	snapshot.Manifest.WorkspaceID = snapshot.WorkspaceID
+	snapshot.Manifest.SnapshotID = snapshot.ID
+	if snapshot.ManifestDigest == "" {
+		snapshot.ManifestDigest = workspacetransfer.ManifestDigest(snapshot.Manifest)
+	}
+	snapshot.Manifest.Digest = snapshot.ManifestDigest
+	snapshot.FileCount = snapshot.Manifest.FileCount
+	snapshot.TotalBytes = snapshot.Manifest.TotalBytes
+	snapshot.AssetCount = workspacetransfer.ManifestAssetCount(snapshot.Manifest)
+	manifestJSON, err := marshalJSON(snapshot.Manifest)
+	if err != nil {
+		return model.DataSnapshot{}, err
+	}
+	return withTxValue(s, 15*time.Second, func(ctx context.Context, tx *sql.Tx) (model.DataSnapshot, error) {
+		created, err := workspacetransfer.ScanSnapshot(tx.QueryRowContext(ctx, `
+INSERT INTO fugue_data_snapshots (id, tenant_id, project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL)
+RETURNING id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at
+`, snapshot.ID, nullIfEmpty(snapshot.TenantID), snapshot.ProjectID, snapshot.WorkspaceID, snapshot.Version, snapshot.Message, snapshot.ManifestDigest, manifestJSON, snapshot.AssetCount, snapshot.FileCount, snapshot.TotalBytes, snapshot.CreatedBy, snapshot.CreatedAt))
+		if err != nil {
+			return model.DataSnapshot{}, mapDBErr(err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+WITH blobs AS (
+	SELECT DISTINCT entry->>'sha256' AS sha256, (entry->>'size')::BIGINT AS size_bytes
+	FROM fugue_data_snapshots, jsonb_array_elements(manifest_json->'entries') AS entry
+	WHERE workspace_id = $1
+	  AND deleted_at IS NULL
+	  AND entry->>'kind' = 'file'
+	  AND COALESCE(entry->>'sha256', '') <> ''
+)
+UPDATE fugue_data_workspaces
+SET used_bytes = COALESCE((SELECT SUM(size_bytes) FROM blobs), 0), updated_at = $2
+WHERE id = $1
+`, snapshot.WorkspaceID, now); err != nil {
+			return model.DataSnapshot{}, mapDBErr(err)
+		}
+		return created, nil
+	})
 }
 
 func (s *Store) DeleteDataSnapshot(workspaceID, idOrVersion string) (model.DataSnapshot, error) {
-	return s.pgDeleteDataSnapshot(workspaceID, idOrVersion)
+	snapshot, err := s.pgGetDataSnapshot(workspaceID, idOrVersion)
+	if err != nil {
+		return model.DataSnapshot{}, err
+	}
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataSnapshot, error) {
+		now := time.Now().UTC()
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return model.DataSnapshot{}, err
+		}
+		defer tx.Rollback()
+		if err := guardPGDataDeletion(ctx, tx, workspaceID, &snapshot); err != nil {
+			return model.DataSnapshot{}, err
+		}
+		deleted, err := workspacetransfer.ScanSnapshot(tx.QueryRowContext(ctx, `
+UPDATE fugue_data_snapshots SET deleted_at = $3
+WHERE workspace_id = $1 AND id = $2
+RETURNING id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at
+`, workspaceID, snapshot.ID, now))
+		if err != nil {
+			return model.DataSnapshot{}, mapDBErr(err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+WITH blobs AS (
+	SELECT DISTINCT entry->>'sha256' AS sha256, (entry->>'size')::BIGINT AS size_bytes
+	FROM fugue_data_snapshots, jsonb_array_elements(manifest_json->'entries') AS entry
+	WHERE workspace_id = $1
+	  AND deleted_at IS NULL
+	  AND entry->>'kind' = 'file'
+	  AND COALESCE(entry->>'sha256', '') <> ''
+)
+UPDATE fugue_data_workspaces
+SET used_bytes = COALESCE((SELECT SUM(size_bytes) FROM blobs), 0), updated_at = $2
+WHERE id = $1
+`, workspaceID, now); err != nil {
+			return model.DataSnapshot{}, mapDBErr(err)
+		}
+		if err := tx.Commit(); err != nil {
+			return model.DataSnapshot{}, err
+		}
+		return deleted, nil
+	})
 }
 
 func (s *Store) createDataTransfer(transfer model.DataTransfer) (model.DataTransfer, error) {
@@ -194,14 +673,22 @@ func (s *Store) createDataTransfer(transfer model.DataTransfer) (model.DataTrans
 	if transfer.WorkspaceID == "" || transfer.Direction == "" {
 		return model.DataTransfer{}, ErrInvalidInput
 	}
-	return s.pgCreateDataTransfer(transfer)
+	workspace, err := s.pgGetDataWorkspace(transfer.WorkspaceID, "", true)
+	if err != nil {
+		return model.DataTransfer{}, err
+	}
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataTransfer, error) {
+		return workspacetransfer.Insert(ctx, s.db, workspace.TenantID, transfer)
+	})
 }
 
 func (s *Store) updateDataTransfer(transfer model.DataTransfer) (model.DataTransfer, error) {
 	if transfer.ID == "" {
 		return model.DataTransfer{}, ErrInvalidInput
 	}
-	return s.pgUpdateDataTransfer(transfer)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataTransfer, error) {
+		return workspacetransfer.Update(ctx, s.db, transfer)
+	})
 }
 
 func (s *Store) GetDataTransfer(id string) (model.DataTransfer, error) {
@@ -209,11 +696,13 @@ func (s *Store) GetDataTransfer(id string) (model.DataTransfer, error) {
 	if id == "" {
 		return model.DataTransfer{}, ErrInvalidInput
 	}
-	return s.pgGetDataTransfer(id)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataTransfer, error) {
+		return workspacetransfer.Read(ctx, s.db, id, false)
+	})
 }
 
 func (s *Store) ListDataTransfers(tenantID, workspaceID string, platformAdmin bool) ([]model.DataTransfer, error) {
-	return s.pgListDataTransfers(tenantID, workspaceID, platformAdmin)
+	return s.pgListDataTransferRows(tenantID, workspaceID, platformAdmin, true)
 }
 
 func (s *Store) CancelDataTransfer(id string) (model.DataTransfer, error) {
@@ -269,7 +758,25 @@ func (s *Store) ListDataGrants(workspaceID string) ([]model.DataGrant, error) {
 	if workspaceID == "" {
 		return nil, ErrInvalidInput
 	}
-	return s.pgListDataGrants(workspaceID)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DataGrant, error) {
+		rows, err := s.db.QueryContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at
+FROM fugue_data_grants WHERE workspace_id = $1 ORDER BY created_at DESC
+`, workspaceID)
+		if err != nil {
+			return nil, mapDBErr(err)
+		}
+		defer rows.Close()
+		grants := []model.DataGrant{}
+		for rows.Next() {
+			grant, err := scanDataGrant(rows)
+			if err != nil {
+				return nil, err
+			}
+			grants = append(grants, redactDataGrant(grant))
+		}
+		return grants, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) RevokeDataGrant(id string) (model.DataGrant, error) {
@@ -277,7 +784,17 @@ func (s *Store) RevokeDataGrant(id string) (model.DataGrant, error) {
 	if id == "" {
 		return model.DataGrant{}, ErrInvalidInput
 	}
-	return s.pgRevokeDataGrant(id)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataGrant, error) {
+		now := time.Now().UTC()
+		grant, err := scanDataGrant(s.db.QueryRowContext(ctx, `
+UPDATE fugue_data_grants SET status = $2, revoked_at = $3 WHERE id = $1
+RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at
+`, id, model.DataGrantStatusRevoked, now))
+		if err != nil {
+			return model.DataGrant{}, mapDBErr(err)
+		}
+		return redactDataGrant(grant), nil
+	})
 }
 
 func (s *Store) GetDataGrant(id string) (model.DataGrant, error) {
@@ -285,15 +802,16 @@ func (s *Store) GetDataGrant(id string) (model.DataGrant, error) {
 	if id == "" {
 		return model.DataGrant{}, ErrInvalidInput
 	}
-	return s.pgGetDataGrant(id)
-}
-
-func (s *Store) AuthenticateDataGrant(secret string) (model.DataGrant, error) {
-	hash := model.HashSecret(strings.TrimSpace(secret))
-	if hash == "" {
-		return model.DataGrant{}, ErrInvalidInput
-	}
-	return s.pgAuthenticateDataGrant(hash)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataGrant, error) {
+		grant, err := scanDataGrant(s.db.QueryRowContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at
+FROM fugue_data_grants WHERE id = $1
+`, id))
+		if err != nil {
+			return model.DataGrant{}, mapDBErr(err)
+		}
+		return redactDataGrant(grant), nil
+	})
 }
 
 func (s *Store) ListDataWorkspaceAccessGrants(workspaceID string) ([]model.DataWorkspaceAccessGrant, error) {
@@ -301,7 +819,34 @@ func (s *Store) ListDataWorkspaceAccessGrants(workspaceID string) ([]model.DataW
 	if workspaceID == "" {
 		return nil, ErrInvalidInput
 	}
-	return s.pgListDataWorkspaceAccessGrants(workspaceID)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DataWorkspaceAccessGrant, error) {
+		var exists bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM fugue_data_workspaces WHERE id = $1)`, workspaceID).Scan(&exists); err != nil {
+			return nil, mapDBErr(err)
+		}
+		if !exists {
+			return nil, ErrNotFound
+		}
+		rows, err := s.db.QueryContext(ctx, `
+SELECT workspace_id, subject_type, subject_id, role, created_by, created_at, updated_at
+FROM fugue_data_workspace_access_grants
+WHERE workspace_id = $1
+ORDER BY created_at ASC
+`, workspaceID)
+		if err != nil {
+			return nil, mapDBErr(err)
+		}
+		defer rows.Close()
+		grants := []model.DataWorkspaceAccessGrant{}
+		for rows.Next() {
+			grant, err := scanDataWorkspaceAccessGrant(rows)
+			if err != nil {
+				return nil, err
+			}
+			grants = append(grants, grant)
+		}
+		return grants, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) GrantDataWorkspaceAccess(workspaceID, ownerTenantID string, platformAdmin bool, subjectType, subjectID, role, createdBy string) (model.DataWorkspaceAccessGrant, error) {
@@ -326,7 +871,54 @@ func (s *Store) grantDataWorkspaceAccess(workspaceID, ownerTenantID string, plat
 	if workspaceID == "" || subjectType == "" || subjectID == "" || role == "" {
 		return model.DataWorkspaceAccessGrant{}, ErrInvalidInput
 	}
-	return s.pgGrantDataWorkspaceAccess(workspaceID, ownerTenantID, platformAdmin, subjectType, subjectID, role, createdBy)
+	return withTxValue(s, 15*time.Second, func(ctx context.Context, tx *sql.Tx) (model.DataWorkspaceAccessGrant, error) {
+		workspace, err := workspacetransfer.ScanWorkspace(tx.QueryRowContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
+FROM fugue_data_workspaces
+WHERE id = $1
+`, workspaceID))
+		if err != nil {
+			return model.DataWorkspaceAccessGrant{}, mapDBErr(err)
+		}
+		if !platformAdmin && !dataWorkspaceOwnedByTenant(workspace, ownerTenantID) {
+			return model.DataWorkspaceAccessGrant{}, ErrNotFound
+		}
+		if subjectType == model.DataWorkspaceAccessSubjectTenant {
+			if dataWorkspaceOwnedByTenant(workspace, subjectID) {
+				return model.DataWorkspaceAccessGrant{}, ErrInvalidInput
+			}
+			exists, err := s.pgTenantExistsTx(ctx, tx, subjectID)
+			if err != nil {
+				return model.DataWorkspaceAccessGrant{}, err
+			}
+			if !exists {
+				return model.DataWorkspaceAccessGrant{}, ErrNotFound
+			}
+		}
+		if subjectType == model.DataWorkspaceAccessSubjectAPIKey {
+			tenantID, err := s.apiKeys().ActiveTenant(ctx, tx, subjectID)
+			if err != nil {
+				return model.DataWorkspaceAccessGrant{}, err
+			}
+			if dataWorkspaceOwnedByTenant(workspace, tenantID) {
+				return model.DataWorkspaceAccessGrant{}, ErrInvalidInput
+			}
+		}
+		now := time.Now().UTC()
+		grant, err := scanDataWorkspaceAccessGrant(tx.QueryRowContext(ctx, `
+INSERT INTO fugue_data_workspace_access_grants (workspace_id, subject_type, subject_id, role, created_by, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $6)
+ON CONFLICT (workspace_id, subject_type, subject_id) DO UPDATE SET
+	role = EXCLUDED.role,
+	created_by = CASE WHEN fugue_data_workspace_access_grants.created_by = '' THEN EXCLUDED.created_by ELSE fugue_data_workspace_access_grants.created_by END,
+	updated_at = EXCLUDED.updated_at
+RETURNING workspace_id, subject_type, subject_id, role, created_by, created_at, updated_at
+`, workspace.ID, subjectType, subjectID, role, strings.TrimSpace(createdBy), now))
+		if err != nil {
+			return model.DataWorkspaceAccessGrant{}, mapDBErr(err)
+		}
+		return grant, nil
+	})
 }
 
 func (s *Store) RevokeDataWorkspaceAccess(workspaceID, ownerTenantID string, platformAdmin bool, subjectType, subjectID string) (bool, error) {
@@ -337,7 +929,36 @@ func (s *Store) RevokeDataWorkspaceAccess(workspaceID, ownerTenantID string, pla
 	if workspaceID == "" || subjectType == "" || subjectID == "" {
 		return false, ErrInvalidInput
 	}
-	return s.pgRevokeDataWorkspaceAccess(workspaceID, ownerTenantID, platformAdmin, subjectType, subjectID)
+	return withTimeoutValue(s, 15*time.Second, func(ctx context.Context) (bool, error) {
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			return false, err
+		}
+		defer tx.Rollback()
+		workspace, err := workspacetransfer.ScanWorkspace(tx.QueryRowContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
+FROM fugue_data_workspaces
+WHERE id = $1
+`, workspaceID))
+		if err != nil {
+			return false, mapDBErr(err)
+		}
+		if !platformAdmin && !dataWorkspaceOwnedByTenant(workspace, ownerTenantID) {
+			return false, ErrNotFound
+		}
+		result, err := tx.ExecContext(ctx, `
+DELETE FROM fugue_data_workspace_access_grants
+WHERE workspace_id = $1 AND subject_type = $2 AND subject_id = $3
+`, workspace.ID, subjectType, subjectID)
+		if err != nil {
+			return false, mapDBErr(err)
+		}
+		if err := tx.Commit(); err != nil {
+			return false, err
+		}
+		rowsAffected, _ := result.RowsAffected()
+		return rowsAffected > 0, nil
+	})
 }
 
 func (s *Store) DataWorkspaceAccessRole(workspaceID, tenantID, actorType, actorID string, platformAdmin bool) (string, bool, error) {
@@ -345,7 +966,47 @@ func (s *Store) DataWorkspaceAccessRole(workspaceID, tenantID, actorType, actorI
 	if workspaceID == "" {
 		return "", false, ErrInvalidInput
 	}
-	return s.pgDataWorkspaceAccessRole(workspaceID, tenantID, actorType, actorID, platformAdmin)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	workspace, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
+SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
+FROM fugue_data_workspaces
+WHERE id = $1
+`, workspaceID))
+	if err != nil {
+		return "", false, mapDBErr(err)
+	}
+	if platformAdmin || dataWorkspaceOwnedByTenant(workspace, tenantID) {
+		return model.DataWorkspaceAccessRoleAdmin, true, nil
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT role
+FROM fugue_data_workspace_access_grants
+WHERE workspace_id = $1
+  AND (
+	(subject_type = 'tenant' AND subject_id = $2)
+	OR (subject_type = 'api-key' AND $3 = 'api-key' AND subject_id = $4)
+  )
+`, workspace.ID, tenantID, actorType, actorID)
+	if err != nil {
+		return "", false, mapDBErr(err)
+	}
+	defer rows.Close()
+	role := ""
+	for rows.Next() {
+		var candidate string
+		if err := rows.Scan(&candidate); err != nil {
+			return "", false, mapDBErr(err)
+		}
+		candidate = normalizeDataWorkspaceAccessRole(candidate)
+		if dataWorkspaceAccessRoleRank(candidate) > dataWorkspaceAccessRoleRank(role) {
+			role = candidate
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return "", false, mapDBErr(err)
+	}
+	return role, role != "", nil
 }
 
 func (s *Store) DataBlobExists(sha256Digest string) bool {
@@ -763,205 +1424,24 @@ func scanDataWorkspaceAccessGrant(scanner sqlRowScanner) (model.DataWorkspaceAcc
 	return normalizeDataWorkspaceAccessGrant(grant), nil
 }
 
-func (s *Store) pgListDataBackends(tenantID string, platformAdmin bool) ([]model.DataBackend, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	query := `SELECT id, COALESCE(tenant_id, ''), name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at FROM fugue_data_backends`
-	args := []any{}
-	if !platformAdmin {
-		args = append(args, tenantID)
-		query += ` WHERE tenant_id IS NULL OR tenant_id = $1`
-	}
-	query += ` ORDER BY name ASC`
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	backends := []model.DataBackend{}
-	for rows.Next() {
-		backend, err := scanDataBackend(rows)
-		if err != nil {
-			return nil, err
-		}
-		backends = append(backends, model.RedactDataBackendCredentials(backend))
-	}
-	return backends, mapDBErr(rows.Err())
-}
-
 func (s *Store) pgGetDataBackend(idOrName, tenantID string, platformAdmin bool, redact bool) (model.DataBackend, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	slug := model.Slugify(idOrName)
-	query := `SELECT id, COALESCE(tenant_id, ''), name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at FROM fugue_data_backends WHERE (id = $1 OR name = $1 OR slug = $2)`
-	args := []any{idOrName, slug}
-	if !platformAdmin {
-		args = append(args, tenantID)
-		query += ` AND (tenant_id IS NULL OR tenant_id = $3)`
-	}
-	backend, err := scanDataBackend(s.db.QueryRowContext(ctx, query, args...))
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	if redact {
-		backend = model.RedactDataBackendCredentials(backend)
-	}
-	return backend, nil
-}
-
-func (s *Store) pgCreateDataBackend(backend model.DataBackend) (model.DataBackend, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	backend = normalizeDataBackend(backend)
-	credentials := backend.Credentials
-	backend.Credentials = redactAccessKeyOnly(credentials)
-	if backend.ID == "" {
-		backend.ID = model.NewID("data_backend")
-	}
-	now := time.Now().UTC()
-	if backend.CreatedAt.IsZero() {
-		backend.CreatedAt = now
-	}
-	backend.UpdatedAt = now
-	capabilitiesJSON, err := marshalJSON(backend.Capabilities)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	credentialsJSON, err := marshalJSON(backend.Credentials)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	defer tx.Rollback()
-	created, err := scanDataBackend(tx.QueryRowContext(ctx, `
-INSERT INTO fugue_data_backends (id, tenant_id, name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-RETURNING id, COALESCE(tenant_id, ''), name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at
-`, backend.ID, nullIfEmpty(backend.TenantID), backend.Name, backend.Slug, backend.Provider, backend.Bucket, backend.Region, backend.Endpoint, backend.BaseURL, backend.Prefix, backend.Status, capabilitiesJSON, credentialsJSON, backend.CreatedAt, backend.UpdatedAt))
-	if err != nil {
-		return model.DataBackend{}, mapDBErr(err)
-	}
-	if dataBackendCredentialsPresent(credentials) {
-		secret, err := encryptDataBackendSecret(model.DataBackendSecret{
-			ID:        model.NewID("data_backend_secret"),
-			TenantID:  backend.TenantID,
-			BackendID: backend.ID,
-		}, credentials)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataBackend, error) {
+		slug := model.Slugify(idOrName)
+		query := `SELECT id, COALESCE(tenant_id, ''), name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at FROM fugue_data_backends WHERE (id = $1 OR name = $1 OR slug = $2)`
+		args := []any{idOrName, slug}
+		if !platformAdmin {
+			args = append(args, tenantID)
+			query += ` AND (tenant_id IS NULL OR tenant_id = $3)`
+		}
+		backend, err := scanDataBackend(s.db.QueryRowContext(ctx, query, args...))
 		if err != nil {
 			return model.DataBackend{}, err
 		}
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_data_backend_secrets (id, tenant_id, backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-`, secret.ID, nullIfEmpty(secret.TenantID), secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
-			return model.DataBackend{}, mapDBErr(err)
+		if redact {
+			backend = model.RedactDataBackendCredentials(backend)
 		}
-		created.CredentialSecretID = secret.ID
-	}
-	if err := tx.Commit(); err != nil {
-		return model.DataBackend{}, err
-	}
-	return model.RedactDataBackendCredentials(created), nil
-}
-
-func (s *Store) pgGetDataBackendForUse(idOrName, tenantID string, platformAdmin bool) (model.DataBackend, error) {
-	backend, err := s.pgGetDataBackend(idOrName, tenantID, platformAdmin, false)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var secret model.DataBackendSecret
-	err = s.db.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at
-FROM fugue_data_backend_secrets WHERE backend_id = $1
-`, backend.ID).Scan(&secret.ID, &secret.TenantID, &secret.BackendID, &secret.Ciphertext, &secret.KeyID, &secret.CreatedAt, &secret.UpdatedAt, &secret.LastRotated)
-	if err == nil {
-		credentials, decryptErr := decryptDataBackendSecret(secret)
-		if decryptErr != nil {
-			return model.DataBackend{}, decryptErr
-		}
-		backend.CredentialSecretID = secret.ID
-		backend.Credentials = credentials
 		return backend, nil
-	}
-	if errors.Is(mapDBErr(err), ErrNotFound) {
-		return backend, nil
-	}
-	return model.DataBackend{}, mapDBErr(err)
-}
-
-func (s *Store) pgSeedDefaultDataBackendFromEnv() error {
-	backend, credentials, ok := defaultDataBackendConfigFromEnv()
-	if !ok {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	capabilitiesJSON, err := marshalJSON(backend.Capabilities)
-	if err != nil {
-		return err
-	}
-	credentialsJSON, err := marshalJSON(backend.Credentials)
-	if err != nil {
-		return err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_data_backends (id, tenant_id, name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at)
-VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $13)
-ON CONFLICT (id) DO UPDATE SET
-	name = EXCLUDED.name,
-	slug = EXCLUDED.slug,
-	provider = EXCLUDED.provider,
-	bucket = EXCLUDED.bucket,
-	region = EXCLUDED.region,
-	endpoint = EXCLUDED.endpoint,
-	base_url = EXCLUDED.base_url,
-	prefix = EXCLUDED.prefix,
-	status = EXCLUDED.status,
-	capabilities_json = EXCLUDED.capabilities_json,
-	credentials_json = EXCLUDED.credentials_json,
-	updated_at = EXCLUDED.updated_at
-`, backend.ID, backend.Name, backend.Slug, backend.Provider, backend.Bucket, backend.Region, backend.Endpoint, backend.BaseURL, backend.Prefix, backend.Status, capabilitiesJSON, credentialsJSON, backend.UpdatedAt); err != nil {
-		return mapDBErr(err)
-	}
-	if dataBackendCredentialsPresent(credentials) {
-		existing := model.DataBackendSecret{}
-		err := tx.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at
-FROM fugue_data_backend_secrets WHERE backend_id = $1
-`, backend.ID).Scan(&existing.ID, &existing.TenantID, &existing.BackendID, &existing.Ciphertext, &existing.KeyID, &existing.CreatedAt, &existing.UpdatedAt, &existing.LastRotated)
-		if err != nil && !errors.Is(mapDBErr(err), ErrNotFound) {
-			return mapDBErr(err)
-		}
-		if existing.ID == "" {
-			existing = model.DataBackendSecret{ID: model.NewID("data_backend_secret"), BackendID: backend.ID}
-		}
-		secret, err := encryptDataBackendSecret(existing, credentials)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_data_backend_secrets (id, tenant_id, backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at)
-VALUES ($1, NULL, $2, $3, $4, $5, $6, $7)
-ON CONFLICT (backend_id) DO UPDATE SET
-	ciphertext = EXCLUDED.ciphertext,
-	key_id = EXCLUDED.key_id,
-	updated_at = EXCLUDED.updated_at,
-	last_rotated_at = EXCLUDED.last_rotated_at
-`, secret.ID, secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
-			return mapDBErr(err)
-		}
-	}
-	return tx.Commit()
+	})
 }
 
 func lockManagedBackend(ctx context.Context, tx *sql.Tx, idOrName, tenantID string, admin bool) (model.DataBackend, error) {
@@ -969,132 +1449,44 @@ func lockManagedBackend(ctx context.Context, tx *sql.Tx, idOrName, tenantID stri
 	return backend, mapDBErr(err)
 }
 
-func (s *Store) pgDeleteDataBackend(idOrName, tenantID string, platformAdmin bool, actors []model.Principal) (model.DataBackend, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	defer tx.Rollback()
-	backend, err := lockManagedBackend(ctx, tx, idOrName, tenantID, platformAdmin)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	if backend.ID == defaultDataBackendID {
-		return model.DataBackend{}, ErrInvalidInput
-	}
-	var inUse bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM fugue_data_workspaces WHERE storage_backend_id = $1 OR (($2='' OR tenant_id=$2) AND (lower(storage_backend_id)=lower($3) OR storage_backend_id=$4)))`, backend.ID, backend.TenantID, backend.Name, backend.Slug).Scan(&inUse); err != nil {
-		return model.DataBackend{}, mapDBErr(err)
-	}
-	if inUse {
-		return model.DataBackend{}, ErrConflict
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_data_backends WHERE id = $1`, backend.ID); err != nil {
-		return model.DataBackend{}, mapDBErr(err)
-	}
-	return model.RedactDataBackendCredentials(backend), s.commitMutation(ctx, tx, mutationEvent(actors, "data.backend.delete", "data_backend", backend.ID, backend.TenantID))
-}
-
-func (s *Store) pgRotateDataBackendCredentials(idOrName, tenantID string, platformAdmin bool, credentials model.DataBackendCredentials, actors []model.Principal) (model.DataBackend, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	defer tx.Rollback()
-	backend, err := lockManagedBackend(ctx, tx, idOrName, tenantID, platformAdmin)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	now := time.Now().UTC()
-	redacted := redactAccessKeyOnly(credentials)
-	credentialsJSON, err := marshalJSON(redacted)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	rotated, err := scanDataBackend(tx.QueryRowContext(ctx, `
-UPDATE fugue_data_backends SET credentials_json = $2, updated_at = $3 WHERE id = $1
-RETURNING id, COALESCE(tenant_id, ''), name, slug, provider, bucket, region, endpoint, base_url, prefix, status, capabilities_json, credentials_json, created_at, updated_at
-`, backend.ID, credentialsJSON, now))
-	if err != nil {
-		return model.DataBackend{}, mapDBErr(err)
-	}
-	var existing model.DataBackendSecret
-	err = tx.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at
-FROM fugue_data_backend_secrets WHERE backend_id = $1
-`, backend.ID).Scan(&existing.ID, &existing.TenantID, &existing.BackendID, &existing.Ciphertext, &existing.KeyID, &existing.CreatedAt, &existing.UpdatedAt, &existing.LastRotated)
-	if err != nil && !errors.Is(mapDBErr(err), ErrNotFound) {
-		return model.DataBackend{}, mapDBErr(err)
-	}
-	if errors.Is(mapDBErr(err), ErrNotFound) {
-		existing = model.DataBackendSecret{
-			ID:        model.NewID("data_backend_secret"),
-			TenantID:  backend.TenantID,
-			BackendID: backend.ID,
-			CreatedAt: now,
-		}
-	}
-	existing.LastRotated = now
-	secret, err := encryptDataBackendSecret(existing, credentials)
-	if err != nil {
-		return model.DataBackend{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO fugue_data_backend_secrets (id, tenant_id, backend_id, ciphertext, key_id, created_at, updated_at, last_rotated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT (backend_id) DO UPDATE SET ciphertext = EXCLUDED.ciphertext, key_id = EXCLUDED.key_id, updated_at = EXCLUDED.updated_at, last_rotated_at = EXCLUDED.last_rotated_at
-`, secret.ID, nullIfEmpty(secret.TenantID), secret.BackendID, secret.Ciphertext, secret.KeyID, secret.CreatedAt, secret.UpdatedAt, secret.LastRotated); err != nil {
-		return model.DataBackend{}, mapDBErr(err)
-	}
-	rotated.CredentialSecretID = secret.ID
-	if err := s.commitMutation(ctx, tx, mutationEvent(actors, "data.backend.credentials.rotate", "data_backend", rotated.ID, rotated.TenantID)); err != nil {
-		return model.DataBackend{}, err
-	}
-	return model.RedactDataBackendCredentials(rotated), nil
-}
-
 func (s *Store) pgListDataWorkspaces(tenantID, projectID string, platformAdmin bool) ([]model.DataWorkspace, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	query := `SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at FROM fugue_data_workspaces`
-	args := []any{}
-	conds := []string{}
-	if !platformAdmin {
-		args = append(args, tenantID)
-		conds = append(conds, fmt.Sprintf(`tenant_id = $%d`, len(args)))
-	}
-	if projectID != "" {
-		args = append(args, projectID)
-		conds = append(conds, fmt.Sprintf(`project_id = $%d`, len(args)))
-	}
-	if len(conds) > 0 {
-		query += ` WHERE ` + strings.Join(conds, ` AND `)
-	}
-	query += ` ORDER BY updated_at DESC`
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	workspaces := []model.DataWorkspace{}
-	for rows.Next() {
-		workspace, err := workspacetransfer.ScanWorkspace(rows)
-		if err != nil {
-			return nil, err
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DataWorkspace, error) {
+		query := `SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at FROM fugue_data_workspaces`
+		args := []any{}
+		conds := []string{}
+		if !platformAdmin {
+			args = append(args, tenantID)
+			conds = append(conds, fmt.Sprintf(`tenant_id = $%d`, len(args)))
 		}
-		workspaces = append(workspaces, workspace)
-	}
-	return workspaces, mapDBErr(rows.Err())
+		if projectID != "" {
+			args = append(args, projectID)
+			conds = append(conds, fmt.Sprintf(`project_id = $%d`, len(args)))
+		}
+		if len(conds) > 0 {
+			query += ` WHERE ` + strings.Join(conds, ` AND `)
+		}
+		query += ` ORDER BY updated_at DESC`
+		rows, err := s.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, mapDBErr(err)
+		}
+		defer rows.Close()
+		workspaces := []model.DataWorkspace{}
+		for rows.Next() {
+			workspace, err := workspacetransfer.ScanWorkspace(rows)
+			if err != nil {
+				return nil, err
+			}
+			workspaces = append(workspaces, workspace)
+		}
+		return workspaces, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) pgGetDataWorkspace(idOrName, tenantID string, platformAdmin bool) (model.DataWorkspace, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return getDataWorkspace(ctx, s.db, idOrName, tenantID, platformAdmin)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataWorkspace, error) {
+		return getDataWorkspace(ctx, s.db, idOrName, tenantID, platformAdmin)
+	})
 }
 
 func getDataWorkspace(ctx context.Context, db sqlQueryer, idOrName, tenantID string, platformAdmin bool) (model.DataWorkspace, error) {
@@ -1108,190 +1500,28 @@ func getDataWorkspace(ctx context.Context, db sqlQueryer, idOrName, tenantID str
 	return workspacetransfer.ScanWorkspace(db.QueryRowContext(ctx, query, args...))
 }
 
-func (s *Store) pgListDataWorkspacesForPrincipal(tenantID, projectID, actorType, actorID string, platformAdmin bool) ([]model.DataWorkspace, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if platformAdmin {
-		return s.pgListDataWorkspaces(tenantID, projectID, true)
-	}
-	query := `SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at FROM fugue_data_workspaces`
-	args := []any{tenantID, actorType, actorID}
-	conds := []string{`(tenant_id = $1 OR EXISTS (
-		SELECT 1 FROM fugue_data_workspace_access_grants AS g
-		WHERE g.workspace_id = fugue_data_workspaces.id
-		  AND (
-			(g.subject_type = 'tenant' AND g.subject_id = $1)
-			OR (g.subject_type = 'api-key' AND $2 = 'api-key' AND g.subject_id = $3)
-		  )
-	))`}
-	if projectID != "" {
-		args = append(args, projectID)
-		conds = append(conds, fmt.Sprintf(`project_id = $%d`, len(args)))
-	}
-	query += ` WHERE ` + strings.Join(conds, ` AND `) + ` ORDER BY updated_at DESC`
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	workspaces := []model.DataWorkspace{}
-	for rows.Next() {
-		workspace, err := workspacetransfer.ScanWorkspace(rows)
-		if err != nil {
-			return nil, err
-		}
-		workspaces = append(workspaces, workspace)
-	}
-	return workspaces, mapDBErr(rows.Err())
-}
-
-func (s *Store) pgGetDataWorkspaceForPrincipal(idOrName, tenantID, actorType, actorID string, platformAdmin bool) (model.DataWorkspace, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if platformAdmin {
-		return s.pgGetDataWorkspace(idOrName, "", true)
-	}
-	slug := model.Slugify(idOrName)
-	return workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
-FROM fugue_data_workspaces
-WHERE (id = $1 OR name = $1 OR slug = $2)
-  AND (
-	tenant_id = $3
-	OR EXISTS (
-		SELECT 1 FROM fugue_data_workspace_access_grants AS g
-		WHERE g.workspace_id = fugue_data_workspaces.id
-		  AND (
-			(g.subject_type = 'tenant' AND g.subject_id = $3)
-			OR (g.subject_type = 'api-key' AND $4 = 'api-key' AND g.subject_id = $5)
-		  )
-	)
-  )
-`, idOrName, slug, tenantID, actorType, actorID))
-}
-
-func (s *Store) pgCreateDataWorkspace(workspace model.DataWorkspace) (model.DataWorkspace, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	workspace = workspacetransfer.NormalizeWorkspace(workspace)
-	if workspace.ID == "" {
-		workspace.ID = model.NewID("data_ws")
-	}
-	now := time.Now().UTC()
-	if workspace.CreatedAt.IsZero() {
-		workspace.CreatedAt = now
-	}
-	workspace.UpdatedAt = now
-	assetsJSON, err := marshalJSON(workspace.Assets)
-	if err != nil {
-		return model.DataWorkspace{}, err
-	}
-	created, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
-INSERT INTO fugue_data_workspaces (id, tenant_id, project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at)
-SELECT $1, $2, $3, $4, $5, $6, b.id, $8, $9, $10, $11, $11
-FROM (SELECT id FROM fugue_data_backends WHERE id=COALESCE($7::text,$12) AND (tenant_id IS NULL OR tenant_id=$2) FOR KEY SHARE) b
-RETURNING id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
-`, workspace.ID, nullIfEmpty(workspace.TenantID), workspace.ProjectID, workspace.Name, workspace.Slug, workspace.DefaultRegion, nullIfEmpty(workspace.StorageBackendID), workspace.QuotaBytes, workspace.UsedBytes, assetsJSON, workspace.CreatedAt, defaultDataBackendID))
-	if err != nil {
-		return model.DataWorkspace{}, mapDBErr(err)
-	}
-	return created, nil
-}
-
-func (s *Store) pgUpdateDataWorkspace(idOrName, tenantID string, platformAdmin bool, update DataWorkspaceUpdate) (model.DataWorkspace, error) {
-	current, err := s.pgGetDataWorkspace(idOrName, tenantID, platformAdmin)
-	if err != nil {
-		return model.DataWorkspace{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if update.Name != nil {
-		current.Name = strings.TrimSpace(*update.Name)
-		current.Slug = model.Slugify(current.Name)
-	}
-	if update.ProjectID != nil {
-		current.ProjectID = strings.TrimSpace(*update.ProjectID)
-	}
-	if update.DefaultRegion != nil {
-		current.DefaultRegion = strings.TrimSpace(*update.DefaultRegion)
-	}
-	if update.StorageBackendID != nil {
-		requested := strings.TrimSpace(*update.StorageBackendID)
-		if requested == "" {
-			requested = defaultDataBackendID
-		}
-		current.StorageBackendID, err = workspacetransfer.ResolveEmptyWorkspaceBackend(ctx, s.db, current, requested)
-		if err != nil {
-			return model.DataWorkspace{}, err
-		}
-	}
-	if update.Assets != nil {
-		current.Assets = workspacetransfer.NormalizeAssets(*update.Assets)
-	}
-	if update.QuotaBytes != nil {
-		current.QuotaBytes = *update.QuotaBytes
-	}
-	current.UpdatedAt = time.Now().UTC()
-	assetsJSON, err := marshalJSON(current.Assets)
-	if err != nil {
-		return model.DataWorkspace{}, err
-	}
-	workspace, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
-UPDATE fugue_data_workspaces
-SET project_id = $2, name = $3, slug = $4, default_region = $5, storage_backend_id = b.backend_id, quota_bytes = $7, assets_json = $8, updated_at = $9
-FROM (SELECT id AS backend_id FROM fugue_data_backends WHERE (id=$6 OR name=$6 OR slug=$11) AND (tenant_id IS NULL OR tenant_id=$10) ORDER BY (id=$6) DESC,id LIMIT 1 FOR KEY SHARE) b
-WHERE fugue_data_workspaces.id = $1
-RETURNING id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
-`, current.ID, current.ProjectID, current.Name, current.Slug, current.DefaultRegion, current.StorageBackendID, current.QuotaBytes, assetsJSON, current.UpdatedAt, current.TenantID, model.Slugify(current.StorageBackendID)))
-	return workspace, mapDBErr(err)
-}
-
-func (s *Store) pgDeleteDataWorkspace(idOrName, tenantID string, platformAdmin bool) (model.DataWorkspace, error) {
-	current, err := s.pgGetDataWorkspace(idOrName, tenantID, platformAdmin)
-	if err != nil {
-		return model.DataWorkspace{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DataWorkspace{}, err
-	}
-	defer tx.Rollback()
-	if err := guardPGDataDeletion(ctx, tx, current.ID, nil); err != nil {
-		return model.DataWorkspace{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM fugue_data_workspaces WHERE id = $1`, current.ID); err != nil {
-		return model.DataWorkspace{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.DataWorkspace{}, err
-	}
-	return current, nil
-}
-
 func (s *Store) pgListDataSnapshots(workspaceID string, includeDeleted bool) ([]model.DataSnapshot, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	query := `SELECT id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at FROM fugue_data_snapshots WHERE workspace_id = $1`
-	if !includeDeleted {
-		query += ` AND deleted_at IS NULL`
-	}
-	query += ` ORDER BY created_at DESC`
-	rows, err := s.db.QueryContext(ctx, query, workspaceID)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	snapshots := []model.DataSnapshot{}
-	for rows.Next() {
-		snapshot, err := workspacetransfer.ScanSnapshot(rows)
-		if err != nil {
-			return nil, err
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DataSnapshot, error) {
+		query := `SELECT id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at FROM fugue_data_snapshots WHERE workspace_id = $1`
+		if !includeDeleted {
+			query += ` AND deleted_at IS NULL`
 		}
-		snapshots = append(snapshots, snapshot)
-	}
-	return snapshots, mapDBErr(rows.Err())
+		query += ` ORDER BY created_at DESC`
+		rows, err := s.db.QueryContext(ctx, query, workspaceID)
+		if err != nil {
+			return nil, mapDBErr(err)
+		}
+		defer rows.Close()
+		snapshots := []model.DataSnapshot{}
+		for rows.Next() {
+			snapshot, err := workspacetransfer.ScanSnapshot(rows)
+			if err != nil {
+				return nil, err
+			}
+			snapshots = append(snapshots, snapshot)
+		}
+		return snapshots, mapDBErr(rows.Err())
+	})
 }
 
 func (s *Store) pgGetDataSnapshot(workspaceID, idOrVersion string) (model.DataSnapshot, error) {
@@ -1305,155 +1535,13 @@ func (s *Store) pgGetDataSnapshot(workspaceID, idOrVersion string) (model.DataSn
 		}
 		return snapshots[0], nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return workspacetransfer.ScanSnapshot(s.db.QueryRowContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataSnapshot, error) {
+		return workspacetransfer.ScanSnapshot(s.db.QueryRowContext(ctx, `
 SELECT id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at
 FROM fugue_data_snapshots
 WHERE workspace_id = $1 AND (id = $2 OR version = $2) AND deleted_at IS NULL
 `, workspaceID, idOrVersion))
-}
-
-func (s *Store) pgCreateDataSnapshot(snapshot model.DataSnapshot) (model.DataSnapshot, error) {
-	workspace, err := s.pgGetDataWorkspace(snapshot.WorkspaceID, "", true)
-	if err != nil {
-		return model.DataSnapshot{}, err
-	}
-	snapshot.Manifest = model.NormalizeDataManifest(snapshot.Manifest)
-	snapshot.Version = strings.TrimSpace(snapshot.Version)
-	if snapshot.Version == "" {
-		snapshot.Version = defaultDataSnapshotVersion(time.Now().UTC())
-	}
-	if strings.EqualFold(snapshot.Version, "latest") {
-		return model.DataSnapshot{}, ErrInvalidInput
-	}
-	if snapshot.ID == "" {
-		snapshot.ID = model.NewID("data_snap")
-	}
-	now := time.Now().UTC()
-	if snapshot.CreatedAt.IsZero() {
-		snapshot.CreatedAt = now
-	}
-	snapshot.TenantID = workspace.TenantID
-	snapshot.ProjectID = workspace.ProjectID
-	snapshot.Manifest.WorkspaceID = snapshot.WorkspaceID
-	snapshot.Manifest.SnapshotID = snapshot.ID
-	if snapshot.ManifestDigest == "" {
-		snapshot.ManifestDigest = workspacetransfer.ManifestDigest(snapshot.Manifest)
-	}
-	snapshot.Manifest.Digest = snapshot.ManifestDigest
-	snapshot.FileCount = snapshot.Manifest.FileCount
-	snapshot.TotalBytes = snapshot.Manifest.TotalBytes
-	snapshot.AssetCount = workspacetransfer.ManifestAssetCount(snapshot.Manifest)
-	manifestJSON, err := marshalJSON(snapshot.Manifest)
-	if err != nil {
-		return model.DataSnapshot{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DataSnapshot{}, err
-	}
-	defer tx.Rollback()
-	created, err := workspacetransfer.ScanSnapshot(tx.QueryRowContext(ctx, `
-INSERT INTO fugue_data_snapshots (id, tenant_id, project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NULL)
-RETURNING id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at
-`, snapshot.ID, nullIfEmpty(snapshot.TenantID), snapshot.ProjectID, snapshot.WorkspaceID, snapshot.Version, snapshot.Message, snapshot.ManifestDigest, manifestJSON, snapshot.AssetCount, snapshot.FileCount, snapshot.TotalBytes, snapshot.CreatedBy, snapshot.CreatedAt))
-	if err != nil {
-		return model.DataSnapshot{}, mapDBErr(err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-WITH blobs AS (
-	SELECT DISTINCT entry->>'sha256' AS sha256, (entry->>'size')::BIGINT AS size_bytes
-	FROM fugue_data_snapshots, jsonb_array_elements(manifest_json->'entries') AS entry
-	WHERE workspace_id = $1
-	  AND deleted_at IS NULL
-	  AND entry->>'kind' = 'file'
-	  AND COALESCE(entry->>'sha256', '') <> ''
-)
-UPDATE fugue_data_workspaces
-SET used_bytes = COALESCE((SELECT SUM(size_bytes) FROM blobs), 0), updated_at = $2
-WHERE id = $1
-`, snapshot.WorkspaceID, now); err != nil {
-		return model.DataSnapshot{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.DataSnapshot{}, err
-	}
-	return created, nil
-}
-
-func (s *Store) pgDeleteDataSnapshot(workspaceID, idOrVersion string) (model.DataSnapshot, error) {
-	snapshot, err := s.pgGetDataSnapshot(workspaceID, idOrVersion)
-	if err != nil {
-		return model.DataSnapshot{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	now := time.Now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DataSnapshot{}, err
-	}
-	defer tx.Rollback()
-	if err := guardPGDataDeletion(ctx, tx, workspaceID, &snapshot); err != nil {
-		return model.DataSnapshot{}, err
-	}
-	deleted, err := workspacetransfer.ScanSnapshot(tx.QueryRowContext(ctx, `
-UPDATE fugue_data_snapshots SET deleted_at = $3
-WHERE workspace_id = $1 AND id = $2
-RETURNING id, COALESCE(tenant_id, ''), project_id, workspace_id, version, message, manifest_digest, manifest_json, asset_count, file_count, total_bytes, created_by, created_at, deleted_at
-`, workspaceID, snapshot.ID, now))
-	if err != nil {
-		return model.DataSnapshot{}, mapDBErr(err)
-	}
-	if _, err := tx.ExecContext(ctx, `
-WITH blobs AS (
-	SELECT DISTINCT entry->>'sha256' AS sha256, (entry->>'size')::BIGINT AS size_bytes
-	FROM fugue_data_snapshots, jsonb_array_elements(manifest_json->'entries') AS entry
-	WHERE workspace_id = $1
-	  AND deleted_at IS NULL
-	  AND entry->>'kind' = 'file'
-	  AND COALESCE(entry->>'sha256', '') <> ''
-)
-UPDATE fugue_data_workspaces
-SET used_bytes = COALESCE((SELECT SUM(size_bytes) FROM blobs), 0), updated_at = $2
-WHERE id = $1
-`, workspaceID, now); err != nil {
-		return model.DataSnapshot{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.DataSnapshot{}, err
-	}
-	return deleted, nil
-}
-
-func (s *Store) pgCreateDataTransfer(transfer model.DataTransfer) (model.DataTransfer, error) {
-	workspace, err := s.pgGetDataWorkspace(transfer.WorkspaceID, "", true)
-	if err != nil {
-		return model.DataTransfer{}, err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return workspacetransfer.Insert(ctx, s.db, workspace.TenantID, transfer)
-}
-
-func (s *Store) pgUpdateDataTransfer(transfer model.DataTransfer) (model.DataTransfer, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return workspacetransfer.Update(ctx, s.db, transfer)
-}
-
-func (s *Store) pgGetDataTransfer(id string) (model.DataTransfer, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return workspacetransfer.Read(ctx, s.db, id, false)
-}
-
-func (s *Store) pgListDataTransfers(tenantID, workspaceID string, platformAdmin bool) ([]model.DataTransfer, error) {
-	return s.pgListDataTransferRows(tenantID, workspaceID, platformAdmin, true)
+	})
 }
 
 // ListDataTransferSummaries excludes historical manifests and signed plans;
@@ -1463,9 +1551,9 @@ func (s *Store) ListDataTransferSummaries(tenantID, workspaceID string, platform
 }
 
 func (s *Store) pgListDataTransferRows(tenantID, workspaceID string, platformAdmin, includePlan bool) ([]model.DataTransfer, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return listDataTransferRows(ctx, s.db, tenantID, workspaceID, platformAdmin, includePlan)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]model.DataTransfer, error) {
+		return listDataTransferRows(ctx, s.db, tenantID, workspaceID, platformAdmin, includePlan)
+	})
 }
 
 func listDataTransferRows(ctx context.Context, db sqlQueryer, tenantID, workspaceID string, platformAdmin, includePlan bool) ([]model.DataTransfer, error) {
@@ -1518,259 +1606,15 @@ func (s *Store) pgCreateDataGrant(grant model.DataGrant) (model.DataGrant, error
 		grant.CreatedAt = time.Now().UTC()
 	}
 	grant.TenantID = workspace.TenantID
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	created, err := scanDataGrant(s.db.QueryRowContext(ctx, `
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.DataGrant, error) {
+		created, err := scanDataGrant(s.db.QueryRowContext(ctx, `
 INSERT INTO fugue_data_grants (id, tenant_id, workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at
 `, grant.ID, nullIfEmpty(grant.TenantID), grant.WorkspaceID, grant.SnapshotID, grant.AssetName, grant.Mode, grant.Status, grant.TokenPrefix, grant.TokenHash, grant.CreatedBy, grant.CreatedAt, grant.ExpiresAt, grant.RevokedAt, grant.LastUsedAt))
-	if err != nil {
-		return model.DataGrant{}, mapDBErr(err)
-	}
-	return redactDataGrant(created), nil
-}
-
-func (s *Store) pgListDataGrants(workspaceID string) ([]model.DataGrant, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at
-FROM fugue_data_grants WHERE workspace_id = $1 ORDER BY created_at DESC
-`, workspaceID)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	grants := []model.DataGrant{}
-	for rows.Next() {
-		grant, err := scanDataGrant(rows)
 		if err != nil {
-			return nil, err
+			return model.DataGrant{}, mapDBErr(err)
 		}
-		grants = append(grants, redactDataGrant(grant))
-	}
-	return grants, mapDBErr(rows.Err())
-}
-
-func (s *Store) pgGetDataGrant(id string) (model.DataGrant, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	grant, err := scanDataGrant(s.db.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at
-FROM fugue_data_grants WHERE id = $1
-`, id))
-	if err != nil {
-		return model.DataGrant{}, mapDBErr(err)
-	}
-	return redactDataGrant(grant), nil
-}
-
-func (s *Store) pgRevokeDataGrant(id string) (model.DataGrant, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	now := time.Now().UTC()
-	grant, err := scanDataGrant(s.db.QueryRowContext(ctx, `
-UPDATE fugue_data_grants SET status = $2, revoked_at = $3 WHERE id = $1
-RETURNING id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at
-`, id, model.DataGrantStatusRevoked, now))
-	if err != nil {
-		return model.DataGrant{}, mapDBErr(err)
-	}
-	return redactDataGrant(grant), nil
-}
-
-func (s *Store) pgAuthenticateDataGrant(tokenHash string) (model.DataGrant, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	now := time.Now().UTC()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DataGrant{}, err
-	}
-	defer tx.Rollback()
-	grant, err := scanDataGrant(tx.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), workspace_id, snapshot_id, asset_name, mode, status, token_prefix, token_hash, created_by, created_at, expires_at, revoked_at, last_used_at
-FROM fugue_data_grants WHERE token_hash = $1
-`, tokenHash))
-	if err != nil {
-		return model.DataGrant{}, err
-	}
-	if grant.Status != model.DataGrantStatusActive || (grant.ExpiresAt != nil && grant.ExpiresAt.Before(now)) {
-		return model.DataGrant{}, ErrNotFound
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE fugue_data_grants SET last_used_at = $2 WHERE id = $1`, grant.ID, now); err != nil {
-		return model.DataGrant{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.DataGrant{}, err
-	}
-	return redactDataGrant(grant), nil
-}
-
-func (s *Store) pgListDataWorkspaceAccessGrants(workspaceID string) ([]model.DataWorkspaceAccessGrant, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var exists bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM fugue_data_workspaces WHERE id = $1)`, workspaceID).Scan(&exists); err != nil {
-		return nil, mapDBErr(err)
-	}
-	if !exists {
-		return nil, ErrNotFound
-	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT workspace_id, subject_type, subject_id, role, created_by, created_at, updated_at
-FROM fugue_data_workspace_access_grants
-WHERE workspace_id = $1
-ORDER BY created_at ASC
-`, workspaceID)
-	if err != nil {
-		return nil, mapDBErr(err)
-	}
-	defer rows.Close()
-	grants := []model.DataWorkspaceAccessGrant{}
-	for rows.Next() {
-		grant, err := scanDataWorkspaceAccessGrant(rows)
-		if err != nil {
-			return nil, err
-		}
-		grants = append(grants, grant)
-	}
-	return grants, mapDBErr(rows.Err())
-}
-
-func (s *Store) pgGrantDataWorkspaceAccess(workspaceID, ownerTenantID string, platformAdmin bool, subjectType, subjectID, role, createdBy string) (model.DataWorkspaceAccessGrant, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.DataWorkspaceAccessGrant{}, err
-	}
-	defer tx.Rollback()
-	workspace, err := workspacetransfer.ScanWorkspace(tx.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
-FROM fugue_data_workspaces
-WHERE id = $1
-`, workspaceID))
-	if err != nil {
-		return model.DataWorkspaceAccessGrant{}, mapDBErr(err)
-	}
-	if !platformAdmin && !dataWorkspaceOwnedByTenant(workspace, ownerTenantID) {
-		return model.DataWorkspaceAccessGrant{}, ErrNotFound
-	}
-	if subjectType == model.DataWorkspaceAccessSubjectTenant {
-		if dataWorkspaceOwnedByTenant(workspace, subjectID) {
-			return model.DataWorkspaceAccessGrant{}, ErrInvalidInput
-		}
-		exists, err := s.pgTenantExistsTx(ctx, tx, subjectID)
-		if err != nil {
-			return model.DataWorkspaceAccessGrant{}, err
-		}
-		if !exists {
-			return model.DataWorkspaceAccessGrant{}, ErrNotFound
-		}
-	}
-	if subjectType == model.DataWorkspaceAccessSubjectAPIKey {
-		tenantID, err := s.apiKeys().ActiveTenant(ctx, tx, subjectID)
-		if err != nil {
-			return model.DataWorkspaceAccessGrant{}, err
-		}
-		if dataWorkspaceOwnedByTenant(workspace, tenantID) {
-			return model.DataWorkspaceAccessGrant{}, ErrInvalidInput
-		}
-	}
-	now := time.Now().UTC()
-	grant, err := scanDataWorkspaceAccessGrant(tx.QueryRowContext(ctx, `
-INSERT INTO fugue_data_workspace_access_grants (workspace_id, subject_type, subject_id, role, created_by, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $6)
-ON CONFLICT (workspace_id, subject_type, subject_id) DO UPDATE SET
-	role = EXCLUDED.role,
-	created_by = CASE WHEN fugue_data_workspace_access_grants.created_by = '' THEN EXCLUDED.created_by ELSE fugue_data_workspace_access_grants.created_by END,
-	updated_at = EXCLUDED.updated_at
-RETURNING workspace_id, subject_type, subject_id, role, created_by, created_at, updated_at
-`, workspace.ID, subjectType, subjectID, role, strings.TrimSpace(createdBy), now))
-	if err != nil {
-		return model.DataWorkspaceAccessGrant{}, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return model.DataWorkspaceAccessGrant{}, err
-	}
-	return grant, nil
-}
-
-func (s *Store) pgRevokeDataWorkspaceAccess(workspaceID, ownerTenantID string, platformAdmin bool, subjectType, subjectID string) (bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	workspace, err := workspacetransfer.ScanWorkspace(tx.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
-FROM fugue_data_workspaces
-WHERE id = $1
-`, workspaceID))
-	if err != nil {
-		return false, mapDBErr(err)
-	}
-	if !platformAdmin && !dataWorkspaceOwnedByTenant(workspace, ownerTenantID) {
-		return false, ErrNotFound
-	}
-	result, err := tx.ExecContext(ctx, `
-DELETE FROM fugue_data_workspace_access_grants
-WHERE workspace_id = $1 AND subject_type = $2 AND subject_id = $3
-`, workspace.ID, subjectType, subjectID)
-	if err != nil {
-		return false, mapDBErr(err)
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	rowsAffected, _ := result.RowsAffected()
-	return rowsAffected > 0, nil
-}
-
-func (s *Store) pgDataWorkspaceAccessRole(workspaceID, tenantID, actorType, actorID string, platformAdmin bool) (string, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	workspace, err := workspacetransfer.ScanWorkspace(s.db.QueryRowContext(ctx, `
-SELECT id, COALESCE(tenant_id, ''), project_id, name, slug, default_region, storage_backend_id, quota_bytes, used_bytes, assets_json, created_at, updated_at
-FROM fugue_data_workspaces
-WHERE id = $1
-`, workspaceID))
-	if err != nil {
-		return "", false, mapDBErr(err)
-	}
-	if platformAdmin || dataWorkspaceOwnedByTenant(workspace, tenantID) {
-		return model.DataWorkspaceAccessRoleAdmin, true, nil
-	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT role
-FROM fugue_data_workspace_access_grants
-WHERE workspace_id = $1
-  AND (
-	(subject_type = 'tenant' AND subject_id = $2)
-	OR (subject_type = 'api-key' AND $3 = 'api-key' AND subject_id = $4)
-  )
-`, workspace.ID, tenantID, actorType, actorID)
-	if err != nil {
-		return "", false, mapDBErr(err)
-	}
-	defer rows.Close()
-	role := ""
-	for rows.Next() {
-		var candidate string
-		if err := rows.Scan(&candidate); err != nil {
-			return "", false, mapDBErr(err)
-		}
-		candidate = normalizeDataWorkspaceAccessRole(candidate)
-		if dataWorkspaceAccessRoleRank(candidate) > dataWorkspaceAccessRoleRank(role) {
-			role = candidate
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return "", false, mapDBErr(err)
-	}
-	return role, role != "", nil
+		return redactDataGrant(created), nil
+	})
 }

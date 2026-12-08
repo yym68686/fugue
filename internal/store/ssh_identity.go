@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
@@ -21,37 +22,29 @@ func (s *Store) PrepareAppSSHIdentity(tenantID, appID string) (model.AppSSHIdent
 	if strings.TrimSpace(tenantID) == "" || strings.TrimSpace(appID) == "" {
 		return model.AppSSHIdentity{}, ErrInvalidInput
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return model.AppSSHIdentity{}, err
-	}
-	defer tx.Rollback()
-	app, err := s.pgGetAppTx(ctx, tx, appID, true)
-	if err != nil {
-		return model.AppSSHIdentity{}, mapDBErr(err)
-	}
-	if app.TenantID != tenantID || isDeletedApp(app) {
-		return model.AppSSHIdentity{}, ErrNotFound
-	}
-	identity, err := s.sshIdentity.Prepare(ctx, tx, tenantID, appID, mapDBErr)
-	if err != nil {
-		return model.AppSSHIdentity{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return model.AppSSHIdentity{}, err
-	}
-	return identity, nil
+	return withTxValue(s, 15*time.Second, func(ctx context.Context, tx *sql.Tx) (model.AppSSHIdentity, error) {
+		app, err := s.pgGetAppTx(ctx, tx, appID, true)
+		if err != nil {
+			return model.AppSSHIdentity{}, mapDBErr(err)
+		}
+		if app.TenantID != tenantID || isDeletedApp(app) {
+			return model.AppSSHIdentity{}, ErrNotFound
+		}
+		identity, err := s.sshIdentity.Prepare(ctx, tx, tenantID, appID, mapDBErr)
+		if err != nil {
+			return model.AppSSHIdentity{}, err
+		}
+		return identity, nil
+	})
 }
 
 func (s *Store) GetAppSSHIdentity(tenantID, appID string) (model.AppSSHIdentity, error) {
 	if err := s.authorizeAppSSHIdentity(tenantID, appID); err != nil {
 		return model.AppSSHIdentity{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return s.sshIdentity.Identity(ctx, s.db, tenantID, appID, mapDBErr)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) (model.AppSSHIdentity, error) {
+		return s.sshIdentity.Identity(ctx, s.db, tenantID, appID, mapDBErr)
+	})
 }
 
 func (s *Store) AppSSHIdentityPrivateKey(tenantID, appID, identityID string) ([]byte, error) {
@@ -61,9 +54,9 @@ func (s *Store) AppSSHIdentityPrivateKey(tenantID, appID, identityID string) ([]
 	if err := s.authorizeAppSSHIdentity(tenantID, appID); err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	return s.sshIdentity.PrivateKey(ctx, s.db, tenantID, appID, identityID, mapDBErr)
+	return withTimeoutValue(s, 10*time.Second, func(ctx context.Context) ([]byte, error) {
+		return s.sshIdentity.PrivateKey(ctx, s.db, tenantID, appID, identityID, mapDBErr)
+	})
 }
 
 func (s *Store) authorizeAppSSHIdentity(tenantID, appID string) error {
