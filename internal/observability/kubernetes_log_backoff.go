@@ -7,23 +7,34 @@ import (
 	"math/rand/v2"
 	"net"
 	"strings"
+	"syscall"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
-const kubernetesLogRetryLimit = 5 * time.Minute
+const (
+	kubernetesLogRetryLimit            = 5 * time.Minute
+	kubernetesLogWarningRepeatInterval = time.Hour
+	kubernetesLogRelapseWindow         = 15 * time.Minute
+)
 
 // A failed kubelet is shared by all of its container sources. Epochs prevent
 // successful requests already in flight from closing a newly opened circuit.
 // All fields are protected by cursorsMu, including the half-open probe lease.
 type kubernetesLogNodeRetry struct {
-	Failures    uint32
-	NextAttempt time.Time
-	Probe       bool
-	Epoch       uint64
-	Visited     time.Time
-	Trigger     logNodeBackoffObservation
+	Failures             uint32
+	NextAttempt          time.Time
+	Probe                bool
+	Epoch                uint64
+	Visited              time.Time
+	Trigger              logNodeBackoffObservation
+	LastWarnedAt         time.Time
+	LastWarnedClass      string
+	LastWarnedStatus     int
+	LastRecoveredAt      time.Time
+	LastRecoveryLoggedAt time.Time
+	RelapseCount         uint32
 }
 
 type kubernetesLogNodeRead struct {
@@ -94,8 +105,19 @@ func logNodeUnavailable(err error) bool {
 			}
 		}
 	}
+	message := strings.ToLower(err.Error())
+	if strings.Contains(message, "http2: client connection lost") ||
+		strings.Contains(message, "http2: server sent goaway") ||
+		strings.Contains(message, "http2: response body closed") {
+		return true
+	}
 	var network net.Error
-	return errors.As(err, &network) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
+	if errors.As(err, &network) {
+		if _, isErrno := network.(syscall.Errno); !isErrno {
+			return true
+		}
+	}
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 func (c *kubernetesLogCollector) beginLogNodeRead(node string, now time.Time) (kubernetesLogNodeRead, time.Time, bool) {
@@ -137,8 +159,19 @@ func (c *kubernetesLogCollector) finishLogNodeRead(ticket kubernetesLogNodeRead,
 	if state.Epoch != ticket.Epoch {
 		return false
 	}
+	emitWarning := true
 	if logNodeUnavailable(err) {
-		state.Failures = min(state.Failures+1, uint32(32))
+		prevFailures := state.Failures
+		if prevFailures == 0 && !state.LastRecoveredAt.IsZero() && now.Sub(state.LastRecoveredAt) <= kubernetesLogRelapseWindow {
+			state.RelapseCount = min(state.RelapseCount+1, uint32(32))
+		} else if prevFailures == 0 && !state.LastRecoveredAt.IsZero() && now.Sub(state.LastRecoveredAt) > kubernetesLogRelapseWindow {
+			state.RelapseCount = 0
+		}
+		step := prevFailures + 1
+		if prevFailures == 0 && state.RelapseCount > 0 {
+			step = max(step, 1+state.RelapseCount)
+		}
+		state.Failures = min(step, uint32(32))
 		state.Epoch++
 		state.Probe = false
 		state.NextAttempt = now.Add(logRetryDelay(c.pipeline.cfg.KubernetesLogPollInterval, state.Failures))
@@ -147,18 +180,41 @@ func (c *kubernetesLogCollector) finishLogNodeRead(ticket kubernetesLogNodeRead,
 			state.Trigger = trigger()
 			state.Trigger.Epoch, state.Trigger.TriggeredAt = state.Epoch, now
 		}
+		errClass := state.Trigger.ErrorClass
+		if errClass == "" {
+			errClass = logReadErrorClass(err)
+		}
+		httpStatus := state.Trigger.ErrorHTTPStatus
+		if httpStatus == 0 {
+			httpStatus = logReadHTTPStatus(err)
+		}
+		if prevFailures > 0 || state.RelapseCount > 0 {
+			sameSignature := errClass == state.LastWarnedClass && httpStatus == state.LastWarnedStatus
+			if sameSignature && !state.LastWarnedAt.IsZero() && now.Sub(state.LastWarnedAt) < kubernetesLogWarningRepeatInterval {
+				emitWarning = false
+			}
+		}
+		if emitWarning {
+			state.LastWarnedAt = now
+			state.LastWarnedClass = errClass
+			state.LastWarnedStatus = httpStatus
+		}
 	} else if ticket.Probe {
 		state.Probe = false
 		if !errors.Is(err, context.Canceled) {
 			state.Failures, state.NextAttempt = 0, time.Time{}
 			state.Epoch++
 			state.Trigger = logNodeBackoffObservation{}
-			c.pipeline.logger.Printf("Kubernetes log node reachable again node=%s; resuming retained cursors", ticket.Node)
+			state.LastRecoveredAt = now
+			if state.RelapseCount == 0 || state.LastRecoveryLoggedAt.IsZero() || now.Sub(state.LastRecoveryLoggedAt) >= kubernetesLogWarningRepeatInterval {
+				state.LastRecoveryLoggedAt = now
+				c.pipeline.logger.Printf("Kubernetes log node reachable again node=%s; resuming retained cursors", ticket.Node)
+			}
 		}
 	}
 	state.Visited = now
 	c.nodeRetries[ticket.Node] = state
-	return true
+	return emitWarning
 }
 
 func (c *kubernetesLogCollector) deferLogSource(cur *kubernetesLogCursor) {

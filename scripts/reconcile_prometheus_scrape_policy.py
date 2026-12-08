@@ -26,6 +26,13 @@ CADVISOR_DIRECT_JOB = CADVISOR_PROXY_JOB + "-direct-canary"
 CADVISOR_DROP_BEGIN = "      # BEGIN Fugue cAdvisor direct cutover\n"
 CADVISOR_DROP_END = "      # END Fugue cAdvisor direct cutover\n"
 CADVISOR_DROP_LABEL = "__meta_kubernetes_node_name"
+KUBELET_PROXY_JOB = "fugue-kubernetes-nodes"
+KUBELET_DIRECT_JOB = KUBELET_PROXY_JOB + "-direct-canary"
+KUBELET_DROP_BEGIN = "      # BEGIN Fugue kubelet direct cutover\n"
+KUBELET_DROP_END = "      # END Fugue kubelet direct cutover\n"
+KUBELET_DEDUP_BEGIN = "      # BEGIN Fugue kubelet direct dedup\n"
+KUBELET_DEDUP_END = "      # END Fugue kubelet direct dedup\n"
+KUBELET_ALLOWLIST_REGEX = "kubelet_.*|process_cpu_seconds_total|process_resident_memory_bytes|go_goroutines"
 
 
 def compare_recent_proxy_series(proxy, legacy, direct):
@@ -109,6 +116,129 @@ def cadvisor_proxy_selection(config, nodes):
         gate = (CADVISOR_DROP_BEGIN + f"      - source_labels: [{CADVISOR_DROP_LABEL}]\n"
                 f"        regex: {json.dumps(regex)}\n        action: drop\n" + CADVISOR_DROP_END)
         job = job.replace(header, header + gate, 1)
+    return config[:match.start()] + job + config[end:]
+
+
+
+def _validated_node_identities(entries, label):
+    if not isinstance(entries, list) or len(entries) > 32:
+        raise ValueError(f"invalid {label} direct node list")
+    nodes = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or set(entry) != {"name", "uid"}:
+            raise ValueError(f"{label} cutover requires a node name and UID")
+        name, uid = entry["name"], entry["uid"]
+        if (not isinstance(name, str) or len(name) > 253 or
+                not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", name) or name in nodes or
+                not isinstance(uid, str) or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", uid)):
+            raise ValueError(f"invalid or duplicate {label} node identity")
+        nodes[name] = uid
+    return nodes
+
+
+def kubelet_direct_nodes(policy):
+    drop_nodes = _validated_node_identities(policy.get("kubeletDirectNodes", []), "kubelet")
+    dedup_nodes = _validated_node_identities(policy.get("kubeletDirectDedupNodes", []), "kubelet dedup")
+    if drop_nodes.keys() & dedup_nodes.keys():
+        raise ValueError("kubeletDirectNodes and kubeletDirectDedupNodes must be disjoint")
+    return drop_nodes, dedup_nodes
+
+
+def previous_kubelet_selection(config):
+    starts, ends = config.count(KUBELET_DROP_BEGIN), config.count(KUBELET_DROP_END)
+    if not starts and not ends:
+        return set()
+    if starts != 1 or ends != 1 or config.index(KUBELET_DROP_BEGIN) >= config.index(KUBELET_DROP_END):
+        raise ValueError("ambiguous managed kubelet cutover block")
+    block = config.split(KUBELET_DROP_BEGIN, 1)[1].split(KUBELET_DROP_END, 1)[0]
+    match = re.fullmatch(
+        r"      - source_labels: \[__meta_kubernetes_node_name\]\n"
+        r"        regex: (\"[^\n]+\")\n        action: drop\n", block)
+    if not match:
+        raise ValueError("existing kubelet cutover is not canonical")
+    names = [name.replace("[.]", ".") for name in json.loads(match[1]).split("|")]
+    if (names != sorted(set(names)) or any(
+            not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", name) for name in names)
+            or json.loads(match[1]) != "|".join(name.replace(".", "[.]") for name in names)):
+        raise ValueError("existing kubelet selection cannot be verified")
+    return set(names)
+
+
+def previous_kubelet_dedup_selection(config):
+    starts, ends = config.count(KUBELET_DEDUP_BEGIN), config.count(KUBELET_DEDUP_END)
+    if not starts and not ends:
+        return set()
+    if starts != 1 or ends != 1 or config.index(KUBELET_DEDUP_BEGIN) >= config.index(KUBELET_DEDUP_END):
+        raise ValueError("ambiguous managed kubelet dedup block")
+    block = config.split(KUBELET_DEDUP_BEGIN, 1)[1].split(KUBELET_DEDUP_END, 1)[0]
+    match = re.fullmatch(
+        r"(?:    metric_relabel_configs:\n)?"
+        r"      - source_labels: \[node, __name__\]\n"
+        r"        regex: (\"[^\n]+\")\n        action: drop\n", block)
+    if not match:
+        raise ValueError("existing kubelet dedup is not canonical")
+    raw_regex = json.loads(match[1])
+    suffix = f";(?:{KUBELET_ALLOWLIST_REGEX})"
+    if not raw_regex.startswith("(?:") or not raw_regex.endswith(")" + suffix):
+        raise ValueError("existing kubelet dedup selection cannot be verified")
+    inner = raw_regex[3:-len(")" + suffix)]
+    names = [name.replace("[.]", ".") for name in inner.split("|")]
+    if (names != sorted(set(names)) or any(
+            not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", name) for name in names)
+            or inner != "|".join(name.replace(".", "[.]") for name in names)):
+        raise ValueError("existing kubelet dedup selection cannot be verified")
+    return set(names)
+
+
+def kubelet_proxy_selection(config, drop_nodes, dedup_nodes):
+    if drop_nodes.keys() & dedup_nodes.keys():
+        raise ValueError("kubeletDirectNodes and kubeletDirectDedupNodes must be disjoint")
+    drop_starts, drop_ends = config.count(KUBELET_DROP_BEGIN), config.count(KUBELET_DROP_END)
+    if drop_starts != drop_ends or drop_starts > 1 or (drop_starts and config.index(KUBELET_DROP_BEGIN) > config.index(KUBELET_DROP_END)):
+        raise ValueError("ambiguous managed kubelet cutover block")
+    dedup_starts, dedup_ends = config.count(KUBELET_DEDUP_BEGIN), config.count(KUBELET_DEDUP_END)
+    if dedup_starts != dedup_ends or dedup_starts > 1 or (dedup_starts and config.index(KUBELET_DEDUP_BEGIN) > config.index(KUBELET_DEDUP_END)):
+        raise ValueError("ambiguous managed kubelet dedup block")
+    if not drop_nodes and not dedup_nodes and not drop_starts and not dedup_starts:
+        return config
+    matches = list(re.finditer(r"(?m)^  - job_name: fugue-kubernetes-nodes[ \t]*$", config))
+    if len(matches) != 1:
+        raise ValueError("expected exactly one chart-owned kubelet proxy job")
+    match = matches[0]
+    following = re.search(r"(?m)^(?:  - job_name:|[a-z_]+:)", config[match.end():])
+    end = match.end() + following.start() if following else len(config)
+    job = config[match.start():end]
+    if drop_starts:
+        if KUBELET_DROP_BEGIN not in job or KUBELET_DROP_END not in job:
+            raise ValueError("managed kubelet cutover block is outside its job")
+        job = job[:job.index(KUBELET_DROP_BEGIN)] + job[job.index(KUBELET_DROP_END) + len(KUBELET_DROP_END):]
+    if dedup_starts:
+        if KUBELET_DEDUP_BEGIN not in job or KUBELET_DEDUP_END not in job:
+            raise ValueError("managed kubelet dedup block is outside its job")
+        job = job[:job.index(KUBELET_DEDUP_BEGIN)] + job[job.index(KUBELET_DEDUP_END) + len(KUBELET_DEDUP_END):]
+    if drop_nodes or dedup_nodes:
+        header = "    relabel_configs:\n"
+        if job.count(header) != 1 or not re.search(r"(?m)^        replacement: /api/v1/nodes/\$1/proxy/metrics$", job):
+            raise ValueError("kubelet predecessor is not the expected node proxy")
+    if drop_nodes:
+        regex = "|".join(name.replace(".", "[.]") for name in sorted(drop_nodes))
+        gate = (KUBELET_DROP_BEGIN + f"      - source_labels: [{CADVISOR_DROP_LABEL}]\n"
+                f"        regex: {json.dumps(regex)}\n        action: drop\n" + KUBELET_DROP_END)
+        job = job.replace("    relabel_configs:\n", "    relabel_configs:\n" + gate, 1)
+    if dedup_nodes:
+        inner = "|".join(name.replace(".", "[.]") for name in sorted(dedup_nodes))
+        regex = f"(?:{inner});(?:{KUBELET_ALLOWLIST_REGEX})"
+        metric_header = "    metric_relabel_configs:\n"
+        rule = (f"      - source_labels: [node, __name__]\n"
+                f"        regex: {json.dumps(regex)}\n        action: drop\n")
+        if metric_header in job:
+            if job.count(metric_header) != 1:
+                raise ValueError("expected at most one metric_relabel_configs in kubelet proxy job")
+            job = job.replace(metric_header, metric_header + KUBELET_DEDUP_BEGIN + rule + KUBELET_DEDUP_END, 1)
+        else:
+            if not job.endswith("\n"):
+                job += "\n"
+            job += KUBELET_DEDUP_BEGIN + metric_header + rule + KUBELET_DEDUP_END
     return config[:match.start()] + job + config[end:]
 
 
@@ -275,7 +405,9 @@ def project(config, policy):
     block = rule.sub(replace, block)
     new = lifecycle_rule_path(additional_scrapes(config[:start] + block + config[end:], policy), policy)
     new = managed_rule_path(new, TRAFFIC_RULE_PATH, traffic_rules(policy))
-    return cadvisor_proxy_selection(new, cadvisor_direct_nodes(policy))
+    new = cadvisor_proxy_selection(new, cadvisor_direct_nodes(policy))
+    drop_nodes, dedup_nodes = kubelet_direct_nodes(policy)
+    return kubelet_proxy_selection(new, drop_nodes, dedup_nodes)
 
 
 def query_prometheus(proxy, expression):
@@ -406,6 +538,60 @@ def verify_cadvisor_direct_cutover(proxy, base, nodes, *, loaded=False, require_
             raise RuntimeError(f"cAdvisor direct scrape does not cover every fresh proxy series for {node}")
     return proxy_targets & nodes.keys()
 
+def kubelet_active_proxy_nodes(proxy):
+    targets = json.loads(run(["kubectl", "get", "--raw", proxy + "/api/v1/targets?state=active"]))
+    entries = targets.get("data", {}).get("activeTargets")
+    if targets.get("status") != "success" or not isinstance(entries, list) or not entries:
+        raise RuntimeError("kubelet active proxy targets are unavailable")
+    return {target.get("labels", {}).get("node") for target in entries if target.get("scrapePool") == KUBELET_PROXY_JOB}
+
+
+def verify_kubelet_direct_cutover(proxy, base, drop_nodes, dedup_nodes, *, loaded=False, require_comparator=()):
+    all_nodes = {**drop_nodes, **dedup_nodes}
+    if not all_nodes:
+        return set()
+    inventory = json.loads(run(base + ["get", "node", *sorted(all_nodes), "-o", "json"]))
+    items = inventory["items"] if inventory.get("kind") == "List" else [inventory]
+    found = {item["metadata"]["name"]: item["metadata"]["uid"] for item in items
+             if any(condition.get("type") == "Ready" and condition.get("status") == "True"
+                    for condition in item.get("status", {}).get("conditions", []))}
+    if found != all_nodes:
+        raise RuntimeError("kubelet direct node incarnation is absent or not Ready")
+    proxy_targets = kubelet_active_proxy_nodes(proxy)
+    if loaded:
+        if proxy_targets & drop_nodes.keys():
+            raise RuntimeError("a dropped kubelet node still has an active proxy target")
+        if not dedup_nodes.keys() <= proxy_targets:
+            raise RuntimeError("a deduped kubelet node lost its active proxy target")
+    required = set(require_comparator)
+    if not required <= all_nodes.keys() or not required <= proxy_targets:
+        raise RuntimeError("kubelet proxy comparator is missing before a new node cutover")
+    for node in sorted(all_nodes):
+        direct = f'job="{KUBELET_DIRECT_JOB}",node="{node}",transport="direct_mtls"'
+        legacy = f'job="{KUBELET_PROXY_JOB}",node="{node}",__name__=~"{KUBELET_ALLOWLIST_REGEX}"'
+        for metric in ("up", "kubelet_running_pods"):
+            series = f"{metric}{{{direct}}}"
+            expr = f"(time()-timestamp({series}))<135"
+            if metric == "up":
+                expr = f"({series}==1) and ({expr})"
+            evidence = query_prometheus(proxy, expr)
+            if not evidence or (metric == "up" and len(evidence) != 1):
+                raise RuntimeError(f"fresh direct kubelet {metric} missing for {node}")
+        if loaded or node not in proxy_targets:
+            continue
+        baseline = f'up{{job="{KUBELET_PROXY_JOB}",node="{node}"}}'
+        if len(query_prometheus(proxy, f"({baseline}==1) and ((time()-timestamp({baseline}))<135)")) != 1:
+            raise RuntimeError(f"healthy kubelet proxy baseline missing for {node}")
+        if node in required:
+            direct_window = f"up{{{direct}}}[10m]"
+            steady = (f"(min_over_time({direct_window})==1) and "
+                      f"(count_over_time({direct_window})>=9)")
+            if len(query_prometheus(proxy, steady)) != 1:
+                raise RuntimeError(f"kubelet direct scrape has not passed a 10-minute health window for {node}")
+        if not compare_recent_proxy_series(proxy, legacy, direct):
+            raise RuntimeError(f"kubelet direct scrape does not cover every fresh allowlisted proxy series for {node}")
+    return proxy_targets & all_nodes.keys()
+
 
 def verify_queries(proxy, queries):
     # Each configured predicate returns a nonempty vector on success. A stale
@@ -421,8 +607,10 @@ def verify_queries(proxy, queries):
         time.sleep(5)
 
 
-def restore_failed_cadvisor_cutover(base, policy, predecessor, applied_data, pods, previous_targets):
+def restore_failed_cutover(base, policy, predecessor, applied_data, pods, previous_cadvisor_targets, previous_kubelet_targets=None):
     """Restore only our own write, not another publisher's configuration."""
+    if previous_kubelet_targets is None:
+        previous_kubelet_targets = {}
     cm = json.loads(run(base + ["get", "configmap", policy["configMap"], "-o", "json"]))
     if cm["metadata"]["uid"] != predecessor["metadata"]["uid"] or cm["data"] != applied_data:
         raise RuntimeError("cAdvisor cutover rollback refused: live ConfigMap no longer matches this write")
@@ -435,12 +623,18 @@ def restore_failed_cadvisor_cutover(base, policy, predecessor, applied_data, pod
         name = pod["metadata"]["name"]
         wait_for_prometheus_projection(base, policy, name, predecessor["data"]["prometheus.yml"])
         reload_prometheus(base, policy, name)
+        proxy = prometheus_pod_proxy(policy["namespace"], name)
         deadline = time.monotonic() + 20
-        while not previous_targets.get(name, set()) <= cadvisor_active_proxy_nodes(prometheus_pod_proxy(policy["namespace"], name)):
+        while (not previous_cadvisor_targets.get(name, set()) <= cadvisor_active_proxy_nodes(proxy) or
+               (previous_kubelet_targets.get(name) and not previous_kubelet_targets[name] <= kubelet_active_proxy_nodes(proxy))):
             if time.monotonic() >= deadline:
-                raise RuntimeError("rollback config was reloaded but the previous cAdvisor proxy targets are absent")
+                raise RuntimeError("rollback config was reloaded but the previous proxy targets are absent")
             time.sleep(2)
     print("Restored the exact previous Prometheus ConfigMap and reloaded the affected Prometheus processes")
+
+
+def restore_failed_cadvisor_cutover(base, policy, predecessor, applied_data, pods, previous_targets):
+    restore_failed_cutover(base, policy, predecessor, applied_data, pods, previous_targets)
 
 
 def wait_for_prometheus_projection(base, policy, name, expected, *, deadline=None):
@@ -508,6 +702,7 @@ def main():
     policy = json.loads(Path(args.policy).read_text())
     base = ["kubectl", "-n", policy["namespace"]]
     cadvisor_nodes = cadvisor_direct_nodes(policy)
+    kubelet_drop_nodes, kubelet_dedup_nodes = kubelet_direct_nodes(policy)
     if args.check_cadvisor:
         if args.apply or not cadvisor_nodes:
             raise ValueError("--check-cadvisor needs a nonempty cohort and cannot be applied")
@@ -535,8 +730,10 @@ def main():
     if not pods:
         raise RuntimeError("no Ready Prometheus process to validate and reload")
     newly_selected = cadvisor_nodes.keys() - previous_cadvisor_selection(old)
-    rollback_needed = bool(newly_selected)
+    newly_kubelet = (kubelet_drop_nodes.keys() | kubelet_dedup_nodes.keys()) - (previous_kubelet_selection(old) | previous_kubelet_dedup_selection(old))
+    rollback_needed = bool(newly_selected or newly_kubelet)
     previous_targets = {}
+    previous_kubelet_targets = {}
     for pod in pods:
         name = pod["metadata"]["name"]
         proxy = prometheus_pod_proxy(policy["namespace"], name)
@@ -544,6 +741,8 @@ def main():
         verify_etcd_direct_cutover(proxy, base, policy, check_config)
         previous_targets[name] = verify_cadvisor_direct_cutover(
             proxy, base, cadvisor_nodes, require_comparator=newly_selected)
+        previous_kubelet_targets[name] = verify_kubelet_direct_cutover(
+            proxy, base, kubelet_drop_nodes, kubelet_dedup_nodes, require_comparator=newly_kubelet)
         for body, _ in files.values():
             if body is not None:
                 run(base + ["exec", "-i", pod["metadata"]["name"], "-c", policy["container"], "--", "/bin/promtool", "check", "rules", "/dev/stdin"], body)
@@ -563,15 +762,15 @@ def main():
                 del applied_data[filename]
         run(base + ["patch", "configmap", policy["configMap"], "--type=json", "--patch-file=/dev/stdin"], json.dumps(patch))
     try:
-        verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes)
+        verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes, kubelet_drop_nodes, kubelet_dedup_nodes)
     except Exception:
         if changed and rollback_needed:
-            restore_failed_cadvisor_cutover(base, policy, cm, applied_data, pods, previous_targets)
+            restore_failed_cutover(base, policy, cm, applied_data, pods, previous_targets, previous_kubelet_targets)
         raise
     print("Prometheus scrape policy loaded without replacing Pods or TSDB")
 
 
-def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes):
+def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes, kubelet_drop_nodes=None, kubelet_dedup_nodes=None):
     for pod in pods:
         name = pod["metadata"]["name"]
         deadline = time.monotonic() + 180
@@ -611,6 +810,14 @@ def verify_applied_policy(base, policy, pods, new, files, rules, cadvisor_nodes)
                     raise RuntimeError("selected cAdvisor proxy targets have not converged")
                 time.sleep(2)
         verify_cadvisor_direct_cutover(proxy, base, cadvisor_nodes, loaded=True)
+        if kubelet_drop_nodes:
+            deadline = time.monotonic() + 20
+            while kubelet_active_proxy_nodes(proxy) & kubelet_drop_nodes.keys():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("selected kubelet proxy targets have not converged")
+                time.sleep(2)
+        if kubelet_drop_nodes or kubelet_dedup_nodes:
+            verify_kubelet_direct_cutover(proxy, base, kubelet_drop_nodes or {}, kubelet_dedup_nodes or {}, loaded=True)
         verify_queries(proxy, policy.get("verificationQueries", []))
         if rules is not None or files[TRAFFIC_RULE_FILE][0] is not None:
             loaded_rules = json.loads(run(['kubectl', 'get', '--raw', proxy + '/api/v1/rules']))

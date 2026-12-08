@@ -352,9 +352,12 @@ func (c *kubernetesLogCollector) collectReservedCursorTarget(parent context.Cont
 				observation.Outcome = "canceled"
 			}
 			if parent.Err() == nil {
-				c.pipeline.kubernetesLogErrors.Add(1)
-				if finishNodeRead(recoveryErr, "rotation_recovery_error") {
-					c.pipeline.recordError(fmt.Errorf("recover rotated Kubernetes logs node=%s source=%s: %w", target.pod.Spec.NodeName, key, recoveryErr))
+				emitWarning := finishNodeRead(recoveryErr, "rotation_recovery_error")
+				if !isBenignKubernetesLogReadError(recoveryErr) {
+					c.pipeline.kubernetesLogErrors.Add(1)
+					if emitWarning {
+						c.pipeline.recordError(fmt.Errorf("recover rotated Kubernetes logs node=%s source=%s: %w", target.pod.Spec.NodeName, key, recoveryErr))
+					}
 				}
 				c.deferLogSource(&cur)
 			}
@@ -623,6 +626,10 @@ func logReadErrorClass(err error) string {
 		return "canceled"
 	case errors.Is(err, io.ErrUnexpectedEOF):
 		return "unexpected_eof"
+	case strings.Contains(strings.ToLower(err.Error()), "http2: client connection lost"),
+		strings.Contains(strings.ToLower(err.Error()), "http2: server sent goaway"),
+		strings.Contains(strings.ToLower(err.Error()), "http2: response body closed"):
+		return "http2_connection_lost"
 	case apierrors.IsNotFound(err):
 		return "not_found"
 	case apierrors.IsUnauthorized(err):

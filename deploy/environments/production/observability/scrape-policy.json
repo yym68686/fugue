@@ -30,7 +30,14 @@
       "sample_limit": 250,
       "body_size_limit": "256KB",
       "kubernetes_sd_configs": [
-        {"role": "pod", "namespaces": {"names": ["fugue-system"]}}
+        {
+          "role": "pod",
+          "namespaces": {
+            "names": [
+              "fugue-system"
+            ]
+          }
+        }
       ],
       "relabel_configs": [
         {
@@ -43,9 +50,22 @@
           "regex": "fugue-observation-worker;observation-worker;metrics;Running",
           "action": "keep"
         },
-        {"source_labels": ["__meta_kubernetes_pod_name"], "target_label": "pod"},
-        {"source_labels": ["__meta_kubernetes_namespace"], "target_label": "namespace"},
-        {"target_label": "component", "replacement": "observation-worker"}
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_name"
+          ],
+          "target_label": "pod"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_namespace"
+          ],
+          "target_label": "namespace"
+        },
+        {
+          "target_label": "component",
+          "replacement": "observation-worker"
+        }
       ]
     },
     {
@@ -56,7 +76,14 @@
       "sample_limit": 25,
       "body_size_limit": "32KB",
       "kubernetes_sd_configs": [
-        {"role": "pod", "namespaces": {"names": ["fugue-system"]}}
+        {
+          "role": "pod",
+          "namespaces": {
+            "names": [
+              "fugue-system"
+            ]
+          }
+        }
       ],
       "relabel_configs": [
         {
@@ -69,10 +96,28 @@
           "regex": "fugue-hosted-dns-worker;hosted-dns-worker;metrics;Running",
           "action": "keep"
         },
-        {"source_labels": ["__meta_kubernetes_pod_name"], "target_label": "pod"},
-        {"source_labels": ["__meta_kubernetes_pod_uid"], "target_label": "pod_uid"},
-        {"source_labels": ["__meta_kubernetes_namespace"], "target_label": "namespace"},
-        {"target_label": "component", "replacement": "hosted-dns-worker"}
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_name"
+          ],
+          "target_label": "pod"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_uid"
+          ],
+          "target_label": "pod_uid"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_namespace"
+          ],
+          "target_label": "namespace"
+        },
+        {
+          "target_label": "component",
+          "replacement": "hosted-dns-worker"
+        }
       ]
     },
     {
@@ -83,7 +128,14 @@
       "sample_limit": 120,
       "body_size_limit": "64KB",
       "kubernetes_sd_configs": [
-        {"role": "pod", "namespaces": {"names": ["fugue-system"]}}
+        {
+          "role": "pod",
+          "namespaces": {
+            "names": [
+              "fugue-system"
+            ]
+          }
+        }
       ],
       "relabel_configs": [
         {
@@ -96,10 +148,28 @@
           "regex": "fugue-storage-audit-worker;storage-audit-worker;metrics;Running",
           "action": "keep"
         },
-        {"source_labels": ["__meta_kubernetes_pod_name"], "target_label": "pod"},
-        {"source_labels": ["__meta_kubernetes_pod_uid"], "target_label": "pod_uid"},
-        {"source_labels": ["__meta_kubernetes_namespace"], "target_label": "namespace"},
-        {"target_label": "component", "replacement": "storage-audit-worker"}
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_name"
+          ],
+          "target_label": "pod"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_uid"
+          ],
+          "target_label": "pod_uid"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_namespace"
+          ],
+          "target_label": "namespace"
+        },
+        {
+          "target_label": "component",
+          "replacement": "storage-audit-worker"
+        }
       ]
     },
     {
@@ -110,7 +180,14 @@
       "sample_limit": 25,
       "body_size_limit": "32KB",
       "kubernetes_sd_configs": [
-        {"role": "pod", "namespaces": {"names": ["fugue-system"]}}
+        {
+          "role": "pod",
+          "namespaces": {
+            "names": [
+              "fugue-system"
+            ]
+          }
+        }
       ],
       "relabel_configs": [
         {
@@ -123,9 +200,22 @@
           "regex": "fugue-observation-worker;observation-worker;metrics;Running",
           "action": "keep"
         },
-        {"source_labels": ["__meta_kubernetes_pod_name"], "target_label": "pod"},
-        {"source_labels": ["__meta_kubernetes_namespace"], "target_label": "namespace"},
-        {"target_label": "component", "replacement": "observation-worker"}
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_name"
+          ],
+          "target_label": "pod"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_namespace"
+          ],
+          "target_label": "namespace"
+        },
+        {
+          "target_label": "component",
+          "replacement": "observation-worker"
+        }
       ]
     },
     {
@@ -136,7 +226,14 @@
       "sample_limit": 25,
       "body_size_limit": "32KB",
       "kubernetes_sd_configs": [
-        {"role": "pod", "namespaces": {"names": ["fugue-system"]}}
+        {
+          "role": "pod",
+          "namespaces": {
+            "names": [
+              "fugue-system"
+            ]
+          }
+        }
       ],
       "relabel_configs": [
         {
@@ -150,9 +247,22 @@
           "regex": "fugue-observation-worker;observation-worker;metrics;Running;true",
           "action": "keep"
         },
-        {"source_labels": ["__meta_kubernetes_pod_name"], "target_label": "pod"},
-        {"source_labels": ["__meta_kubernetes_namespace"], "target_label": "namespace"},
-        {"target_label": "component", "replacement": "observation-worker"}
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_name"
+          ],
+          "target_label": "pod"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_namespace"
+          ],
+          "target_label": "namespace"
+        },
+        {
+          "target_label": "component",
+          "replacement": "observation-worker"
+        }
       ]
     },
     {
@@ -163,7 +273,14 @@
       "sample_limit": 25,
       "body_size_limit": "32KB",
       "kubernetes_sd_configs": [
-        {"role": "pod", "namespaces": {"names": ["fugue-system"]}}
+        {
+          "role": "pod",
+          "namespaces": {
+            "names": [
+              "fugue-system"
+            ]
+          }
+        }
       ],
       "relabel_configs": [
         {
@@ -176,10 +293,28 @@
           "regex": "fugue-observation-worker;observation-worker;metrics;Running",
           "action": "keep"
         },
-        {"source_labels": ["__meta_kubernetes_pod_name"], "target_label": "pod"},
-        {"source_labels": ["__meta_kubernetes_pod_uid"], "target_label": "pod_uid"},
-        {"source_labels": ["__meta_kubernetes_namespace"], "target_label": "namespace"},
-        {"target_label": "component", "replacement": "observation-worker"}
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_name"
+          ],
+          "target_label": "pod"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_pod_uid"
+          ],
+          "target_label": "pod_uid"
+        },
+        {
+          "source_labels": [
+            "__meta_kubernetes_namespace"
+          ],
+          "target_label": "namespace"
+        },
+        {
+          "target_label": "component",
+          "replacement": "observation-worker"
+        }
       ]
     },
     {
@@ -258,17 +393,41 @@
       ]
     }
   ],
-  "storageLifecycleAlerts": {"version": 1, "enabled": true},
+  "storageLifecycleAlerts": {
+    "version": 1,
+    "enabled": true
+  },
   "trafficPublicationAlerts": true,
   "etcdDirectCutover": true,
   "cadvisorDirectNodes": [
-    {"name": "vps-d6d20fa1", "uid": "b81b413e-0671-4746-b1af-433585f878cb"},
-    {"name": "ovhuswestagent", "uid": "cdf445bc-f2e2-4332-a846-c0c3d7340f10"},
-    {"name": "fortedrape8", "uid": "deece842-e5d7-4e66-887c-9544d792e058"},
-    {"name": "v2202605354515455529", "uid": "8ccede20-1d93-4672-8025-7fbed684529f"},
-    {"name": "ns101351", "uid": "f2c29b3a-155c-4a9b-a8de-16d167056075"},
-    {"name": "vps-591f4447", "uid": "ecc25989-8514-4e16-9a76-ae74608b1c0e"},
-    {"name": "vps-84c8f0a9", "uid": "5fc22742-672c-48e3-b847-60726919f16c"}
+    {
+      "name": "vps-d6d20fa1",
+      "uid": "b81b413e-0671-4746-b1af-433585f878cb"
+    },
+    {
+      "name": "ovhuswestagent",
+      "uid": "cdf445bc-f2e2-4332-a846-c0c3d7340f10"
+    },
+    {
+      "name": "fortedrape8",
+      "uid": "deece842-e5d7-4e66-887c-9544d792e058"
+    },
+    {
+      "name": "v2202605354515455529",
+      "uid": "8ccede20-1d93-4672-8025-7fbed684529f"
+    },
+    {
+      "name": "ns101351",
+      "uid": "f2c29b3a-155c-4a9b-a8de-16d167056075"
+    },
+    {
+      "name": "vps-591f4447",
+      "uid": "ecc25989-8514-4e16-9a76-ae74608b1c0e"
+    },
+    {
+      "name": "vps-84c8f0a9",
+      "uid": "5fc22742-672c-48e3-b847-60726919f16c"
+    }
   ],
   "verificationQueries": [
     "count(up{job=\"fugue-observation-worker\"} == 1) >= 1",
@@ -288,5 +447,37 @@
     "job": "fugue-public-dns",
     "serviceLabelSelector": "app.kubernetes.io/managed-by=fugue-dns-transport",
     "serviceNamePattern": "fugue-dns-public-[a-z0-9-]+"
-  }
+  },
+  "kubeletDirectNodes": [
+    {
+      "name": "ovhuswestagent",
+      "uid": "cdf445bc-f2e2-4332-a846-c0c3d7340f10"
+    },
+    {
+      "name": "fortedrape8",
+      "uid": "deece842-e5d7-4e66-887c-9544d792e058"
+    },
+    {
+      "name": "v2202605354515455529",
+      "uid": "8ccede20-1d93-4672-8025-7fbed684529f"
+    },
+    {
+      "name": "ns101351",
+      "uid": "f2c29b3a-155c-4a9b-a8de-16d167056075"
+    },
+    {
+      "name": "vps-591f4447",
+      "uid": "ecc25989-8514-4e16-9a76-ae74608b1c0e"
+    },
+    {
+      "name": "vps-84c8f0a9",
+      "uid": "5fc22742-672c-48e3-b847-60726919f16c"
+    }
+  ],
+  "kubeletDirectDedupNodes": [
+    {
+      "name": "vps-d6d20fa1",
+      "uid": "b81b413e-0671-4746-b1af-433585f878cb"
+    }
+  ]
 }

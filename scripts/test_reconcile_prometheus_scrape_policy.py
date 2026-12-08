@@ -7,6 +7,7 @@ from scripts.reconcile_prometheus_scrape_policy import additional_scrapes, proje
 from scripts.reconcile_prometheus_scrape_policy import managed_rule_path, traffic_rules, TRAFFIC_RULE_PATH, verify_etcd_direct_cutover
 from scripts.reconcile_prometheus_scrape_policy import CADVISOR_DROP_BEGIN, CADVISOR_PROXY_JOB, cadvisor_direct_nodes, cadvisor_proxy_selection, restore_failed_cadvisor_cutover, verify_cadvisor_direct_cutover
 from scripts.reconcile_prometheus_scrape_policy import previous_cadvisor_selection
+from scripts.reconcile_prometheus_scrape_policy import KUBELET_DEDUP_BEGIN, KUBELET_DROP_BEGIN, KUBELET_PROXY_JOB, kubelet_direct_nodes, kubelet_proxy_selection, previous_kubelet_dedup_selection, previous_kubelet_selection, restore_failed_cutover, verify_kubelet_direct_cutover
 
 
 class ScrapePolicyTest(unittest.TestCase):
@@ -298,6 +299,10 @@ scrape_configs:
         action: keep
       - target_label: namespace
         replacement: fugue-system
+  - job_name: fugue-kubernetes-nodes
+    relabel_configs:
+      - target_label: __metrics_path__
+        replacement: /api/v1/nodes/$1/proxy/metrics
   - job_name: fugue-kubernetes-cadvisor
     relabel_configs:
       - target_label: __metrics_path__
@@ -313,6 +318,85 @@ scrape_configs:
             self.assertIsNotNone(re.fullmatch(regex, target), target)
         for target in ["api;http", "caddy;https-slot", "tenant-app;metrics", "dns;dns-udp", "edge-worker-a;https-slot"]:
             self.assertIsNone(re.fullmatch(regex, target), target)
+
+
+
+    def test_kubelet_gate_and_dedup_are_exact_idempotent_reversible_and_disjoint(self):
+        original = (
+            "scrape_configs:\n  - job_name: fugue-kubernetes-nodes\n    relabel_configs:\n"
+            "      - target_label: __metrics_path__\n"
+            "        replacement: /api/v1/nodes/$1/proxy/metrics\n"
+            "  - job_name: unrelated\n"
+        )
+        uid = "11111111-1111-1111-1111-111111111111"
+        drop_nodes, dedup_nodes = kubelet_direct_nodes({
+            "kubeletDirectNodes": [{"name": "worker.one", "uid": uid}],
+            "kubeletDirectDedupNodes": [{"name": "server.one", "uid": uid}],
+        })
+        selected = kubelet_proxy_selection(original, drop_nodes, dedup_nodes)
+        self.assertEqual(selected.count(KUBELET_DROP_BEGIN), 1)
+        self.assertEqual(selected.count(KUBELET_DEDUP_BEGIN), 1)
+        self.assertIn('regex: "worker[.]one"\n        action: drop\n', selected)
+        self.assertIn('source_labels: [node, __name__]\n        regex: "(?:server[.]one);', selected)
+        self.assertEqual(kubelet_proxy_selection(selected, drop_nodes, dedup_nodes), selected)
+        self.assertEqual(previous_kubelet_selection(selected), {"worker.one"})
+        self.assertEqual(previous_kubelet_dedup_selection(selected), {"server.one"})
+        self.assertEqual(kubelet_proxy_selection(selected, {}, {}), original)
+        with self.assertRaisesRegex(ValueError, "disjoint"):
+            kubelet_direct_nodes({
+                "kubeletDirectNodes": [{"name": "node.one", "uid": uid}],
+                "kubeletDirectDedupNodes": [{"name": "node.one", "uid": uid}],
+            })
+        with self.assertRaisesRegex(ValueError, "predecessor"):
+            kubelet_proxy_selection(original.replace("proxy/metrics", "proxy/other"), drop_nodes, {})
+
+    def test_kubelet_checks_incarnation_series_and_rollback(self):
+        scope = "scripts.reconcile_prometheus_scrape_policy."
+        uid = "11111111-1111-1111-1111-111111111111"
+
+        def check(*, actual_uid=uid, freshness=True, full_series=True, stable=True, loaded=False, drop_proxy=True, dedup_proxy=True, required=()):
+            def sample(expr):
+                if "min_over_time" in expr:
+                    return [{}] if stable else []
+                if "label_replace" not in expr:
+                    return [{}] if freshness else []
+                return [{"metric": {}, "value": [0, "12"]}] if full_series else []
+            nodes = [
+                {"kind": "Node", "metadata": {"name": "server.one", "uid": actual_uid},
+                 "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+                {"kind": "Node", "metadata": {"name": "worker.one", "uid": actual_uid},
+                 "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
+            ]
+            targets = [{"scrapePool": KUBELET_PROXY_JOB, "labels": {"node": "another-node"}}]
+            if drop_proxy:
+                targets.append({"scrapePool": KUBELET_PROXY_JOB, "labels": {"node": "worker.one"}})
+            if dedup_proxy:
+                targets.append({"scrapePool": KUBELET_PROXY_JOB, "labels": {"node": "server.one"}})
+            with patch(scope + "run", side_effect=[json.dumps({"kind": "List", "items": nodes}), json.dumps(
+                    {"status": "success", "data": {"activeTargets": targets}})]), \
+                 patch(scope + "query_prometheus", side_effect=lambda _, expr: sample(expr)):
+                verify_kubelet_direct_cutover("/proxy", ["kubectl"], {"worker.one": uid}, {"server.one": uid},
+                                               loaded=loaded, require_comparator=required)
+
+        check()
+        check(loaded=True, drop_proxy=False, dedup_proxy=True)
+        for options, reason in [
+            ({"actual_uid": "replacement"}, "node incarnation"),
+            ({"freshness": False}, "fresh direct"),
+            ({"full_series": False}, "does not cover"),
+            ({"required": {"worker.one"}, "stable": False}, "10-minute health window"),
+            ({"loaded": True, "drop_proxy": True}, "still has an active proxy target"),
+            ({"loaded": True, "drop_proxy": False, "dedup_proxy": False}, "lost its active proxy target"),
+        ]:
+            with self.assertRaisesRegex(RuntimeError, reason):
+                check(**options)
+
+        predecessor = {"metadata": {"uid": "x", "resourceVersion": "4"}, "data": {"prometheus.yml": "old"}}
+        candidate = {"prometheus.yml": "candidate"}
+        live = {"metadata": {"uid": "x", "resourceVersion": "5"}, "data": candidate}
+        with patch(scope + "run", side_effect=[json.dumps(live), ""]) as run:
+            restore_failed_cutover(["kubectl"], {"configMap": "fixture"}, predecessor, candidate, [], {}, {"pod": {"worker.one"}})
+            self.assertEqual(json.loads(run.call_args.args[1])[0], {"op": "test", "path": "/metadata/resourceVersion", "value": "5"})
 
 
 if __name__ == "__main__":

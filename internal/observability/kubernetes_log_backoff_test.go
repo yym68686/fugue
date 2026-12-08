@@ -3,12 +3,16 @@ package observability
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -182,5 +186,66 @@ func TestLogNodeBackoffRetainsOnlyTriggerForActiveEpoch(t *testing.T) {
 	recovered, _, ok := c.beginLogNodeRead("node", nextProbe)
 	if !ok || recovered.Backoff.Epoch != 0 || c.nodeRetries["node"].Trigger.Epoch != 0 {
 		t.Fatalf("recovered node kept a stale trigger: %+v", recovered)
+	}
+}
+
+func TestLogNodeUnavailableExcludesErrnoAndCoversHTTP2Disconnects(t *testing.T) {
+	for _, err := range []error{
+		syscall.ENOENT,
+		&os.PathError{Op: "openat2", Path: "/var/log/pods/a/0.log", Err: syscall.ENOENT},
+	} {
+		if logNodeUnavailable(err) {
+			t.Fatalf("local filesystem errno falsely classified as node fault: %v", err)
+		}
+		if !isBenignKubernetesLogReadError(err) {
+			t.Fatalf("ENOENT should be benign: %v", err)
+		}
+	}
+	for _, err := range []error{
+		&net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED},
+		errors.New("http2: client connection lost"),
+		errors.New("http2: server sent GOAWAY and closed the connection"),
+		errors.New("http2: response body closed"),
+	} {
+		if !logNodeUnavailable(err) {
+			t.Fatalf("transport disconnect missed by node circuit: %v", err)
+		}
+	}
+}
+
+func TestLogNodeWarningSuppressionAndFlapDamping(t *testing.T) {
+	p := NewPipeline(Config{Enabled: true, KubernetesLogPollInterval: 2 * time.Minute}, nil)
+	c := newKubernetesLogCollectorWithClient(p, nil)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	ticket, _, _ := c.beginLogNodeRead("node", now)
+	if !c.finishLogNodeRead(ticket, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), now, nil) {
+		t.Fatal("initial unavailability should emit warning")
+	}
+	next := c.nodeRetries["node"].NextAttempt
+	probe, _, ok := c.beginLogNodeRead("node", next)
+	if !ok {
+		t.Fatal("expected half-open probe")
+	}
+	if c.finishLogNodeRead(probe, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), next, nil) {
+		t.Fatal("sustained identical failure should suppress repeated warning")
+	}
+	later := next.Add(kubernetesLogWarningRepeatInterval)
+	probe, _, _ = c.beginLogNodeRead("node", later)
+	if !c.finishLogNodeRead(probe, apierrors.NewGenericServerResponse(502, "GET", corev1.Resource("pods").WithVersion("v1").GroupResource(), "p", "proxy error", 0, false), later, nil) {
+		t.Fatal("sustained failure past repeat interval should emit reminder warning")
+	}
+
+	recTime := c.nodeRetries["node"].NextAttempt
+	probe, _, _ = c.beginLogNodeRead("node", recTime)
+	c.finishLogNodeRead(probe, nil, recTime, nil)
+	if c.nodeRetries["node"].Failures != 0 {
+		t.Fatal("expected recovery to clear failures")
+	}
+	relapseTime := recTime.Add(2 * time.Minute)
+	ticket, _, _ = c.beginLogNodeRead("node", relapseTime)
+	c.finishLogNodeRead(ticket, context.DeadlineExceeded, relapseTime, nil)
+	if state := c.nodeRetries["node"]; state.RelapseCount != 1 || state.Failures < 2 {
+		t.Fatalf("expected flap relapse to escalate backoff: %+v", state)
 	}
 }

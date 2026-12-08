@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -1019,8 +1020,12 @@ func isBenignKubernetesLogReadError(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "not found") ||
+		strings.Contains(message, "no such file or directory") ||
 		strings.Contains(message, "is terminated") ||
 		strings.Contains(message, "is waiting to start")
 }
