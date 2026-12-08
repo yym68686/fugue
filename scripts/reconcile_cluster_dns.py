@@ -4,9 +4,17 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import subprocess
 import time
 
-from scripts.reconcile_agent_edge_trust import canonical, kubectl, strict_json
+from scripts.reconcile_agent_edge_trust import canonical, strict_json
+
+
+def run_kubectl(*args):
+    res = subprocess.run(["kubectl", *args], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    if res.returncode != 0:
+        raise RuntimeError(f"kubectl {' '.join(args[:4])} failed (rc={res.returncode}): {res.stderr.strip()[:400]}")
+    return res.stdout
 
 
 IPV4_RE = re.compile(r'^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$')
@@ -278,7 +286,7 @@ def verify_nld_node(kube, nld, node_name):
     return {'node': node_name, 'pod': pod_name, 'mode': nld['mode'], 'setupErrors': setup_errors}
 
 
-def reconcile(config, evidence_path, apply=False, kube=kubectl, sleep=time.sleep):
+def reconcile(config, evidence_path, apply=False, kube=run_kubectl, sleep=time.sleep):
     validate(config)
     cdns = config['coredns']
     nld = config['nodeLocalDNS']
