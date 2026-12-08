@@ -55,7 +55,7 @@ func withTxValue[T any](s *Store, timeout time.Duration, fn func(context.Context
 		defer tx.Rollback()
 		out, err := fn(ctx, tx)
 		if err != nil {
-			return zero, err
+			return out, err
 		}
 		if err := tx.Commit(); err != nil {
 			return zero, err

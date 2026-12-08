@@ -64,9 +64,6 @@ RETURNING `+imageColumns(), image.ID, nullIfEmpty(image.TenantID), image.AppID, 
 			if updateErr != nil {
 				return model.Image{}, mapDBErr(updateErr)
 			}
-			if err := tx.Commit(); err != nil {
-				return model.Image{}, mapDBErr(err)
-			}
 			return updated, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -213,9 +210,6 @@ RETURNING `+imageAliasColumns(), alias.ID, alias.ImageID, nullIfEmpty(alias.Tena
 			if updateErr != nil {
 				return model.ImageAlias{}, mapDBErr(updateErr)
 			}
-			if err := tx.Commit(); err != nil {
-				return model.ImageAlias{}, mapDBErr(err)
-			}
 			return updated, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -332,9 +326,6 @@ RETURNING `+imageReplicaColumns(), replica.ID, replica.ImageID, nullIfEmpty(repl
 			if updateErr != nil {
 				return model.ImageReplica{}, mapDBErr(updateErr)
 			}
-			if err := tx.Commit(); err != nil {
-				return model.ImageReplica{}, mapDBErr(err)
-			}
 			return updated, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
@@ -433,9 +424,6 @@ WHERE id = $1
 RETURNING `+imagePinColumns(), pin.ID, pin.ImageID, nullIfEmpty(pin.TenantID), pin.AppID, pin.OperationID, pin.Reason, pin.MinReplicas, pin.ExpiresAt, pin.UpdatedAt))
 			if updateErr != nil {
 				return model.ImagePin{}, mapDBErr(updateErr)
-			}
-			if err := tx.Commit(); err != nil {
-				return model.ImagePin{}, mapDBErr(err)
 			}
 			return updated, nil
 		}
@@ -566,9 +554,6 @@ WHERE id = $1
 RETURNING `+imageReplicationTaskColumns(), task.ID, task.ImageID, nullIfEmpty(task.TenantID), task.AppID, task.SourceReplicaID, task.SourceCacheEndpoint, task.TargetNodeID, task.TargetRuntimeID, task.TargetClusterNodeName, task.Priority, task.Status, task.Attempts, task.LastError, task.UpdatedAt, task.StartedAt, task.CompletedAt))
 			if updateErr != nil {
 				return model.ImageReplicationTask{}, mapDBErr(updateErr)
-			}
-			if err := tx.Commit(); err != nil {
-				return model.ImageReplicationTask{}, mapDBErr(err)
 			}
 			return updated, nil
 		}

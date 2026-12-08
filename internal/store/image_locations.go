@@ -94,9 +94,6 @@ RETURNING id, tenant_id, app_id, image_ref, digest, source_operation_id, node_id
 			if updateErr != nil {
 				return model.ImageLocation{}, mapDBErr(updateErr)
 			}
-			if err := tx.Commit(); err != nil {
-				return model.ImageLocation{}, mapDBErr(err)
-			}
 			return updated, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
