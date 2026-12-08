@@ -93,9 +93,33 @@ var errKubeFilesystemExecUnavailable = errors.New("kubernetes filesystem exec is
 
 const filesystemIsolationUnavailableMessage = "app filesystem access is disabled until an isolated, link-safe executor is available"
 
-func (s *Server) rejectUnisolatedFilesystemAccess(w http.ResponseWriter) bool {
+type putAppFilesystemFileRequest struct {
+	Path         string `json:"path"`
+	Content      string `json:"content"`
+	Encoding     string `json:"encoding"`
+	Mode         int32  `json:"mode"`
+	MkdirParents bool   `json:"mkdir_parents"`
+}
+
+type createAppFilesystemDirectoryRequest struct {
+	Path    string `json:"path"`
+	Mode    int32  `json:"mode"`
+	Parents bool   `json:"parents"`
+}
+
+func (s *Server) filesystemAccessAvailable(principal model.Principal) bool {
+	if s.isolatedFilesystem != nil {
+		return true
+	}
+	if principal.ActorType == model.ActorTypeWorkload {
+		return false
+	}
 	runner, ok := s.filesystemExecRunner.(isolatedFilesystemPodExecRunner)
-	if ok && runner.IsolatedFilesystemAccessAvailable() {
+	return ok && runner.IsolatedFilesystemAccessAvailable()
+}
+
+func (s *Server) rejectUnisolatedFilesystemAccess(w http.ResponseWriter, principal model.Principal) bool {
+	if s.filesystemAccessAvailable(principal) {
 		return false
 	}
 	httpx.WriteError(w, http.StatusServiceUnavailable, filesystemIsolationUnavailableMessage)
@@ -228,11 +252,16 @@ func (s *Server) handleGetAppFilesystemTree(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	audit.authorized(app)
-	if s.isolatedFilesystem != nil {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.useIsolatedFilesystem(principal, app, r.URL.Query().Get("path"), true) {
+		if s.isolatedFilesystem == nil {
+			httpx.WriteError(w, http.StatusServiceUnavailable, filesystemIsolationUnavailableMessage)
+			return
+		}
 		s.serveIsolatedFilesystemTree(w, r, audit, app)
 		return
 	}
-	if s.rejectUnisolatedFilesystemAccess(w) {
+	if s.rejectUnisolatedFilesystemAccess(w, principal) {
 		return
 	}
 
@@ -298,11 +327,16 @@ func (s *Server) handleGetAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	audit.authorized(app)
-	if s.isolatedFilesystem != nil {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.useIsolatedFilesystem(principal, app, r.URL.Query().Get("path"), false) {
+		if s.isolatedFilesystem == nil {
+			httpx.WriteError(w, http.StatusServiceUnavailable, filesystemIsolationUnavailableMessage)
+			return
+		}
 		s.serveIsolatedFilesystemFileRead(w, r, audit, app)
 		return
 	}
-	if s.rejectUnisolatedFilesystemAccess(w) {
+	if s.rejectUnisolatedFilesystemAccess(w, principal) {
 		return
 	}
 
@@ -371,11 +405,8 @@ func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	audit.authorized(app)
-	if s.isolatedFilesystem != nil {
-		s.serveIsolatedFilesystemFileWrite(w, r, audit, app)
-		return
-	}
-	if s.rejectUnisolatedFilesystemAccess(w) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.rejectUnisolatedFilesystemAccess(w, principal) {
 		return
 	}
 
@@ -385,15 +416,13 @@ func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var req struct {
-		Path         string `json:"path"`
-		Content      string `json:"content"`
-		Encoding     string `json:"encoding"`
-		Mode         int32  `json:"mode"`
-		MkdirParents bool   `json:"mkdir_parents"`
-	}
+	var req putAppFilesystemFileRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.useIsolatedFilesystem(principal, app, req.Path, false) {
+		s.serveIsolatedFilesystemFileWrite(w, r, audit, app, component, req)
 		return
 	}
 
@@ -422,6 +451,9 @@ func (s *Server) handlePutAppFilesystemFile(w http.ResponseWriter, r *http.Reque
 
 	out, err := s.runAppFilesystemMutation(r.Context(), target, contentBytes, filesystemWriteFileCommand(requestPath, req.MkdirParents, req.Mode)...)
 	if err != nil {
+		if !isUnknownFilesystemOutcome(err) {
+			audit.outcomeKnown = true
+		}
 		writeFilesystemError(w, err)
 		return
 	}
@@ -456,11 +488,8 @@ func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *ht
 		return
 	}
 	audit.authorized(app)
-	if s.isolatedFilesystem != nil {
-		s.serveIsolatedFilesystemMkdir(w, r, audit, app)
-		return
-	}
-	if s.rejectUnisolatedFilesystemAccess(w) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.rejectUnisolatedFilesystemAccess(w, principal) {
 		return
 	}
 
@@ -470,13 +499,13 @@ func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *ht
 		return
 	}
 
-	var req struct {
-		Path    string `json:"path"`
-		Mode    int32  `json:"mode"`
-		Parents bool   `json:"parents"`
-	}
+	var req createAppFilesystemDirectoryRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if s.useIsolatedFilesystem(principal, app, req.Path, false) {
+		s.serveIsolatedFilesystemMkdir(w, r, audit, app, component, req)
 		return
 	}
 
@@ -500,6 +529,9 @@ func (s *Server) handleCreateAppFilesystemDirectory(w http.ResponseWriter, r *ht
 
 	out, err := s.runAppFilesystemMutation(r.Context(), target, nil, filesystemCreateDirectoryCommand(requestPath, req.Parents, req.Mode)...)
 	if err != nil {
+		if !isUnknownFilesystemOutcome(err) {
+			audit.outcomeKnown = true
+		}
 		writeFilesystemError(w, err)
 		return
 	}
@@ -535,11 +567,16 @@ func (s *Server) handleDeleteAppFilesystemPath(w http.ResponseWriter, r *http.Re
 		return
 	}
 	audit.authorized(app)
-	if s.isolatedFilesystem != nil {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.useIsolatedFilesystem(principal, app, r.URL.Query().Get("path"), false) {
+		if s.isolatedFilesystem == nil {
+			httpx.WriteError(w, http.StatusServiceUnavailable, filesystemIsolationUnavailableMessage)
+			return
+		}
 		s.serveIsolatedFilesystemDelete(w, r, audit, app)
 		return
 	}
-	if s.rejectUnisolatedFilesystemAccess(w) {
+	if s.rejectUnisolatedFilesystemAccess(w, principal) {
 		return
 	}
 
@@ -573,6 +610,9 @@ func (s *Server) handleDeleteAppFilesystemPath(w http.ResponseWriter, r *http.Re
 	}
 
 	if _, err := s.runAppFilesystemMutation(r.Context(), target, nil, filesystemDeletePathCommand(requestPath, recursive)...); err != nil {
+		if !isUnknownFilesystemOutcome(err) {
+			audit.outcomeKnown = true
+		}
 		writeFilesystemError(w, err)
 		return
 	}
@@ -811,6 +851,9 @@ func (s *Server) runAppFilesystemMutation(ctx context.Context, target appFilesys
 	if err == nil {
 		return out, nil
 	}
+	if isMissingContainerShellExecError(err.Error()) {
+		return nil, missingContainerShellAPIError(err)
+	}
 	// An unsuccessful command might have changed a file or made some
 	// parent directories before it failed. Only successful completion (or
 	// a structured, independently proven pre-dispatch failure) can resolve it.
@@ -887,6 +930,8 @@ func mapFilesystemExecError(err error) error {
 		return &filesystemAPIError{StatusCode: http.StatusBadRequest, Message: "path must reference a file", Err: err}
 	case strings.Contains(message, filesystemMarkerParentMissing):
 		return &filesystemAPIError{StatusCode: http.StatusBadRequest, Message: "parent directory does not exist", Err: err}
+	case isMissingContainerShellExecError(message):
+		return missingContainerShellAPIError(err)
 	}
 	if statusCode, ok := transientFilesystemExecStatus(message); ok {
 		apiMessage := "filesystem access is temporarily unavailable; retry shortly"
@@ -896,6 +941,29 @@ func mapFilesystemExecError(err error) error {
 		return &filesystemAPIError{StatusCode: statusCode, Message: apiMessage, Err: err}
 	}
 	return err
+}
+
+func isMissingContainerShellExecError(message string) bool {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	if lower == "" {
+		return false
+	}
+	if strings.Contains(lower, "executable file not found") && strings.Contains(lower, "sh") {
+		return true
+	}
+	if strings.Contains(lower, "exec: \"sh\"") || strings.Contains(lower, "stat /bin/sh: no such file or directory") {
+		return true
+	}
+	return strings.Contains(lower, "oci runtime exec failed") &&
+		(strings.Contains(lower, "no such file or directory") || strings.Contains(lower, "executable file not found"))
+}
+
+func missingContainerShellAPIError(err error) error {
+	return &filesystemAPIError{
+		StatusCode: http.StatusUnprocessableEntity,
+		Message:    "container image does not include a POSIX shell (sh) for live container filesystem access",
+		Err:        err,
+	}
 }
 
 func isTransientFilesystemExecError(err error) bool {

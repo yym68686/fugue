@@ -637,6 +637,24 @@ func mapIsolatedFilesystemHelperError(resp workspacefs.HelperResponse, mutation 
 	}
 }
 
+// useIsolatedFilesystem selects the fugue-workspace openat2 executor.
+// Workload identities always require the isolated business-storage executor and
+// never fall back to main-container exec. Non-workload principals (tenant
+// owners and platform admins) use the isolated executor when configured and the
+// requested path resolves inside non-secret persistent business storage mounts;
+// stateless apps and explicit container rootfs paths outside persistent mounts
+// fall through to the main-container path with protected-path and link guards.
+func (s *Server) useIsolatedFilesystem(principal model.Principal, app model.App, rawPath string, allowRoot bool) bool {
+	if principal.ActorType == model.ActorTypeWorkload {
+		return true
+	}
+	if s.isolatedFilesystem == nil {
+		return false
+	}
+	_, _, _, err := resolveIsolatedBusinessPath(app, rawPath, allowRoot)
+	return err == nil
+}
+
 func (s *Server) serveIsolatedFilesystemTree(w http.ResponseWriter, r *http.Request, audit *filesystemAudit, app model.App) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.verifyActiveWorkloadFilesystemIdentity(w, r, audit.principal, app) {
@@ -786,25 +804,9 @@ func (s *Server) serveIsolatedFilesystemFileRead(w http.ResponseWriter, r *http.
 	})
 }
 
-func (s *Server) serveIsolatedFilesystemFileWrite(w http.ResponseWriter, r *http.Request, audit *filesystemAudit, app model.App) {
+func (s *Server) serveIsolatedFilesystemFileWrite(w http.ResponseWriter, r *http.Request, audit *filesystemAudit, app model.App, component string, req putAppFilesystemFileRequest) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.verifyActiveWorkloadFilesystemIdentity(w, r, audit.principal, app) {
-		return
-	}
-	component, err := parseFilesystemComponent(r.URL.Query().Get("component"))
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	var req struct {
-		Path         string `json:"path"`
-		Content      string `json:"content"`
-		Encoding     string `json:"encoding"`
-		Mode         int32  `json:"mode"`
-		MkdirParents bool   `json:"mkdir_parents"`
-	}
-	if err := httpx.DecodeJSON(r, &req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if req.Mode < 0 || req.Mode > 0o777 {
@@ -860,23 +862,9 @@ func (s *Server) serveIsolatedFilesystemFileWrite(w http.ResponseWriter, r *http
 	})
 }
 
-func (s *Server) serveIsolatedFilesystemMkdir(w http.ResponseWriter, r *http.Request, audit *filesystemAudit, app model.App) {
+func (s *Server) serveIsolatedFilesystemMkdir(w http.ResponseWriter, r *http.Request, audit *filesystemAudit, app model.App, component string, req createAppFilesystemDirectoryRequest) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !s.verifyActiveWorkloadFilesystemIdentity(w, r, audit.principal, app) {
-		return
-	}
-	component, err := parseFilesystemComponent(r.URL.Query().Get("component"))
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	var req struct {
-		Path    string `json:"path"`
-		Mode    int32  `json:"mode"`
-		Parents bool   `json:"parents"`
-	}
-	if err := httpx.DecodeJSON(r, &req); err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if req.Mode < 0 || req.Mode > 0o777 {

@@ -115,9 +115,9 @@ func TestIsolatedFilesystemCRUDAndBoundaryChecks(t *testing.T) {
 		t.Fatalf("read status=%d body=%s", res.Code, res.Body.String())
 	}
 
-	// 3. Rejects container rootfs /proc /etc /run/secrets and reserved dirs before calling helper.
+	// 3. Rejects protected runtime, secret, and reserved platform paths before calling helper.
 	callsBefore := len(execFake.calls)
-	for _, blocked := range []string{"/etc/passwd", "/proc/1/environ", "/run/secrets/token", "/workspace/.fugue-workspace-state/meta"} {
+	for _, blocked := range []string{"/proc/1/environ", "/run/secrets/token", "/workspace/.fugue-workspace-state/meta"} {
 		res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path="+url.QueryEscape(blocked), apiKey, nil)
 		if res.Code != http.StatusForbidden && res.Code != http.StatusBadRequest {
 			t.Fatalf("expected 403/400 for blocked path %q, got %d body=%s", blocked, res.Code, res.Body.String())
@@ -309,15 +309,16 @@ func TestIsolatedFilesystemWorkloadIdentityAuthorization(t *testing.T) {
 		t.Fatalf("child must not read sibling files, got %d", res.Code)
 	}
 
-	// App without persistent storage fails closed with 503.
+	// Workload token on a stateless app fails closed with 503 (never falls back to container rootfs).
 	stateless, err := s.CreateApp(tenant.ID, project.ID, "stateless", "", model.AppSpec{
 		Image: "ghcr.io/example/stateless:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+stateless.ID+"/filesystem/tree", "signing-secret", nil); res.Code != http.StatusServiceUnavailable || !strings.Contains(res.Body.String(), "container rootfs access is disabled") {
-		t.Fatalf("expected 503 for stateless app rootfs access, got %d %s", res.Code, res.Body.String())
+	statelessToken := setAndIssueWorkloadToken(t, server, stateless, workloadidentity.ModeSelf)
+	if res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+stateless.ID+"/filesystem/tree", statelessToken, nil); res.Code != http.StatusServiceUnavailable || !strings.Contains(res.Body.String(), "container rootfs access is disabled") {
+		t.Fatalf("expected 503 for workload stateless app rootfs access, got %d %s", res.Code, res.Body.String())
 	}
 }
 
@@ -375,5 +376,157 @@ func TestRunIsolatedFilesystemHelperStreamTwoPhaseHandshake(t *testing.T) {
 	}
 	if !resp.OK || resp.Size != 5 || string(body) != "hello" {
 		t.Fatalf("unexpected response: resp=%+v body=%q", resp, body)
+	}
+}
+
+func TestFilesystemDualPolicyRoutingAndProtections(t *testing.T) {
+	t.Parallel()
+
+	st, server, apiKey, wsApp := setupAppFilesystemTestServer(t, true)
+	server.auth = auth.New(st, "signing-secret")
+	server.auth.WorkloadIdentitySigningKey = "signing-secret"
+	statelessApp, err := st.CreateApp(wsApp.TenantID, wsApp.ProjectID, "stateless-service", "", model.AppSpec{
+		Image:     "example.com/service:v1",
+		RuntimeID: wsApp.Spec.RuntimeID,
+		Replicas:  1,
+		Ports:     []int{8080},
+		Files: []model.AppFile{
+			{Path: "/app/secret.key", Content: "top-secret", Secret: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create stateless app: %v", err)
+	}
+
+	pod := kubePodInfo{}
+	pod.Metadata.Name = "service-pod-1"
+	pod.Metadata.UID = "pod-uid-dual"
+	pod.Metadata.CreationTimestamp = time.Now().UTC()
+	pod.Status.Phase = "Running"
+	pod.Status.ContainerStatuses = []kubeContainerStatus{
+		{Name: wsApp.Name, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}},
+		{Name: statelessApp.Name, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}},
+		{Name: runtime.AppWorkspaceContainerName, Ready: true, State: kubeRuntimeState{Running: &struct{}{}}},
+	}
+	server.newFilesystemPodLister = func(string) (filesystemPodLister, error) {
+		return fakeFilesystemPodLister{pods: []kubePodInfo{pod}}, nil
+	}
+
+	isolatedFake := &fakeIsolatedFilesystemExecutor{
+		fn: func(_ context.Context, op isolatedFilesystemOperation) (workspacefs.HelperResponse, []byte, error) {
+			if op.Request.Operation == workspacefs.OpTree {
+				return workspacefs.HelperResponse{
+					OK: true,
+					Entries: []workspacefs.TreeEntry{
+						{Name: "data.txt", Relative: "data.txt", Kind: "file", Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC()},
+					},
+				}, nil, nil
+			}
+			return workspacefs.HelperResponse{
+				OK: true, Size: 4, Mode: 0o644, ModifiedAt: time.Unix(1700000000, 0).UTC(), ContentLen: 4,
+			}, []byte("data"), nil
+		},
+	}
+	server.isolatedFilesystem = isolatedFake
+
+	mainExec := &fakeFilesystemExecRunner{
+		outputs: [][]byte{
+			[]byte(encodeFilesystemTreeLine("app", "/app", "dir", 4096, 0o755, time.Unix(1700000000, 0).UTC(), true) + "\n" +
+				encodeFilesystemTreeLine("hosts", "/etc/hosts", "file", 12, 0o644, time.Unix(1700000001, 0).UTC(), false) + "\n"),
+			[]byte("12\t644\t1700000001\nservice-body"),
+			[]byte("5\t644\t1700000002\n"),
+			[]byte("4096\t755\t1700000003\n"),
+			[]byte(""),
+			[]byte("9\t644\t1700000004\nlive-file"),
+		},
+	}
+	server.filesystemExecRunner = mainExec
+
+	// 1. Tenant/admin on stateless app lists /, reads, writes, mkdirs, deletes via main container.
+	res := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree?depth=1", apiKey, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("stateless tree status=%d body=%s", res.Code, res.Body.String())
+	}
+	if len(isolatedFake.calls) != 0 {
+		t.Fatalf("stateless app tree should not invoke workspace helper, got %d calls", len(isolatedFake.calls))
+	}
+	if len(mainExec.calls) != 1 || mainExec.calls[0].container != statelessApp.Name {
+		t.Fatalf("expected main container exec for stateless tree, got %+v", mainExec.calls)
+	}
+
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/file?path=/app/config.json", apiKey, nil)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "service-body") {
+		t.Fatalf("stateless read status=%d body=%s", res.Code, res.Body.String())
+	}
+	res = performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+statelessApp.ID+"/filesystem/file", apiKey, map[string]any{
+		"path": "/tmp/note.txt", "content": "hello",
+	})
+	if res.Code != http.StatusOK {
+		t.Fatalf("stateless write status=%d body=%s", res.Code, res.Body.String())
+	}
+	res = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+statelessApp.ID+"/filesystem/directory", apiKey, map[string]any{
+		"path": "/tmp/sub", "parents": true,
+	})
+	if res.Code != http.StatusCreated {
+		t.Fatalf("stateless mkdir status=%d body=%s", res.Code, res.Body.String())
+	}
+	res = performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+statelessApp.ID+"/filesystem?path=/tmp/sub&recursive=true", apiKey, nil)
+	if res.Code != http.StatusOK {
+		t.Fatalf("stateless delete status=%d body=%s", res.Code, res.Body.String())
+	}
+
+	// 2. Tenant/admin on stateless app is blocked from /proc, /var/run/secrets, and secret:true files.
+	mainCallsBefore := len(mainExec.calls)
+	for _, protected := range []string{"/proc/1/environ", "/var/run/secrets/kubernetes.io/serviceaccount/token", "/app/secret.key"} {
+		res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/file?path="+url.QueryEscape(protected), apiKey, nil)
+		if res.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for protected path %q, got %d body=%s", protected, res.Code, res.Body.String())
+		}
+	}
+	if len(mainExec.calls) != mainCallsBefore {
+		t.Fatalf("protected paths must not invoke main container exec")
+	}
+
+	// 3. Tenant/admin on persistent-workspace app uses isolated helper for default root & /workspace,
+	// and main container exec for explicit container-rootfs paths outside /workspace.
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/tree", apiKey, nil)
+	if res.Code != http.StatusOK || len(isolatedFake.calls) != 1 {
+		t.Fatalf("expected workspace tree via isolated helper: status=%d calls=%d body=%s", res.Code, len(isolatedFake.calls), res.Body.String())
+	}
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/file?path=/app/live.txt", apiKey, nil)
+	if res.Code != http.StatusOK || !strings.Contains(res.Body.String(), "live-file") {
+		t.Fatalf("expected explicit rootfs read via main container: status=%d body=%s", res.Code, res.Body.String())
+	}
+	if len(isolatedFake.calls) != 1 {
+		t.Fatalf("explicit rootfs read should not invoke isolated helper, got %d calls", len(isolatedFake.calls))
+	}
+
+	// 4. Workload credential NEVER falls back to main container exec:
+	// sibling app -> 403, own container rootfs -> 403, stateless own app -> 503.
+	wsToken := setAndIssueWorkloadToken(t, server, wsApp, workloadidentity.ModeSelf)
+	statelessToken := setAndIssueWorkloadToken(t, server, statelessApp, workloadidentity.ModeSelf)
+
+	mainCallsBefore = len(mainExec.calls)
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree", wsToken, nil)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for workload sibling access, got %d body=%s", res.Code, res.Body.String())
+	}
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+wsApp.ID+"/filesystem/file?path=/etc/passwd", wsToken, nil)
+	if res.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for workload container rootfs read, got %d body=%s", res.Code, res.Body.String())
+	}
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree", statelessToken, nil)
+	if res.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 for workload on stateless app, got %d body=%s", res.Code, res.Body.String())
+	}
+	if len(mainExec.calls) != mainCallsBefore {
+		t.Fatalf("workload credentials must never invoke main container exec")
+	}
+
+	// 5. Missing POSIX shell (distroless/scratch image) maps to 422 instead of 500.
+	mainExec.errs = []error{errors.New(`OCI runtime exec failed: exec failed: unable to start container process: exec: "sh": executable file not found in $PATH`)}
+	res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+statelessApp.ID+"/filesystem/tree?depth=1", apiKey, nil)
+	if res.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422 for missing shell, got %d body=%s", res.Code, res.Body.String())
 	}
 }
