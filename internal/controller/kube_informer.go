@@ -14,8 +14,12 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	appsv1listers "k8s.io/client-go/listers/apps/v1"
@@ -45,6 +49,8 @@ type controllerKubeReadInformer struct {
 	networkPolicySynced cache.InformerSynced
 	replicaSetSynced    cache.InformerSynced
 	endpointSliceSynced cache.InformerSynced
+	secretSynced        cache.InformerSynced
+	cnpgClusterSynced   cache.InformerSynced
 
 	nodeLister          corev1listers.NodeLister
 	podLister           corev1listers.PodLister
@@ -53,6 +59,8 @@ type controllerKubeReadInformer struct {
 	networkPolicyLister networkingv1listers.NetworkPolicyLister
 	replicaSetLister    appsv1listers.ReplicaSetLister
 	endpointSliceLister discoveryv1listers.EndpointSliceLister
+	secretLister        corev1listers.SecretLister
+	cnpgClusterLister   cache.GenericLister
 }
 
 var sharedControllerKubeReadInformer controllerKubeReadInformer
@@ -146,6 +154,16 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	networkPolicyInf := factory.Networking().V1().NetworkPolicies()
 	replicaSetInf := factory.Apps().V1().ReplicaSets()
 	endpointSliceInf := factory.Discovery().V1().EndpointSlices()
+	secretInf := factory.Core().V1().Secrets()
+
+	var dynFactory dynamicinformer.DynamicSharedInformerFactory
+	if dynClient, dynErr := dynamic.NewForConfig(cfg); dynErr == nil {
+		dynFactory = dynamicinformer.NewDynamicSharedInformerFactory(dynClient, 10*time.Minute)
+		cnpgGVR := schema.GroupVersionResource{Group: "postgresql.cnpg.io", Version: "v1", Resource: "clusters"}
+		cnpgInf := dynFactory.ForResource(cnpgGVR)
+		k.cnpgClusterLister = cnpgInf.Lister()
+		k.cnpgClusterSynced = cnpgInf.Informer().HasSynced
+	}
 
 	k.nodeLister = nodeInf.Lister()
 	k.podLister = podInf.Lister()
@@ -154,6 +172,7 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	k.networkPolicyLister = networkPolicyInf.Lister()
 	k.replicaSetLister = replicaSetInf.Lister()
 	k.endpointSliceLister = endpointSliceInf.Lister()
+	k.secretLister = secretInf.Lister()
 
 	k.nodeSynced = nodeInf.Informer().HasSynced
 	k.podSynced = podInf.Informer().HasSynced
@@ -162,6 +181,7 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	k.networkPolicySynced = networkPolicyInf.Informer().HasSynced
 	k.replicaSetSynced = replicaSetInf.Informer().HasSynced
 	k.endpointSliceSynced = endpointSliceInf.Informer().HasSynced
+	k.secretSynced = secretInf.Informer().HasSynced
 
 	runCtx, cancel := context.WithCancel(ctx)
 	stopCh := make(chan struct{})
@@ -171,6 +191,9 @@ func (k *controllerKubeReadInformer) start(ctx context.Context) {
 	k.mu.Unlock()
 
 	factory.Start(stopCh)
+	if dynFactory != nil {
+		dynFactory.Start(stopCh)
+	}
 	go func() {
 		<-runCtx.Done()
 		k.mu.Lock()
@@ -1071,4 +1094,112 @@ func convertDiscoveryEndpointSliceToControllerEndpointSlice(slice *discoveryv1.E
 		}
 	}
 	return out
+}
+
+func (k *controllerKubeReadInformer) secretsReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.secretSynced != nil && k.secretSynced()
+}
+
+func (k *controllerKubeReadInformer) cnpgClustersReady() bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return k.started && k.cnpgClusterSynced != nil && k.cnpgClusterSynced()
+}
+
+func (k *controllerKubeReadInformer) listCanonicalDrainDeployments() ([]map[string]any, bool, error) {
+	if !k.deploymentsReady() {
+		return nil, false, nil
+	}
+	sel := labels.SelectorFromSet(labels.Set{canonicalDrainLabel: "true"})
+	k.mu.Lock()
+	deploymentLister := k.deploymentLister
+	k.mu.Unlock()
+	items, err := deploymentLister.List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]map[string]any, 0, len(items))
+	for _, d := range items {
+		if d == nil {
+			continue
+		}
+		meta := map[string]any{
+			"name":      d.Name,
+			"namespace": d.Namespace,
+			"uid":       string(d.UID),
+		}
+		if len(d.Labels) > 0 {
+			lbls := make(map[string]any, len(d.Labels))
+			for lk, lv := range d.Labels {
+				lbls[lk] = lv
+			}
+			meta["labels"] = lbls
+		}
+		if len(d.Annotations) > 0 {
+			anns := make(map[string]any, len(d.Annotations))
+			for ak, av := range d.Annotations {
+				anns[ak] = av
+			}
+			meta["annotations"] = anns
+		}
+		out = append(out, map[string]any{"metadata": meta})
+	}
+	return out, true, nil
+}
+
+func (k *controllerKubeReadInformer) listSecretNamesByLabel(namespace, labelSelector string) ([]string, bool, error) {
+	if !k.secretsReady() {
+		return nil, false, nil
+	}
+	sel, ok := parseInformerSelector(labelSelector)
+	if !ok {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	secretLister := k.secretLister
+	k.mu.Unlock()
+	items, err := secretLister.Secrets(strings.TrimSpace(namespace)).List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if name := strings.TrimSpace(item.Name); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, true, nil
+}
+
+func (k *controllerKubeReadInformer) listCloudNativePGClusterNamesByLabel(namespace, labelSelector string) ([]string, bool, error) {
+	if !k.cnpgClustersReady() {
+		return nil, false, nil
+	}
+	sel, ok := parseInformerSelector(labelSelector)
+	if !ok {
+		return nil, false, nil
+	}
+	k.mu.Lock()
+	lister := k.cnpgClusterLister
+	k.mu.Unlock()
+	items, err := lister.ByNamespace(strings.TrimSpace(namespace)).List(sel)
+	if err != nil {
+		return nil, false, err
+	}
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		u, ok := item.(*unstructured.Unstructured)
+		if !ok || u == nil {
+			continue
+		}
+		if name := strings.TrimSpace(u.GetName()); name != "" {
+			names = append(names, name)
+		}
+	}
+	return names, true, nil
 }

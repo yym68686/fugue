@@ -118,22 +118,25 @@ func validateBoundPhysicalQualitySnapshot(snapshot edgequality.Snapshot, evidenc
 			return errors.New("physical publication candidate gates differ from current route evidence")
 		}
 	}
-	observations := make(map[string]edgequality.Observation, len(derived.Observations))
-	for _, observation := range derived.Observations {
-		observations[observation.ID] = observation
+	observations := make(map[string]int, len(derived.Observations))
+	for i := range derived.Observations {
+		observations[derived.Observations[i].ID] = i
 	}
-	seen := map[string]bool{}
-	for _, observation := range snapshot.Observations {
+	seen := make([]bool, len(derived.Observations))
+	seenCount := 0
+	for i := range snapshot.Observations {
+		observation := &snapshot.Observations[i]
 		if observation.ClientSource != "public_tcp_info" && observation.ClientSource != "authenticated_client_probe" && observation.ServiceSource != "service_endpoint_tcp" && observation.CapacitySource != "kubelet_node_allocatable_v1" {
 			continue
 		}
-		bound, found := observations[observation.ID]
-		if !found || seen[observation.ID] || !reflect.DeepEqual(observation, bound) {
+		idx, found := observations[observation.ID]
+		if !found || seen[idx] || !equalQualityObservation(*observation, derived.Observations[idx]) {
 			return errors.New("physical publication measurement differs from captured network evidence")
 		}
-		seen[observation.ID] = true
+		seen[idx] = true
+		seenCount++
 	}
-	if len(seen) != len(observations) {
+	if seenCount != len(observations) {
 		return errors.New("physical publication omits captured network measurements")
 	}
 	return nil
@@ -141,4 +144,50 @@ func validateBoundPhysicalQualitySnapshot(snapshot edgequality.Snapshot, evidenc
 
 func sameQualityTime(left, right *time.Time) bool {
 	return left == nil && right == nil || left != nil && right != nil && left.Equal(*right)
+}
+
+func equalFloat64PtrExact(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func equalFloat64MapExact(a, b map[string]float64) bool {
+	if (a == nil) != (b == nil) || len(a) != len(b) {
+		return false
+	}
+	for k, av := range a {
+		bv, ok := b[k]
+		if !ok || av != bv {
+			return false
+		}
+	}
+	return true
+}
+
+func equalQualityObservation(a, b edgequality.Observation) bool {
+	return a.ID == b.ID &&
+		a.EdgeID == b.EdgeID &&
+		a.Hostname == b.Hostname &&
+		a.TrafficClass == b.TrafficClass &&
+		a.Scope == b.Scope &&
+		a.RouteGeneration == b.RouteGeneration &&
+		equalTimeExact(a.ObservedAt, b.ObservedAt) &&
+		a.ClientSource == b.ClientSource &&
+		a.ServiceSource == b.ServiceSource &&
+		a.ClientProbeRoundID == b.ClientProbeRoundID &&
+		a.NodeCapacityID == b.NodeCapacityID &&
+		a.ClientCohort == b.ClientCohort &&
+		a.CapacitySource == b.CapacitySource &&
+		a.RouteWitnessID == b.RouteWitnessID &&
+		equalFloat64PtrExact(a.ClientNetworkMS, b.ClientNetworkMS) &&
+		equalFloat64PtrExact(a.ServiceNetworkMS, b.ServiceNetworkMS) &&
+		equalFloat64PtrExact(a.UploadBPS, b.UploadBPS) &&
+		equalFloat64PtrExact(a.DownloadBPS, b.DownloadBPS) &&
+		equalFloat64PtrExact(a.ClientFailureRate, b.ClientFailureRate) &&
+		equalFloat64PtrExact(a.ServiceFailureRate, b.ServiceFailureRate) &&
+		equalFloat64PtrExact(a.CapacityUtilization, b.CapacityUtilization) &&
+		equalFloat64PtrExact(a.ClientRetransmissionRate, b.ClientRetransmissionRate) &&
+		equalFloat64MapExact(a.Diagnostics, b.Diagnostics)
 }

@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kuberuntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -137,6 +138,32 @@ func (c *clusterNodeClient) getKubernetesNode(ctx context.Context, path string, 
 			return err
 		}
 		return node.Unmarshal(message)
+	})
+}
+
+func (c *clusterNodeClient) getKubernetesServiceList(ctx context.Context, path string, services *corev1.ServiceList) error {
+	return c.getKubernetesCoreResource(ctx, path, "ServiceList", func(raw []byte, contentType string) error {
+		if contentType != kuberuntime.ContentTypeProtobuf {
+			return json.Unmarshal(raw, services)
+		}
+		message, err := kubernetesCoreProtobufMessage(raw, "ServiceList")
+		if err != nil {
+			return err
+		}
+		return services.Unmarshal(message)
+	})
+}
+
+func (c *clusterNodeClient) getKubernetesEndpointSliceList(ctx context.Context, path string, slices *discoveryv1.EndpointSliceList) error {
+	return c.getKubernetesCoreResource(ctx, path, "EndpointSliceList", func(raw []byte, contentType string) error {
+		if contentType != kuberuntime.ContentTypeProtobuf {
+			return json.Unmarshal(raw, slices)
+		}
+		message, err := kubernetesProtobufMessage(raw, discoveryv1.SchemeGroupVersion.WithKind("EndpointSliceList"))
+		if err != nil {
+			return err
+		}
+		return slices.Unmarshal(message)
 	})
 }
 

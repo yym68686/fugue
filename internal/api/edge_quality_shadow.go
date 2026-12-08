@@ -559,36 +559,77 @@ func bindPhysicalQualityEvidence(snapshot *edgequality.Snapshot, evidence dnsser
 		}
 	}
 	snapshot.Blockers = blockers
-	witnesses := map[string][]model.EdgeNetworkSample{}
-	for _, sample := range snapshot.NetworkSamples {
-		if sample.Source == "route_tls_witness_v1" && !sample.ObservedAt.After(snapshot.CapturedAt) && model.ValidateEdgeNetworkSample(sample) == nil {
-			key := sample.EdgeID + "\x00" + sample.BundleVersion
-			witnesses[key] = append(witnesses[key], sample)
+	type witnessKey struct {
+		edgeID        string
+		bundleVersion string
+	}
+	type candidateKey struct {
+		edgeID      string
+		edgeGroupID string
+	}
+	witnesses := make(map[witnessKey][]int, len(snapshot.Candidates)*2)
+	samplesByCandidate := make(map[candidateKey][]int, len(snapshot.Candidates))
+	for i := range snapshot.NetworkSamples {
+		sample := &snapshot.NetworkSamples[i]
+		if sample.ObservedAt.After(snapshot.CapturedAt) {
+			continue
+		}
+		isWitness := sample.Source == "route_tls_witness_v1"
+		matchesHostClass := sample.Hostname == snapshot.Hostname && sample.TrafficClass == snapshot.TrafficClass
+		if !isWitness && !matchesHostClass {
+			continue
+		}
+		if model.ValidateEdgeNetworkSample(*sample) != nil {
+			continue
+		}
+		if isWitness {
+			wk := witnessKey{edgeID: sample.EdgeID, bundleVersion: sample.BundleVersion}
+			witnesses[wk] = append(witnesses[wk], i)
+		}
+		if matchesHostClass {
+			ck := candidateKey{edgeID: sample.EdgeID, edgeGroupID: sample.EdgeGroupID}
+			samplesByCandidate[ck] = append(samplesByCandidate[ck], i)
 		}
 	}
+	if cap(snapshot.Observations) == 0 {
+		est := len(snapshot.NetworkSamples) + len(snapshot.NodeCapacitySamples)
+		if est > edgequality.MaxObservations {
+			est = edgequality.MaxObservations
+		}
+		if est > 0 {
+			snapshot.Observations = make([]edgequality.Observation, 0, est)
+		}
+	}
+	var matchedProofs [2]dnsserver.QualityRouteProof
 	for index := range snapshot.Candidates {
 		candidate := &snapshot.Candidates[index]
-		proofs := []dnsserver.QualityRouteProof{}
+		proofCount := 0
 		for _, proof := range evidence.Proofs {
 			if proof.EdgeID == candidate.EdgeID && proof.EdgeGroupID == candidate.EdgeGroupID && proof.Hostname == snapshot.Hostname && (snapshot.PathPrefix == "" || snapshot.PathPrefix == proof.Path) {
-				proofs = append(proofs, proof)
+				if proofCount < len(matchedProofs) {
+					matchedProofs[proofCount] = proof
+				}
+				proofCount++
+				if proofCount > 1 {
+					break
+				}
 			}
 		}
-		if len(proofs) != 1 {
+		if proofCount != 1 {
 			if !slices.Contains(candidate.HardGates, "exact_service_route_proof_not_unique") {
 				candidate.HardGates = append(candidate.HardGates, "exact_service_route_proof_not_unique")
 			}
 			continue
 		}
-		proof := proofs[0]
+		proof := matchedProofs[0]
 		candidate.RouteGeneration = proof.Proof.Digest
 		candidate.RouteProofVerified = true
 		checkedAt := proof.Proof.CheckedAt
 		candidate.ProofObservedAt = &checkedAt
-		for _, sample := range snapshot.NetworkSamples {
-			if model.ValidateEdgeNetworkSample(sample) != nil || sample.EdgeID != candidate.EdgeID || sample.EdgeGroupID != candidate.EdgeGroupID ||
-				sample.Hostname != proof.Hostname || sample.PathPrefix != proof.Path || sample.TrafficClass != snapshot.TrafficClass ||
-				sample.RouteDigest != proof.Proof.Digest || sample.ObservedAt.After(snapshot.CapturedAt) {
+		ck := candidateKey{edgeID: candidate.EdgeID, edgeGroupID: candidate.EdgeGroupID}
+		for _, si := range samplesByCandidate[ck] {
+			sample := snapshot.NetworkSamples[si]
+			if sample.PathPrefix != proof.Path || sample.RouteDigest != proof.Proof.Digest {
 				continue
 			}
 			if sample.Source == "route_tls_witness_v1" {
@@ -603,7 +644,9 @@ func bindPhysicalQualityEvidence(snapshot *edgequality.Snapshot, evidence dnsser
 			}
 			witnessID := ""
 			if sample.BundleVersion != proof.Proof.Version {
-				for _, witness := range witnesses[sample.EdgeID+"\x00"+sample.BundleVersion] {
+				wk := witnessKey{edgeID: sample.EdgeID, bundleVersion: sample.BundleVersion}
+				for _, wi := range witnesses[wk] {
+					witness := snapshot.NetworkSamples[wi]
 					if model.EdgeNetworkWitnessMatches(sample, witness) && (witnessID == "" || witness.ID < witnessID) {
 						witnessID = witness.ID
 					}

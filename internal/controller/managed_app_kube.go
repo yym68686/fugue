@@ -1485,6 +1485,11 @@ func (c *kubeClient) listDeploymentNamesByLabel(ctx context.Context, namespace, 
 }
 
 func (c *kubeClient) listCloudNativePGClusterNamesByLabel(ctx context.Context, namespace, labelSelector string) ([]string, error) {
+	if c != nil && c.shared {
+		if names, ok, err := sharedControllerKubeReadInformer.listCloudNativePGClusterNamesByLabel(c.effectiveNamespace(namespace), labelSelector); err == nil && ok {
+			return names, nil
+		}
+	}
 	names, err := c.listNamespacedResourceNames(ctx, "/apis/postgresql.cnpg.io/v1/namespaces/"+c.effectiveNamespace(namespace)+"/clusters", labelSelector)
 	if isKubernetesResourceNotFound(err) {
 		return nil, nil
@@ -1543,6 +1548,11 @@ func (c *kubeClient) listVolSyncReplicationSourceNamesByLabel(ctx context.Contex
 }
 
 func (c *kubeClient) listSecretNamesByLabel(ctx context.Context, namespace, labelSelector string) ([]string, error) {
+	if c != nil && c.shared {
+		if names, ok, err := sharedControllerKubeReadInformer.listSecretNamesByLabel(c.effectiveNamespace(namespace), labelSelector); err == nil && ok {
+			return names, nil
+		}
+	}
 	return c.listNamespacedResourceNames(ctx, "/api/v1/namespaces/"+c.effectiveNamespace(namespace)+"/secrets", labelSelector)
 }
 

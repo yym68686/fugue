@@ -4,7 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
+	"sync"
 	"unicode/utf8"
 )
 
@@ -13,10 +14,17 @@ import (
 // value, preserving numeric literals verbatim) without allocating intermediate
 // map[string]any or []any trees.
 func canonicalizeJSONBytes(src []byte) ([]byte, error) {
-	p := jsonCanonicalParser{src: src}
+	arena := jsonFieldArenaPool.Get().(*[]jsonObjectField)
+	p := jsonCanonicalParser{src: src, arena: (*arena)[:0]}
 	out := make([]byte, 0, len(src))
 	var err error
 	out, err = p.writeValue(out)
+	// Clear references before returning the scratch arena to the pool.
+	clear(p.arena[:cap(p.arena)])
+	if cap(p.arena) <= 16384 {
+		*arena = p.arena[:0]
+		jsonFieldArenaPool.Put(arena)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -27,13 +35,23 @@ func canonicalizeJSONBytes(src []byte) ([]byte, error) {
 	return out, nil
 }
 
+var jsonFieldArenaPool = sync.Pool{
+	New: func() any {
+		s := make([]jsonObjectField, 0, 256)
+		return &s
+	},
+}
+
 type jsonCanonicalParser struct {
-	src []byte
-	pos int
+	src   []byte
+	pos   int
+	arena []jsonObjectField
 }
 
 type jsonObjectField struct {
-	key        string
+	// keyBytes holds the unescaped UTF-8 key bytes (zero-copy slice of src
+	// when the raw key has no escape sequences, or decoded bytes otherwise).
+	keyBytes   []byte
 	rawKey     []byte
 	rawVal     []byte
 	needsCanon bool
@@ -104,8 +122,12 @@ func (p *jsonCanonicalParser) writeObject(dst []byte) ([]byte, error) {
 		return append(dst, '{', '}'), nil
 	}
 
-	var stackFields [16]jsonObjectField
-	fields := stackFields[:0]
+	base := len(p.arena)
+	defer func() {
+		clear(p.arena[base:])
+		p.arena = p.arena[:base]
+	}()
+
 	sorted := true
 	hasDup := false
 
@@ -119,7 +141,7 @@ func (p *jsonCanonicalParser) writeObject(dst []byte) ([]byte, error) {
 			return nil, err
 		}
 		rawKey := p.src[keyStart:p.pos]
-		keyStr, canonKey, err := decodeJSONKey(rawKey)
+		keyBytes, canonKey, err := decodeJSONKeyBytes(rawKey)
 		if err != nil {
 			return nil, err
 		}
@@ -137,16 +159,16 @@ func (p *jsonCanonicalParser) writeObject(dst []byte) ([]byte, error) {
 		}
 		rawVal := p.src[valStart:p.pos]
 
-		if len(fields) > 0 {
-			prev := fields[len(fields)-1].key
-			if keyStr < prev {
+		if len(p.arena) > base {
+			cmp := bytes.Compare(keyBytes, p.arena[len(p.arena)-1].keyBytes)
+			if cmp < 0 {
 				sorted = false
-			} else if keyStr == prev {
+			} else if cmp == 0 {
 				hasDup = true
 			}
 		}
-		fields = append(fields, jsonObjectField{
-			key:        keyStr,
+		p.arena = append(p.arena, jsonObjectField{
+			keyBytes:   keyBytes,
 			rawKey:     rawKey,
 			rawVal:     rawVal,
 			needsCanon: needsCanon,
@@ -166,12 +188,13 @@ func (p *jsonCanonicalParser) writeObject(dst []byte) ([]byte, error) {
 		p.pos++
 	}
 
+	fields := p.arena[base:]
 	if !sorted {
-		sort.SliceStable(fields, func(i, j int) bool {
-			return fields[i].key < fields[j].key
+		slices.SortStableFunc(fields, func(a, b jsonObjectField) int {
+			return bytes.Compare(a.keyBytes, b.keyBytes)
 		})
 		for i := 1; i < len(fields); i++ {
-			if fields[i].key == fields[i-1].key {
+			if bytes.Equal(fields[i].keyBytes, fields[i-1].keyBytes) {
 				hasDup = true
 				break
 			}
@@ -179,29 +202,36 @@ func (p *jsonCanonicalParser) writeObject(dst []byte) ([]byte, error) {
 	}
 	if hasDup {
 		// Mirror encoding/json decoding into map[string]any: last duplicate key wins.
-		dedup := fields[:0]
+		n := 0
 		for i := 0; i < len(fields); i++ {
-			if i+1 < len(fields) && fields[i].key == fields[i+1].key {
+			if i+1 < len(fields) && bytes.Equal(fields[i].keyBytes, fields[i+1].keyBytes) {
 				continue
 			}
-			dedup = append(dedup, fields[i])
+			fields[n] = fields[i]
+			n++
 		}
-		fields = dedup
+		clear(fields[n:])
+		p.arena = p.arena[:base+n]
 	}
 
+	end := len(p.arena)
 	dst = append(dst, '{')
-	for i := range fields {
-		if i > 0 {
+	for i := base; i < end; i++ {
+		if i > base {
 			dst = append(dst, ',')
 		}
-		dst = append(dst, fields[i].rawKey...)
+		// Copy field header before recursing so arena growth cannot invalidate references.
+		field := p.arena[i]
+		dst = append(dst, field.rawKey...)
 		dst = append(dst, ':')
-		if !fields[i].needsCanon {
-			dst = append(dst, fields[i].rawVal...)
+		if !field.needsCanon {
+			dst = append(dst, field.rawVal...)
 		} else {
-			sub := jsonCanonicalParser{src: fields[i].rawVal}
+			savedSrc, savedPos := p.src, p.pos
+			p.src, p.pos = field.rawVal, 0
 			var err error
-			dst, err = sub.writeValue(dst)
+			dst, err = p.writeValue(dst)
+			p.src, p.pos = savedSrc, savedPos
 			if err != nil {
 				return nil, err
 			}
@@ -408,18 +438,18 @@ func (p *jsonCanonicalParser) scanNumber() error {
 	return nil
 }
 
-func decodeJSONKey(rawKey []byte) (string, []byte, error) {
+func decodeJSONKeyBytes(rawKey []byte) ([]byte, []byte, error) {
 	inner := rawKey[1 : len(rawKey)-1]
 	if bytes.IndexByte(inner, '\\') < 0 && utf8.Valid(inner) {
-		return string(inner), rawKey, nil
+		return inner, rawKey, nil
 	}
 	var s string
 	if err := json.Unmarshal(rawKey, &s); err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	canonKey, err := json.Marshal(s)
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
-	return s, canonKey, nil
+	return []byte(s), canonKey, nil
 }

@@ -65,12 +65,21 @@ func (s *Service) reconcileCanonicalDrainDeadlines(ctx context.Context) error {
 		return err
 	}
 	var deployments kubeObjectList
-	query := url.Values{"labelSelector": {canonicalDrainLabel + "=true"}}
-	if _, err := client.doMetadataList(ctx, "/apis/apps/v1/deployments?"+query.Encode(), &deployments); err != nil {
-		return err
+	listedFromInformer := false
+	if client != nil && client.shared {
+		if cached, ok, cacheErr := sharedControllerKubeReadInformer.listCanonicalDrainDeployments(); cacheErr == nil && ok {
+			deployments.Items = cached
+			listedFromInformer = true
+		}
 	}
-	if deployments.Metadata.Continue != "" {
-		return fmt.Errorf("canonical drain checkpoint inventory is incomplete")
+	if !listedFromInformer {
+		query := url.Values{"labelSelector": {canonicalDrainLabel + "=true"}}
+		if _, err := client.doMetadataList(ctx, "/apis/apps/v1/deployments?"+query.Encode(), &deployments); err != nil {
+			return err
+		}
+		if deployments.Metadata.Continue != "" {
+			return fmt.Errorf("canonical drain checkpoint inventory is incomplete")
+		}
 	}
 	var firstErr error
 	for _, deployment := range deployments.Items {

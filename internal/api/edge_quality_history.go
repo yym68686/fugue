@@ -29,6 +29,8 @@ type historicalQualityPreparation struct {
 	orderOnce sync.Once
 	orderIdx  *preparedPublishedOrderIndex
 	orderOK   bool
+
+	inputErrLogOnce sync.Once
 }
 
 func (p *historicalQualityPreparation) publishedOrderIndex(ctx context.Context, s *Server) (*preparedPublishedOrderIndex, bool) {
@@ -54,7 +56,7 @@ func preparedHistoricalQualityAdmission(ctx context.Context, source qualityInput
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
-	if p == nil || !time.Now().Before(p.expires) || original && !p.original || !reflect.DeepEqual(p.source, source) {
+	if p == nil || !time.Now().Before(p.expires) || original && !p.original || !equalQualityInputSource(p.source, source) {
 		return true, store.ErrConflict
 	}
 	return true, p.runtimeErr
@@ -190,7 +192,13 @@ func (s *Server) bindHistoricalQualityEvidence(ctx context.Context, snapshot *ed
 	facts, err := s.historicalQualityFacts(ctx, source, nodeID, edgequality.DNSHostname(*snapshot))
 	if err != nil {
 		if s.log != nil {
-			s.log.Printf("historical quality input unavailable artifact=%s input=%s: %v", parent.ID, digest, err)
+			if p, prepared := ctx.Value(historicalQualityPreparationKey{}).(*historicalQualityPreparation); prepared && p != nil && err == p.inputErr {
+				p.inputErrLogOnce.Do(func() {
+					s.log.Printf("historical quality input unavailable artifact=%s input=%s: %v", parent.ID, digest, err)
+				})
+			} else {
+				s.log.Printf("historical quality input unavailable artifact=%s input=%s: %v", parent.ID, digest, err)
+			}
 		}
 		return
 	}

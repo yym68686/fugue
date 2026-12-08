@@ -118,7 +118,7 @@ func (s *Server) resolvePublicFrontBinding(ctx context.Context, client *clusterN
 	}
 	if service == nil {
 		var services corev1.ServiceList
-		if client.doJSON(ctx, http.MethodGet, base+"/services?limit=256", &services) != nil || services.Continue != "" {
+		if client.getKubernetesServiceList(ctx, base+"/services?limit=256", &services) != nil || services.Continue != "" {
 			return publicFrontBinding{}, publicFrontBindingError("runtime_inventory_unavailable")
 		}
 		service, err = publicFrontService(services.Items, node, s.controlPlaneNamespace)
@@ -168,7 +168,7 @@ func (s *Server) resolvePublicFrontBinding(ctx context.Context, client *clusterN
 		}
 	}
 	if !epFromInformer {
-		if client.doJSON(ctx, http.MethodGet, slicePath, &endpoints) != nil || endpoints.Continue != "" || !dnsBackendEndpointsMatch(*service, *pod, endpoints.Items, true) {
+		if client.getKubernetesEndpointSliceList(ctx, slicePath, &endpoints) != nil || endpoints.Continue != "" || !dnsBackendEndpointsMatch(*service, *pod, endpoints.Items, true) {
 			return publicFrontBinding{}, publicFrontBindingError("serving_endpoints_identity")
 		}
 	}
@@ -178,13 +178,13 @@ func (s *Server) resolvePublicFrontBinding(ctx context.Context, client *clusterN
 
 func (b publicFrontBinding) verifiedBackend(ctx context.Context, client *clusterNodeClient, node model.EdgeNode) (*model.EdgeClientNetworkBackend, error) {
 	var currentServices corev1.ServiceList
-	var currentPod corev1.Pod
+	var currentPod kubernetesObjectRevision
 	var currentEndpoints discoveryv1.EndpointSliceList
-	if client.doJSON(ctx, http.MethodGet, b.base+"/services?limit=256", &currentServices) != nil || currentServices.Continue != "" || client.doJSON(ctx, http.MethodGet, b.base+"/pods/"+url.PathEscape(b.pod.Name), &currentPod) != nil || client.doJSON(ctx, http.MethodGet, b.slicePath, &currentEndpoints) != nil || currentEndpoints.Continue != "" {
+	if client.getKubernetesServiceList(ctx, b.base+"/services?limit=256", &currentServices) != nil || currentServices.Continue != "" || client.getKubernetesObjectRevision(ctx, b.base+"/pods/"+url.PathEscape(b.pod.Name), "Pod", &currentPod) != nil || client.getKubernetesEndpointSliceList(ctx, b.slicePath, &currentEndpoints) != nil || currentEndpoints.Continue != "" {
 		return nil, publicFrontBindingError("runtime_recheck_unavailable")
 	}
 	current, err := publicFrontService(currentServices.Items, node, b.service.Namespace)
-	if err != nil || current.UID != b.service.UID || current.ResourceVersion != b.service.ResourceVersion || currentPod.UID != b.pod.UID || currentPod.ResourceVersion != b.pod.ResourceVersion || !reflect.DeepEqual(currentEndpoints.Items, b.endpoints) {
+	if err != nil || current.UID != b.service.UID || current.ResourceVersion != b.service.ResourceVersion || !currentPod.matches(b.pod) || !reflect.DeepEqual(currentEndpoints.Items, b.endpoints) {
 		return nil, publicFrontBindingError("runtime_changed_during_observation")
 	}
 	digest, err := platformconfig.Digest(b.endpoints)

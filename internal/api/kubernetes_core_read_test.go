@@ -11,6 +11,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kuberuntime "k8s.io/apimachinery/pkg/runtime"
 )
@@ -180,6 +181,93 @@ func TestNodeCapacitySummaryOnlyRetriesExplicitRejection(t *testing.T) {
 			success := tc.first == 200 || tc.calls == 2
 			if (err == nil) != success || calls != tc.calls || success && !reflect.DeepEqual(got, &sample.Node) {
 				t.Fatalf("unexpected summary result: %+v err=%v calls=%d", got, err, calls)
+			}
+		})
+	}
+}
+
+func TestKubernetesServiceAndEndpointSliceListProtobufNegotiation(t *testing.T) {
+	_, svc, _, slices := publicNetworkFixture()
+	svcList := corev1.ServiceList{
+		TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ServiceList"},
+		Items:    []corev1.Service{svc},
+	}
+	slices.TypeMeta = metav1.TypeMeta{APIVersion: "discovery.k8s.io/v1", Kind: "EndpointSliceList"}
+	svcProto := coreReadWire(t, &svcList)
+	sliceProto := coreReadWire(t, &slices)
+	wrongKind := coreReadWire(t, &corev1.PodList{TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "PodList"}})
+	svcList.TypeMeta = metav1.TypeMeta{}
+	slices.TypeMeta = metav1.TypeMeta{}
+
+	for _, mode := range []string{"protobuf", "json", "fallback", "wrong_kind"} {
+		t.Run("services_"+mode, func(t *testing.T) {
+			calls := 0
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				switch mode {
+				case "fallback":
+					if calls == 1 {
+						w.WriteHeader(http.StatusNotAcceptable)
+						return
+					}
+					fallthrough
+				case "json":
+					_ = json.NewEncoder(w).Encode(svcList)
+				case "wrong_kind":
+					w.Header().Set("Content-Type", kuberuntime.ContentTypeProtobuf)
+					_, _ = w.Write(wrongKind)
+				default:
+					w.Header().Set("Content-Type", kuberuntime.ContentTypeProtobuf)
+					_, _ = w.Write(svcProto)
+				}
+			}))
+			defer ts.Close()
+			c := &clusterNodeClient{baseURL: ts.URL, client: ts.Client()}
+			var got corev1.ServiceList
+			err := c.getKubernetesServiceList(t.Context(), "/api/v1/namespaces/system/services?limit=256", &got)
+			if mode == "wrong_kind" {
+				if err == nil {
+					t.Fatal("wrong kind succeeded")
+				}
+				return
+			}
+			if err != nil || len(got.Items) != 1 || got.Items[0].UID != svc.UID || got.Items[0].ResourceVersion != svc.ResourceVersion {
+				t.Fatalf("unexpected ServiceList: err=%v got=%+v", err, got)
+			}
+		})
+		t.Run("endpointslices_"+mode, func(t *testing.T) {
+			calls := 0
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				switch mode {
+				case "fallback":
+					if calls == 1 {
+						w.WriteHeader(http.StatusNotAcceptable)
+						return
+					}
+					fallthrough
+				case "json":
+					_ = json.NewEncoder(w).Encode(slices)
+				case "wrong_kind":
+					w.Header().Set("Content-Type", kuberuntime.ContentTypeProtobuf)
+					_, _ = w.Write(wrongKind)
+				default:
+					w.Header().Set("Content-Type", kuberuntime.ContentTypeProtobuf)
+					_, _ = w.Write(sliceProto)
+				}
+			}))
+			defer ts.Close()
+			c := &clusterNodeClient{baseURL: ts.URL, client: ts.Client()}
+			var got discoveryv1.EndpointSliceList
+			err := c.getKubernetesEndpointSliceList(t.Context(), "/apis/discovery.k8s.io/v1/namespaces/system/endpointslices?limit=256", &got)
+			if mode == "wrong_kind" {
+				if err == nil {
+					t.Fatal("wrong kind succeeded")
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got.Items, slices.Items) {
+				t.Fatalf("unexpected EndpointSliceList: err=%v got=%+v", err, got)
 			}
 		})
 	}

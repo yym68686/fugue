@@ -165,7 +165,7 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 	}
 	if !svcFromInformer {
 		query := url.Values{"labelSelector": {"app.kubernetes.io/managed-by=" + dnsTransportManager}, "limit": {"256"}}
-		if readDNSBackendMetadata(ctx, client, claims.NodeID, "service_list", base+"/services?"+query.Encode(), &services) != nil || services.Continue != "" {
+		if readDNSBackendServiceList(ctx, client, claims.NodeID, "service_list", base+"/services?"+query.Encode(), &services) != nil || services.Continue != "" {
 			return http.StatusServiceUnavailable
 		}
 	}
@@ -208,7 +208,7 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 		}
 	}
 	if !epFromInformer {
-		if readDNSBackendMetadata(ctx, client, claims.NodeID, "endpoints", slicePath, &endpoints) != nil || endpoints.Continue != "" {
+		if readDNSBackendEndpointSlices(ctx, client, claims.NodeID, "endpoints", slicePath, &endpoints) != nil || endpoints.Continue != "" {
 			return http.StatusServiceUnavailable
 		}
 	}
@@ -227,7 +227,7 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 	var currentEndpoints discoveryv1.EndpointSliceList
 	if readDNSBackendRevision(ctx, client, claims.NodeID, "pod_recheck", base+"/pods/"+url.PathEscape(pod.Name), "Pod", &currentPod) != nil ||
 		readDNSBackendRevision(ctx, client, claims.NodeID, "service_recheck", base+"/services/"+url.PathEscape(selected.Name), "Service", &currentService) != nil ||
-		readDNSBackendMetadata(ctx, client, claims.NodeID, "endpoints_recheck", slicePath, &currentEndpoints) != nil || currentEndpoints.Continue != "" {
+		readDNSBackendEndpointSlices(ctx, client, claims.NodeID, "endpoints_recheck", slicePath, &currentEndpoints) != nil || currentEndpoints.Continue != "" {
 		return http.StatusServiceUnavailable
 	}
 	if !currentPod.matches(pod) || !currentService.matches(selected) || !reflect.DeepEqual(endpoints.Items, currentEndpoints.Items) {
@@ -244,6 +244,18 @@ func (s *Server) inspectDNSBackendTransport(ctx context.Context, claims platform
 func readDNSBackendMetadata(ctx context.Context, client *clusterNodeClient, node, stage, path string, out any) error {
 	return observeDNSBackendMetadataRead(ctx, node, stage, func() error {
 		return client.doJSON(ctx, http.MethodGet, path, out)
+	})
+}
+
+func readDNSBackendServiceList(ctx context.Context, client *clusterNodeClient, node, stage, path string, out *corev1.ServiceList) error {
+	return observeDNSBackendMetadataRead(ctx, node, stage, func() error {
+		return client.getKubernetesServiceList(ctx, path, out)
+	})
+}
+
+func readDNSBackendEndpointSlices(ctx context.Context, client *clusterNodeClient, node, stage, path string, out *discoveryv1.EndpointSliceList) error {
+	return observeDNSBackendMetadataRead(ctx, node, stage, func() error {
+		return client.getKubernetesEndpointSliceList(ctx, path, out)
 	})
 }
 
