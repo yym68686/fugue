@@ -15,8 +15,8 @@ import (
 	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/runtime"
-	"fugue/internal/workspacefs"
 	"fugue/internal/workloadidentity"
+	"fugue/internal/workspacefs"
 )
 
 type fakeIsolatedFilesystemExecutor struct {

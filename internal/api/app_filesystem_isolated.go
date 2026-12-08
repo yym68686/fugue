@@ -180,7 +180,6 @@ func (e *kubeIsolatedFilesystemExecutor) ExecuteIsolatedFilesystem(ctx context.C
 	})
 }
 
-
 func runIsolatedFilesystemHelperStream(
 	ctx context.Context,
 	podName string,

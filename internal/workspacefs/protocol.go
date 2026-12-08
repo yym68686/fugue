@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	MaxReadBytes  = 10 * 1024 * 1024
-	MaxWriteBytes = 10 * 1024 * 1024
+	MaxReadBytes   = 10 * 1024 * 1024
+	MaxWriteBytes  = 10 * 1024 * 1024
 	MaxTreeEntries = 4096
 	MaxPathDepth   = 64
 
@@ -63,16 +63,16 @@ type TreeEntry struct {
 }
 
 type HelperResponse struct {
-	OK          bool        `json:"ok"`
-	ErrorCode   string      `json:"error_code,omitempty"`
-	Error       string      `json:"error,omitempty"`
-	Entries     []TreeEntry `json:"entries,omitempty"`
-	Size        int64       `json:"size,omitempty"`
-	Mode        uint32      `json:"mode,omitempty"`
-	ModifiedAt  time.Time   `json:"modified_at,omitempty"`
-	ContentLen  int64       `json:"content_len,omitempty"`
-	Truncated   bool        `json:"truncated,omitempty"`
-	Deleted     bool        `json:"deleted,omitempty"`
+	OK         bool        `json:"ok"`
+	ErrorCode  string      `json:"error_code,omitempty"`
+	Error      string      `json:"error,omitempty"`
+	Entries    []TreeEntry `json:"entries,omitempty"`
+	Size       int64       `json:"size,omitempty"`
+	Mode       uint32      `json:"mode,omitempty"`
+	ModifiedAt time.Time   `json:"modified_at,omitempty"`
+	ContentLen int64       `json:"content_len,omitempty"`
+	Truncated  bool        `json:"truncated,omitempty"`
+	Deleted    bool        `json:"deleted,omitempty"`
 }
 
 // BusinessRelativePath rejects aliases and protected components before the

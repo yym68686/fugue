@@ -179,14 +179,14 @@ func ServeOnce(in io.Reader, out io.Writer) error {
 
 func writeMappedError(out io.Writer, err error) error {
 	switch {
-	case errors.Is(err, ErrProtected):
-		return writeErrorResponse(out, ErrorCodeProtected, "protected filesystem path")
-	case errors.Is(err, ErrNotFound):
-		return writeErrorResponse(out, ErrorCodeNotFound, "path not found")
-	case errors.Is(err, ErrNotDirectory):
-		return writeErrorResponse(out, ErrorCodeNotDirectory, "path must reference a directory")
 	case errors.Is(err, ErrIsDirectory):
 		return writeErrorResponse(out, ErrorCodeIsDirectory, "path must reference a file")
+	case errors.Is(err, ErrNotDirectory):
+		return writeErrorResponse(out, ErrorCodeNotDirectory, "path must reference a directory")
+	case errors.Is(err, ErrNotFound):
+		return writeErrorResponse(out, ErrorCodeNotFound, "path not found")
+	case errors.Is(err, ErrProtected):
+		return writeErrorResponse(out, ErrorCodeProtected, "protected filesystem path")
 	case errors.Is(err, ErrParentMissing):
 		return writeErrorResponse(out, ErrorCodeParentMissing, "parent directory does not exist")
 	case errors.Is(err, ErrConflict):

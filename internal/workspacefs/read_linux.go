@@ -51,7 +51,7 @@ func ReadFile(root *os.File, name string, limit int64, reserved []string) ([]byt
 		return nil, nil, err
 	}
 	if pinned.Mode&unix.S_IFMT == unix.S_IFDIR {
-		return nil, nil, ErrIsDirectory
+		return nil, nil, fmt.Errorf("%w: %w", ErrIsDirectory, ErrProtected)
 	}
 	if !unaliasedRegularFile(pinned) {
 		return nil, nil, ErrProtected
@@ -96,7 +96,7 @@ func ReadDirectFile(mountPath string, limit int64) ([]byte, fs.FileInfo, error) 
 		return nil, nil, err
 	}
 	if pinned.Mode&unix.S_IFMT == unix.S_IFDIR {
-		return nil, nil, ErrIsDirectory
+		return nil, nil, fmt.Errorf("%w: %w", ErrIsDirectory, ErrProtected)
 	}
 	if !unaliasedRegularFile(pinned) {
 		return nil, nil, ErrProtected
