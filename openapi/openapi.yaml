@@ -8291,6 +8291,8 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        '403':
+          $ref: "#/components/responses/AppResourceForbidden"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/apps/import-github:
@@ -9051,6 +9053,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppReleaseResponse"
+        '403':
+          $ref: "#/components/responses/AppResourceForbidden"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/apps/{id}/release-attempts:
@@ -12020,6 +12024,7 @@ paths:
     post:
       operationId: rebuildApp
       summary: Rebuild App
+      description: Rebuild from the app's configured origin. An image_ref override is accepted only for a docker-image origin. For other origins a non-null image_ref returns 400 before an operation is queued.
       tags: [Apps]
       x-fugue-handler: handleRebuildApp
       security:
@@ -12039,6 +12044,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/AppRebuildResponse"
+        '400':
+          $ref: "#/components/responses/ErrorResponse"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/apps/{id}/deploy:
@@ -12076,6 +12083,8 @@ paths:
                 $ref: "#/components/schemas/OperationResponse"
         '400':
           $ref: "#/components/responses/ErrorResponse"
+        '403':
+          $ref: "#/components/responses/AppResourceForbidden"
         default:
           $ref: "#/components/responses/ErrorResponse"
   /v1/apps/{id}/runtime-state:
@@ -17692,6 +17701,17 @@ components:
         details:
           type: object
           additionalProperties: true
+          properties:
+            conflicting_fields:
+              type: array
+              description: Dot-separated request field paths that conflict with Fugue-managed resources or policy.
+              items:
+                type: string
+            omit_fields:
+              type: array
+              description: Dot-separated request field paths to omit to use the Fugue-managed allocation and policy.
+              items:
+                type: string
     BackupCredentials:
       type: object
       additionalProperties: false
@@ -35994,6 +36014,7 @@ components:
           type: string
         image_ref:
           type: string
+          description: Replacement image reference. Supported only for an app with a docker-image origin.
         source_dir:
           type: string
         dockerfile_path:
@@ -42564,6 +42585,12 @@ components:
         Retry-After:
           description: Suggested delay in seconds when a trusted heartbeat admission lock is busy.
           schema: {type: integer, minimum: 1}
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    AppResourceForbidden:
+      description: The caller lacks permission or the request conflicts with Fugue-managed resources. For resource conflicts, details.conflicting_fields identifies the mismatches and details.omit_fields identifies which fields to omit. Omitting the listed fields preserves the platform allocation and policy on existing apps.
       content:
         application/json:
           schema:

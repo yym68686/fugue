@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -61,6 +62,12 @@ func (s *Server) handleRebuildApp(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	sourceType := strings.TrimSpace(baselineSource.Type)
+	if req.ImageRef != nil && sourceType != model.AppSourceTypeDockerImage {
+		httpx.WriteError(w, http.StatusBadRequest, fmt.Sprintf("image_ref is supported only for a docker-image origin; this app has origin %q. Omit image_ref to rebuild from the configured source", sourceType))
+		return
+	}
+
 	branch := strings.TrimSpace(baselineSource.RepoBranch)
 	if req.Branch != nil {
 		branch = strings.TrimSpace(*req.Branch)
@@ -102,7 +109,7 @@ func (s *Server) handleRebuildApp(w http.ResponseWriter, r *http.Request) {
 		source   model.AppSource
 		buildErr error
 	)
-	switch strings.TrimSpace(baselineSource.Type) {
+	switch sourceType {
 	case model.AppSourceTypeDockerImage:
 		imageRef := strings.TrimSpace(baselineSource.ImageRef)
 		if req.ImageRef != nil {

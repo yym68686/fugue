@@ -235,6 +235,33 @@ func TestRebuildAppQueuesImportForUploadSource(t *testing.T) {
 	}
 }
 
+func TestRebuildAppRejectsImageOverrideForSourceBackedApps(t *testing.T) {
+	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
+	upload, err := s.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", mustTarGz(t, map[string]string{"Dockerfile": "FROM scratch"}))
+	if err != nil {
+		t.Fatalf("create source upload: %v", err)
+	}
+	for _, source := range []model.AppSource{
+		{Type: model.AppSourceTypeUpload, UploadID: upload.ID, BuildStrategy: model.AppBuildStrategyDockerfile},
+		{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", BuildStrategy: model.AppBuildStrategyDockerfile},
+	} {
+		t.Run(source.Type, func(t *testing.T) {
+			app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-"+source.Type, source)
+			recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{
+				"image_ref": "ghcr.io/example/demo:new",
+			})
+			if recorder.Code != http.StatusBadRequest ||
+				!strings.Contains(recorder.Body.String(), "image_ref is supported only for a docker-image origin") {
+				t.Fatalf("expected an actionable 400, got %d %s", recorder.Code, recorder.Body.String())
+			}
+			ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
+			if err != nil || len(ops) != 0 {
+				t.Fatalf("image override queued operations or failed listing: count=%d err=%v", len(ops), err)
+			}
+		})
+	}
+}
+
 func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 	t.Parallel()
 
@@ -245,7 +272,8 @@ func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 		ResolvedImageRef: "registry.example.com/fugue-apps/demo-image:image-abc123",
 	})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil)
+	const replacement = "ghcr.io/example/demo:new"
+	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{"image_ref": replacement})
 	if recorder.Code != http.StatusAccepted {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
 	}
@@ -263,8 +291,8 @@ func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 	if response.Build.SourceType != model.AppSourceTypeDockerImage {
 		t.Fatalf("expected build source type %q, got %q", model.AppSourceTypeDockerImage, response.Build.SourceType)
 	}
-	if response.Build.ImageRef != "ghcr.io/example/demo:1.2.3" {
-		t.Fatalf("expected build image_ref to match saved source, got %q", response.Build.ImageRef)
+	if response.Build.ImageRef != replacement {
+		t.Fatalf("expected build image_ref to match requested override, got %q", response.Build.ImageRef)
 	}
 	if response.Build.ResolvedImageRef != "" {
 		t.Fatalf("expected queued rebuild resolved image ref to be empty, got %q", response.Build.ResolvedImageRef)
@@ -283,7 +311,7 @@ func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 	if op.DesiredSource.Type != model.AppSourceTypeDockerImage {
 		t.Fatalf("expected queued source type %q, got %q", model.AppSourceTypeDockerImage, op.DesiredSource.Type)
 	}
-	if op.DesiredSource.ImageRef != "ghcr.io/example/demo:1.2.3" {
+	if op.DesiredSource.ImageRef != replacement {
 		t.Fatalf("expected queued image_ref ghcr.io/example/demo:1.2.3, got %q", op.DesiredSource.ImageRef)
 	}
 }

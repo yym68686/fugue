@@ -1174,7 +1174,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, &req.Spec, model.AppSpec{}) {
+	if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, &req.Spec, model.AppSpec{}, "spec") {
 		return
 	}
 	if err := model.ValidateAppStartupTCPDependencies(req.Spec.StartupTCPDependencies); err != nil {
@@ -1265,7 +1265,7 @@ func (s *Server) handleDeployApp(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, req.Spec, appResourceBaseline(app)) {
+		if !canManageServiceResources(principal) && !acceptTenantResourceSpec(w, req.Spec, appResourceBaseline(app), "spec") {
 			return
 		}
 		spec = cloneAppSpec(*req.Spec)

@@ -3,8 +3,11 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 
+	"fugue/internal/httpx"
 	"fugue/internal/model"
 	"fugue/internal/store"
 )
@@ -32,7 +35,7 @@ func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
 		Replicas: 2,
 		Postgres: &model.AppPostgresSpec{Database: "app"},
 	}
-	if !acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current) {
+	if !acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec") {
 		t.Fatal("omitting Fugue's resource fields must be allowed")
 	}
 	if !resourceSpecsEqual(proposed.Resources, current.Resources) ||
@@ -43,23 +46,30 @@ func TestTenantResourceSpecKeepsPlatformAllocation(t *testing.T) {
 		t.Fatalf("unexpected inherited spec: %+v", proposed)
 	}
 	proposed.Postgres.RuntimeResources = model.CloneResourceSpec(current.Postgres.RuntimeResources)
-	if !acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current) {
+	if !acceptTenantResourceSpec(httptest.NewRecorder(), &proposed, current, "spec") {
 		t.Fatal("echoing the current full spec must be allowed")
 	}
-	for _, edit := range []func(*model.AppSpec){
-		func(spec *model.AppSpec) { spec.Resources.CPULimitMilliCores = 1000 },
-		func(spec *model.AppSpec) { spec.RightSizing.Mode = model.AppRightSizingModeDisabled },
-		func(spec *model.AppSpec) { spec.WorkloadClass = model.WorkloadClassCritical },
-		func(spec *model.AppSpec) { spec.Postgres.Resources.MemoryMebibytes = 2048 },
-		func(spec *model.AppSpec) { spec.Postgres.RuntimeResources = &model.ResourceSpec{MemoryMebibytes: 2048} },
-	} {
-		spec := cloneAppSpec(proposed)
-		edit(&spec)
-		w := httptest.NewRecorder()
-		if acceptTenantResourceSpec(w, &spec, current) || w.Code != http.StatusForbidden {
-			t.Fatalf("tenant override accepted: %+v", spec)
-		}
+	spec := cloneAppSpec(proposed)
+	spec.Resources.CPULimitMilliCores = 1000
+	spec.RightSizing.Mode = model.AppRightSizingModeDisabled
+	spec.WorkloadClass = model.WorkloadClassCritical
+	spec.Postgres.Resources.MemoryMebibytes = 2048
+	spec.Postgres.RuntimeResources = model.CloneResourceSpec(current.Postgres.RuntimeResources)
+	spec.Postgres.RuntimeResources.CPUMilliCores = 200
+	w := httptest.NewRecorder()
+	if acceptTenantResourceSpec(w, &spec, current, "spec") || w.Code != http.StatusForbidden {
+		t.Fatalf("tenant override accepted: %+v", spec)
 	}
+	assertResourceConflictDetails(t, w,
+		[]string{
+			"spec.resources.cpu_limit_millicores",
+			"spec.right_sizing.mode",
+			"spec.workload_class",
+			"spec.postgres.resources.memory_mebibytes",
+			"spec.postgres.runtime_resources.cpu_millicores",
+		},
+		[]string{"spec.resources", "spec.right_sizing", "spec.workload_class", "spec.postgres.resources", "spec.postgres.runtime_resources"},
+	)
 }
 
 func TestServiceResourceAuthorityAtAPI(t *testing.T) {
@@ -74,19 +84,24 @@ func TestServiceResourceAuthorityAtAPI(t *testing.T) {
 		method string
 		path   string
 		body   any
+		fields []string
+		omit   []string
 	}{
-		{http.MethodPost, "/v1/apps", map[string]any{"spec": map[string]any{"resources": override}}},
-		{http.MethodPost, "/v1/backing-services", map[string]any{"spec": postgresOverride}},
-		{http.MethodPost, "/v1/apps/import-image", postgresOverride},
-		{http.MethodPost, "/v1/apps/import-github", postgresOverride},
-		{http.MethodPost, base + "/deploy", map[string]any{"spec": map[string]any{"resources": override}}},
-		{http.MethodPost, base + "/releases", map[string]any{"spec_snapshot": map[string]any{"resources": override}}},
-		{http.MethodPost, base + "/resources/apply-recommendation", nil},
-		{http.MethodPatch, base, map[string]any{"right_sizing": map[string]any{"mode": "disabled"}}},
+		{http.MethodPost, "/v1/apps", map[string]any{"spec": map[string]any{"resources": override}}, []string{"spec.resources"}, []string{"spec.resources"}},
+		{http.MethodPost, "/v1/backing-services", map[string]any{"spec": postgresOverride}, nil, nil},
+		{http.MethodPost, "/v1/apps/import-image", postgresOverride, nil, nil},
+		{http.MethodPost, "/v1/apps/import-github", postgresOverride, nil, nil},
+		{http.MethodPost, base + "/deploy", map[string]any{"spec": map[string]any{"resources": override}}, []string{"spec.resources.cpu_millicores", "spec.resources.memory_mebibytes"}, []string{"spec.resources"}},
+		{http.MethodPost, base + "/releases", map[string]any{"spec_snapshot": map[string]any{"resources": override}}, []string{"spec_snapshot.resources.cpu_millicores", "spec_snapshot.resources.memory_mebibytes"}, []string{"spec_snapshot.resources"}},
+		{http.MethodPost, base + "/resources/apply-recommendation", nil, nil, nil},
+		{http.MethodPatch, base, map[string]any{"right_sizing": map[string]any{"mode": "disabled"}}, nil, nil},
 	} {
 		response := performJSONRequest(t, server, tc.method, tc.path, tenantKey, tc.body)
 		if response.Code != http.StatusForbidden {
 			t.Fatalf("%s %s: got %d: %s", tc.method, tc.path, response.Code, response.Body.String())
+		}
+		if tc.fields != nil {
+			assertResourceConflictDetails(t, response, tc.fields, tc.omit)
 		}
 	}
 	spec := cloneAppSpec(app.Spec)
@@ -113,5 +128,24 @@ func TestServiceResourceAuthorityAtAPI(t *testing.T) {
 	mustDecodeJSON(t, response, &payload)
 	if got := payload.Operation.DesiredSpec; got == nil || !resourceSpecsEqual(got.Resources, &override) {
 		t.Fatalf("platform key could not override the allocation: %+v", got)
+	}
+}
+
+func assertResourceConflictDetails(t *testing.T, w *httptest.ResponseRecorder, fields, omit []string) {
+	t.Helper()
+	var response struct {
+		httpx.ErrorResponse
+		Details struct {
+			Fields []string `json:"conflicting_fields"`
+			Omit   []string `json:"omit_fields"`
+		} `json:"details"`
+	}
+	mustDecodeJSON(t, w, &response)
+	if response.Code != "permission_denied" ||
+		!reflect.DeepEqual(response.Details.Fields, fields) ||
+		!reflect.DeepEqual(response.Details.Omit, omit) ||
+		!strings.Contains(response.Error, strings.Join(fields, ", ")) ||
+		!strings.Contains(response.Error, "omit "+strings.Join(omit, ", ")) {
+		t.Fatalf("unexpected resource conflict response: %s", w.Body.String())
 	}
 }

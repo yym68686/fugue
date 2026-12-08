@@ -171,7 +171,7 @@ func (s *Server) handleCreateAppRelease(w http.ResponseWriter, r *http.Request) 
 			}
 			baseline = appResourceBaseline(current)
 		}
-		if !acceptTenantResourceSpec(w, req.SpecSnapshot, baseline) {
+		if !acceptTenantResourceSpec(w, req.SpecSnapshot, baseline, "spec_snapshot") {
 			return
 		}
 	}
