@@ -22,9 +22,12 @@ type readinessCheckResult struct {
 func (s *Server) readinessCheckResults(ctx context.Context) map[string]readinessCheckResult {
 	results := map[string]readinessCheckResult{}
 
-	storeCtx, cancelStore := context.WithTimeout(ctx, 3*time.Second)
-	defer cancelStore()
-	if err := s.store.CheckReadiness(storeCtx); err != nil {
+	_, storeErr, _ := s.readinessStoreFlight.Do("store", func() (any, error) {
+		storeCtx, cancelStore := context.WithTimeout(ctx, 3*time.Second)
+		defer cancelStore()
+		return nil, s.store.CheckReadiness(storeCtx)
+	})
+	if err := storeErr; err != nil {
 		results["store"] = readinessCheckResult{
 			Status:   "error",
 			Message:  err.Error(),

@@ -129,3 +129,108 @@ func TestNeutralControlUsesOnlyBoundPodExchange(t *testing.T) {
 		})
 	}
 }
+
+func TestRouteIntentClientCachesPodCredentialAndSupportsETag304(t *testing.T) {
+	currentNow := time.Now().UTC()
+	snapshot := routeIntentFixture()
+	d := "sha256:" + strings.Repeat("a", 64)
+	snapshot.TrafficRelease = &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: "parent", ReleaseSetDigest: d, ReleaseSetGeneration: "parent-gen", RouteArtifactID: "route", RouteArtifactDigest: d, RouteArtifactGeneration: snapshot.Generation, RouteArtifactSequence: 1, ReleaseID: "release", ReleaseChannel: "gray", FencingToken: 1, ScopeKey: "global", IntentDigest: d, PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "compiler", ProjectionDigest: trafficbinding.ProjectionDigest(snapshot), CanaryRuleRef: "cohort=first", EdgeGroupIDs: []string{"cell-a"}}
+
+	var exchangeCalls, routeCalls, notModifiedCalls atomic.Int32
+	var rejectToken atomic.Bool
+	server, ca, name, address := newRouteIntentTLSServer(t, currentNow, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case routeIntentIdentityPath:
+			n := exchangeCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			id := map[string]any{
+				"token":          "cell-component-token-" + strconv.Itoa(int(n)),
+				"component":      "edge-control",
+				"node_id":        "node-a",
+				"authority_id":   "cell-a",
+				"consumer_id":    "edge-control:cell-a:node-a",
+				"scope_key":      "global",
+				"artifact_kinds": []string{"edge_route_intent"},
+				"expires_at":     currentNow.Add(2 * time.Minute),
+			}
+			_ = json.NewEncoder(w).Encode(id)
+		case RouteIntentPathV1:
+			routeCalls.Add(1)
+			if rejectToken.Load() && r.Header.Get("Authorization") == "Bearer cell-component-token-1" {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			etag := strconv.Quote(snapshot.Generation)
+			w.Header().Set("ETag", etag)
+			w.Header().Set(RouteIntentGenerationHeader, snapshot.Generation)
+			if r.Header.Get("If-None-Match") == etag {
+				notModifiedCalls.Add(1)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(snapshot)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	file := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(file, []byte("pod-bound-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewRouteIntentClient(RouteIntentClientConfig{
+		Endpoint:       server.URL + RouteIntentPathV1,
+		EdgeGroupID:    "cell-a",
+		PodTokenFile:   file,
+		IdentityNodeID: "node-a",
+		CAFile:         ca,
+		ServerName:     name,
+		Now:            func() time.Time { return currentNow },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bindRouteIntentTestDialer(t, client, address)
+
+	// 1st call: exchanges token and fetches full 200 snapshot.
+	got1, err := client.FetchRouteIntents(context.Background())
+	if err != nil || got1.Generation != snapshot.Generation {
+		t.Fatalf("first fetch failed: got=%+v err=%v", got1, err)
+	}
+	if exchangeCalls.Load() != 1 || routeCalls.Load() != 1 || notModifiedCalls.Load() != 0 {
+		t.Fatalf("unexpected counts after 1st fetch: ex=%d route=%d 304=%d", exchangeCalls.Load(), routeCalls.Load(), notModifiedCalls.Load())
+	}
+
+	// 2nd call within TTL: reuses cached token and hits 304 Not Modified.
+	currentNow = currentNow.Add(30 * time.Second)
+	got2, err := client.FetchRouteIntents(context.Background())
+	if err != nil || got2.Generation != snapshot.Generation {
+		t.Fatalf("second fetch failed: got=%+v err=%v", got2, err)
+	}
+	if exchangeCalls.Load() != 1 || routeCalls.Load() != 2 || notModifiedCalls.Load() != 1 {
+		t.Fatalf("expected cached token + 304, got ex=%d route=%d 304=%d", exchangeCalls.Load(), routeCalls.Load(), notModifiedCalls.Load())
+	}
+
+	// 3rd call: cached token rejected with 401 -> clears cache, re-exchanges, succeeds.
+	rejectToken.Store(true)
+	got3, err := client.FetchRouteIntents(context.Background())
+	if err != nil || got3.Generation != snapshot.Generation {
+		t.Fatalf("third fetch after 401 failed: got=%+v err=%v", got3, err)
+	}
+	if exchangeCalls.Load() != 2 || notModifiedCalls.Load() != 2 {
+		t.Fatalf("expected re-exchange on 401, got ex=%d 304=%d", exchangeCalls.Load(), notModifiedCalls.Load())
+	}
+
+	// 4th call near expiry (within 30s refresh margin): proactively refreshes token.
+	currentNow = currentNow.Add(95 * time.Second)
+	got4, err := client.FetchRouteIntents(context.Background())
+	if err != nil || got4.Generation != snapshot.Generation {
+		t.Fatalf("fourth fetch near expiry failed: got=%+v err=%v", got4, err)
+	}
+	if exchangeCalls.Load() != 3 {
+		t.Fatalf("expected proactive refresh near expiry, got ex=%d", exchangeCalls.Load())
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fugue/internal/model"
@@ -68,6 +69,17 @@ type RouteIntentClientConfig struct {
 // short-lived component identity from a private file for every request, then
 // binds the response body to the exact v1 path, schema, generation header,
 // and strong ETag.
+type cachedPodCredential struct {
+	podTokenHash [32]byte
+	token        string
+	expiresAt    time.Time
+}
+
+type cachedRouteIntentSnapshot struct {
+	generation string
+	payload    []byte
+}
+
 type RouteIntentClient struct {
 	scopeKey     string
 	groupID      string
@@ -77,6 +89,10 @@ type RouteIntentClient struct {
 	nodeID       string
 	client       *http.Client
 	now          func() time.Time
+
+	mu             sync.Mutex
+	cachedCred     cachedPodCredential
+	cachedSnapshot cachedRouteIntentSnapshot
 }
 
 func NewRouteIntentClient(config RouteIntentClientConfig) (*RouteIntentClient, error) {
@@ -235,15 +251,25 @@ func (client *RouteIntentClient) FetchRouteIntents(ctx context.Context) (model.E
 	if ctx == nil {
 		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: context is nil", ErrRouteIntentFetch)
 	}
+	snapshot, usedCachedCred, err := client.fetchRouteIntentsAttempt(ctx, false)
+	if errors.Is(err, ErrRouteIntentUnauthorized) && usedCachedCred {
+		client.clearCachedPodCredential()
+		snapshot, _, err = client.fetchRouteIntentsAttempt(ctx, true)
+	}
+	return snapshot, err
+}
+
+func (client *RouteIntentClient) fetchRouteIntentsAttempt(ctx context.Context, forceRefresh bool) (model.EdgeRouteIntentSnapshot, bool, error) {
 	var token string
+	var usedCachedCred bool
 	var err error
 	if client.podTokenFile != "" {
-		token, err = client.exchangePodCredential(ctx)
+		token, usedCachedCred, err = client.acquirePodCredential(ctx, forceRefresh)
 	} else {
 		token, err = client.readBoundCredential(client.now())
 	}
 	if err != nil {
-		return model.EdgeRouteIntentSnapshot{}, err
+		return model.EdgeRouteIntentSnapshot{}, false, err
 	}
 	endpoint := *client.endpoint
 	if client.groupID != "" {
@@ -253,64 +279,88 @@ func (client *RouteIntentClient) FetchRouteIntents(ctx context.Context) (model.E
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint.String(), nil)
 	if err != nil {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: construct request", ErrRouteIntentFetch)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: construct request", ErrRouteIntentFetch)
 	}
 	request.Header.Set("Accept", "application/json")
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("User-Agent", "fugue-edge-control/route-intent-v1")
+	client.mu.Lock()
+	cached := client.cachedSnapshot
+	client.mu.Unlock()
+	if cached.generation != "" && len(cached.payload) > 0 {
+		request.Header.Set("If-None-Match", strconv.Quote(cached.generation))
+	}
 	response, err := client.client.Do(request)
 	if err != nil {
 		if response != nil && response.Body != nil {
 			_ = response.Body.Close()
 		}
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: transport", ErrRouteIntentFetch)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: transport", ErrRouteIntentFetch)
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-		return model.EdgeRouteIntentSnapshot{}, ErrRouteIntentUnauthorized
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, ErrRouteIntentUnauthorized
+	}
+	if response.StatusCode == http.StatusNotModified {
+		if cached.generation == "" || len(cached.payload) == 0 ||
+			strings.TrimSpace(response.Header.Get(RouteIntentGenerationHeader)) != cached.generation ||
+			response.Header.Get("ETag") != strconv.Quote(cached.generation) {
+			return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: 304 generation or ETag", ErrRouteIntentVersionBinding)
+		}
+		var snapshot model.EdgeRouteIntentSnapshot
+		if err := json.Unmarshal(cached.payload, &snapshot); err != nil {
+			return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: cached snapshot decode", ErrRouteIntentVersionBinding)
+		}
+		return snapshot, usedCachedCred, nil
 	}
 	if response.StatusCode != http.StatusOK {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: status %d", ErrRouteIntentFetch, response.StatusCode)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: status %d", ErrRouteIntentFetch, response.StatusCode)
 	}
 	mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/json" {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: content type", ErrRouteIntentVersionBinding)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: content type", ErrRouteIntentVersionBinding)
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxRouteIntentResponseBytes+1))
 	if err != nil {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: read body", ErrRouteIntentFetch)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: read body", ErrRouteIntentFetch)
 	}
 	if len(body) == 0 || len(body) > maxRouteIntentResponseBytes {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: response size", ErrRouteIntentVersionBinding)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: response size", ErrRouteIntentVersionBinding)
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
 	decoder.DisallowUnknownFields()
 	var snapshot model.EdgeRouteIntentSnapshot
 	if err := decoder.Decode(&snapshot); err != nil {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: decode v1 body", ErrRouteIntentVersionBinding)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: decode v1 body", ErrRouteIntentVersionBinding)
 	}
 	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: trailing body", ErrRouteIntentVersionBinding)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: trailing body", ErrRouteIntentVersionBinding)
 	}
 	if err := validateRouteIntentSnapshot(snapshot); err != nil {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: schema", ErrRouteIntentVersionBinding)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: schema", ErrRouteIntentVersionBinding)
 	}
 	if client.podTokenFile != "" && snapshot.TrafficRelease == nil {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: neutral authority requires a traffic release", ErrRouteIntentVersionBinding)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: neutral authority requires a traffic release", ErrRouteIntentVersionBinding)
 	}
 	if snapshot.TrafficRelease != nil {
 		if snapshot.TrafficRelease.ScopeKey != client.scopeKey {
-			return model.EdgeRouteIntentSnapshot{}, ErrRouteIntentVersionBinding
+			return model.EdgeRouteIntentSnapshot{}, usedCachedCred, ErrRouteIntentVersionBinding
 		}
 		if err := trafficbinding.ValidateGroup(snapshot.TrafficRelease, client.groupID, true); err != nil {
-			return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: traffic release group", ErrRouteIntentVersionBinding)
+			return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: traffic release group", ErrRouteIntentVersionBinding)
 		}
 	}
 	generation := strings.TrimSpace(snapshot.Generation)
 	if strings.TrimSpace(response.Header.Get(RouteIntentGenerationHeader)) != generation || response.Header.Get("ETag") != strconv.Quote(generation) {
-		return model.EdgeRouteIntentSnapshot{}, fmt.Errorf("%w: generation or ETag", ErrRouteIntentVersionBinding)
+		return model.EdgeRouteIntentSnapshot{}, usedCachedCred, fmt.Errorf("%w: generation or ETag", ErrRouteIntentVersionBinding)
 	}
-	return snapshot, nil
+	client.mu.Lock()
+	client.cachedSnapshot = cachedRouteIntentSnapshot{
+		generation: generation,
+		payload:    append([]byte(nil), body...),
+	}
+	client.mu.Unlock()
+	return snapshot, usedCachedCred, nil
 }
 
 func (client *RouteIntentClient) readBoundCredential(now time.Time) (string, error) {

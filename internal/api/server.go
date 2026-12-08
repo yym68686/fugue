@@ -33,6 +33,8 @@ import (
 	"fugue/internal/api/internal/volumeusage"
 	"fugue/internal/appimages"
 	appmailcontract "fugue/internal/appmail/contract"
+	"golang.org/x/sync/singleflight"
+
 	"fugue/internal/auth"
 	"fugue/internal/backupusage"
 	"fugue/internal/bundleauth"
@@ -145,6 +147,7 @@ type Server struct {
 	projectImageUsageCache                 *appimages.UsageSnapshots
 	backupUsage                            *backupusage.Service
 	readinessKubernetesAPICache            expiringResponseCache[readinessCheckResult]
+	readinessStoreFlight                   singleflight.Group
 	clusterNodeInventoryCache              clusterinventory.Inventory[[]clusterNodeSnapshot]
 	persistentVolumeUsage                  volumeusage.Loader
 	edgeLiveServingCache                   expiringResponseCache[map[string]edgeLiveServingState]

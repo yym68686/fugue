@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"hash"
+	"io"
 	"sort"
 	"sync"
 	"time"
@@ -72,7 +73,7 @@ func writeHashBytes(h hash.Hash, buf *[8]byte, b []byte) {
 func writeHashString(h hash.Hash, buf *[8]byte, s string) {
 	binary.LittleEndian.PutUint64(buf[:], uint64(len(s)))
 	_, _ = h.Write(buf[:])
-	_, _ = h.Write([]byte(s))
+	_, _ = io.WriteString(h, s)
 }
 
 func writeHashInt64(h hash.Hash, buf *[8]byte, v int64) {
