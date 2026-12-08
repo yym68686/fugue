@@ -622,7 +622,7 @@ def _run_gate(*, shadow_select=None, shadow_result=None, shadow_build_first=Fals
     go_dependent_tasks: dict[str, list[str] | None] = {
         "openapi-generated": [
             "go", "run", "./cmd/fugue-openapi-gen", "-spec", "openapi/openapi.yaml",
-            "-routes-out", "internal/api/routes_gen.go", "-spec-out", "internal/apispec/spec_gen.go", "-check",
+            "-routes-out", "internal/api/routes_gen.go", "-spec-out", "internal/apispec/spec_gen.go", "-cli-client-out", "internal/cli/client_openapi_gen.go", "-check",
         ],
     }
     non_go_tasks: dict[str, list[str] | None] = {}

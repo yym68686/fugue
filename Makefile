@@ -75,7 +75,7 @@ test:
 	python3 -m unittest scripts.test_verify_k3s_transport
 	python3 ./scripts/test_verify_registry_image.py
 	env GOCACHE=$(GOCACHE) go test ./internal/declarativerelease ./cmd/fugue-declarative-release ./internal/releasesourceaudit
-	env GOCACHE=$(GOCACHE) go run ./cmd/fugue-openapi-gen -spec openapi/openapi.yaml -routes-out internal/api/routes_gen.go -spec-out internal/apispec/spec_gen.go -check
+	env GOCACHE=$(GOCACHE) go run ./cmd/fugue-openapi-gen -spec openapi/openapi.yaml -routes-out internal/api/routes_gen.go -spec-out internal/apispec/spec_gen.go -cli-client-out internal/cli/client_openapi_gen.go -check
 	bash ./scripts/test_render_fugue_systemd_units.sh
 	bash ./scripts/test_probe_fugue_public_dns.sh
 	bash ./scripts/test_traffic_safety_stage0.sh
@@ -134,10 +134,10 @@ prepush:
 	@python3 ./scripts/prepush.py
 
 generate-openapi:
-	env GOCACHE=$(GOCACHE) go generate ./internal/apispec
+	env GOCACHE=$(GOCACHE) go generate ./internal/apispec ./internal/cli
 
 generate-openapi-check:
-	env GOCACHE=$(GOCACHE) go run ./cmd/fugue-openapi-gen -spec openapi/openapi.yaml -routes-out internal/api/routes_gen.go -spec-out internal/apispec/spec_gen.go -check
+	env GOCACHE=$(GOCACHE) go run ./cmd/fugue-openapi-gen -spec openapi/openapi.yaml -routes-out internal/api/routes_gen.go -spec-out internal/apispec/spec_gen.go -cli-client-out internal/cli/client_openapi_gen.go -check
 
 build: build-api build-controller build-agent build-drain-agent build-telemetry-agent build-observability-pilot build-image-cache build-edge build-dns build-cli
 

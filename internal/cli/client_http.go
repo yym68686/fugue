@@ -321,3 +321,25 @@ func waitRequestRetry(ctx context.Context, delay time.Duration) error {
 		return nil
 	}
 }
+
+func queryValues(kv ...string) url.Values {
+	q := url.Values{}
+	for i := 0; i+1 < len(kv); i += 2 {
+		if v := strings.TrimSpace(kv[i+1]); v != "" {
+			q.Set(kv[i], v)
+		}
+	}
+	return q
+}
+
+func setPositiveIntQuery(q url.Values, key string, value int) {
+	if value > 0 {
+		q.Set(key, fmt.Sprintf("%d", value))
+	}
+}
+
+func setBoolTrueQuery(q url.Values, key string, value bool) {
+	if value {
+		q.Set(key, "true")
+	}
+}

@@ -1,13 +1,6 @@
 package cli
 
-import (
-	"net/http"
-	"net/url"
-	"strconv"
-	"strings"
-
-	"fugue/internal/model"
-)
+import "fugue/internal/model"
 
 type dnsNodeListResponse struct {
 	Nodes []model.DNSNode `json:"nodes"`
@@ -45,14 +38,6 @@ type dnsDelegationPreflightOptions struct {
 	MinHealthyNodes int
 }
 
-type hostedDNSZoneListResponse struct {
-	Zones []model.HostedZone `json:"zones"`
-}
-
-type hostedDNSZoneResponse struct {
-	Zone model.HostedZone `json:"zone"`
-}
-
 type hostedDNSZonePreflightResponse struct {
 	Zone      model.HostedZone                     `json:"zone"`
 	Preflight model.DNSDelegationPreflightResponse `json:"preflight"`
@@ -61,14 +46,6 @@ type hostedDNSZonePreflightResponse struct {
 type deleteHostedDNSZoneResponse struct {
 	Deleted bool             `json:"deleted"`
 	Zone    model.HostedZone `json:"zone"`
-}
-
-type hostedDNSRecordListResponse struct {
-	Records []model.DNSRecord `json:"records"`
-}
-
-type hostedDNSRecordResponse struct {
-	Record model.DNSRecord `json:"record"`
 }
 
 type deleteHostedDNSRecordResponse struct {
@@ -112,143 +89,67 @@ type patchHostedDNSRecordClientRequest struct {
 }
 
 func (c *Client) ListDNSNodes(edgeGroupID string) (dnsNodeListResponse, error) {
-	apiPath := "/v1/dns/nodes"
-	if strings.TrimSpace(edgeGroupID) != "" {
-		values := url.Values{}
-		values.Set("edge_group_id", strings.TrimSpace(edgeGroupID))
-		apiPath += "?" + values.Encode()
-	}
-	return doJSONValue[dnsNodeListResponse](c, http.MethodGet, apiPath, nil)
+	return doOpenAPIEnvelopeQuery[dnsNodeListResponse](c, opListDNSNodes, queryValues("edge_group_id", edgeGroupID), nil)
 }
 
 func (c *Client) GetDNSNode(dnsNodeID string) (dnsNodeResponse, error) {
-	return doJSONValue[dnsNodeResponse](c, http.MethodGet, dnsNodePath(dnsNodeID), nil)
+	return doOpenAPIEnvelope[dnsNodeResponse](c, opGetDNSNode, nil, dnsNodeID)
 }
 
 func (c *Client) ListDNSACMEChallenges(zone string, includeExpired bool) (dnsACMEChallengeListResponse, error) {
-	values := url.Values{}
-	if strings.TrimSpace(zone) != "" {
-		values.Set("zone", strings.TrimSpace(zone))
-	}
-	if includeExpired {
-		values.Set("include_expired", "true")
-	}
-	apiPath := "/v1/dns/acme-challenges"
-	if encoded := values.Encode(); encoded != "" {
-		apiPath += "?" + encoded
-	}
-	return doJSONValue[dnsACMEChallengeListResponse](c, http.MethodGet, apiPath, nil)
+	q := queryValues("zone", zone)
+	setBoolTrueQuery(q, "include_expired", includeExpired)
+	return doOpenAPIEnvelopeQuery[dnsACMEChallengeListResponse](c, opListDNSACMEChallenges, q, nil)
 }
 
 func (c *Client) UpsertDNSACMEChallenge(req upsertDNSACMEChallengeClientRequest) (dnsACMEChallengeResponse, error) {
-	return doJSONValue[dnsACMEChallengeResponse](c, http.MethodPost, "/v1/dns/acme-challenges", req)
+	return doOpenAPIEnvelope[dnsACMEChallengeResponse](c, opUpsertDNSACMEChallenge, req)
 }
 
 func (c *Client) DeleteDNSACMEChallenge(challengeID string) (deleteDNSACMEChallengeResponse, error) {
-	return doJSONValue[deleteDNSACMEChallengeResponse](c, http.MethodDelete, dnsACMEChallengePath(challengeID), nil)
+	return doOpenAPI[deleteDNSACMEChallengeResponse](c, opDeleteDNSACMEChallenge, nil, challengeID)
 }
 
 func (c *Client) DNSDelegationPreflight(opts dnsDelegationPreflightOptions) (model.DNSDelegationPreflightResponse, error) {
-	values := url.Values{}
-	if strings.TrimSpace(opts.Zone) != "" {
-		values.Set("zone", strings.TrimSpace(opts.Zone))
-	}
-	if strings.TrimSpace(opts.ProbeName) != "" {
-		values.Set("probe_name", strings.TrimSpace(opts.ProbeName))
-	}
-	if strings.TrimSpace(opts.EdgeGroupID) != "" {
-		values.Set("edge_group_id", strings.TrimSpace(opts.EdgeGroupID))
-	}
-	if opts.MinHealthyNodes > 0 {
-		values.Set("min_healthy_nodes", strconv.Itoa(opts.MinHealthyNodes))
-	}
-	apiPath := "/v1/dns/delegation/preflight"
-	if encoded := values.Encode(); encoded != "" {
-		apiPath += "?" + encoded
-	}
-	return doJSONValue[model.DNSDelegationPreflightResponse](c, http.MethodGet, apiPath, nil)
+	q := queryValues("zone", opts.Zone, "probe_name", opts.ProbeName, "edge_group_id", opts.EdgeGroupID)
+	setPositiveIntQuery(q, "min_healthy_nodes", opts.MinHealthyNodes)
+	return doOpenAPIQuery[model.DNSDelegationPreflightResponse](c, opDnsDelegationPreflight, q, nil)
 }
 
 func (c *Client) ListHostedDNSZones() ([]model.HostedZone, error) {
-	var response hostedDNSZoneListResponse
-	if err := c.doJSON(http.MethodGet, "/v1/dns/zones", nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Zones, nil
+	return doOpenAPI[[]model.HostedZone](c, opListHostedDNSZones, nil)
 }
 
 func (c *Client) CreateHostedDNSZone(req createHostedDNSZoneClientRequest) (model.HostedZone, error) {
-	var response hostedDNSZoneResponse
-	if err := c.doJSON(http.MethodPost, "/v1/dns/zones", req, &response); err != nil {
-		return model.HostedZone{}, err
-	}
-	return response.Zone, nil
+	return doOpenAPI[model.HostedZone](c, opCreateHostedDNSZone, req)
 }
 
 func (c *Client) GetHostedDNSZone(zone string) (model.HostedZone, error) {
-	var response hostedDNSZoneResponse
-	if err := c.doJSON(http.MethodGet, hostedDNSZonePath(zone), nil, &response); err != nil {
-		return model.HostedZone{}, err
-	}
-	return response.Zone, nil
+	return doOpenAPI[model.HostedZone](c, opGetHostedDNSZone, nil, zone)
 }
 
 func (c *Client) DeleteHostedDNSZone(zone string) (deleteHostedDNSZoneResponse, error) {
-	return doJSONValue[deleteHostedDNSZoneResponse](c, http.MethodDelete, hostedDNSZonePath(zone), nil)
+	return doOpenAPI[deleteHostedDNSZoneResponse](c, opDeleteHostedDNSZone, nil, zone)
 }
 
 func (c *Client) HostedDNSZonePreflight(zone string, minHealthyNodes int) (hostedDNSZonePreflightResponse, error) {
-	values := url.Values{}
-	if minHealthyNodes > 0 {
-		values.Set("min_healthy_nodes", strconv.Itoa(minHealthyNodes))
-	}
-	apiPath := hostedDNSZonePath(zone) + "/preflight"
-	if encoded := values.Encode(); encoded != "" {
-		apiPath += "?" + encoded
-	}
-	return doJSONValue[hostedDNSZonePreflightResponse](c, http.MethodGet, apiPath, nil)
+	q := queryValues()
+	setPositiveIntQuery(q, "min_healthy_nodes", minHealthyNodes)
+	return doOpenAPIQuery[hostedDNSZonePreflightResponse](c, opHostedDNSZonePreflight, q, nil, zone)
 }
 
 func (c *Client) ListHostedDNSRecords(zone string) ([]model.DNSRecord, error) {
-	var response hostedDNSRecordListResponse
-	if err := c.doJSON(http.MethodGet, hostedDNSZonePath(zone)+"/records", nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Records, nil
+	return doOpenAPI[[]model.DNSRecord](c, opListHostedDNSRecords, nil, zone)
 }
 
 func (c *Client) CreateHostedDNSRecord(zone string, req createHostedDNSRecordClientRequest) (model.DNSRecord, error) {
-	var response hostedDNSRecordResponse
-	if err := c.doJSON(http.MethodPost, hostedDNSZonePath(zone)+"/records", req, &response); err != nil {
-		return model.DNSRecord{}, err
-	}
-	return response.Record, nil
+	return doOpenAPI[model.DNSRecord](c, opCreateHostedDNSRecord, req, zone)
 }
 
 func (c *Client) PatchHostedDNSRecord(zone, recordID string, req patchHostedDNSRecordClientRequest) (model.DNSRecord, error) {
-	var response hostedDNSRecordResponse
-	if err := c.doJSON(http.MethodPatch, hostedDNSRecordPath(zone, recordID), req, &response); err != nil {
-		return model.DNSRecord{}, err
-	}
-	return response.Record, nil
+	return doOpenAPI[model.DNSRecord](c, opPatchHostedDNSRecord, req, zone, recordID)
 }
 
 func (c *Client) DeleteHostedDNSRecord(zone, recordID string) (deleteHostedDNSRecordResponse, error) {
-	return doJSONValue[deleteHostedDNSRecordResponse](c, http.MethodDelete, hostedDNSRecordPath(zone, recordID), nil)
-}
-
-func dnsNodePath(dnsNodeID string) string {
-	return "/v1/dns/nodes/" + url.PathEscape(strings.TrimSpace(dnsNodeID))
-}
-
-func dnsACMEChallengePath(challengeID string) string {
-	return "/v1/dns/acme-challenges/" + url.PathEscape(strings.TrimSpace(challengeID))
-}
-
-func hostedDNSZonePath(zone string) string {
-	return "/v1/dns/zones/" + url.PathEscape(strings.TrimSpace(zone))
-}
-
-func hostedDNSRecordPath(zone, recordID string) string {
-	return hostedDNSZonePath(zone) + "/records/" + url.PathEscape(strings.TrimSpace(recordID))
+	return doOpenAPI[deleteHostedDNSRecordResponse](c, opDeleteHostedDNSRecord, nil, zone, recordID)
 }

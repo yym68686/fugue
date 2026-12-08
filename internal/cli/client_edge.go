@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -10,25 +9,9 @@ import (
 	"fugue/internal/model"
 )
 
-type edgeRoutePolicyListResponse struct {
-	Policies []model.EdgeRoutePolicy `json:"policies"`
-}
-
-type edgeRoutePolicyResponse struct {
-	Policy model.EdgeRoutePolicy `json:"policy"`
-}
-
 type edgeRoutePolicyDeleteResponse struct {
 	Policy  model.EdgeRoutePolicy `json:"policy"`
 	Deleted bool                  `json:"deleted"`
-}
-
-type platformDomainBindingListResponse struct {
-	Bindings []model.PlatformDomainBinding `json:"bindings"`
-}
-
-type platformDomainBindingResponse struct {
-	Binding model.PlatformDomainBinding `json:"binding"`
 }
 
 type platformDomainBindingDeleteResponse struct {
@@ -140,19 +123,11 @@ type putPlatformDomainBindingRequest struct {
 }
 
 func (c *Client) ListEdgeRoutePolicies() ([]model.EdgeRoutePolicy, error) {
-	var response edgeRoutePolicyListResponse
-	if err := c.doJSON(http.MethodGet, "/v1/edge/route-policies", nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Policies, nil
+	return doOpenAPI[[]model.EdgeRoutePolicy](c, opListEdgeRoutePolicies, nil)
 }
 
 func (c *Client) GetEdgeRoutePolicy(hostname string) (model.EdgeRoutePolicy, error) {
-	var response edgeRoutePolicyResponse
-	if err := c.doJSON(http.MethodGet, edgeRoutePolicyPath(hostname), nil, &response); err != nil {
-		return model.EdgeRoutePolicy{}, err
-	}
-	return response.Policy, nil
+	return doOpenAPI[model.EdgeRoutePolicy](c, opGetEdgeRoutePolicy, nil, hostname)
 }
 
 func (c *Client) PutEdgeRoutePolicy(hostname, edgeGroupID, routePolicy string) (model.EdgeRoutePolicy, error) {
@@ -174,129 +149,74 @@ func (c *Client) PutEdgeRoutePolicyUpdate(hostname string, update edgeRoutePolic
 		ExpectedExclusionGeneration: update.ExpectedExclusionGeneration,
 		ExpectedExclusionFence:      strings.TrimSpace(update.ExpectedExclusionFence),
 	}
-	var response edgeRoutePolicyResponse
-	if err := c.doJSON(http.MethodPut, edgeRoutePolicyPath(hostname), request, &response); err != nil {
-		return model.EdgeRoutePolicy{}, err
-	}
-	return response.Policy, nil
+	return doOpenAPI[model.EdgeRoutePolicy](c, opPutEdgeRoutePolicy, request, hostname)
 }
 
 func (c *Client) DeleteEdgeRoutePolicy(hostname string) (edgeRoutePolicyDeleteResponse, error) {
-	path := edgeRoutePolicyPath(hostname)
+	var values url.Values
 	if policy, err := c.GetEdgeRoutePolicy(hostname); err == nil && model.EdgeRoutePolicyHasExclusions(policy) {
-		values := url.Values{}
-		values.Set("expected_exclusion_generation", strconv.FormatUint(policy.ExclusionGeneration, 10))
-		values.Set("expected_exclusion_fence", policy.ExclusionFence)
-		path += "?" + values.Encode()
+		values = url.Values{
+			"expected_exclusion_generation": {strconv.FormatUint(policy.ExclusionGeneration, 10)},
+			"expected_exclusion_fence":      {policy.ExclusionFence},
+		}
 	}
-	return doJSONValue[edgeRoutePolicyDeleteResponse](c, http.MethodDelete, path, nil)
+	return doOpenAPIQuery[edgeRoutePolicyDeleteResponse](c, opDeleteEdgeRoutePolicy, values, nil, hostname)
 }
 
 func (c *Client) ListPlatformDomainBindings(zone string) ([]model.PlatformDomainBinding, error) {
-	apiPath := "/v1/admin/domains"
-	if strings.TrimSpace(zone) != "" {
-		values := url.Values{}
-		values.Set("zone", strings.TrimSpace(zone))
-		apiPath += "?" + values.Encode()
-	}
-	var response platformDomainBindingListResponse
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Bindings, nil
+	return doOpenAPIQuery[[]model.PlatformDomainBinding](c, opListPlatformDomainBindings, queryValues("zone", zone), nil)
 }
 
 func (c *Client) GetPlatformDomainBinding(hostname string) (model.PlatformDomainBinding, error) {
-	var response platformDomainBindingResponse
-	if err := c.doJSON(http.MethodGet, platformDomainBindingPath(hostname), nil, &response); err != nil {
-		return model.PlatformDomainBinding{}, err
-	}
-	return response.Binding, nil
+	return doOpenAPI[model.PlatformDomainBinding](c, opGetPlatformDomainBinding, nil, hostname)
 }
 
 func (c *Client) PutPlatformDomainBinding(hostname string, request putPlatformDomainBindingRequest) (model.PlatformDomainBinding, error) {
-	var response platformDomainBindingResponse
-	if err := c.doJSON(http.MethodPut, platformDomainBindingPath(hostname), request, &response); err != nil {
-		return model.PlatformDomainBinding{}, err
-	}
-	return response.Binding, nil
+	return doOpenAPI[model.PlatformDomainBinding](c, opPutPlatformDomainBinding, request, hostname)
 }
 
 func (c *Client) DeletePlatformDomainBinding(hostname string) (platformDomainBindingDeleteResponse, error) {
-	return doJSONValue[platformDomainBindingDeleteResponse](c, http.MethodDelete, platformDomainBindingPath(hostname), nil)
+	return doOpenAPI[platformDomainBindingDeleteResponse](c, opDeletePlatformDomainBinding, nil, hostname)
 }
 
 func (c *Client) ListEdgeNodes(edgeGroupID string) (edgeNodeListResponse, error) {
-	apiPath := "/v1/edge/nodes"
-	if strings.TrimSpace(edgeGroupID) != "" {
-		values := url.Values{}
-		values.Set("edge_group_id", strings.TrimSpace(edgeGroupID))
-		apiPath += "?" + values.Encode()
-	}
-	return doJSONValue[edgeNodeListResponse](c, http.MethodGet, apiPath, nil)
+	return doOpenAPIQuery[edgeNodeListResponse](c, opListEdgeNodes, queryValues("edge_group_id", edgeGroupID), nil)
 }
 
 func (c *Client) GetEdgeNode(edgeID string) (edgeNodeResponse, error) {
-	return doJSONValue[edgeNodeResponse](c, http.MethodGet, edgeNodePath(edgeID), nil)
+	return doOpenAPI[edgeNodeResponse](c, opGetEdgeNode, nil, edgeID)
 }
 
 func (c *Client) GetEdgeNodeQuality(edgeID, since string) (model.EdgeNodeQualityResponse, error) {
-	apiPath := edgeNodePath(edgeID) + "/quality"
-	if strings.TrimSpace(since) != "" {
-		values := url.Values{}
-		values.Set("since", strings.TrimSpace(since))
-		apiPath += "?" + values.Encode()
-	}
-	return doJSONValue[model.EdgeNodeQualityResponse](c, http.MethodGet, apiPath, nil)
+	return doOpenAPIQuery[model.EdgeNodeQualityResponse](c, opGetEdgeNodeQuality, queryValues("since", since), nil, edgeID)
 }
 
 func (c *Client) CreateEdgeNodeToken(edgeID string, request createEdgeNodeTokenRequest) (createEdgeNodeTokenResponse, error) {
-	return doJSONValue[createEdgeNodeTokenResponse](c, http.MethodPost, edgeNodePath(edgeID)+"/token", request)
+	return doOpenAPI[createEdgeNodeTokenResponse](c, opCreateEdgeNodeToken, request, edgeID)
 }
 
 func (c *Client) GetAdminEdgeNodeDesiredState(edgeID string) (edgeNodeDesiredStateResponse, error) {
-	return doJSONValue[edgeNodeDesiredStateResponse](c, http.MethodGet, adminEdgeNodePath(edgeID)+"/desired-state", nil)
+	return doOpenAPIEnvelope[edgeNodeDesiredStateResponse](c, opAdminGetEdgeNodeDesiredState, nil, edgeID)
 }
 
 func (c *Client) ProbeEdgeNode(edgeID string) (edgeNodeControlResponse, error) {
-	return doJSONValue[edgeNodeControlResponse](c, http.MethodPost, adminEdgeNodePath(edgeID)+"/probe", nil)
+	return doOpenAPI[edgeNodeControlResponse](c, opAdminProbeEdgeNode, nil, edgeID)
 }
 
 func (c *Client) SetEdgeNodeCanary(edgeID string, request setEdgeNodeCanaryRequest) (edgeNodeControlResponse, error) {
-	return doJSONValue[edgeNodeControlResponse](c, http.MethodPost, adminEdgeNodePath(edgeID)+"/canary", request)
+	return doOpenAPI[edgeNodeControlResponse](c, opAdminSetEdgeNodeCanary, request, edgeID)
 }
 
 func (c *Client) DrainEdgeNode(edgeID string) (edgeNodeControlResponse, error) {
-	return doJSONValue[edgeNodeControlResponse](c, http.MethodPost, adminEdgeNodePath(edgeID)+"/drain", nil)
+	return doOpenAPI[edgeNodeControlResponse](c, opAdminDrainEdgeNode, nil, edgeID)
 }
 
 func (c *Client) UndrainEdgeNode(edgeID string) (edgeNodeControlResponse, error) {
-	return doJSONValue[edgeNodeControlResponse](c, http.MethodPost, adminEdgeNodePath(edgeID)+"/undrain", nil)
+	return doOpenAPI[edgeNodeControlResponse](c, opAdminUndrainEdgeNode, nil, edgeID)
 }
 
 func (c *Client) GetPlatformReleaseEvidence(releaseEpoch, window string) (platformReleaseEvidenceResponse, error) {
-	query := url.Values{}
+	query := queryValues("window", window)
 	query.Set("release_epoch", strings.TrimSpace(releaseEpoch))
-	if strings.TrimSpace(window) != "" {
-		query.Set("window", strings.TrimSpace(window))
-	}
-	var response platformReleaseEvidenceResponse
-	err := c.doJSON(http.MethodGet, "/v1/admin/edge/release-evidence?"+query.Encode(), nil, &response)
-	return response, err
-}
-
-func edgeRoutePolicyPath(hostname string) string {
-	return "/v1/edge/route-policies/" + url.PathEscape(strings.TrimSpace(hostname))
-}
-
-func platformDomainBindingPath(hostname string) string {
-	return "/v1/admin/domains/" + url.PathEscape(strings.TrimSpace(hostname))
-}
-
-func edgeNodePath(edgeID string) string {
-	return "/v1/edge/nodes/" + url.PathEscape(strings.TrimSpace(edgeID))
-}
-
-func adminEdgeNodePath(edgeID string) string {
-	return "/v1/admin/edge/nodes/" + url.PathEscape(strings.TrimSpace(edgeID))
+	return doOpenAPIQuery[platformReleaseEvidenceResponse](c, opAdminGetPlatformReleaseEvidence, query, nil)
 }

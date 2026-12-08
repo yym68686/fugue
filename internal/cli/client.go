@@ -1,5 +1,7 @@
 package cli
 
+//go:generate go run ../../cmd/fugue-openapi-gen -spec ../../openapi/openapi.yaml -cli-client-out ./client_openapi_gen.go
+
 import (
 	"bytes"
 	"context"
@@ -9,7 +11,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"path"
 	"strings"
 	"time"
 
@@ -180,10 +181,6 @@ type importImageRequest struct {
 type importImageResponse struct {
 	App       model.App       `json:"app"`
 	Operation model.Operation `json:"operation"`
-}
-
-type appCreateResponse struct {
-	App model.App `json:"app"`
 }
 
 type buildLogsResponse struct {
@@ -530,31 +527,15 @@ func newClientWithOptions(baseURL, token string, opts clientOptions) (*Client, e
 }
 
 func (c *Client) ListTenants() ([]model.Tenant, error) {
-	var response struct {
-		Tenants []model.Tenant `json:"tenants"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/tenants", nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Tenants, nil
+	return doOpenAPI[[]model.Tenant](c, opListTenants, nil)
 }
 
 func (c *Client) GetAuthContext() (authContextResponse, error) {
-	return doJSONValue[authContextResponse](c, http.MethodGet, "/v1/auth/context", nil)
+	return doOpenAPI[authContextResponse](c, opGetAuthContext, nil)
 }
 
 func (c *Client) ListProjects(tenantID string) ([]model.Project, error) {
-	var response struct {
-		Projects []model.Project `json:"projects"`
-	}
-	relative := "/v1/projects"
-	if trimmed := strings.TrimSpace(tenantID); trimmed != "" {
-		relative += "?tenant_id=" + url.QueryEscape(trimmed)
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Projects, nil
+	return doOpenAPIQuery[[]model.Project](c, opListProjects, queryValues("tenant_id", tenantID), nil)
 }
 
 func (c *Client) ListApps() ([]model.App, error) {
@@ -579,43 +560,25 @@ type listAppsOptions struct {
 }
 
 func (c *Client) ListAppsWithOptions(options listAppsOptions) ([]model.App, error) {
-	var response struct {
-		Apps []model.App `json:"apps"`
-	}
-	values := url.Values{}
-	values.Set("include_live_status", fmt.Sprintf("%t", options.IncludeLiveStatus))
-	values.Set("include_resource_usage", fmt.Sprintf("%t", options.IncludeResourceUsage))
-	if value := strings.TrimSpace(options.TenantID); value != "" {
-		values.Set("tenant_id", value)
-	}
-	if value := strings.TrimSpace(options.ProjectID); value != "" {
-		values.Set("project_id", value)
-	}
-	if value := strings.TrimSpace(options.Query); value != "" {
-		values.Set("q", value)
-	}
-	if value := strings.TrimSpace(options.Domain); value != "" {
-		values.Set("domain", value)
-	}
-	if value := strings.TrimSpace(options.SourceRef); value != "" {
-		values.Set("source_ref", value)
-	}
-	relative := "/v1/apps?" + values.Encode()
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Apps, nil
+	values := queryValues(
+		"include_live_status", fmt.Sprintf("%t", options.IncludeLiveStatus),
+		"include_resource_usage", fmt.Sprintf("%t", options.IncludeResourceUsage),
+		"tenant_id", options.TenantID,
+		"project_id", options.ProjectID,
+		"q", options.Query,
+		"domain", options.Domain,
+		"source_ref", options.SourceRef,
+	)
+	return doOpenAPIQueryField[[]model.App](c, opListApps, values, nil, "apps")
 }
 
 func (c *Client) SearchResources(query string, types []string, limit int) (model.SearchResponse, error) {
-	var response model.SearchResponse
 	values := url.Values{}
 	values.Set("q", strings.TrimSpace(query))
 	if len(types) > 0 {
 		normalized := make([]string, 0, len(types))
 		for _, value := range types {
-			value = strings.TrimSpace(value)
-			if value != "" {
+			if value = strings.TrimSpace(value); value != "" {
 				normalized = append(normalized, value)
 			}
 		}
@@ -623,36 +586,21 @@ func (c *Client) SearchResources(query string, types []string, limit int) (model
 			values.Set("types", strings.Join(normalized, ","))
 		}
 	}
-	if limit > 0 {
-		values.Set("limit", fmt.Sprintf("%d", limit))
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/search?"+values.Encode(), nil, &response); err != nil {
-		return model.SearchResponse{}, err
-	}
-	return response, nil
+	setPositiveIntQuery(values, "limit", limit)
+	return doOpenAPIQuery[model.SearchResponse](c, opSearchResources, values, nil)
 }
 
 func (c *Client) CreateApp(request createAppRequest) (model.App, error) {
-	var response appCreateResponse
-	if err := c.doJSON(http.MethodPost, "/v1/apps", request, &response); err != nil {
-		return model.App{}, err
-	}
-	return response.App, nil
+	return doOpenAPIQueryField[model.App](c, opCreateApp, nil, request, "app")
 }
 
 func (c *Client) ListRuntimes() ([]model.Runtime, error) {
-	var response struct {
-		Runtimes []model.Runtime `json:"runtimes"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/runtimes", nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Runtimes, nil
+	return doOpenAPI[[]model.Runtime](c, opListRuntimes, nil)
 }
 
 func (c *Client) ImportUpload(req importUploadRequest, archiveName string, archiveBytes []byte) (importUploadResponse, error) {
 	var response importUploadResponse
-	if err := c.doMultipartJSONWithTimeout("/v1/apps/import-upload", req, archiveName, archiveBytes, &response, sourceUploadClientTimeout); err != nil {
+	if err := c.doMultipartJSONWithTimeout(opImportUploadApp.Path, req, archiveName, archiveBytes, &response, sourceUploadClientTimeout); err != nil {
 		return importUploadResponse{}, err
 	}
 	return response, nil
@@ -660,7 +608,7 @@ func (c *Client) ImportUpload(req importUploadRequest, archiveName string, archi
 
 func (c *Client) InspectUploadTemplate(req importUploadRequest, archiveName string, archiveBytes []byte) (inspectUploadTemplateResponse, error) {
 	var response inspectUploadTemplateResponse
-	if err := c.doMultipartJSONWithTimeout("/v1/templates/inspect-upload", req, archiveName, archiveBytes, &response, sourceUploadClientTimeout); err != nil {
+	if err := c.doMultipartJSONWithTimeout(opInspectUploadTemplate.Path, req, archiveName, archiveBytes, &response, sourceUploadClientTimeout); err != nil {
 		return inspectUploadTemplateResponse{}, err
 	}
 	return response, nil
@@ -724,191 +672,87 @@ func (c *Client) doMultipartJSONWithFileField(relativePath string, requestBody a
 }
 
 func (c *Client) ImportGitHub(req importGitHubRequest) (importGitHubResponse, error) {
-	return doJSONValue[importGitHubResponse](c, http.MethodPost, "/v1/apps/import-github", req)
+	return doOpenAPI[importGitHubResponse](c, opImportGitHubApp, req)
 }
 
 func (c *Client) ImportImage(req importImageRequest) (importImageResponse, error) {
-	return doJSONValue[importImageResponse](c, http.MethodPost, "/v1/apps/import-image", req)
+	return doOpenAPI[importImageResponse](c, opImportImageApp, req)
 }
 
 func (c *Client) GetOperation(id string) (model.Operation, error) {
-	var response struct {
-		Operation model.Operation `json:"operation"`
-	}
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/operations", id), nil, &response); err != nil {
-		return model.Operation{}, err
-	}
-	return response.Operation, nil
+	return doOpenAPI[model.Operation](c, opGetOperation, nil, id)
 }
 
 func (c *Client) CancelOperation(id, message string) (model.Operation, error) {
-	var response struct {
-		Operation model.Operation `json:"operation"`
-	}
 	req := map[string]string{}
-	if strings.TrimSpace(message) != "" {
-		req["message"] = strings.TrimSpace(message)
+	if trimmed := strings.TrimSpace(message); trimmed != "" {
+		req["message"] = trimmed
 	}
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/operations", id, "cancel"), req, &response); err != nil {
-		return model.Operation{}, err
-	}
-	return response.Operation, nil
+	return doOpenAPI[model.Operation](c, opCancelOperation, req, id)
 }
 
 func (c *Client) GetOperationDiagnosis(id string) (model.OperationDiagnosis, error) {
-	var response struct {
-		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
-	}
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/operations", id, "diagnosis"), nil, &response); err != nil {
-		return model.OperationDiagnosis{}, err
-	}
-	return response.Diagnosis, nil
+	return doOpenAPI[model.OperationDiagnosis](c, opGetOperationDiagnosis, nil, id)
 }
 
 func (c *Client) GetOperationEvidence(id string, includePayload bool) ([]model.OperationEvidence, error) {
-	var response struct {
-		Evidence []model.OperationEvidence `json:"evidence"`
-	}
-	apiPath := path.Join("/v1/operations", id, "evidence")
-	if includePayload {
-		apiPath += "?include_payload=true"
-	}
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Evidence, nil
+	q := url.Values{}
+	setBoolTrueQuery(q, "include_payload", includePayload)
+	return doOpenAPIQuery[[]model.OperationEvidence](c, opGetOperationEvidence, q, nil, id)
 }
 
 func (c *Client) GetOperationTimeline(id string, includePayload bool) ([]model.OperationTimelineEntry, error) {
-	var response struct {
-		Timeline []model.OperationTimelineEntry `json:"timeline"`
-	}
-	apiPath := path.Join("/v1/operations", id, "timeline")
-	if includePayload {
-		apiPath += "?include_payload=true"
-	}
-	if err := c.doJSON(http.MethodGet, apiPath, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Timeline, nil
+	q := url.Values{}
+	setBoolTrueQuery(q, "include_payload", includePayload)
+	return doOpenAPIQuery[[]model.OperationTimelineEntry](c, opGetOperationTimeline, q, nil, id)
 }
 
 func (c *Client) GetOperationDebugBundleZip(id string) ([]byte, error) {
-	return c.doJSONRaw(http.MethodGet, path.Join("/v1/operations", id, "debug-bundle")+"?format=zip", nil)
+	return c.doJSONRaw(opGetOperationDebugBundle.Method, opGetOperationDebugBundle.buildURL(queryValues("format", "zip"), id), nil)
 }
 
 func (c *Client) GetOperationDebugBundle(id string) (model.OperationDebugBundle, error) {
-	var response struct {
-		Bundle model.OperationDebugBundle `json:"bundle"`
-	}
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/operations", id, "debug-bundle"), nil, &response); err != nil {
-		return model.OperationDebugBundle{}, err
-	}
-	return response.Bundle, nil
+	return doOpenAPI[model.OperationDebugBundle](c, opGetOperationDebugBundle, nil, id)
 }
 
 func (c *Client) TryGetOperationDiagnosis(id string) (*model.OperationDiagnosis, error) {
-	httpReq, err := http.NewRequest(http.MethodGet, c.resolveURL(path.Join("/v1/operations", id, "diagnosis")), nil)
-	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.token)
-
-	result, err := c.doPrepared(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	if result.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if result.StatusCode < 200 || result.StatusCode >= 300 {
-		var apiErr apiError
-		if err := json.Unmarshal(result.Payload, &apiErr); err == nil && strings.TrimSpace(apiErr.Error) != "" {
-			return nil, &apiServerError{StatusCode: result.StatusCode, Response: apiErr}
-		}
-		if trimmed := strings.TrimSpace(string(result.Payload)); trimmed != "" {
-			return nil, fmt.Errorf("request failed: status=%d body=%s", result.StatusCode, trimmed)
-		}
-		return nil, fmt.Errorf("request failed: status=%d", result.StatusCode)
-	}
-
-	var response struct {
-		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
-	}
-	if err := json.Unmarshal(result.Payload, &response); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-	return &response.Diagnosis, nil
+	return tryOpenAPI[model.OperationDiagnosis](c, opGetOperationDiagnosis, nil, id)
 }
 
 func (c *Client) GetApp(id string) (model.App, error) {
-	var response struct {
-		App model.App `json:"app"`
-	}
-	relative := path.Join("/v1/apps", id) + "?include_live_status=true"
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return model.App{}, err
-	}
-	return response.App, nil
+	return doOpenAPIQuery[model.App](c, opGetApp, queryValues("include_live_status", "true"), nil, id)
 }
 
 func (c *Client) TryGetApp(id string) (*model.App, error) {
-	httpReq, err := http.NewRequest(http.MethodGet, c.resolveURL(path.Join("/v1/apps", strings.TrimSpace(id))), nil)
-	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.token)
-
-	result, err := c.doPrepared(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	if result.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if result.StatusCode < 200 || result.StatusCode >= 300 {
-		var apiErr apiError
-		if err := json.Unmarshal(result.Payload, &apiErr); err == nil && strings.TrimSpace(apiErr.Error) != "" {
-			return nil, &apiServerError{StatusCode: result.StatusCode, Response: apiErr}
-		}
-		if trimmed := strings.TrimSpace(string(result.Payload)); trimmed != "" {
-			return nil, fmt.Errorf("request failed: status=%d body=%s", result.StatusCode, trimmed)
-		}
-		return nil, fmt.Errorf("request failed: status=%d", result.StatusCode)
-	}
-
-	var response struct {
-		App model.App `json:"app"`
-	}
-	if err := json.Unmarshal(result.Payload, &response); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-	return &response.App, nil
+	return tryOpenAPI[model.App](c, opGetApp, nil, id)
 }
 
 func (c *Client) RestartApp(id string) (restartAppResponse, error) {
-	return doJSONValue[restartAppResponse](c, http.MethodPost, path.Join("/v1/apps", id, "restart"), nil)
+	return doOpenAPI[restartAppResponse](c, opRestartApp, nil, id)
 }
 
 func (c *Client) ScaleApp(id string, replicas int) (operationResponse, error) {
-	return doJSONValue[operationResponse](c, http.MethodPost, path.Join("/v1/apps", id, "scale"), map[string]int{"replicas": replicas})
+	return doOpenAPI[operationResponse](c, opScaleApp, map[string]int{"replicas": replicas}, id)
 }
 
 func (c *Client) ScaleAppForSpec(id string, replicas int, specHash string, idempotencyKey ...string) (operationResponse, error) {
-	var response operationResponse
-	payload, err := json.Marshal(map[string]int{"replicas": replicas})
+	key := ""
+	hasKey := len(idempotencyKey) > 0
+	if hasKey {
+		key = idempotencyKey[0]
+	}
+	return doOpenAPIWithSpecPrecondition[operationResponse](c, opScaleApp, map[string]int{"replicas": replicas}, specHash, key, hasKey, id)
+}
+
+func doOpenAPIWithSpecPrecondition[T any](c *Client, op openAPIEndpoint, requestBody any, specHash, idempotencyKey string, includeIdempotencyKey bool, pathArgs ...string) (T, error) {
+	var response T
+	req, err := c.newJSONRequest(op.Method, op.buildPath(pathArgs...), requestBody)
 	if err != nil {
 		return response, err
 	}
-	req, err := http.NewRequest(http.MethodPost, c.resolveURL(path.Join("/v1/apps", id, "scale")), bytes.NewReader(payload))
-	if err != nil {
-		return response, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("If-Match", `"`+strings.TrimSpace(specHash)+`"`)
-	if len(idempotencyKey) > 0 {
-		req.Header.Set("Idempotency-Key", idempotencyKey[0])
+	if includeIdempotencyKey {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
 		req.GetBody = nil
 	}
 	raw, err := c.do(req)
@@ -922,40 +766,23 @@ func (c *Client) ScaleAppForSpec(id string, replicas int, specHash string, idemp
 }
 
 func (c *Client) MigrateApp(id, targetRuntimeID string) (operationResponse, error) {
-	var response operationResponse
-	req := map[string]string{"target_runtime_id": strings.TrimSpace(targetRuntimeID)}
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "migrate"), req, &response); err != nil {
-		return operationResponse{}, err
-	}
-	return response, nil
+	return doOpenAPI[operationResponse](c, opMigrateApp, map[string]string{"target_runtime_id": strings.TrimSpace(targetRuntimeID)}, id)
 }
 
 func (c *Client) MigrateAppWithOfflineStorage(id, targetRuntimeID, storageClass string) (operationResponse, error) {
-	var response operationResponse
-	err := c.doJSON(http.MethodPost, "/v1/apps/"+id+"/migrate", map[string]any{"target_runtime_id": targetRuntimeID, "offline_storage_class_name": storageClass}, &response)
-	return response, err
+	return doOpenAPI[operationResponse](c, opMigrateApp, map[string]any{"target_runtime_id": targetRuntimeID, "offline_storage_class_name": storageClass}, id)
 }
 
 func (c *Client) MigrateAppWithOfflineStorageDryRun(id, targetRuntimeID, storageClass string) (model.AppMoveDryRunResponse, error) {
-	var response model.AppMoveDryRunResponse
-	err := c.doJSON(http.MethodPost, "/v1/apps/"+id+"/migrate", map[string]any{"target_runtime_id": targetRuntimeID, "offline_storage_class_name": storageClass, "dry_run": true}, &response)
-	return response, err
+	return doOpenAPI[model.AppMoveDryRunResponse](c, opMigrateApp, map[string]any{"target_runtime_id": targetRuntimeID, "offline_storage_class_name": storageClass, "dry_run": true}, id)
 }
 
 func (c *Client) MigrateAppDryRun(id, targetRuntimeID string) (model.AppMoveDryRunResponse, error) {
-	var response model.AppMoveDryRunResponse
-	req := map[string]any{
-		"target_runtime_id": strings.TrimSpace(targetRuntimeID),
-		"dry_run":           true,
-	}
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "migrate"), req, &response); err != nil {
-		return model.AppMoveDryRunResponse{}, err
-	}
-	return response, nil
+	return doOpenAPI[model.AppMoveDryRunResponse](c, opMigrateApp, map[string]any{"target_runtime_id": strings.TrimSpace(targetRuntimeID), "dry_run": true}, id)
 }
 
 func (c *Client) GetAppDatabaseStatus(id string) (model.ManagedPostgresStatusResponse, error) {
-	return doJSONValue[model.ManagedPostgresStatusResponse](c, http.MethodGet, path.Join("/v1/apps", id, "database", "status"), nil)
+	return doOpenAPI[model.ManagedPostgresStatusResponse](c, opGetAppDatabaseStatus, nil, id)
 }
 
 func (c *Client) DeleteApp(id string) (appDeleteResponse, error) {
@@ -968,17 +795,9 @@ func (c *Client) DeleteAppForce(id string) (appDeleteResponse, error) {
 
 func (c *Client) GetAppResourceRecommendation(id string, windowHours, minSamples int) (appResourceRecommendationResponse, error) {
 	query := url.Values{}
-	if windowHours > 0 {
-		query.Set("window_hours", fmt.Sprintf("%d", windowHours))
-	}
-	if minSamples > 0 {
-		query.Set("min_samples", fmt.Sprintf("%d", minSamples))
-	}
-	relative := path.Join("/v1/apps", id, "resources", "recommendation")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appResourceRecommendationResponse](c, http.MethodGet, relative, nil)
+	setPositiveIntQuery(query, "window_hours", windowHours)
+	setPositiveIntQuery(query, "min_samples", minSamples)
+	return doOpenAPIEnvelopeQuery[appResourceRecommendationResponse](c, opGetAppResourceRecommendation, query, nil, id)
 }
 
 func (c *Client) ApplyAppResourceRecommendation(id string, windowHours, minSamples int) (appResourceRecommendationApplyResponse, error) {
@@ -989,23 +808,17 @@ func (c *Client) ApplyAppResourceRecommendation(id string, windowHours, minSampl
 	if minSamples > 0 {
 		req["min_samples"] = minSamples
 	}
-	return doJSONValue[appResourceRecommendationApplyResponse](c, http.MethodPost, path.Join("/v1/apps", id, "resources", "apply-recommendation"), req)
+	return doOpenAPI[appResourceRecommendationApplyResponse](c, opApplyAppResourceRecommendation, req, id)
 }
 
 func (c *Client) deleteApp(id string, force bool) (appDeleteResponse, error) {
-	var response appDeleteResponse
-	relative := path.Join("/v1/apps", id)
-	if force {
-		relative += "?force=true"
-	}
-	if err := c.doJSON(http.MethodDelete, relative, nil, &response); err != nil {
-		return appDeleteResponse{}, err
-	}
-	return response, nil
+	query := url.Values{}
+	setBoolTrueQuery(query, "force", force)
+	return doOpenAPIQuery[appDeleteResponse](c, opDeleteApp, query, nil, id)
 }
 
 func (c *Client) GetAppEnv(id string) (appEnvResponse, error) {
-	return doJSONValue[appEnvResponse](c, http.MethodGet, path.Join("/v1/apps", id, "env"), nil)
+	return doOpenAPI[appEnvResponse](c, opGetAppEnv, nil, id)
 }
 
 func (c *Client) PatchAppEnv(id string, set map[string]string, deleted []string) (appEnvResponse, error) {
@@ -1016,151 +829,76 @@ func (c *Client) PatchAppEnv(id string, set map[string]string, deleted []string)
 	if len(deleted) > 0 {
 		req["delete"] = deleted
 	}
-	return doJSONValue[appEnvResponse](c, http.MethodPatch, path.Join("/v1/apps", id, "env"), req)
+	return doOpenAPI[appEnvResponse](c, opPatchAppEnv, req, id)
 }
 
 func (c *Client) GetAppFiles(id string) (appFilesResponse, error) {
-	return doJSONValue[appFilesResponse](c, http.MethodGet, path.Join("/v1/apps", id, "files"), nil)
+	return doOpenAPI[appFilesResponse](c, opGetAppFiles, nil, id)
 }
 
 func (c *Client) UpsertAppFiles(id string, files []model.AppFile) (appFilesResponse, error) {
-	req := map[string]any{
-		"files": files,
-	}
-	return doJSONValue[appFilesResponse](c, http.MethodPut, path.Join("/v1/apps", id, "files"), req)
+	return doOpenAPI[appFilesResponse](c, opUpsertAppFiles, map[string]any{"files": files}, id)
 }
 
 func (c *Client) DeleteAppFiles(id string, paths []string) (appFilesResponse, error) {
 	query := url.Values{}
 	for _, filePath := range paths {
-		filePath = strings.TrimSpace(filePath)
-		if filePath == "" {
-			continue
+		if filePath = strings.TrimSpace(filePath); filePath != "" {
+			query.Add("path", filePath)
 		}
-		query.Add("path", filePath)
 	}
-	relative := path.Join("/v1/apps", id, "files")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appFilesResponse](c, http.MethodDelete, relative, nil)
+	return doOpenAPIQuery[appFilesResponse](c, opDeleteAppFiles, query, nil, id)
 }
 
 func (c *Client) ListAppDomains(id string) ([]model.AppDomain, error) {
-	var response struct {
-		Domains []model.AppDomain `json:"domains"`
-	}
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/apps", id, "domains"), nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Domains, nil
+	return doOpenAPI[[]model.AppDomain](c, opListAppDomains, nil, id)
 }
 
 func (c *Client) GetAppDomainAvailability(id, hostname string) (appDomainAvailability, error) {
-	query := url.Values{}
-	query.Set("hostname", strings.TrimSpace(hostname))
-	relative := path.Join("/v1/apps", id, "domains", "availability") + "?" + query.Encode()
-	var response struct {
-		Availability appDomainAvailability `json:"availability"`
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appDomainAvailability{}, err
-	}
-	return response.Availability, nil
+	return doOpenAPIQuery[appDomainAvailability](c, opGetAppDomainAvailability, queryValues("hostname", hostname), nil, id)
 }
 
 func (c *Client) PutAppDomain(id, hostname string, req appDomainMutationRequest) (appDomainPutResponse, error) {
-	var response appDomainPutResponse
 	req.Hostname = strings.TrimSpace(hostname)
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "domains"), req, &response); err != nil {
-		return appDomainPutResponse{}, err
-	}
-	return response, nil
+	return doOpenAPI[appDomainPutResponse](c, opPutAppDomain, req, id)
 }
 
 func (c *Client) VerifyAppDomain(id, hostname string, req appDomainMutationRequest) (appDomainVerifyResponse, error) {
-	var response appDomainVerifyResponse
 	req.Hostname = strings.TrimSpace(hostname)
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "domains", "verify"), req, &response); err != nil {
-		return appDomainVerifyResponse{}, err
-	}
-	return response, nil
+	return doOpenAPI[appDomainVerifyResponse](c, opVerifyAppDomain, req, id)
 }
 
 func (c *Client) GetAppDomainDiagnosis(id, hostname string) (appDomainDiagnosisResponse, error) {
-	query := url.Values{}
-	query.Set("hostname", strings.TrimSpace(hostname))
-	relative := path.Join("/v1/apps", id, "domains", "diagnosis") + "?" + query.Encode()
-	return doJSONValue[appDomainDiagnosisResponse](c, http.MethodGet, relative, nil)
+	return doOpenAPIEnvelopeQuery[appDomainDiagnosisResponse](c, opGetAppDomainDiagnosis, queryValues("hostname", hostname), nil, id)
 }
 
 func (c *Client) RepairAppDomain(id, hostname string, req appDomainRepairRequest) (appDomainRepairResponse, error) {
-	var response appDomainRepairResponse
 	req.Hostname = strings.TrimSpace(hostname)
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "domains", "repair"), req, &response); err != nil {
-		return appDomainRepairResponse{}, err
-	}
-	return response, nil
+	return doOpenAPI[appDomainRepairResponse](c, opRepairAppDomain, req, id)
 }
 
 func (c *Client) DeleteAppDomain(id, hostname string) (model.AppDomain, error) {
-	query := url.Values{}
-	query.Set("hostname", strings.TrimSpace(hostname))
-	relative := path.Join("/v1/apps", id, "domains") + "?" + query.Encode()
-	var response struct {
-		Domain model.AppDomain `json:"domain"`
+	return doOpenAPIQuery[model.AppDomain](c, opDeleteAppDomain, queryValues("hostname", hostname), nil, id)
+}
+
+func doFilesystemOpenAPI[T any](c *Client, op openAPIEndpoint, query url.Values, body any, pathArgs ...string) (T, error) {
+	var response T
+	if err := c.doFilesystemJSON(op.Method, op.buildURL(query, pathArgs...), body, &response); err != nil {
+		var zero T
+		return zero, err
 	}
-	if err := c.doJSON(http.MethodDelete, relative, nil, &response); err != nil {
-		return model.AppDomain{}, err
-	}
-	return response.Domain, nil
+	return response, nil
 }
 
 func (c *Client) GetAppFilesystemTree(id, component, requestPath, pod string) (appFilesystemTreeResponse, error) {
-	query := url.Values{}
-	if strings.TrimSpace(component) != "" {
-		query.Set("component", strings.TrimSpace(component))
-	}
-	if strings.TrimSpace(requestPath) != "" {
-		query.Set("path", strings.TrimSpace(requestPath))
-	}
-	if strings.TrimSpace(pod) != "" {
-		query.Set("pod", strings.TrimSpace(pod))
-	}
-	relative := path.Join("/v1/apps", id, "filesystem", "tree")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response appFilesystemTreeResponse
-	if err := c.doFilesystemJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appFilesystemTreeResponse{}, err
-	}
-	return response, nil
+	query := queryValues("component", component, "path", requestPath, "pod", pod)
+	return doFilesystemOpenAPI[appFilesystemTreeResponse](c, opGetAppFilesystemTree, query, nil, id)
 }
 
 func (c *Client) GetAppFilesystemFile(id, component, requestPath, pod string, maxBytes int) (appFilesystemFileResponse, error) {
-	query := url.Values{}
-	if strings.TrimSpace(component) != "" {
-		query.Set("component", strings.TrimSpace(component))
-	}
-	if strings.TrimSpace(requestPath) != "" {
-		query.Set("path", strings.TrimSpace(requestPath))
-	}
-	if strings.TrimSpace(pod) != "" {
-		query.Set("pod", strings.TrimSpace(pod))
-	}
-	if maxBytes > 0 {
-		query.Set("max_bytes", fmt.Sprintf("%d", maxBytes))
-	}
-	relative := path.Join("/v1/apps", id, "filesystem", "file")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response appFilesystemFileResponse
-	if err := c.doFilesystemJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appFilesystemFileResponse{}, err
-	}
-	return response, nil
+	query := queryValues("component", component, "path", requestPath, "pod", pod)
+	setPositiveIntQuery(query, "max_bytes", maxBytes)
+	return doFilesystemOpenAPI[appFilesystemFileResponse](c, opGetAppFilesystemFile, query, nil, id)
 }
 
 func (c *Client) PutAppFilesystemFile(id, component, requestPath, content, encoding, pod string, mode int32, mkdirParents bool) (appFilesystemMutationResponse, error) {
@@ -1175,22 +913,7 @@ func (c *Client) PutAppFilesystemFile(id, component, requestPath, content, encod
 	if mode > 0 {
 		req["mode"] = mode
 	}
-	query := url.Values{}
-	if strings.TrimSpace(component) != "" {
-		query.Set("component", strings.TrimSpace(component))
-	}
-	if strings.TrimSpace(pod) != "" {
-		query.Set("pod", strings.TrimSpace(pod))
-	}
-	relative := path.Join("/v1/apps", id, "filesystem", "file")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response appFilesystemMutationResponse
-	if err := c.doFilesystemJSON(http.MethodPut, relative, req, &response); err != nil {
-		return appFilesystemMutationResponse{}, err
-	}
-	return response, nil
+	return doFilesystemOpenAPI[appFilesystemMutationResponse](c, opPutAppFilesystemFile, queryValues("component", component, "pod", pod), req, id)
 }
 
 func (c *Client) CreateAppFilesystemDirectory(id, component, requestPath, pod string, mode int32, parents bool) (appFilesystemMutationResponse, error) {
@@ -1201,92 +924,28 @@ func (c *Client) CreateAppFilesystemDirectory(id, component, requestPath, pod st
 	if mode > 0 {
 		req["mode"] = mode
 	}
-	query := url.Values{}
-	if strings.TrimSpace(component) != "" {
-		query.Set("component", strings.TrimSpace(component))
-	}
-	if strings.TrimSpace(pod) != "" {
-		query.Set("pod", strings.TrimSpace(pod))
-	}
-	relative := path.Join("/v1/apps", id, "filesystem", "directory")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response appFilesystemMutationResponse
-	if err := c.doFilesystemJSON(http.MethodPost, relative, req, &response); err != nil {
-		return appFilesystemMutationResponse{}, err
-	}
-	return response, nil
+	return doFilesystemOpenAPI[appFilesystemMutationResponse](c, opCreateAppFilesystemDirectory, queryValues("component", component, "pod", pod), req, id)
 }
 
 func (c *Client) DeleteAppFilesystemPath(id, component, requestPath, pod string, recursive bool) (appFilesystemMutationResponse, error) {
-	query := url.Values{}
-	if strings.TrimSpace(component) != "" {
-		query.Set("component", strings.TrimSpace(component))
-	}
-	if strings.TrimSpace(requestPath) != "" {
-		query.Set("path", strings.TrimSpace(requestPath))
-	}
-	if strings.TrimSpace(pod) != "" {
-		query.Set("pod", strings.TrimSpace(pod))
-	}
-	if recursive {
-		query.Set("recursive", "true")
-	}
-	relative := path.Join("/v1/apps", id, "filesystem")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response appFilesystemMutationResponse
-	if err := c.doFilesystemJSON(http.MethodDelete, relative, nil, &response); err != nil {
-		return appFilesystemMutationResponse{}, err
-	}
-	return response, nil
+	query := queryValues("component", component, "path", requestPath, "pod", pod)
+	setBoolTrueQuery(query, "recursive", recursive)
+	return doFilesystemOpenAPI[appFilesystemMutationResponse](c, opDeleteAppFilesystemPath, query, nil, id)
 }
 
 func (c *Client) GetBuildLogs(appID, operationID string, tailLines int) (buildLogsResponse, error) {
-	query := url.Values{}
-	if strings.TrimSpace(operationID) != "" {
-		query.Set("operation_id", strings.TrimSpace(operationID))
-	}
 	if tailLines <= 0 {
 		tailLines = 200
 	}
-	query.Set("tail_lines", fmt.Sprintf("%d", tailLines))
-	relative := path.Join("/v1/apps", appID, "build-logs")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	payload, err := c.doJSONRaw(http.MethodGet, relative, nil)
-	if err != nil {
-		return buildLogsResponse{}, err
-	}
-	var response buildLogsResponse
-	if err := json.Unmarshal(payload, &response); err != nil {
-		return buildLogsResponse{}, fmt.Errorf("decode build logs response: %w", err)
-	}
-	return response, nil
+	query := queryValues("operation_id", operationID, "tail_lines", fmt.Sprintf("%d", tailLines))
+	return doOpenAPIQuery[buildLogsResponse](c, opGetAppBuildLogs, query, nil, appID)
 }
 
 func (c *Client) GetRuntimeLogs(appID string, opts runtimeLogsOptions) (runtimeLogsResponse, error) {
-	query := url.Values{}
-	if strings.TrimSpace(opts.Component) != "" {
-		query.Set("component", strings.TrimSpace(opts.Component))
-	}
-	if strings.TrimSpace(opts.Pod) != "" {
-		query.Set("pod", strings.TrimSpace(opts.Pod))
-	}
-	if opts.TailLines > 0 {
-		query.Set("tail_lines", fmt.Sprintf("%d", opts.TailLines))
-	}
-	if opts.Previous {
-		query.Set("previous", "true")
-	}
-	relative := path.Join("/v1/apps", appID, "runtime-logs")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[runtimeLogsResponse](c, http.MethodGet, relative, nil)
+	query := queryValues("component", opts.Component, "pod", opts.Pod)
+	setPositiveIntQuery(query, "tail_lines", opts.TailLines)
+	setBoolTrueQuery(query, "previous", opts.Previous)
+	return doOpenAPIQuery[runtimeLogsResponse](c, opGetAppRuntimeLogs, query, nil, appID)
 }
 
 func doJSONValue[T any](c *Client, method, relativePath string, requestBody any) (T, error) {

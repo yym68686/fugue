@@ -1,8 +1,7 @@
 package cli
 
 import (
-	"net/http"
-	"path"
+	"net/url"
 	"strings"
 	"time"
 
@@ -52,28 +51,11 @@ type appTrafficCLIResponse struct {
 	Releases []model.AppRelease     `json:"releases,omitempty"`
 }
 
-type appReleasePromoteCLIRequest struct {
-	CandidateWeight *int `json:"candidate_weight,omitempty"`
-}
-
-type appReleaseAbortCLIRequest struct {
-	MarkFailed bool   `json:"mark_failed,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-}
-
-type appReleaseProbeCLIRequest struct {
-	Probes []model.AppReleaseProbe `json:"probes,omitempty"`
-}
-
 type appReleaseProbeCLIResponse struct {
 	AppID   string                        `json:"app_id"`
 	Release model.AppRelease              `json:"release"`
 	Results []model.AppReleaseProbeResult `json:"results"`
 	Status  string                        `json:"status"`
-}
-
-type appReleaseGateCLIRequest struct {
-	Policy *model.AppReleaseGatePolicy `json:"policy,omitempty"`
 }
 
 type appReleaseGateCLIResponse struct {
@@ -83,101 +65,72 @@ type appReleaseGateCLIResponse struct {
 }
 
 func (c *Client) ListAppReleases(appID string) (appReleaseListCLIResponse, error) {
-	var response appReleaseListCLIResponse
-	err := c.doJSON(http.MethodGet, path.Join("/v1/apps", strings.TrimSpace(appID), "releases"), nil, &response)
-	return response, err
+	return doOpenAPI[appReleaseListCLIResponse](c, opListAppReleases, nil, appID)
 }
 
 func (c *Client) CreateAppRelease(appID string, req appReleaseCreateCLIRequest) (appReleaseCLIResponse, error) {
-	var response appReleaseCLIResponse
-	err := c.doJSON(http.MethodPost, path.Join("/v1/apps", strings.TrimSpace(appID), "releases"), req, &response)
-	return response, err
+	return doOpenAPI[appReleaseCLIResponse](c, opCreateAppRelease, req, appID)
 }
 
 func (c *Client) GetAppTrafficPolicy(appID string) (appTrafficCLIResponse, error) {
-	var response appTrafficCLIResponse
-	err := c.doJSON(http.MethodGet, path.Join("/v1/apps", strings.TrimSpace(appID), "traffic"), nil, &response)
-	return response, err
+	return doOpenAPI[appTrafficCLIResponse](c, opGetAppTrafficPolicy, nil, appID)
 }
 
 func (c *Client) PatchAppTrafficPolicy(appID string, req appTrafficPatchCLIRequest) (appTrafficCLIResponse, error) {
-	var response appTrafficCLIResponse
-	err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", strings.TrimSpace(appID), "traffic"), req, &response)
-	return response, err
+	return doOpenAPI[appTrafficCLIResponse](c, opPatchAppTrafficPolicy, req, appID)
 }
 
 func (c *Client) ProbeAppRelease(appID, releaseID string, probes []model.AppReleaseProbe) (appReleaseProbeCLIResponse, error) {
-	var response appReleaseProbeCLIResponse
-	req := appReleaseProbeCLIRequest{Probes: probes}
-	err := c.doJSON(http.MethodPost, path.Join("/v1/apps", strings.TrimSpace(appID), "releases", strings.TrimSpace(releaseID), "probe"), req, &response)
-	return response, err
+	req := struct {
+		Probes []model.AppReleaseProbe `json:"probes,omitempty"`
+	}{Probes: probes}
+	return doOpenAPI[appReleaseProbeCLIResponse](c, opProbeAppRelease, req, appID, releaseID)
 }
 
 func (c *Client) EvaluateAppReleaseGate(appID, releaseID string, policy model.AppReleaseGatePolicy) (appReleaseGateCLIResponse, error) {
-	var response appReleaseGateCLIResponse
-	req := appReleaseGateCLIRequest{Policy: &policy}
-	err := c.doJSON(http.MethodPost, path.Join("/v1/apps", strings.TrimSpace(appID), "releases", strings.TrimSpace(releaseID), "gate", "evaluate"), req, &response)
-	return response, err
+	req := struct {
+		Policy *model.AppReleaseGatePolicy `json:"policy,omitempty"`
+	}{Policy: &policy}
+	return doOpenAPI[appReleaseGateCLIResponse](c, opEvaluateAppReleaseGate, req, appID, releaseID)
 }
 
 func (c *Client) PromoteAppRelease(appID, releaseID string, weight int) (appTrafficCLIResponse, error) {
-	var response appTrafficCLIResponse
-	req := appReleasePromoteCLIRequest{CandidateWeight: &weight}
-	err := c.doJSON(http.MethodPost, path.Join("/v1/apps", strings.TrimSpace(appID), "releases", strings.TrimSpace(releaseID), "promote"), req, &response)
-	return response, err
+	req := struct {
+		CandidateWeight *int `json:"candidate_weight,omitempty"`
+	}{CandidateWeight: &weight}
+	return doOpenAPI[appTrafficCLIResponse](c, opPromoteAppRelease, req, appID, releaseID)
 }
 
 func (c *Client) AbortAppRelease(appID, releaseID string, markFailed bool, reason string) (appTrafficCLIResponse, error) {
-	var response appTrafficCLIResponse
-	req := appReleaseAbortCLIRequest{MarkFailed: markFailed, Reason: strings.TrimSpace(reason)}
-	err := c.doJSON(http.MethodPost, path.Join("/v1/apps", strings.TrimSpace(appID), "releases", strings.TrimSpace(releaseID), "abort"), req, &response)
-	return response, err
+	req := struct {
+		MarkFailed bool   `json:"mark_failed,omitempty"`
+		Reason     string `json:"reason,omitempty"`
+	}{MarkFailed: markFailed, Reason: strings.TrimSpace(reason)}
+	return doOpenAPI[appTrafficCLIResponse](c, opAbortAppRelease, req, appID, releaseID)
 }
 
 func (c *Client) ListAppReleaseAttempts(appID string) ([]model.ReleaseAttempt, error) {
-	var response struct {
-		ReleaseAttempts []model.ReleaseAttempt `json:"release_attempts"`
-	}
-	err := c.doJSON(http.MethodGet, path.Join("/v1/apps", strings.TrimSpace(appID), "release-attempts"), nil, &response)
-	return response.ReleaseAttempts, err
+	return doOpenAPI[[]model.ReleaseAttempt](c, opListAppReleaseAttempts, nil, appID)
 }
 
 func (c *Client) GetAppReleaseAttempt(appID, attemptID string) (model.ReleaseAttempt, error) {
-	var response struct {
-		ReleaseAttempt model.ReleaseAttempt `json:"release_attempt"`
-	}
-	err := c.doJSON(http.MethodGet, path.Join("/v1/apps", strings.TrimSpace(appID), "release-attempts", strings.TrimSpace(attemptID)), nil, &response)
-	return response.ReleaseAttempt, err
+	return doOpenAPI[model.ReleaseAttempt](c, opGetAppReleaseAttempt, nil, appID, attemptID)
 }
 
 func (c *Client) GetAppReleaseAttemptTimeline(appID, attemptID string) ([]model.ReleaseTimelineEntry, error) {
-	var response struct {
-		Timeline []model.ReleaseTimelineEntry `json:"timeline"`
-	}
-	err := c.doJSON(http.MethodGet, path.Join("/v1/apps", strings.TrimSpace(appID), "release-attempts", strings.TrimSpace(attemptID), "timeline"), nil, &response)
-	return response.Timeline, err
+	return doOpenAPI[[]model.ReleaseTimelineEntry](c, opGetAppReleaseAttemptTimeline, nil, appID, attemptID)
 }
 
 func (c *Client) GetAppReleaseAttemptEvidence(appID, attemptID string, includePayload bool) ([]model.OperationEvidence, error) {
-	var response struct {
-		Evidence []model.OperationEvidence `json:"evidence"`
-	}
-	apiPath := path.Join("/v1/apps", strings.TrimSpace(appID), "release-attempts", strings.TrimSpace(attemptID), "evidence")
-	if includePayload {
-		apiPath += "?include_payload=true"
-	}
-	err := c.doJSON(http.MethodGet, apiPath, nil, &response)
-	return response.Evidence, err
+	q := url.Values{}
+	setBoolTrueQuery(q, "include_payload", includePayload)
+	return doOpenAPIQuery[[]model.OperationEvidence](c, opGetAppReleaseAttemptEvidence, q, nil, appID, attemptID)
 }
 
 func (c *Client) GetAppReleaseAttemptDebugBundleZip(appID, attemptID string) ([]byte, error) {
-	return c.doJSONRaw(http.MethodGet, path.Join("/v1/apps", strings.TrimSpace(appID), "release-attempts", strings.TrimSpace(attemptID), "debug-bundle")+"?format=zip", nil)
+	return c.doJSONRaw(opGetAppReleaseAttemptDebugBundle.Method, opGetAppReleaseAttemptDebugBundle.buildURL(queryValues("format", "zip"), appID, attemptID), nil)
 }
 
 func (c *Client) GetAppReleaseAttemptDebugBundle(appID, attemptID string) (model.ReleaseDebugBundle, error) {
-	var response struct {
-		Bundle model.ReleaseDebugBundle `json:"bundle"`
-	}
-	err := c.doJSON(http.MethodGet, path.Join("/v1/apps", strings.TrimSpace(appID), "release-attempts", strings.TrimSpace(attemptID), "debug-bundle"), nil, &response)
-	return response.Bundle, err
+	return doOpenAPI[model.ReleaseDebugBundle](c, opGetAppReleaseAttemptDebugBundle, nil, appID, attemptID)
 }

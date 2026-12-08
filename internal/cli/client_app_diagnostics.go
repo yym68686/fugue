@@ -2,8 +2,6 @@ package cli
 
 import (
 	"encoding/base64"
-	"net/http"
-	"path"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -54,68 +52,51 @@ type appRequestStreamOptions struct {
 }
 
 func (c *Client) QueryAppDatabase(id string, statement string, maxRows int, timeout time.Duration) (appDatabaseQueryResponse, error) {
-	req := map[string]any{
-		"sql": strings.TrimSpace(statement),
-	}
+	req := map[string]any{"sql": strings.TrimSpace(statement)}
 	if maxRows > 0 {
 		req["max_rows"] = maxRows
 	}
 	if timeout > 0 {
 		req["timeout_ms"] = timeout.Milliseconds()
 	}
-	return doJSONValue[appDatabaseQueryResponse](c, http.MethodPost, path.Join("/v1/apps", id, "database", "query"), req)
+	return doOpenAPI[appDatabaseQueryResponse](c, opQueryAppDatabase, req, id)
+}
+
+func buildAppInternalHTTPPayload(method, requestPath string, query, headers map[string][]string, headersFromEnv map[string]string, body []byte, timeout time.Duration) map[string]any {
+	encodedBody, encoding := encodeRequestBodyForAPI(body)
+	req := map[string]any{
+		"method": strings.ToUpper(strings.TrimSpace(method)),
+		"path":   strings.TrimSpace(requestPath),
+	}
+	if len(query) > 0 {
+		req["query"] = cloneStringSliceMap(query)
+	}
+	if len(headers) > 0 {
+		req["headers"] = cloneStringSliceMap(headers)
+	}
+	if len(headersFromEnv) > 0 {
+		req["headers_from_env"] = cloneStringMap(headersFromEnv)
+	}
+	if encodedBody != "" {
+		req["body"] = encodedBody
+		req["body_encoding"] = encoding
+	}
+	if timeout > 0 {
+		req["timeout_ms"] = timeout.Milliseconds()
+	}
+	return req
 }
 
 func (c *Client) RequestAppInternalHTTP(id string, opts appRequestOptions) (rawHTTPDiagnostic, error) {
-	body, encoding := encodeRequestBodyForAPI(opts.Body)
-	req := map[string]any{
-		"method": strings.ToUpper(strings.TrimSpace(opts.Method)),
-		"path":   strings.TrimSpace(opts.Path),
-	}
-	if len(opts.Query) > 0 {
-		req["query"] = cloneStringSliceMap(opts.Query)
-	}
-	if len(opts.Headers) > 0 {
-		req["headers"] = cloneStringSliceMap(opts.Headers)
-	}
-	if len(opts.HeadersFromEnv) > 0 {
-		req["headers_from_env"] = cloneStringMap(opts.HeadersFromEnv)
-	}
-	if body != "" {
-		req["body"] = body
-		req["body_encoding"] = encoding
-	}
-	if opts.Timeout > 0 {
-		req["timeout_ms"] = opts.Timeout.Milliseconds()
-	}
+	req := buildAppInternalHTTPPayload(opts.Method, opts.Path, opts.Query, opts.Headers, opts.HeadersFromEnv, opts.Body, opts.Timeout)
 	if opts.MaxBodyBytes > 0 {
 		req["max_body_bytes"] = opts.MaxBodyBytes
 	}
-	return doJSONValue[rawHTTPDiagnostic](c, http.MethodPost, path.Join("/v1/apps", id, "request"), req)
+	return doOpenAPI[rawHTTPDiagnostic](c, opRequestAppInternalHTTP, req, id)
 }
 
 func (c *Client) RequestAppInternalHTTPStream(id string, opts appRequestStreamOptions) ([]model.HTTPStreamProbe, error) {
-	body, encoding := encodeRequestBodyForAPI(opts.Body)
-	req := map[string]any{
-		"method": strings.ToUpper(strings.TrimSpace(opts.Method)),
-		"path":   strings.TrimSpace(opts.Path),
-	}
-	if len(opts.Query) > 0 {
-		req["query"] = cloneStringSliceMap(opts.Query)
-	}
-	if len(opts.Headers) > 0 {
-		req["headers"] = cloneStringSliceMap(opts.Headers)
-	}
-	if len(opts.HeadersFromEnv) > 0 {
-		req["headers_from_env"] = cloneStringMap(opts.HeadersFromEnv)
-	}
-	if body != "" {
-		req["body"] = body
-		req["body_encoding"] = encoding
-	}
-	if opts.Timeout > 0 {
-		req["timeout_ms"] = opts.Timeout.Milliseconds()
-	}
+	req := buildAppInternalHTTPPayload(opts.Method, opts.Path, opts.Query, opts.Headers, opts.HeadersFromEnv, opts.Body, opts.Timeout)
 	if len(opts.Accepts) > 0 {
 		req["accepts"] = append([]string(nil), opts.Accepts...)
 	}
@@ -125,13 +106,7 @@ func (c *Client) RequestAppInternalHTTPStream(id string, opts appRequestStreamOp
 	if opts.MaxChunkBytes > 0 {
 		req["max_chunk_bytes"] = opts.MaxChunkBytes
 	}
-	var response struct {
-		Probes []model.HTTPStreamProbe `json:"probes"`
-	}
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/apps", id, "request-stream"), req, &response); err != nil {
-		return nil, err
-	}
-	return response.Probes, nil
+	return doOpenAPI[[]model.HTTPStreamProbe](c, opRequestAppInternalHTTPStream, req, id)
 }
 
 func encodeRequestBodyForAPI(body []byte) (string, string) {

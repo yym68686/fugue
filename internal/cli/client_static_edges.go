@@ -1,13 +1,6 @@
 package cli
 
-import (
-	"net/http"
-	"net/url"
-	"path"
-	"strings"
-
-	"fugue/internal/model"
-)
+import "fugue/internal/model"
 
 type createStaticEdgeRegistrationRequest struct {
 	TenantID               string `json:"tenant_id,omitempty"`
@@ -28,48 +21,21 @@ type updateStaticEdgePossessionProofRequest struct {
 }
 
 func (c *Client) ListStaticEdgeRegistrations(tenantID, projectID string) (model.StaticEdgeRegistrationListResponse, error) {
-	query := url.Values{}
-	if strings.TrimSpace(tenantID) != "" {
-		query.Set("tenant_id", strings.TrimSpace(tenantID))
-	}
-	if strings.TrimSpace(projectID) != "" {
-		query.Set("project_id", strings.TrimSpace(projectID))
-	}
-	relative := "/v1/static-edges"
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[model.StaticEdgeRegistrationListResponse](c, http.MethodGet, relative, nil)
+	return doOpenAPIQuery[model.StaticEdgeRegistrationListResponse](c, opListStaticEdgeRegistrations, queryValues("tenant_id", tenantID, "project_id", projectID), nil)
 }
 
 func (c *Client) CreateStaticEdgeRegistration(request createStaticEdgeRegistrationRequest) (model.StaticEdgeRegistration, error) {
-	var response model.StaticEdgeRegistrationResponse
-	if err := c.doJSON(http.MethodPost, "/v1/static-edges", request, &response); err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	return response.Registration, nil
+	return doOpenAPI[model.StaticEdgeRegistration](c, opCreateStaticEdgeRegistration, request)
 }
 
 func (c *Client) GetStaticEdgeRegistration(id string) (model.StaticEdgeRegistration, error) {
-	var response model.StaticEdgeRegistrationResponse
-	if err := c.doJSON(http.MethodGet, path.Join("/v1/static-edges", strings.TrimSpace(id)), nil, &response); err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	return response.Registration, nil
+	return doOpenAPI[model.StaticEdgeRegistration](c, opGetStaticEdgeRegistration, nil, id)
 }
 
 func (c *Client) UpdateStaticEdgePossessionProof(id string, request updateStaticEdgePossessionProofRequest) (model.StaticEdgeRegistration, error) {
-	var response model.StaticEdgeRegistrationResponse
-	if err := c.doJSON(http.MethodPost, path.Join("/v1/static-edges", strings.TrimSpace(id), "proof"), request, &response); err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	return response.Registration, nil
+	return doOpenAPI[model.StaticEdgeRegistration](c, opUpdateStaticEdgePossessionProof, request, id)
 }
 
 func (c *Client) RevokeStaticEdgeRegistration(id string) (model.StaticEdgeRegistration, error) {
-	var response model.StaticEdgeRegistrationResponse
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/static-edges", strings.TrimSpace(id)), nil, &response); err != nil {
-		return model.StaticEdgeRegistration{}, err
-	}
-	return response.Registration, nil
+	return doOpenAPI[model.StaticEdgeRegistration](c, opRevokeStaticEdgeRegistration, nil, id)
 }

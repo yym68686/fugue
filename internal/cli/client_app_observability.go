@@ -2,10 +2,7 @@ package cli
 
 import (
 	"fmt"
-	"net/http"
 	"net/url"
-	"path"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -152,79 +149,34 @@ type appEdgeRouteDecisionEvidenceResponse struct {
 }
 
 func (c *Client) GetAppObservabilityMetricsSummary(id string, opts appObservabilityMetricsOptions) (appObservabilityMetricsSummaryResponse, error) {
-	values := url.Values{}
-	appendAppObservabilityWindowValues(values, opts.appObservabilityWindowOptions)
-	relative := appObservabilityPath(id, "metrics", "summary")
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appObservabilityMetricsSummaryResponse](c, http.MethodGet, relative, nil)
+	return doOpenAPIQuery[appObservabilityMetricsSummaryResponse](c, opGetAppObservabilityMetricsSummary, observabilityWindowQuery(opts.appObservabilityWindowOptions), nil, id)
 }
 
 func (c *Client) GetAppObservabilityMetricsTimeseries(id string, opts appObservabilityMetricsOptions, step int) (appObservabilityMetricsTimeseriesResponse, error) {
-	values := url.Values{}
-	appendAppObservabilityWindowValues(values, opts.appObservabilityWindowOptions)
-	if step > 0 {
-		values.Set("step", strconv.Itoa(step))
-	}
-	relative := appObservabilityPath(id, "metrics", "timeseries")
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appObservabilityMetricsTimeseriesResponse](c, http.MethodGet, relative, nil)
+	values := observabilityWindowQuery(opts.appObservabilityWindowOptions)
+	setPositiveIntQuery(values, "step", step)
+	return doOpenAPIQuery[appObservabilityMetricsTimeseriesResponse](c, opGetAppObservabilityMetricsTimeseries, values, nil, id)
 }
 
 func (c *Client) QueryAppObservabilityMetrics(id string, opts appObservabilityMetricsOptions) (appObservabilityMetricsQueryResponse, error) {
-	values := url.Values{}
-	appendAppObservabilityWindowValues(values, opts.appObservabilityWindowOptions)
-	if query := strings.TrimSpace(opts.Query); query != "" {
-		values.Set("query", query)
-	}
-	relative := appObservabilityPath(id, "metrics", "query")
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appObservabilityMetricsQueryResponse](c, http.MethodGet, relative, nil)
+	values := observabilityWindowQuery(opts.appObservabilityWindowOptions, "query", opts.Query)
+	return doOpenAPIQuery[appObservabilityMetricsQueryResponse](c, opQueryAppObservabilityMetrics, values, nil, id)
 }
 
 func (c *Client) QueryAppObservabilityLogs(id string, opts appObservabilityLogsOptions) (appObservabilityLogsQueryResponse, error) {
-	values := url.Values{}
-	appendAppObservabilityWindowValues(values, opts.appObservabilityWindowOptions)
-	appendPositiveIntQueryValue(values, "limit", opts.Limit)
-	if value := strings.TrimSpace(opts.TraceID); value != "" {
-		values.Set("trace_id", value)
-	}
-	if value := strings.TrimSpace(opts.Grep); value != "" {
-		values.Set("grep", value)
-	}
-	if value := strings.TrimSpace(opts.Level); value != "" {
-		values.Set("level", value)
-	}
-	relative := appObservabilityPath(id, "logs", "query")
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appObservabilityLogsQueryResponse](c, http.MethodGet, relative, nil)
+	values := observabilityWindowQuery(opts.appObservabilityWindowOptions, "trace_id", opts.TraceID, "grep", opts.Grep, "level", opts.Level)
+	setPositiveIntQuery(values, "limit", opts.Limit)
+	return doOpenAPIQuery[appObservabilityLogsQueryResponse](c, opQueryAppObservabilityLogs, values, nil, id)
 }
 
 func (c *Client) ListAppObservabilityRequests(id string, opts appObservabilityRequestsOptions) (appObservabilityRequestsResponse, error) {
-	values := url.Values{}
-	appendAppObservabilityWindowValues(values, opts.appObservabilityWindowOptions)
-	appendAppObservabilityRequestFilterValues(values, opts)
-	relative := appObservabilityPath(id, "requests")
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appObservabilityRequestsResponse](c, http.MethodGet, relative, nil)
+	return doOpenAPIQuery[appObservabilityRequestsResponse](c, opListAppObservabilityRequests, observabilityRequestQuery(opts), nil, id)
 }
 
 func (c *Client) StreamAppObservabilityRequests(id string, opts appObservabilityRequestsOptions, handler func(sseEvent) error) error {
-	values := url.Values{}
-	appendAppObservabilityWindowValues(values, opts.appObservabilityWindowOptions)
-	appendAppObservabilityRequestFilterValues(values, opts)
+	values := observabilityRequestQuery(opts)
 	values.Set("follow", "true")
-	relative := appObservabilityPath(id, "requests", "stream") + "?" + values.Encode()
-	return c.streamSSEWithOptions(relative, streamSSEOptions{Follow: true}, handler)
+	return c.streamSSEWithOptions(opStreamAppObservabilityRequests.buildURL(values, id), streamSSEOptions{Follow: true}, handler)
 }
 
 func (c *Client) GetAppObservabilityTrace(id, traceID string) (appObservabilityTraceResponse, error) {
@@ -232,85 +184,35 @@ func (c *Client) GetAppObservabilityTrace(id, traceID string) (appObservabilityT
 	if traceID == "" {
 		return appObservabilityTraceResponse{}, fmt.Errorf("trace_id is required")
 	}
-	relative := appObservabilityPath(id, "traces") + "/" + url.PathEscape(traceID)
-	return doJSONValue[appObservabilityTraceResponse](c, http.MethodGet, relative, nil)
+	return doOpenAPI[appObservabilityTraceResponse](c, opGetAppObservabilityTrace, nil, id, traceID)
 }
 
 func (c *Client) GetAppObservabilityDiagnosis(id string, opts appObservabilityDiagnosisOptions) (appObservabilityDiagnosisResponse, error) {
-	values := url.Values{}
-	appendAppObservabilityWindowValues(values, opts.appObservabilityWindowOptions)
-	relative := appObservabilityPath(id, "diagnosis")
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appObservabilityDiagnosisResponse](c, http.MethodGet, relative, nil)
+	return doOpenAPIQuery[appObservabilityDiagnosisResponse](c, opGetAppObservabilityDiagnosis, observabilityWindowQuery(opts.appObservabilityWindowOptions), nil, id)
 }
 
 func (c *Client) ListAppEdgeRouteDecisions(id string, opts appEdgeRouteDecisionOptions) (appEdgeRouteDecisionEvidenceResponse, error) {
-	values := url.Values{}
-	appendAppObservabilityWindowValues(values, opts.appObservabilityWindowOptions)
-	if domain := strings.TrimSpace(opts.Domain); domain != "" {
-		values.Set("domain", domain)
-	}
-	appendPositiveIntQueryValue(values, "limit", opts.Limit)
-	relative := appObservabilityPath(id, "edge-route-decisions")
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appEdgeRouteDecisionEvidenceResponse](c, http.MethodGet, relative, nil)
+	values := observabilityWindowQuery(opts.appObservabilityWindowOptions, "domain", opts.Domain)
+	setPositiveIntQuery(values, "limit", opts.Limit)
+	return doOpenAPIQuery[appEdgeRouteDecisionEvidenceResponse](c, opListAppEdgeRouteDecisions, values, nil, id)
 }
 
 func (c *Client) GetAppRolloutTimeline(id string, opts appRolloutTimelineOptions) (appRolloutTimelineResponse, error) {
-	values := url.Values{}
-	if around := strings.TrimSpace(opts.Around); around != "" {
-		values.Set("around", around)
-	}
+	values := queryValues("around", opts.Around)
 	if opts.Window > 0 {
 		values.Set("window", opts.Window.String())
 	}
-	relative := path.Join("/v1/apps", strings.TrimSpace(id), "rollout", "timeline")
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[appRolloutTimelineResponse](c, http.MethodGet, relative, nil)
+	return doOpenAPIQuery[appRolloutTimelineResponse](c, opGetAppRolloutTimeline, values, nil, id)
 }
 
-func appObservabilityPath(id string, parts ...string) string {
-	elements := []string{"/v1/apps", strings.TrimSpace(id), "observability"}
-	elements = append(elements, parts...)
-	return path.Join(elements...)
+func observabilityWindowQuery(opts appObservabilityWindowOptions, extraKV ...string) url.Values {
+	return queryValues(append([]string{"since", opts.Since, "until", opts.Until}, extraKV...)...)
 }
 
-func appendAppObservabilityWindowValues(values url.Values, opts appObservabilityWindowOptions) {
-	if value := strings.TrimSpace(opts.Since); value != "" {
-		values.Set("since", value)
-	}
-	if value := strings.TrimSpace(opts.Until); value != "" {
-		values.Set("until", value)
-	}
-}
-
-func appendPositiveIntQueryValue(values url.Values, key string, value int) {
-	if value > 0 {
-		values.Set(key, fmt.Sprintf("%d", value))
-	}
-}
-
-func appendAppObservabilityRequestFilterValues(values url.Values, opts appObservabilityRequestsOptions) {
-	appendPositiveIntQueryValue(values, "limit", opts.Limit)
-	if value := strings.TrimSpace(opts.TraceID); value != "" {
-		values.Set("trace_id", value)
-	}
-	if value := strings.TrimSpace(opts.Path); value != "" {
-		values.Set("path", value)
-	}
-	if value := strings.TrimSpace(opts.StatusClass); value != "" {
-		values.Set("status_class", value)
-	}
-	if opts.Slow {
-		values.Set("slow", "true")
-	}
-	if opts.Errors {
-		values.Set("errors", "true")
-	}
+func observabilityRequestQuery(opts appObservabilityRequestsOptions) url.Values {
+	values := observabilityWindowQuery(opts.appObservabilityWindowOptions, "trace_id", opts.TraceID, "path", opts.Path, "status_class", opts.StatusClass)
+	setPositiveIntQuery(values, "limit", opts.Limit)
+	setBoolTrueQuery(values, "slow", opts.Slow)
+	setBoolTrueQuery(values, "errors", opts.Errors)
+	return values
 }

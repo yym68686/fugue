@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"net/http"
 	"net/url"
-	"path"
 
 	backupusagecontract "fugue/internal/backupusage/contract"
 	"fugue/internal/model"
@@ -27,13 +25,13 @@ type backupListPageInfo struct {
 }
 
 type backupRunListPage struct {
-	Runs     []model.BackupRun
-	PageInfo *backupListPageInfo
+	Runs     []model.BackupRun   `json:"runs"`
+	PageInfo *backupListPageInfo `json:"page_info"`
 }
 
 type backupArtifactListPage struct {
-	Artifacts []model.BackupArtifact
-	PageInfo  *backupListPageInfo
+	Artifacts []model.BackupArtifact `json:"artifacts"`
+	PageInfo  *backupListPageInfo    `json:"page_info"`
 }
 
 type adminBackupStatusResponse struct {
@@ -51,93 +49,39 @@ type appBackupStatusResponse struct {
 }
 
 func (c *Client) ListBackupBackends() ([]model.BackupBackend, error) {
-	var resp struct {
-		Backends []model.BackupBackend `json:"backends"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/backups/backends", nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Backends, nil
+	return doOpenAPI[[]model.BackupBackend](c, opListBackupBackends, nil)
 }
 
 func (c *Client) CreateBackupBackend(req map[string]any) (model.BackupBackend, error) {
-	var resp struct {
-		Backend model.BackupBackend `json:"backend"`
-	}
-	if err := c.doJSON(http.MethodPost, "/v1/backups/backends", req, &resp); err != nil {
-		return model.BackupBackend{}, err
-	}
-	return resp.Backend, nil
+	return doOpenAPI[model.BackupBackend](c, opCreateBackupBackend, req)
 }
 
 func (c *Client) GetBackupBackend(id string) (model.BackupBackend, error) {
-	var resp struct {
-		Backend model.BackupBackend `json:"backend"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/backups/backends/"+url.PathEscape(id), nil, &resp); err != nil {
-		return model.BackupBackend{}, err
-	}
-	return resp.Backend, nil
+	return doOpenAPI[model.BackupBackend](c, opGetBackupBackend, nil, id)
 }
 
 func (c *Client) DeleteBackupBackend(id string) (model.BackupBackend, error) {
-	var resp struct {
-		Backend model.BackupBackend `json:"backend"`
-	}
-	if err := c.doJSON(http.MethodDelete, "/v1/backups/backends/"+url.PathEscape(id), nil, &resp); err != nil {
-		return model.BackupBackend{}, err
-	}
-	return resp.Backend, nil
+	return doOpenAPI[model.BackupBackend](c, opDeleteBackupBackend, nil, id)
 }
 
 func (c *Client) TestBackupBackend(id string) (backupBackendTestResponse, error) {
-	var resp backupBackendTestResponse
-	err := c.doJSON(http.MethodPost, "/v1/backups/backends/"+url.PathEscape(id)+"/test", nil, &resp)
-	return resp, err
+	return doOpenAPI[backupBackendTestResponse](c, opTestBackupBackend, nil, id)
 }
 
 func (c *Client) ListBackupPolicies(values url.Values) ([]model.BackupPolicy, error) {
-	var resp struct {
-		Policies []model.BackupPolicy `json:"policies"`
-	}
-	relative := "/v1/backups/policies"
-	if len(values) > 0 {
-		relative += "?" + values.Encode()
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Policies, nil
+	return doOpenAPIQuery[[]model.BackupPolicy](c, opListBackupPolicies, values, nil)
 }
 
 func (c *Client) UpsertBackupPolicy(req map[string]any) (model.BackupPolicy, error) {
-	var resp struct {
-		Policy model.BackupPolicy `json:"policy"`
-	}
-	if err := c.doJSON(http.MethodPost, "/v1/backups/policies", req, &resp); err != nil {
-		return model.BackupPolicy{}, err
-	}
-	return resp.Policy, nil
+	return doOpenAPI[model.BackupPolicy](c, opUpsertBackupPolicy, req)
 }
 
 func (c *Client) PatchBackupPolicy(id string, req map[string]any) (model.BackupPolicy, error) {
-	var resp struct {
-		Policy model.BackupPolicy `json:"policy"`
-	}
-	if err := c.doJSON(http.MethodPatch, "/v1/backups/policies/"+url.PathEscape(id), req, &resp); err != nil {
-		return model.BackupPolicy{}, err
-	}
-	return resp.Policy, nil
+	return doOpenAPI[model.BackupPolicy](c, opPatchBackupPolicy, req, id)
 }
 
 func (c *Client) GetBackupPolicy(id string) (model.BackupPolicy, error) {
-	var resp struct {
-		Policy model.BackupPolicy `json:"policy"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/backups/policies/"+url.PathEscape(id), nil, &resp); err != nil {
-		return model.BackupPolicy{}, err
-	}
-	return resp.Policy, nil
+	return doOpenAPI[model.BackupPolicy](c, opGetBackupPolicy, nil, id)
 }
 
 func (c *Client) ListBackupRuns(values url.Values) ([]model.BackupRun, error) {
@@ -146,30 +90,15 @@ func (c *Client) ListBackupRuns(values url.Values) ([]model.BackupRun, error) {
 }
 
 func (c *Client) ListBackupRunsPage(values url.Values) (backupRunListPage, error) {
-	var resp struct {
-		Runs     []model.BackupRun   `json:"runs"`
-		PageInfo *backupListPageInfo `json:"page_info"`
-	}
-	relative := "/v1/backups/runs"
-	if len(values) > 0 {
-		relative += "?" + values.Encode()
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &resp); err != nil {
-		return backupRunListPage{}, err
-	}
-	return backupRunListPage{Runs: resp.Runs, PageInfo: resp.PageInfo}, nil
+	return doOpenAPIQuery[backupRunListPage](c, opListBackupRuns, values, nil)
 }
 
 func (c *Client) CreateBackupRun(req map[string]any) (backupRunEnvelope, error) {
-	var resp backupRunEnvelope
-	err := c.doJSON(http.MethodPost, "/v1/backups/runs", req, &resp)
-	return resp, err
+	return doOpenAPI[backupRunEnvelope](c, opCreateBackupRun, req)
 }
 
 func (c *Client) GetBackupRun(id string) (backupRunEnvelope, error) {
-	var resp backupRunEnvelope
-	err := c.doJSON(http.MethodGet, "/v1/backups/runs/"+url.PathEscape(id), nil, &resp)
-	return resp, err
+	return doOpenAPI[backupRunEnvelope](c, opGetBackupRun, nil, id)
 }
 
 func (c *Client) ListBackupArtifacts(values url.Values) ([]model.BackupArtifact, error) {
@@ -178,102 +107,45 @@ func (c *Client) ListBackupArtifacts(values url.Values) ([]model.BackupArtifact,
 }
 
 func (c *Client) ListBackupArtifactsPage(values url.Values) (backupArtifactListPage, error) {
-	var resp struct {
-		Artifacts []model.BackupArtifact `json:"artifacts"`
-		PageInfo  *backupListPageInfo    `json:"page_info"`
-	}
-	relative := "/v1/backups/artifacts"
-	if len(values) > 0 {
-		relative += "?" + values.Encode()
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &resp); err != nil {
-		return backupArtifactListPage{}, err
-	}
-	return backupArtifactListPage{Artifacts: resp.Artifacts, PageInfo: resp.PageInfo}, nil
+	return doOpenAPIQuery[backupArtifactListPage](c, opListBackupArtifacts, values, nil)
 }
 
 func (c *Client) GetBackupArtifact(id string) (model.BackupArtifact, error) {
-	var resp struct {
-		Artifact model.BackupArtifact `json:"artifact"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/backups/artifacts/"+url.PathEscape(id), nil, &resp); err != nil {
-		return model.BackupArtifact{}, err
-	}
-	return resp.Artifact, nil
+	return doOpenAPI[model.BackupArtifact](c, opGetBackupArtifact, nil, id)
 }
 
 func (c *Client) DeleteBackupArtifact(id string) (model.BackupArtifact, error) {
-	var resp struct {
-		Artifact model.BackupArtifact `json:"artifact"`
-	}
-	if err := c.doJSON(http.MethodDelete, "/v1/backups/artifacts/"+url.PathEscape(id), nil, &resp); err != nil {
-		return model.BackupArtifact{}, err
-	}
-	return resp.Artifact, nil
+	return doOpenAPI[model.BackupArtifact](c, opDeleteBackupArtifact, nil, id)
 }
 
 func (c *Client) CreateBackupRestorePlan(req map[string]any) (model.BackupRestorePlan, error) {
-	var resp struct {
-		Plan model.BackupRestorePlan `json:"plan"`
-	}
-	if err := c.doJSON(http.MethodPost, "/v1/backups/restore-plans", req, &resp); err != nil {
-		return model.BackupRestorePlan{}, err
-	}
-	return resp.Plan, nil
+	return doOpenAPI[model.BackupRestorePlan](c, opCreateBackupRestorePlan, req)
 }
 
 func (c *Client) ListBackupRestorePlans() ([]model.BackupRestorePlan, error) {
-	var resp struct {
-		Plans []model.BackupRestorePlan `json:"plans"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/backups/restore-plans", nil, &resp); err != nil {
-		return nil, err
-	}
-	return resp.Plans, nil
+	return doOpenAPI[[]model.BackupRestorePlan](c, opListBackupRestorePlans, nil)
 }
 
 func (c *Client) CreateBackupRestoreRun(req map[string]any) (model.BackupRestoreRun, error) {
-	var resp struct {
-		Run model.BackupRestoreRun `json:"run"`
-	}
-	if err := c.doJSON(http.MethodPost, "/v1/backups/restore-runs", req, &resp); err != nil {
-		return model.BackupRestoreRun{}, err
-	}
-	return resp.Run, nil
+	return doOpenAPI[model.BackupRestoreRun](c, opCreateBackupRestoreRun, req)
 }
 
 func (c *Client) GetBackupUsage() (backupusagecontract.Usage, error) {
-	var resp struct {
-		Usage backupusagecontract.Usage `json:"usage"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/backups/usage", nil, &resp); err != nil {
-		return backupusagecontract.Usage{}, err
-	}
-	return resp.Usage, nil
+	return doOpenAPI[backupusagecontract.Usage](c, opGetBackupUsage, nil)
 }
 
 func (c *Client) GetAdminBackupStatus() (adminBackupStatusResponse, error) {
-	var resp adminBackupStatusResponse
-	err := c.doJSON(http.MethodGet, "/v1/admin/backups/status", nil, &resp)
-	return resp, err
+	return doOpenAPI[adminBackupStatusResponse](c, opGetAdminBackupStatus, nil)
 }
 
 func (c *Client) GetAppBackupStatus(appID string) (appBackupStatusResponse, error) {
-	var resp appBackupStatusResponse
-	err := c.doJSON(http.MethodGet, "/v1/apps/"+url.PathEscape(appID)+"/backups/status", nil, &resp)
-	return resp, err
+	return doOpenAPI[appBackupStatusResponse](c, opGetAppBackupStatus, nil, appID)
 }
 
 func (c *Client) CreateAppBackupPolicy(appID string, req map[string]any) (model.BackupPolicy, error) {
-	var resp struct {
-		Policy model.BackupPolicy `json:"policy"`
-	}
-	err := c.doJSON(http.MethodPost, path.Join("/v1/apps", url.PathEscape(appID), "backups/policies"), req, &resp)
-	return resp.Policy, err
+	return doOpenAPI[model.BackupPolicy](c, opCreateAppBackupPolicy, req, appID)
 }
 
 func (c *Client) CreateAppBackupRun(appID string, req map[string]any) (backupRunEnvelope, error) {
-	var resp backupRunEnvelope
-	err := c.doJSON(http.MethodPost, path.Join("/v1/apps", url.PathEscape(appID), "backups/runs"), req, &resp)
-	return resp, err
+	return doOpenAPI[backupRunEnvelope](c, opCreateAppBackupRun, req, appID)
 }

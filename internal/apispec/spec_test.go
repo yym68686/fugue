@@ -87,6 +87,7 @@ func TestGeneratedArtifactsAreUpToDate(t *testing.T) {
 		"-spec", "../../openapi/openapi.yaml",
 		"-routes-out", "../api/routes_gen.go",
 		"-spec-out", "./spec_gen.go",
+		"-cli-client-out", "../cli/client_openapi_gen.go",
 		"-check",
 	)
 	output, err := cmd.CombinedOutput()

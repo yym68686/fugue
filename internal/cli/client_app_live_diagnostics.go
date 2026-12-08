@@ -1,12 +1,6 @@
 package cli
 
-import (
-	"net/http"
-	"net/url"
-	"path"
-	"strings"
-	"time"
-)
+import "time"
 
 type appDiagnosticSession struct {
 	ID              string     `json:"id"`
@@ -52,30 +46,21 @@ type appDiagnosticReportResponse struct {
 }
 
 func (c *Client) StartAppDiagnosticSession(appID string, request appDiagnosticSessionStartRequest) (appDiagnosticSessionResponse, error) {
-	return doJSONValue[appDiagnosticSessionResponse](c, http.MethodPost, appDiagnosticsPath(appID), request)
+	return doOpenAPI[appDiagnosticSessionResponse](c, opStartAppDiagnosticSession, request, appID)
 }
 
 func (c *Client) ListAppDiagnosticSessions(appID string) (appDiagnosticSessionListResponse, error) {
-	return doJSONValue[appDiagnosticSessionListResponse](c, http.MethodGet, appDiagnosticsPath(appID), nil)
+	return doOpenAPIEnvelope[appDiagnosticSessionListResponse](c, opListAppDiagnosticSessions, nil, appID)
 }
 
 func (c *Client) GetAppDiagnosticSession(appID, sessionID string) (appDiagnosticSessionResponse, error) {
-	return doJSONValue[appDiagnosticSessionResponse](c, http.MethodGet, path.Join(appDiagnosticsPath(appID), url.PathEscape(strings.TrimSpace(sessionID))), nil)
+	return doOpenAPIEnvelope[appDiagnosticSessionResponse](c, opGetAppDiagnosticSession, nil, appID, sessionID)
 }
 
 func (c *Client) GetAppDiagnosticReport(appID, sessionID string) (appDiagnosticReportResponse, error) {
-	var response appDiagnosticReportResponse
-	relative := path.Join(appDiagnosticsPath(appID), url.PathEscape(strings.TrimSpace(sessionID)), "report")
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appDiagnosticReportResponse{}, err
-	}
-	return response, nil
+	return doOpenAPI[appDiagnosticReportResponse](c, opGetAppDiagnosticReport, nil, appID, sessionID)
 }
 
 func (c *Client) CancelAppDiagnosticSession(appID, sessionID string) (appDiagnosticSessionCancelResponse, error) {
-	return doJSONValue[appDiagnosticSessionCancelResponse](c, http.MethodDelete, path.Join(appDiagnosticsPath(appID), url.PathEscape(strings.TrimSpace(sessionID))), nil)
-}
-
-func appDiagnosticsPath(appID string) string {
-	return path.Join("/v1/apps", strings.TrimSpace(appID), "diagnostics", "sessions")
+	return doOpenAPI[appDiagnosticSessionCancelResponse](c, opCancelAppDiagnosticSession, nil, appID, sessionID)
 }

@@ -1,9 +1,7 @@
 package cli
 
 import (
-	"net/http"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -73,82 +71,22 @@ type clusterWebSocketProbeRequest struct {
 }
 
 func (c *Client) ListClusterPods(opts clusterPodsOptions) ([]model.ClusterPod, error) {
-	query := url.Values{}
-	if value := strings.TrimSpace(opts.Namespace); value != "" {
-		query.Set("namespace", value)
-	}
-	if value := strings.TrimSpace(opts.Node); value != "" {
-		query.Set("node", value)
-	}
-	if value := strings.TrimSpace(opts.LabelSelector); value != "" {
-		query.Set("label_selector", value)
-	}
-	if opts.IncludeTerminated {
-		query.Set("include_terminated", "true")
-	}
-
-	relative := "/v1/cluster/pods"
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response struct {
-		ClusterPods []model.ClusterPod `json:"cluster_pods"`
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.ClusterPods, nil
+	query := queryValues("namespace", opts.Namespace, "node", opts.Node, "label_selector", opts.LabelSelector)
+	setBoolTrueQuery(query, "include_terminated", opts.IncludeTerminated)
+	return doOpenAPIQuery[[]model.ClusterPod](c, opListClusterPods, query, nil)
 }
 
 func (c *Client) ListClusterEvents(opts clusterEventsOptions) ([]model.ClusterEvent, error) {
-	query := url.Values{}
-	if value := strings.TrimSpace(opts.Namespace); value != "" {
-		query.Set("namespace", value)
-	}
-	if value := strings.TrimSpace(opts.Kind); value != "" {
-		query.Set("kind", value)
-	}
-	if value := strings.TrimSpace(opts.Name); value != "" {
-		query.Set("name", value)
-	}
-	if value := strings.TrimSpace(opts.Type); value != "" {
-		query.Set("type", value)
-	}
-	if value := strings.TrimSpace(opts.Reason); value != "" {
-		query.Set("reason", value)
-	}
-	if opts.Limit > 0 {
-		query.Set("limit", strconv.Itoa(opts.Limit))
-	}
-
-	relative := "/v1/cluster/events"
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response struct {
-		Events []model.ClusterEvent `json:"events"`
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return nil, err
-	}
-	return response.Events, nil
+	query := queryValues("namespace", opts.Namespace, "kind", opts.Kind, "name", opts.Name, "type", opts.Type, "reason", opts.Reason)
+	setPositiveIntQuery(query, "limit", opts.Limit)
+	return doOpenAPIQuery[[]model.ClusterEvent](c, opListClusterEvents, query, nil)
 }
 
 func (c *Client) GetClusterLogs(opts clusterLogsOptions) (clusterLogsResponse, error) {
-	query := url.Values{}
-	query.Set("namespace", strings.TrimSpace(opts.Namespace))
-	query.Set("pod", strings.TrimSpace(opts.Pod))
-	if value := strings.TrimSpace(opts.Container); value != "" {
-		query.Set("container", value)
-	}
-	if opts.TailLines > 0 {
-		query.Set("tail_lines", strconv.Itoa(opts.TailLines))
-	}
-	if opts.Previous {
-		query.Set("previous", "true")
-	}
-
-	return doJSONValue[clusterLogsResponse](c, http.MethodGet, "/v1/cluster/logs?"+query.Encode(), nil)
+	query := queryValues("namespace", opts.Namespace, "pod", opts.Pod, "container", opts.Container)
+	setPositiveIntQuery(query, "tail_lines", opts.TailLines)
+	setBoolTrueQuery(query, "previous", opts.Previous)
+	return doOpenAPIQuery[clusterLogsResponse](c, opGetClusterLogs, query, nil)
 }
 
 func (c *Client) ExecClusterPod(req clusterExecRequest) (clusterExecResponse, error) {
@@ -158,7 +96,7 @@ func (c *Client) ExecClusterPod(req clusterExecRequest) (clusterExecResponse, er
 	if req.TimeoutMS == 0 && req.Timeout > 0 {
 		req.TimeoutMS = int(req.Timeout.Milliseconds())
 	}
-	return doJSONValueWithTimeout[clusterExecResponse](c, http.MethodPost, "/v1/cluster/exec", req, clusterExecControlPlaneRequestTimeout(req))
+	return doOpenAPIQueryWithTimeout[clusterExecResponse](c, opExecClusterPod, nil, req, clusterExecControlPlaneRequestTimeout(req))
 }
 
 func clusterExecControlPlaneRequestTimeout(req clusterExecRequest) time.Duration {
@@ -203,86 +141,50 @@ func clusterExecControlPlaneRequestTimeout(req clusterExecRequest) time.Duration
 }
 
 func (c *Client) ResolveClusterDNS(name, server, recordType string) (model.ClusterDNSResolveResult, error) {
-	query := url.Values{}
-	query.Set("name", strings.TrimSpace(name))
+	query := url.Values{"name": {strings.TrimSpace(name)}}
 	if value := strings.TrimSpace(server); value != "" {
 		query.Set("server", value)
 	}
 	if value := strings.TrimSpace(recordType); value != "" {
 		query.Set("type", value)
 	}
-	return doJSONValue[model.ClusterDNSResolveResult](c, http.MethodGet, "/v1/cluster/dns/resolve?"+query.Encode(), nil)
+	return doOpenAPIQuery[model.ClusterDNSResolveResult](c, opResolveClusterDNS, query, nil)
 }
 
 func (c *Client) ConnectClusterNetwork(target string, timeout time.Duration) (model.ClusterNetworkConnectResult, error) {
-	query := url.Values{}
-	query.Set("target", strings.TrimSpace(target))
+	query := url.Values{"target": {strings.TrimSpace(target)}}
 	if timeout > 0 {
 		query.Set("timeout_ms", strconv.FormatInt(timeout.Milliseconds(), 10))
 	}
-	return doJSONValue[model.ClusterNetworkConnectResult](c, http.MethodGet, "/v1/cluster/net/connect?"+query.Encode(), nil)
+	return doOpenAPIQuery[model.ClusterNetworkConnectResult](c, opConnectClusterNetwork, query, nil)
 }
 
 func (c *Client) ProbeClusterWebSocket(req clusterWebSocketProbeRequest, timeout time.Duration) (model.ClusterWebSocketProbeResult, error) {
 	if req.TimeoutMS == 0 && timeout > 0 {
 		req.TimeoutMS = int(timeout.Milliseconds())
 	}
-	return doJSONValue[model.ClusterWebSocketProbeResult](c, http.MethodPost, "/v1/cluster/net/websocket", req)
+	return doOpenAPI[model.ClusterWebSocketProbeResult](c, opProbeClusterWebSocket, req)
 }
 
 func (c *Client) ProbeClusterTLS(target, serverName string, timeout time.Duration) (model.ClusterTLSProbeResult, error) {
-	query := url.Values{}
-	query.Set("target", strings.TrimSpace(target))
+	query := url.Values{"target": {strings.TrimSpace(target)}}
 	if value := strings.TrimSpace(serverName); value != "" {
 		query.Set("server_name", value)
 	}
 	if timeout > 0 {
 		query.Set("timeout_ms", strconv.FormatInt(timeout.Milliseconds(), 10))
 	}
-	return doJSONValue[model.ClusterTLSProbeResult](c, http.MethodGet, "/v1/cluster/tls/probe?"+query.Encode(), nil)
+	return doOpenAPIQuery[model.ClusterTLSProbeResult](c, opProbeClusterTLS, query, nil)
 }
 
 func (c *Client) GetClusterWorkload(namespace, kind, name string) (model.ClusterWorkloadDetail, error) {
-	var response struct {
-		Workload model.ClusterWorkloadDetail `json:"workload"`
-	}
-	if err := c.doJSON(
-		http.MethodGet,
-		path.Join("/v1/cluster/workloads", strings.TrimSpace(namespace), strings.TrimSpace(kind), strings.TrimSpace(name)),
-		nil,
-		&response,
-	); err != nil {
-		return model.ClusterWorkloadDetail{}, err
-	}
-	return response.Workload, nil
+	return doOpenAPI[model.ClusterWorkloadDetail](c, opGetClusterWorkload, nil, namespace, kind, name)
 }
 
 func (c *Client) GetClusterService(namespace, name string) (model.ClusterServiceDetail, error) {
-	var response struct {
-		Service model.ClusterServiceDetail `json:"service"`
-	}
-	if err := c.doJSON(
-		http.MethodGet,
-		path.Join("/v1/cluster/services", strings.TrimSpace(namespace), strings.TrimSpace(name)),
-		nil,
-		&response,
-	); err != nil {
-		return model.ClusterServiceDetail{}, err
-	}
-	return response.Service, nil
+	return doOpenAPI[model.ClusterServiceDetail](c, opGetClusterService, nil, namespace, name)
 }
 
 func (c *Client) GetClusterRolloutStatus(namespace, kind, name string) (model.ClusterRolloutStatus, error) {
-	var response struct {
-		Rollout model.ClusterRolloutStatus `json:"rollout"`
-	}
-	if err := c.doJSON(
-		http.MethodGet,
-		path.Join("/v1/cluster/rollouts", strings.TrimSpace(namespace), strings.TrimSpace(kind), strings.TrimSpace(name)),
-		nil,
-		&response,
-	); err != nil {
-		return model.ClusterRolloutStatus{}, err
-	}
-	return response.Rollout, nil
+	return doOpenAPI[model.ClusterRolloutStatus](c, opGetClusterRolloutStatus, nil, namespace, kind, name)
 }

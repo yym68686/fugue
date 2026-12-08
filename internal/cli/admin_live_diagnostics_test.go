@@ -12,7 +12,7 @@ import (
 func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != platformDiagnosticsPath {
+		if r.Method != http.MethodPost || r.URL.Path != opListPlatformDiagnosticSessions.Path {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		var request platformDiagnosticStartRequest

@@ -1,11 +1,6 @@
 package cli
 
-import (
-	"net/http"
-	"path"
-
-	"fugue/internal/model"
-)
+import "fugue/internal/model"
 
 type appSSHResponse struct {
 	App            model.App             `json:"app"`
@@ -44,47 +39,29 @@ type createSSHKeyRequest struct {
 }
 
 func (c *Client) ListSSHKeys() ([]model.SSHKey, error) {
-	var response struct {
-		SSHKeys []model.SSHKey `json:"ssh_keys"`
-	}
-	if err := c.doJSON(http.MethodGet, "/v1/ssh/keys", nil, &response); err != nil {
-		return nil, err
-	}
-	return response.SSHKeys, nil
+	return doOpenAPI[[]model.SSHKey](c, opListSSHKeys, nil)
 }
 
 func (c *Client) CreateSSHKey(request createSSHKeyRequest) (model.SSHKey, error) {
-	var response struct {
-		SSHKey model.SSHKey `json:"ssh_key"`
-	}
-	if err := c.doJSON(http.MethodPost, "/v1/ssh/keys", request, &response); err != nil {
-		return model.SSHKey{}, err
-	}
-	return response.SSHKey, nil
+	return doOpenAPI[model.SSHKey](c, opCreateSSHKey, request)
 }
 
 func (c *Client) DeleteSSHKey(id string) (model.SSHKey, error) {
-	var response struct {
-		SSHKey model.SSHKey `json:"ssh_key"`
-	}
-	if err := c.doJSON(http.MethodDelete, path.Join("/v1/ssh/keys", id), nil, &response); err != nil {
-		return model.SSHKey{}, err
-	}
-	return response.SSHKey, nil
+	return doOpenAPIQueryField[model.SSHKey](c, opDeleteSSHKey, nil, nil, "ssh_key", id)
 }
 
 func (c *Client) GetAppSSH(appID string) (appSSHResponse, error) {
-	return doJSONValue[appSSHResponse](c, http.MethodGet, path.Join("/v1/apps", appID, "ssh"), nil)
+	return doOpenAPI[appSSHResponse](c, opGetAppSSH, nil, appID)
 }
 
 func (c *Client) PatchAppSSH(appID string, request patchAppSSHRequest) (appSSHResponse, error) {
-	return doJSONValue[appSSHResponse](c, http.MethodPatch, path.Join("/v1/apps", appID, "ssh"), request)
+	return doOpenAPI[appSSHResponse](c, opPatchAppSSH, request, appID)
 }
 
 func (c *Client) RotateAppSSHPort(appID string) (appSSHResponse, error) {
-	return doJSONValue[appSSHResponse](c, http.MethodPost, path.Join("/v1/apps", appID, "ssh", "rotate-port"), nil)
+	return doOpenAPI[appSSHResponse](c, opRotateAppSSHPort, nil, appID)
 }
 
 func (c *Client) DiagnoseAppSSH(appID string) (appSSHDiagnosisResponse, error) {
-	return doJSONValue[appSSHDiagnosisResponse](c, http.MethodGet, path.Join("/v1/apps", appID, "ssh", "diagnose"), nil)
+	return doOpenAPI[appSSHDiagnosisResponse](c, opDiagnoseAppSSH, nil, appID)
 }

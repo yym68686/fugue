@@ -1,13 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
-	"fmt"
-	"net/http"
 	"net/url"
-	"path"
-	"strconv"
-	"strings"
 
 	"fugue/internal/model"
 )
@@ -54,79 +48,28 @@ type appPatchResponse struct {
 	Operation      *model.Operation `json:"operation,omitempty"`
 }
 
+func includeLiveStatusQuery(includeLiveStatus bool) url.Values {
+	q := url.Values{}
+	setBoolTrueQuery(q, "include_live_status", includeLiveStatus)
+	return q
+}
+
 func (c *Client) GetConsoleGalleryWithLiveStatus(includeLiveStatus bool) (consoleGalleryResponse, error) {
-	var response consoleGalleryResponse
-	relative := "/v1/console/gallery"
-	if includeLiveStatus {
-		relative += "?include_live_status=" + url.QueryEscape(strconv.FormatBool(includeLiveStatus))
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return consoleGalleryResponse{}, err
-	}
-	return response, nil
+	return doOpenAPIEnvelopeQuery[consoleGalleryResponse](c, opGetConsoleGallery, includeLiveStatusQuery(includeLiveStatus), nil)
 }
 
 func (c *Client) GetConsoleProjectWithLiveStatus(id string, includeLiveStatus bool) (consoleProjectDetailResponse, error) {
-	var response consoleProjectDetailResponse
-	relative := path.Join("/v1/console/projects", id)
-	if includeLiveStatus {
-		relative += "?include_live_status=" + url.QueryEscape(strconv.FormatBool(includeLiveStatus))
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return consoleProjectDetailResponse{}, err
-	}
-	return response, nil
+	return doOpenAPIQuery[consoleProjectDetailResponse](c, opGetConsoleProject, includeLiveStatusQuery(includeLiveStatus), nil, id)
 }
 
 func (c *Client) TryGetConsoleProjectWithLiveStatus(id string, includeLiveStatus bool) (*consoleProjectDetailResponse, error) {
-	relative := path.Join("/v1/console/projects", id)
-	if includeLiveStatus {
-		relative += "?include_live_status=" + url.QueryEscape(strconv.FormatBool(includeLiveStatus))
-	}
-	httpReq, err := http.NewRequest(http.MethodGet, c.resolveURL(relative), nil)
-	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.token)
-
-	result, err := c.doPrepared(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	if result.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if result.StatusCode < 200 || result.StatusCode >= 300 {
-		var apiErr apiError
-		if err := json.Unmarshal(result.Payload, &apiErr); err == nil && strings.TrimSpace(apiErr.Error) != "" {
-			return nil, &apiServerError{StatusCode: result.StatusCode, Response: apiErr}
-		}
-		if trimmed := strings.TrimSpace(string(result.Payload)); trimmed != "" {
-			return nil, fmt.Errorf("request failed: status=%d body=%s", result.StatusCode, trimmed)
-		}
-		return nil, fmt.Errorf("request failed: status=%d", result.StatusCode)
-	}
-
-	var response consoleProjectDetailResponse
-	if err := json.Unmarshal(result.Payload, &response); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-	return &response, nil
+	return tryOpenAPI[consoleProjectDetailResponse](c, opGetConsoleProject, includeLiveStatusQuery(includeLiveStatus), id)
 }
 
 func (c *Client) StreamConsoleGallery(includeLiveStatus bool, handler func(sseEvent) error) error {
-	relative := "/v1/console/gallery/stream"
-	if includeLiveStatus {
-		relative += "?include_live_status=" + url.QueryEscape(strconv.FormatBool(includeLiveStatus))
-	}
-	return c.streamSSE(relative, handler)
+	return c.streamSSE(opStreamConsoleGallery.buildURL(includeLiveStatusQuery(includeLiveStatus)), handler)
 }
 
 func (c *Client) SetAppImageMirrorLimit(id string, limit int) (appPatchResponse, error) {
-	var response appPatchResponse
-	request := map[string]int{"image_mirror_limit": limit}
-	if err := c.doJSON(http.MethodPatch, path.Join("/v1/apps", id), request, &response); err != nil {
-		return appPatchResponse{}, err
-	}
-	return response, nil
+	return doOpenAPI[appPatchResponse](c, opPatchApp, map[string]int{"image_mirror_limit": limit}, id)
 }

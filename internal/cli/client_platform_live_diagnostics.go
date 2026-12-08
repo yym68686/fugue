@@ -3,16 +3,10 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"net/http"
-	"net/url"
-	"path"
-	"strings"
 	"time"
 
 	"fugue/internal/livediagnostics"
 )
-
-const platformDiagnosticsPath = "/v1/admin/diagnostics/sessions"
 
 type platformDiagnosticTargetRequest struct {
 	Type        livediagnostics.TargetType `json:"type"`
@@ -73,27 +67,23 @@ type platformDiagnosticReportResponse struct {
 }
 
 func (c *Client) StartPlatformDiagnosticSession(request platformDiagnosticStartRequest) (platformDiagnosticSessionResponse, error) {
-	return doJSONValue[platformDiagnosticSessionResponse](c, http.MethodPost, platformDiagnosticsPath, request)
+	return doOpenAPI[platformDiagnosticSessionResponse](c, opStartPlatformDiagnosticSession, request)
 }
 
 func (c *Client) ListPlatformDiagnosticSessions() (platformDiagnosticSessionListResponse, error) {
-	return doJSONValue[platformDiagnosticSessionListResponse](c, http.MethodGet, platformDiagnosticsPath, nil)
+	return doOpenAPIEnvelope[platformDiagnosticSessionListResponse](c, opListPlatformDiagnosticSessions, nil)
 }
 
 func (c *Client) GetPlatformDiagnosticSession(sessionID string) (platformDiagnosticSessionResponse, error) {
-	return doJSONValue[platformDiagnosticSessionResponse](c, http.MethodGet, platformDiagnosticSessionPath(sessionID), nil)
+	return doOpenAPIEnvelope[platformDiagnosticSessionResponse](c, opGetPlatformDiagnosticSession, nil, sessionID)
 }
 
 func (c *Client) GetPlatformDiagnosticReport(sessionID string) (platformDiagnosticReportResponse, error) {
-	return doJSONValue[platformDiagnosticReportResponse](c, http.MethodGet, path.Join(platformDiagnosticSessionPath(sessionID), "report"), nil)
+	return doOpenAPI[platformDiagnosticReportResponse](c, opGetPlatformDiagnosticReport, nil, sessionID)
 }
 
 func (c *Client) CancelPlatformDiagnosticSession(sessionID string) (platformDiagnosticSessionCancelResponse, error) {
-	return doJSONValue[platformDiagnosticSessionCancelResponse](c, http.MethodDelete, platformDiagnosticSessionPath(sessionID), nil)
-}
-
-func platformDiagnosticSessionPath(sessionID string) string {
-	return path.Join(platformDiagnosticsPath, url.PathEscape(strings.TrimSpace(sessionID)))
+	return doOpenAPI[platformDiagnosticSessionCancelResponse](c, opCancelPlatformDiagnosticSession, nil, sessionID)
 }
 
 func (r *platformDiagnosticReportResponse) UnmarshalJSON(raw []byte) error {

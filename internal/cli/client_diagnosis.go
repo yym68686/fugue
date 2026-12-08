@@ -1,12 +1,7 @@
 package cli
 
 import (
-	"encoding/json"
-	"fmt"
-	"net/http"
 	"net/url"
-	"path"
-	"strings"
 	"time"
 
 	"fugue/internal/model"
@@ -85,74 +80,13 @@ type appDiagnosis struct {
 }
 
 func (c *Client) GetClusterNodeDiagnosis(name, scope string) (clusterNodeDiagnosis, error) {
-	var response struct {
-		Diagnosis clusterNodeDiagnosis `json:"diagnosis"`
-	}
-	relative := path.Join("/v1/cluster/nodes", strings.TrimSpace(name), "diagnosis")
-	relative += "?" + url.Values{"scope": {scope}}.Encode()
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return clusterNodeDiagnosis{}, err
-	}
-	return response.Diagnosis, nil
+	return doOpenAPIQuery[clusterNodeDiagnosis](c, opGetClusterNodeDiagnosis, url.Values{"scope": {scope}}, nil, name)
 }
 
 func (c *Client) GetAppDiagnosis(id, component string) (appDiagnosis, error) {
-	query := url.Values{}
-	if value := strings.TrimSpace(component); value != "" {
-		query.Set("component", value)
-	}
-	relative := path.Join("/v1/apps", strings.TrimSpace(id), "diagnosis")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	var response struct {
-		Diagnosis appDiagnosis `json:"diagnosis"`
-	}
-	if err := c.doJSON(http.MethodGet, relative, nil, &response); err != nil {
-		return appDiagnosis{}, err
-	}
-	return response.Diagnosis, nil
+	return doOpenAPIQuery[appDiagnosis](c, opGetAppDiagnosis, queryValues("component", component), nil, id)
 }
 
 func (c *Client) TryGetAppDiagnosis(id, component string) (*appDiagnosis, error) {
-	query := url.Values{}
-	if value := strings.TrimSpace(component); value != "" {
-		query.Set("component", value)
-	}
-	relative := path.Join("/v1/apps", strings.TrimSpace(id), "diagnosis")
-	if encoded := query.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-
-	httpReq, err := http.NewRequest(http.MethodGet, c.resolveURL(relative), nil)
-	if err != nil {
-		return nil, fmt.Errorf("build request: %w", err)
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.token)
-
-	result, err := c.doPrepared(httpReq)
-	if err != nil {
-		return nil, err
-	}
-	if result.StatusCode == http.StatusNotFound {
-		return nil, nil
-	}
-	if result.StatusCode < 200 || result.StatusCode >= 300 {
-		var apiErr apiError
-		if err := json.Unmarshal(result.Payload, &apiErr); err == nil && strings.TrimSpace(apiErr.Error) != "" {
-			return nil, &apiServerError{StatusCode: result.StatusCode, Response: apiErr}
-		}
-		if trimmed := strings.TrimSpace(string(result.Payload)); trimmed != "" {
-			return nil, fmt.Errorf("request failed: status=%d body=%s", result.StatusCode, trimmed)
-		}
-		return nil, fmt.Errorf("request failed: status=%d", result.StatusCode)
-	}
-
-	var response struct {
-		Diagnosis appDiagnosis `json:"diagnosis"`
-	}
-	if err := json.Unmarshal(result.Payload, &response); err != nil {
-		return nil, fmt.Errorf("decode response: %w", err)
-	}
-	return &response.Diagnosis, nil
+	return tryOpenAPI[appDiagnosis](c, opGetAppDiagnosis, queryValues("component", component), id)
 }

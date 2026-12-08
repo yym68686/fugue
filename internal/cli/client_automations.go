@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -11,20 +9,11 @@ import (
 )
 
 func (c *Client) ListAutomationPolicies() (model.AutomationPolicyListResponse, error) {
-	return doJSONValue[model.AutomationPolicyListResponse](c, http.MethodGet, "/v1/admin/automations", nil)
+	return doOpenAPI[model.AutomationPolicyListResponse](c, opListAutomationPolicies, nil)
 }
 
 func (c *Client) GetAutomationPolicy(policyID string) (model.AutomationPolicy, error) {
-	var response model.AutomationPolicyResponse
-	if err := c.doJSON(
-		http.MethodGet,
-		"/v1/admin/automations/"+url.PathEscape(strings.TrimSpace(policyID)),
-		nil,
-		&response,
-	); err != nil {
-		return model.AutomationPolicy{}, err
-	}
-	return response.Policy, nil
+	return doOpenAPI[model.AutomationPolicy](c, opGetAutomationPolicy, nil, policyID)
 }
 
 // ListUserAutomationPolicies lists only persisted, user-owned policies. The
@@ -32,18 +21,7 @@ func (c *Client) GetAutomationPolicy(policyID string) (model.AutomationPolicy, e
 // useful for platform administrators and for keys that can see more than one
 // workspace.
 func (c *Client) ListUserAutomationPolicies(tenantID, projectID string) (model.AutomationPolicyListResponse, error) {
-	values := url.Values{}
-	if tenantID = strings.TrimSpace(tenantID); tenantID != "" {
-		values.Set("tenant_id", tenantID)
-	}
-	if projectID = strings.TrimSpace(projectID); projectID != "" {
-		values.Set("project_id", projectID)
-	}
-	relative := "/v1/automations"
-	if encoded := values.Encode(); encoded != "" {
-		relative += "?" + encoded
-	}
-	return doJSONValue[model.AutomationPolicyListResponse](c, http.MethodGet, relative, nil)
+	return doOpenAPIQuery[model.AutomationPolicyListResponse](c, opListUserAutomationPolicies, queryValues("tenant_id", tenantID, "project_id", projectID), nil)
 }
 
 func (c *Client) GetUserAutomationPolicy(policyID string) (model.AutomationPolicy, error) {
@@ -51,24 +29,11 @@ func (c *Client) GetUserAutomationPolicy(policyID string) (model.AutomationPolic
 	if policyID == "" {
 		return model.AutomationPolicy{}, fmt.Errorf("policy id is required")
 	}
-	var response model.AutomationPolicyResponse
-	if err := c.doJSON(
-		http.MethodGet,
-		"/v1/automations/"+url.PathEscape(policyID),
-		nil,
-		&response,
-	); err != nil {
-		return model.AutomationPolicy{}, err
-	}
-	return response.Policy, nil
+	return doOpenAPI[model.AutomationPolicy](c, opGetUserAutomationPolicy, nil, policyID)
 }
 
 func (c *Client) CreateUserAutomationPolicy(request model.CreateAutomationPolicyRequest) (model.AutomationPolicy, error) {
-	var response model.AutomationPolicyResponse
-	if err := c.doJSON(http.MethodPost, "/v1/automations", request, &response); err != nil {
-		return model.AutomationPolicy{}, err
-	}
-	return response.Policy, nil
+	return doOpenAPI[model.AutomationPolicy](c, opCreateUserAutomationPolicy, request)
 }
 
 func (c *Client) UpdateUserAutomationPolicy(policyID string, request model.UpdateAutomationPolicyRequest) (model.AutomationPolicy, error) {
@@ -76,16 +41,7 @@ func (c *Client) UpdateUserAutomationPolicy(policyID string, request model.Updat
 	if policyID == "" {
 		return model.AutomationPolicy{}, fmt.Errorf("policy id is required")
 	}
-	var response model.AutomationPolicyResponse
-	if err := c.doJSON(
-		http.MethodPut,
-		"/v1/automations/"+url.PathEscape(policyID),
-		request,
-		&response,
-	); err != nil {
-		return model.AutomationPolicy{}, err
-	}
-	return response.Policy, nil
+	return doOpenAPI[model.AutomationPolicy](c, opUpdateUserAutomationPolicy, request, policyID)
 }
 
 func (c *Client) DeleteUserAutomationPolicy(policyID string, expectedGeneration int64) (model.DeleteAutomationPolicyResponse, error) {
@@ -96,7 +52,6 @@ func (c *Client) DeleteUserAutomationPolicy(policyID string, expectedGeneration 
 	if expectedGeneration <= 0 {
 		return model.DeleteAutomationPolicyResponse{}, fmt.Errorf("expected generation must be a positive integer")
 	}
-	relative := "/v1/automations/" + url.PathEscape(policyID) +
-		"?expected_generation=" + url.QueryEscape(strconv.FormatInt(expectedGeneration, 10))
-	return doJSONValue[model.DeleteAutomationPolicyResponse](c, http.MethodDelete, relative, nil)
+	q := queryValues("expected_generation", strconv.FormatInt(expectedGeneration, 10))
+	return doOpenAPIQuery[model.DeleteAutomationPolicyResponse](c, opDeleteUserAutomationPolicy, q, nil, policyID)
 }
