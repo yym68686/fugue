@@ -36,19 +36,13 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 		}
 	})
 	u, err := url.Parse(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	u.User = url.UserPassword(role, password)
 	open := func() *sql.DB {
 		db, err := openPostgresDatabase(u.String())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		t.Cleanup(func() { db.Close() })
-		if err := db.PingContext(t.Context()); err != nil {
-			t.Fatal("disposable non-owner writer login", err)
-		}
+		mustNoErr(t, db.PingContext(t.Context()))
 		return db
 	}
 	legacy := open()
@@ -56,9 +50,7 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	const oldInsert = `INSERT INTO fugue_platform_artifact_contents(content_hash,content_json,size_bytes,created_at,updated_at)
  VALUES($1,$2::jsonb,$3,now(),now()) ON CONFLICT(content_hash) DO UPDATE SET content_json=EXCLUDED.content_json`
 	prepared, err := legacy.PrepareContext(t.Context(), oldInsert)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer prepared.Close()
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: role, PolicyGeneration: "neutral-policy"}
 	raw, _ := platformconfig.EncodeRuntimeSnapshot(snapshot)
@@ -74,9 +66,7 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 		t.Fatal(err)
 	}
 	replica, err := s.db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := replica.ExecContext(t.Context(), `SET session_replication_role=replica`); err != nil {
 		t.Fatal(err)
 	}
@@ -87,17 +77,11 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	if _, err := replica.ExecContext(t.Context(), `RESET session_replication_role`); err != nil {
 		t.Fatal(err)
 	}
-	if err := replica.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, replica.Close())
 	_, err = prepared.ExecContext(t.Context(), digest, raw, len(raw))
 	requireInlineFenceRejection(t, err)
-	if err := prepared.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := legacy.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, prepared.Close())
+	mustNoErr(t, legacy.Close())
 	// The identical role can reconnect. Table permissions alone do not undo
 	// the durable database fence, and no session flag grants a bypass.
 	reconnected := open()
@@ -118,13 +102,9 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	// a payload heuristic, permits ordinary artifacts with this content.
 	artifact := model.PlatformArtifact{Content: map[string]any{"intent_generation": "ordinary-artifact", "policy_generation": "neutral-policy"}, CreatedAt: now, UpdatedAt: now}
 	artifact.ContentHash, err = artifactcontent.Hash(artifact.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	artifactTx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer artifactTx.Rollback()
 	if _, err := platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
 		t.Fatal("modern immutable artifact writer was blocked", err)
@@ -132,17 +112,13 @@ func TestCompilerInputInlineFenceRejectsPreparedAndReconnectingOldCredentials(t 
 	if _, err := platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
 		t.Fatal("modern content reuse was blocked", err)
 	}
-	if err := artifactTx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, artifactTx.Commit())
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Policy.CompilerInputChunks = false
 	})
 	snapshot.IntentGeneration += "-modern"
 	modernDigest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, modernDigest); err != nil {
-		t.Fatal("modern policy-disabled writer did not use fenced hot storage", err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, modernDigest))
 	var jsonRows int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_contents WHERE content_hash=$1`, modernDigest).Scan(&jsonRows); err != nil || jsonRows != 0 {
 		t.Fatal("modern writer fell back into inline storage", jsonRows, err)
@@ -159,9 +135,7 @@ func TestCompilerInputInlineFenceInstallRollsBackWhenOldTransactionHasNotDrained
 	s := archiveTestStore(t)
 	resetArchiveFenceFixture(t, s)
 	holder, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer holder.Rollback()
 	if _, err := holder.Exec(`LOCK TABLE fugue_platform_artifact_contents IN ROW EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
@@ -174,9 +148,7 @@ func TestCompilerInputInlineFenceInstallRollsBackWhenOldTransactionHasNotDrained
 	if err := s.db.QueryRow(`SELECT writes_fenced, to_regprocedure('fugue_platform_input_inline_write_fence()') IS NOT NULL FROM fugue_platform_input_archive_control WHERE singleton`).Scan(&fenced, &leaked); err != nil || fenced || leaked {
 		t.Fatal("failed arm left partial durable isolation", fenced, leaked, err)
 	}
-	if err := holder.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, holder.Rollback())
 	if _, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false); err != nil {
 		t.Fatal("naturally drained writer still blocked explicit arm", err)
 	}
@@ -228,18 +200,14 @@ func TestCompilerInputInlineFenceRejectsAlteredDefinitionAndUpgradesLegacyFence(
 func TestCompilerInputInlineTypingMigrationPreservesUnknownBytes(t *testing.T) {
 	s := boundedContentTestStore(t)
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err := tx.Exec(`CREATE TEMP TABLE fugue_platform_artifact_contents(content_hash TEXT PRIMARY KEY,content_json JSONB NOT NULL,size_bytes BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL) ON COMMIT DROP;
  INSERT INTO fugue_platform_artifact_contents VALUES('neutral-input','{"unknown":true}',16,now(),now())`); err != nil {
 		t.Fatal(err)
 	}
 	var tuple, version string
-	if err := tx.QueryRow(`SELECT ctid::text,xmin::text FROM fugue_platform_artifact_contents`).Scan(&tuple, &version); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.QueryRow(`SELECT ctid::text,xmin::text FROM fugue_platform_artifact_contents`).Scan(&tuple, &version))
 	for range 2 {
 		if _, err := tx.Exec(schemamigrate.ArtifactContentKindSQL); err != nil {
 			t.Fatal(err)

@@ -48,17 +48,10 @@ func TestManagedClusterRuntimeForOnlineMigration(t *testing.T) {
 
 func TestApplyManagedMigrationOnlineRolloutIntentRequiresManagedRuntimes(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	source, _, err := stateStore.CreateRuntime("", "source", model.RuntimeTypeManagedShared, "", nil)
-	if err != nil {
-		t.Fatalf("create source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	target, _, err := stateStore.CreateRuntime("", "target", model.RuntimeTypeManagedShared, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	current := model.App{ID: "app_demo", Name: "demo", Spec: model.AppSpec{
 		Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: source.ID,
 	}}
@@ -66,23 +59,17 @@ func TestApplyManagedMigrationOnlineRolloutIntentRequiresManagedRuntimes(t *test
 	desired.Spec.RuntimeID = target.ID
 	op := model.Operation{Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired.Spec}
 	svc := &Service{Store: stateStore}
-	if err := svc.applyManagedMigrationOnlineRolloutIntent(op, current, &desired); err != nil {
-		t.Fatalf("apply online migration intent: %v", err)
-	}
+	mustNoErr(t, svc.applyManagedMigrationOnlineRolloutIntent(op, current, &desired))
 	if desired.Spec.RolloutIntent != model.AppRolloutIntentOnlineRestart {
 		t.Fatalf("expected managed stateless migration intent, got %q", desired.Spec.RolloutIntent)
 	}
 
 	external, _, err := stateStore.CreateRuntime("", "external", model.RuntimeTypeExternalOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create external runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	externalDesired := current
 	externalDesired.Spec.RuntimeID = external.ID
 	externalOp := model.Operation{Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: external.ID, DesiredSpec: &externalDesired.Spec}
-	if err := svc.applyManagedMigrationOnlineRolloutIntent(externalOp, current, &externalDesired); err != nil {
-		t.Fatalf("apply external migration intent: %v", err)
-	}
+	mustNoErr(t, svc.applyManagedMigrationOnlineRolloutIntent(externalOp, current, &externalDesired))
 	if externalDesired.Spec.RolloutIntent != "" {
 		t.Fatalf("external migration must not receive managed online intent, got %q", externalDesired.Spec.RolloutIntent)
 	}

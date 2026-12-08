@@ -143,9 +143,7 @@ func TestAuthorityControllerSwitchesAndRevertsOneGroupWithExactCAS(t *testing.T)
 	now := time.Unix(2_000, 0).UTC()
 	client := fake.NewSimpleClientset()
 	store, err := NewAuthorityStore(client, "fugue-system")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	group := "edge-pool-a"
 	candidate := CandidateAuthority{
 		APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group,
@@ -171,29 +169,19 @@ func TestAuthorityControllerSwitchesAndRevertsOneGroupWithExactCAS(t *testing.T)
 	}
 	setAuthorityObjectCAS(t, client, currentAuthorityName(otherGroup.GroupID), "current-b", "21")
 	result, err := SignCandidateCanaryResult(candidateResultFixture(candidate, now, HealthHealthy, HealthHealthy), candidateCanaryTestKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.CreateCandidateCanaryResult(ctx, result, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, store.CreateCandidateCanaryResult(ctx, result, now))
 	publicKey, err := CandidateCanaryPublicKey(candidateCanaryTestKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	decisionStore := testAuthorityDecisionStore{AuthorityStore: store, baseline: AuthorityBaselineReceipt{WorkerSlot: AuthoritySlotA,
 		Nodes: []AuthorityBaselineNodeWitness{{NodeName: "edge-node-a", FrontPodUID: "front-pod-uid", FrontResourceVersion: "10",
 			WorkerPodUID: "worker-pod-uid", WorkerResourceVersion: "11", ActivationGeneration: 7, BundleGeneration: "previous-bundle-7",
 			ServingGeneration: "previous-serving-7", WorkerSourceSHA: testSHA, WorkerImageDigest: testDigest}}}}
 	controller, err := NewAuthorityControllerWithActivators(decisionStore, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: publicKey}}, map[string]FrontAuthorityActivator{group: testFrontActivator{}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now.Add(time.Second) }
 	switched, changed, err := controller.Reconcile(ctx, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !changed {
 		t.Fatal("fresh immutable candidate canary did not trigger an authority switch")
 	}
@@ -206,9 +194,7 @@ func TestAuthorityControllerSwitchesAndRevertsOneGroupWithExactCAS(t *testing.T)
 		t.Fatalf("current authority did not switch: live=%+v err=%v", live, err)
 	}
 	reverted, err := controller.Revert(ctx, group, candidate.RecordDigest, result.ResultDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if reverted.Action != AuthorityCurrentReverted || reverted.After.CurrentRecordDigest != current.CurrentRecordDigest ||
 		reverted.After.CurrentWorkerSlot != AuthoritySlotA || reverted.After.AuthorityEpoch != current.AuthorityEpoch+2 || reverted.Validate() != nil {
 		t.Fatalf("revert receipt is invalid: %+v", reverted)
@@ -317,9 +303,7 @@ func TestAuthorityControllerRetiresPreparedJournalAfterCommittedCurrentCAS(t *te
 	beginCount, deleted := 0, 0
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{beginCount: &beginCount})
 	candidate, candidateUID, candidateRV, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verified := candidate
 	verified.State, verified.Generation, verified.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	if _, _, err := fixture.store.PutCandidate(context.Background(), verified, candidateUID, candidateRV); err != nil {
@@ -329,9 +313,7 @@ func TestAuthorityControllerRetiresPreparedJournalAfterCommittedCurrentCAS(t *te
 		CurrentUID: "current-failure", CurrentRV: "80", Before: fixture.current, Candidate: verified,
 		CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: append([]AuthorityBaselineNodeWitness(nil), fixture.baseline.Nodes...),
 		CreatedAt: time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	committed := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: fixture.group,
 		CurrentRecordDigest: verified.RecordDigest, CurrentWorkerSlot: verified.WorkerSlot,
 		CurrentFrontGeneration: 100, CurrentBundleGeneration: verified.ServingGeneration + ".p8.r0",
@@ -351,9 +333,7 @@ func TestAuthorityControllerRetiresPreparedJournalAfterCommittedCurrentCAS(t *te
 		t.Fatal("prepared journal with non-adjacent current generation was accepted")
 	}
 	object, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), currentAuthorityName(fixture.group), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	object.Data["authority.json"] = mustCanonicalJSON(t, committed)
 	if _, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -371,9 +351,7 @@ func TestAuthorityControllerDoesNotReplayRevertedVerifiedCandidate(t *testing.T)
 	beginCount, deleted := 0, 0
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{beginCount: &beginCount})
 	candidate, candidateUID, candidateRV, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verified := candidate
 	verified.State, verified.Generation, verified.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	if _, _, err := fixture.store.PutCandidate(context.Background(), verified, candidateUID, candidateRV); err != nil {
@@ -385,9 +363,7 @@ func TestAuthorityControllerDoesNotReplayRevertedVerifiedCandidate(t *testing.T)
 	reverted.PreviousBundleGeneration = verified.ServingGeneration + ".p8.r0"
 	reverted.PreviousWorkerSourceSHA, reverted.PreviousWorkerImageDigest = verified.WorkerSourceSHA, verified.WorkerImageDigest
 	object, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), currentAuthorityName(fixture.group), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	object.Data["authority.json"] = mustCanonicalJSON(t, reverted)
 	if _, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -401,9 +377,7 @@ func TestAuthorityControllerDoesNotReplayRevertedVerifiedCandidate(t *testing.T)
 		CurrentUID: "current-failure", CurrentRV: "80", Before: reverted, Candidate: verified,
 		CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: append([]AuthorityBaselineNodeWitness(nil), fixture.baseline.Nodes...),
 		CreatedAt: time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline,
 		journal: &journal, deleteCount: &deleted}
 	if receipt, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group); err != nil || changed ||
@@ -417,9 +391,7 @@ func TestAuthorityControllerWaitsForBoundCandidateCanary(t *testing.T) {
 	ctx := context.Background()
 	client := fake.NewSimpleClientset()
 	store, err := NewAuthorityStore(client, "fugue-system")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	group := "edge-pool-c"
 	candidate := CandidateAuthority{
 		APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group,
@@ -441,22 +413,14 @@ func TestAuthorityControllerWaitsForBoundCandidateCanary(t *testing.T) {
 	setAuthorityObjectCAS(t, client, currentAuthorityName(group), "current-c", "60")
 	staleAt := time.Unix(3_900, 0).UTC()
 	stale, err := SignCandidateCanaryResult(candidateResultFixture(candidate, staleAt, HealthHealthy, HealthHealthy), candidateCanaryTestKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.CreateCandidateCanaryResult(ctx, stale, staleAt); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, store.CreateCandidateCanaryResult(ctx, stale, staleAt))
 	publicKey, err := CandidateCanaryPublicKey(candidateCanaryTestKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller, err := NewAuthorityController(store, map[string]CandidateCanaryVerifier{
 		group: {KeyID: "candidate-canary-v1", Key: publicKey},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return time.Unix(4_000, 0).UTC() }
 	if receipt, changed, err := controller.Reconcile(ctx, group); err != nil || changed || receipt.ReceiptDigest != "" {
 		t.Fatalf("missing candidate canary was not a no-op: receipt=%+v changed=%v err=%v", receipt, changed, err)
@@ -472,9 +436,7 @@ func TestAuthorityControllerRejectsBadCandidateWithoutChangingCurrent(t *testing
 	now := time.Unix(3_000, 0).UTC()
 	client := fake.NewSimpleClientset()
 	store, err := NewAuthorityStore(client, "fugue-system")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	group := "edge-pool-b"
 	candidate := CandidateAuthority{APIVersion: APIVersion, Kind: CandidateAuthorityKind, GroupID: group, RecordDigest: otherDigest, BundleGeneration: testCandidateBundle, WorkerSlot: AuthoritySlotB, ReleaseRecordDigest: testDigest, State: CandidateAuthorityLoaded, Generation: 1}
 	candidate = bindCandidatePromotionWitness(candidate)
@@ -484,16 +446,10 @@ func TestAuthorityControllerRejectsBadCandidateWithoutChangingCurrent(t *testing
 	_, _, _ = store.SwitchCurrent(ctx, current, "", "")
 	setAuthorityObjectCAS(t, client, currentAuthorityName(group), "current-b", "40")
 	result, err := SignCandidateCanaryResult(candidateResultFixture(candidate, now, HealthDegraded, HealthHealthy), candidateCanaryTestKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.CreateCandidateCanaryResult(ctx, result, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, store.CreateCandidateCanaryResult(ctx, result, now))
 	wrongKey, err := CandidateCanaryPublicKey([]byte("wrong-candidate-canary-signing-key-material-32"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	wrongController, _ := NewAuthorityController(store, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: wrongKey}})
 	wrongController.now = func() time.Time { return now.Add(time.Second) }
 	if _, err := wrongController.VerifyAndSwitch(ctx, group, result.ResultDigest); err == nil {
@@ -504,15 +460,11 @@ func TestAuthorityControllerRejectsBadCandidateWithoutChangingCurrent(t *testing
 		t.Fatalf("bad signature changed candidate state: %+v err=%v", stillLoaded, err)
 	}
 	publicKey, err := CandidateCanaryPublicKey(candidateCanaryTestKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller, _ := NewAuthorityController(store, map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: publicKey}})
 	controller.now = func() time.Time { return now.Add(time.Second) }
 	receipt, err := controller.VerifyAndSwitch(ctx, group, result.ResultDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if receipt.Action != AuthorityCandidateRejected || receipt.Before != current || receipt.After != current || receipt.Validate() != nil {
 		t.Fatalf("candidate rejection receipt is invalid: %+v", receipt)
 	}
@@ -540,9 +492,7 @@ func TestAuthorityControllerDoesNotSwitchWhenProductionActivationFails(t *testin
 func TestAuthorityControllerRejectsLegacyControlSelfCandidateBeforeJournalOrTraffic(t *testing.T) {
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{})
 	candidate, uid, rv, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	legacy := candidate
 	legacy.WorkerSourceSHA, legacy.WorkerImageDigest = "", ""
 	object, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), candidateAuthorityName(fixture.group), metav1.GetOptions{})
@@ -570,9 +520,7 @@ func TestAuthorityControllerRejectsLegacyControlSelfCandidateBeforeJournalOrTraf
 func TestAuthorityControllerPreservesHistoricalJournalWithoutWorkerIdentity(t *testing.T) {
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{})
 	candidate, uid, rv, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate.WorkerSourceSHA, candidate.WorkerImageDigest = "", ""
 	candidate.State, candidate.Generation, candidate.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	object, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), candidateAuthorityName(fixture.group), metav1.GetOptions{})
@@ -587,9 +535,7 @@ func TestAuthorityControllerPreservesHistoricalJournalWithoutWorkerIdentity(t *t
 		CurrentUID: "current-uid", CurrentRV: "80", Before: fixture.current, Candidate: candidate,
 		CanaryResultDigest: fixture.result.ResultDigest, PreviousNodes: fixture.baseline.Nodes,
 		CreatedAt: time.Unix(5_001, 0).UTC().Format(time.RFC3339Nano)}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline, journal: &journal}
 	before := fixture.current
 	if _, changed, err := fixture.controller.Reconcile(context.Background(), fixture.group); err == nil || changed ||
@@ -635,9 +581,7 @@ func TestAuthorityControllerDropsPreparedJournalAfterTypedPrewriteCASWithoutTraf
 func TestAuthorityControllerReplaysVerifiedCandidateAfterJournalWasSettled(t *testing.T) {
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{})
 	candidate, candidateUID, candidateRV, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verified := candidate
 	verified.State, verified.Generation, verified.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	if _, _, err := fixture.store.PutCandidate(context.Background(), verified, candidateUID, candidateRV); err != nil {
@@ -660,9 +604,7 @@ func TestAuthorityControllerLeavesVerifiedCurrentCandidateSettled(t *testing.T) 
 	beginCount := 0
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{beginCount: &beginCount})
 	candidate, candidateUID, candidateRV, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verified := candidate
 	verified.State, verified.Generation, verified.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	if _, _, err := fixture.store.PutCandidate(context.Background(), verified, candidateUID, candidateRV); err != nil {
@@ -677,9 +619,7 @@ func TestAuthorityControllerLeavesVerifiedCurrentCandidateSettled(t *testing.T) 
 		PreviousWorkerSourceSHA: fixture.current.CurrentWorkerSourceSHA, PreviousWorkerImageDigest: fixture.current.CurrentWorkerImageDigest,
 		AuthorityEpoch: fixture.current.AuthorityEpoch + 1, BaselineReceiptDigest: fixture.current.BaselineReceiptDigest}
 	object, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), currentAuthorityName(fixture.group), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	object.Data["authority.json"] = mustCanonicalJSON(t, settled)
 	if _, err := fixture.client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -695,9 +635,7 @@ func TestAuthorityControllerDoesNotReplayCandidateLostDuringClaim(t *testing.T) 
 	journal := AuthorityTransitionJournal{}
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{beginCount: &beginCount})
 	candidate, candidateUID, candidateRV, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verified := candidate
 	verified.State, verified.Generation, verified.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	if _, _, err := fixture.store.PutCandidate(context.Background(), verified, candidateUID, candidateRV); err != nil {
@@ -761,9 +699,7 @@ func TestAuthorityControllerRetiresOnlyProvenCompensatedActivatedJournal(t *test
 			TargetSlot: AuthoritySlotB, TargetGeneration: 8, TargetBundleGeneration: "candidate-serving.p8.r0",
 			TargetWorkerSourceSHA: testSHA, TargetWorkerImageDigest: otherDigest},
 		CreatedAt: time.Unix(8_000, 0).UTC().Format(time.RFC3339Nano)}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, changed, err := controller.resumeTransition(context.Background(), current, journal); err != nil || changed || deleted != 1 {
 		t.Fatalf("settled journal changed=%v deleted=%d err=%v", changed, deleted, err)
 	}
@@ -777,9 +713,7 @@ func TestAuthorityControllerActivatedResumeUsesJournalFrontGeneration(t *testing
 	transaction := &testFrontTransaction{}
 	fixture := newAuthoritySwitchFixture(t, testFrontActivator{transaction: transaction})
 	candidate, candidateUID, candidateRV, err := fixture.store.LoadCandidate(context.Background(), fixture.group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verified := candidate
 	verified.State, verified.Generation, verified.CanaryResultDigest = CandidateAuthorityVerified, candidate.Generation+1, fixture.result.ResultDigest
 	if _, _, err := fixture.store.PutCandidate(context.Background(), verified, candidateUID, candidateRV); err != nil {
@@ -793,9 +727,7 @@ func TestAuthorityControllerActivatedResumeUsesJournalFrontGeneration(t *testing
 			PreviousWorkerImageDigest: fixture.current.CurrentWorkerImageDigest, TargetSlot: verified.WorkerSlot, TargetGeneration: 10,
 			TargetBundleGeneration: verified.ServingGeneration + ".p8.r0", TargetWorkerSourceSHA: testSHA, TargetWorkerImageDigest: testDigest},
 		CreatedAt: time.Unix(5_000, 0).UTC().Format(time.RFC3339Nano)}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fixture.controller.store = testAuthorityDecisionStore{AuthorityStore: fixture.store, baseline: fixture.baseline}
 	if _, err := fixture.controller.verifyAndSwitch(context.Background(), fixture.group, fixture.result.ResultDigest, &journal); err != nil {
 		t.Fatalf("%v expected=%+v actual=%+v", err, *journal.Activation, transaction.receipt)
@@ -865,9 +797,7 @@ func newAuthoritySwitchFixture(t *testing.T, activator FrontAuthorityActivator) 
 	controller, err := NewAuthorityControllerWithActivators(decisionStore,
 		map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: publicKey}},
 		map[string]FrontAuthorityActivator{group: activator})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now.Add(time.Second) }
 	return authoritySwitchFixture{group: group, client: client, store: store, controller: controller, current: current, result: result, baseline: decisionStore.baseline}
 }
@@ -875,18 +805,14 @@ func newAuthoritySwitchFixture(t *testing.T, activator FrontAuthorityActivator) 
 func mustCanonicalJSON(t *testing.T, value any) string {
 	t.Helper()
 	raw, err := declarativerelease.CanonicalJSON(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return string(raw)
 }
 
 func setAuthorityObjectCAS(t *testing.T, client *fake.Clientset, name, uid, rv string) {
 	t.Helper()
 	object, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), name, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	object.UID, object.ResourceVersion = types.UID(uid), rv
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), object, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

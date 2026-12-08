@@ -14,9 +14,7 @@ func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing
 	const fixture = "image-evidence"
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_shared")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
 	const imageRef = "registry.example/fugue-apps/shared:current"
 	reconcileNow := time.Now().UTC().Add(3 * time.Hour)
 	staleSeenAt := reconcileNow.Add(-3 * time.Hour)
@@ -50,9 +48,7 @@ func TestPresentImageLocationsFallsBackWhenAppScopedEvidenceIsExpired(t *testing
 		now:    func() time.Time { return reconcileNow },
 	}
 	locations, err := svc.presentImageLocations(model.App{ID: "app_current", TenantID: "tenant_shared"}, imageRef)
-	if err != nil {
-		t.Fatalf("list present image locations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(locations) != 1 || locations[0].ClusterNodeName != "worker-fresh" {
 		t.Fatalf("expected fresh tenant-scoped fallback, got %+v", locations)
 	}

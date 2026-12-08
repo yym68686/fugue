@@ -24,10 +24,7 @@ func TestAutomationShadowLoopCatchesUpPastExpiredWindows(t *testing.T) {
 	fixture := setupAutomationAPITestServer(t)
 	createRequest := automationCreateRequest(fixture.app)
 	createRequest.Mode = model.GatePolicyModeShadow
-	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest)
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create shadow policy: status=%d", create.Code)
-	}
+	create := mustJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest, http.StatusCreated)
 	var response model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &response)
 	policy := response.Policy
@@ -66,9 +63,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		fixture.writeKey,
 		createRequest,
 	)
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create shadow policy: status=%d body=%s", create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &policyResponse)
 	policy := policyResponse.Policy
@@ -112,18 +107,14 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		fixture.app.TenantID,
 		false,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	cursor := automationShadowLoopCursor{}
 	first, _, err := fixture.server.runAutomationShadowLoopOnce(
 		context.Background(),
 		now,
 		cursor,
 	)
-	if err != nil {
-		t.Fatalf("first shadow loop: %v", err)
-	}
+	mustNoErr(t, err)
 	if first.PoliciesScanned != 1 ||
 		first.ShadowPolicies != 1 ||
 		first.Evaluations != 1 ||
@@ -141,9 +132,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		now,
 		cursor,
 	)
-	if err != nil {
-		t.Fatalf("repeat same leader window: %v", err)
-	}
+	mustNoErr(t, err)
 	if repeated.Evaluations != 0 || queryCount != 1 {
 		t.Fatalf("same leader reprocessed a completed window: summary=%+v queries=%d", repeated, queryCount)
 	}
@@ -168,9 +157,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		now,
 		automationShadowLoopCursor{},
 	)
-	if err != nil {
-		t.Fatalf("leader failover replay: %v", err)
-	}
+	mustNoErr(t, err)
 	if failover.Evaluations != 1 ||
 		failover.Matches != 1 ||
 		failover.IntentsCreated != 0 ||
@@ -184,9 +171,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 	intents, err := fixture.server.store.ListAutomationActionIntents(
 		automationIntentFilterForTest(policy, fixture.app),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(intents) != 1 {
 		t.Fatalf("control loop intent count=%d, want 1", len(intents))
 	}
@@ -204,9 +189,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 	}
 
 	events, err := fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controlLoopAudits := 0
 	for _, event := range events {
 		if event.TargetType != "automation_policy" ||
@@ -227,9 +210,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		t.Fatalf("control-loop audit count=%d, want 1", controlLoopAudits)
 	}
 	dispatch, err := fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID)
-	if err != nil {
-		t.Fatalf("get action dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if dispatch.Status != model.AutomationActionDispatchStatusHeld ||
 		dispatch.FencingToken != 1 ||
 		dispatch.SafetyDecision.ProductionMutationAllowed ||
@@ -241,9 +222,7 @@ func TestAutomationShadowLoopCreatesOneTrustedIntentAcrossLeaderReplay(t *testin
 		fixture.app.TenantID,
 		false,
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(operationsAfter) != len(operationsBefore) {
 		t.Fatalf("shadow loop created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
 	}
@@ -283,9 +262,7 @@ func TestAutomationShadowLoopContinuesAfterPolicyQueryError(t *testing.T) {
 			fixture.platformAdminKey,
 			request,
 		)
-		if response.Code != http.StatusCreated {
-			t.Fatalf("create shadow policy %d: status=%d body=%s", index, response.Code, response.Body.String())
-		}
+		mustStatus(t, response, http.StatusCreated)
 	}
 
 	fixture.server.automationShadowLoopConfig = AutomationShadowLoopConfig{
@@ -342,14 +319,10 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 		fixture.writeKey,
 		request,
 	)
-	if response.Code != http.StatusCreated {
-		t.Fatalf("create shadow policy: status=%d body=%s", response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusCreated)
 
 	app, err := fixture.store.GetApp(fixture.app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app.Spec.Replicas = 0
 	disableOperation, err := fixture.server.store.CreateOperation(model.Operation{
 		TenantID:        app.TenantID,
@@ -360,9 +333,7 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 		DesiredSpec:     &app.Spec,
 		ExecutionMode:   model.ExecutionModeManaged,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := fixture.server.store.CompleteManagedOperationWithResult(
 		disableOperation.ID,
 		"",
@@ -390,9 +361,7 @@ func TestAutomationShadowLoopSkipsIneligibleAppWithoutTelemetryQuery(t *testing.
 		time.Date(2026, 7, 29, 3, 20, 7, 0, time.UTC),
 		cursor,
 	)
-	if err != nil {
-		t.Fatalf("skip ineligible app: %v", err)
-	}
+	mustNoErr(t, err)
 	if summary.IneligiblePolicies != 1 ||
 		summary.Evaluations != 0 ||
 		queryCount != 0 ||

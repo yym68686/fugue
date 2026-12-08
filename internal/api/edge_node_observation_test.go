@@ -59,14 +59,9 @@ func TestEdgeInventoryObservationSeparatesAdmissionFromFreshness(t *testing.T) {
 func TestStaleEdgeDiagnosticsAreExplicitAndDoNotUpdateStoredHealth(t *testing.T) {
 	storeState, server, _, key, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	stored, _, err := storeState.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a", Status: model.EdgeHealthHealthy, Healthy: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, path := range []string{"/v1/edge/nodes?include_stale=true", "/v1/edge/nodes/edge-a", "/v1/admin/edge/nodes/edge-a/desired-state"} {
-		response := performJSONRequest(t, server, http.MethodGet, path, key, nil)
-		if response.Code != http.StatusOK {
-			t.Fatal(path, response.Code, response.Body.String())
-		}
+		response := mustJSONRequest(t, server, http.MethodGet, path, key, nil, http.StatusOK)
 		var decoded map[string]any
 		mustDecodeJSON(t, response, &decoded)
 		var subject map[string]any

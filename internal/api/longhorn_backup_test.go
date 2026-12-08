@@ -40,9 +40,7 @@ func TestResolveBackupEngineRejectsRemoteRequirementOnLogicalDump(t *testing.T) 
 
 func TestResolveBackupEngineMakesLonghornRemoteExplicit(t *testing.T) {
 	target, engine, err := backupworker.ResolveDatabaseEngine(model.BackupTarget{Type: model.BackupTargetAppDatabase}, model.BackupEngineLonghornSnapshot, false)
-	if err != nil {
-		t.Fatalf("resolve Longhorn engine: %v", err)
-	}
+	mustNoErr(t, err)
 	if engine != model.BackupEngineLonghornSnapshot || !target.RemoteSnapshotRequired || target.Engine != engine {
 		t.Fatalf("expected explicit remote Longhorn target, got engine=%q target=%+v", engine, target)
 	}
@@ -157,9 +155,7 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 		case http.MethodGet:
 			_ = json.NewEncoder(w).Encode(object)
 		case http.MethodDelete:
-			if err := json.NewDecoder(r.Body).Decode(&deleteOptions); err != nil {
-				t.Fatalf("decode DeleteOptions: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&deleteOptions))
 			w.WriteHeader(http.StatusAccepted)
 		default:
 			t.Fatalf("unexpected method %s", r.Method)
@@ -167,17 +163,13 @@ func TestDeleteLonghornErrorBackupUsesFreshIdentityAndPreconditions(t *testing.T
 	}))
 	defer server.Close()
 	client := &kubeLogsClient{baseURL: server.URL, client: server.Client()}
-	if err := deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour); err != nil {
-		t.Fatalf("delete eligible Error CR: %v", err)
-	}
+	mustNoErr(t, deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour))
 	preconditions, _ := deleteOptions["preconditions"].(map[string]any)
 	if preconditions["uid"] != "uid-1" || preconditions["resourceVersion"] != "42" {
 		t.Fatalf("expected UID/resourceVersion DeleteOptions preconditions, got %#v", deleteOptions)
 	}
 	sourcePresent = true
-	if err := deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour); err != nil {
-		t.Fatalf("owned local source must not deadlock zero-upload Error metadata retirement: %v", err)
-	}
+	mustNoErr(t, deleteLonghornErrorBackup(context.Background(), client, "longhorn-system", "backup-error", object, "run-1", now, 24*time.Hour))
 
 	object["status"].(map[string]any)["url"] = "s3://bucket?backup=backup-error&volume=volume-1"
 	deleteOptions = nil

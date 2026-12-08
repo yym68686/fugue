@@ -46,39 +46,24 @@ func recordTestMigrationCutover(t *testing.T, s *Store, op model.Operation, app 
 		OldArtifactsProtected: true,
 		EvidenceSource:        model.OperationEvidenceSourceManualDebugBundle,
 	})
-	if err != nil {
-		t.Fatalf("record migration cutover evidence: %v", err)
-	}
+	mustNoErr(t, err)
 }
 
 func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Agent Refusal")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Agent Refusal")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example/demo:old",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	externalRuntime, _, err := s.CreateRuntime(tenant.ID, "external", model.RuntimeTypeExternalOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create external runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.RuntimeID = externalRuntime.ID
 	op, err := s.CreateOperation(model.Operation{
@@ -88,9 +73,7 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 		TargetRuntimeID: externalRuntime.ID,
 		DesiredSpec:     &desired,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := s.ClaimNextPendingOperation()
 	if err != nil || !found {
 		t.Fatalf("claim operation: found=%v err=%v", found, err)
@@ -108,9 +91,7 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 		RootOperationID:   op.ID,
 		Status:            model.ReleaseAttemptStatusDeploying,
 	})
-	if err != nil {
-		t.Fatalf("create release attempt: %v", err)
-	}
+	mustNoErr(t, err)
 
 	failed, won, err := s.FailAssignedAgentOperation(op.ID, externalRuntime.ID, "zero-downtime migrate refused")
 	if err != nil || !won {
@@ -120,9 +101,7 @@ func TestFailAssignedAgentOperationAtomicallyFinalizesReleaseAttempt(t *testing.
 		t.Fatalf("expected failed terminal operation, got %+v", failed)
 	}
 	updatedAttempt, err := s.GetReleaseAttempt(attempt.ID)
-	if err != nil {
-		t.Fatalf("get release attempt: %v", err)
-	}
+	mustNoErr(t, err)
 	if updatedAttempt.Status != model.ReleaseAttemptStatusFailed ||
 		updatedAttempt.FailureOperationID != op.ID ||
 		updatedAttempt.FailureEvidenceID == "" ||
@@ -163,9 +142,6 @@ func TestFailAssignedAgentOperationHasSingleCASWinner(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	tenant, _ := s.CreateTenant("Agent CAS")
 	project, _ := s.CreateProject(tenant.ID, "web", "")
 	app, _ := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
@@ -200,9 +176,7 @@ func TestFailAssignedAgentOperationHasSingleCASWinner(t *testing.T) {
 		}
 	}
 	for err := range errors {
-		if err != nil {
-			t.Fatalf("concurrent refusal error: %v", err)
-		}
+		mustNoErr(t, err)
 	}
 	if winners != 1 {
 		t.Fatalf("expected exactly one CAS winner, got %d", winners)
@@ -213,27 +187,16 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "web project")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Acme")
+	project := mustCreateProject(t, s, tenant.ID, "web", "web project")
 	app, err := s.CreateApp(tenant.ID, project.ID, "nginx", "", model.AppSpec{
 		Image:     "nginx:1.27",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:   500,
 		MemoryMebibytes: 1024,
@@ -249,14 +212,10 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected pending operation")
 	}
@@ -268,24 +227,18 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 		t.Fatalf("complete managed operation: %v", err)
 	}
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after deploy: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.CurrentReplicas != 2 || app.Spec.Replicas != 2 {
 		t.Fatalf("expected replicas=2 after deploy, got status=%d spec=%d", app.Status.CurrentReplicas, app.Spec.Replicas)
 	}
 
 	token, secret, err := s.CreateEnrollmentToken(tenant.ID, "worker", time.Hour)
-	if err != nil {
-		t.Fatalf("create enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 	if token.ID == "" || secret == "" {
 		t.Fatal("expected enrollment token secret")
 	}
 	externalRuntime, runtimeKey, err := s.ConsumeEnrollmentToken(secret, "tenant-vps-1", "https://vps.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("consume enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 	if runtimeKey == "" {
 		t.Fatal("expected runtime key")
 	}
@@ -296,13 +249,9 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 		AppID:           app.ID,
 		TargetRuntimeID: externalRuntime.ID,
 	})
-	if err != nil {
-		t.Fatalf("create migrate operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err = s.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim migrate operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected migrate operation")
 	}
@@ -311,9 +260,7 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 	}
 
 	ops, err := s.ListAssignedOperations(externalRuntime.ID)
-	if err != nil {
-		t.Fatalf("list assigned operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 || ops[0].ID != migrateOp.ID {
 		t.Fatalf("expected migrate operation assigned to runtime, got %+v", ops)
 	}
@@ -323,9 +270,7 @@ func TestManagedAndExternalOperationFlow(t *testing.T) {
 		t.Fatalf("complete agent operation: %v", err)
 	}
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after migrate: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.CurrentRuntimeID != externalRuntime.ID || app.Spec.RuntimeID != externalRuntime.ID {
 		t.Fatalf("expected app runtime=%s, got status=%s spec=%s", externalRuntime.ID, app.Status.CurrentRuntimeID, app.Spec.RuntimeID)
 	}
@@ -335,17 +280,8 @@ func TestCreateAutoscalingDeployOperationRejectsActiveDeployAtomically(t *testin
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Autoscaling Active Guard")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Autoscaling Active Guard")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
@@ -359,9 +295,7 @@ func TestCreateAutoscalingDeployOperationRejectsActiveDeployAtomically(t *testin
 			MemoryMebibytes: 512,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 768}
 	first, outcome, err := s.CreateAutoscalingDeployOperation(model.Operation{
@@ -372,9 +306,7 @@ func TestCreateAutoscalingDeployOperationRejectsActiveDeployAtomically(t *testin
 		AppID:           app.ID,
 		DesiredSpec:     &desired,
 	})
-	if err != nil {
-		t.Fatalf("create first autoscaling deploy: %v", err)
-	}
+	mustNoErr(t, err)
 	if outcome.Decision != AutoscalingDeployDecisionQueued || first.ID == "" {
 		t.Fatalf("expected queued first operation, op=%+v outcome=%+v", first, outcome)
 	}
@@ -386,9 +318,7 @@ func TestCreateAutoscalingDeployOperationRejectsActiveDeployAtomically(t *testin
 		AppID:           app.ID,
 		DesiredSpec:     &desired,
 	})
-	if err != nil {
-		t.Fatalf("second autoscaling deploy should be a benign decision: %v", err)
-	}
+	mustNoErr(t, err)
 	if outcome.Decision != AutoscalingDeployDecisionActiveDeployExists || outcome.ExistingOperationID != first.ID {
 		t.Fatalf("expected active deploy skip for %s, op=%+v outcome=%+v", first.ID, second, outcome)
 	}
@@ -396,9 +326,7 @@ func TestCreateAutoscalingDeployOperationRejectsActiveDeployAtomically(t *testin
 		t.Fatalf("expected no second operation to be created, got %+v", second)
 	}
 	ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected exactly one operation, got %+v", ops)
 	}
@@ -408,17 +336,8 @@ func TestCreateAutoscalingDeployOperationRejectsAlreadyCurrentState(t *testing.T
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Autoscaling Noop Guard")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Autoscaling Noop Guard")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
@@ -432,9 +351,7 @@ func TestCreateAutoscalingDeployOperationRejectsAlreadyCurrentState(t *testing.T
 			MemoryMebibytes: 512,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 750, MemoryMebibytes: 768}
 	first, outcome, err := s.CreateAutoscalingDeployOperation(model.Operation{
@@ -445,9 +362,7 @@ func TestCreateAutoscalingDeployOperationRejectsAlreadyCurrentState(t *testing.T
 		AppID:           app.ID,
 		DesiredSpec:     &desired,
 	})
-	if err != nil {
-		t.Fatalf("create first autoscaling deploy: %v", err)
-	}
+	mustNoErr(t, err)
 	if outcome.Decision != AutoscalingDeployDecisionQueued {
 		t.Fatalf("expected queued first operation, outcome=%+v", outcome)
 	}
@@ -462,9 +377,7 @@ func TestCreateAutoscalingDeployOperationRejectsAlreadyCurrentState(t *testing.T
 		AppID:           app.ID,
 		DesiredSpec:     &desired,
 	})
-	if err != nil {
-		t.Fatalf("already-current autoscaling deploy should be a benign decision: %v", err)
-	}
+	mustNoErr(t, err)
 	if outcome.Decision != AutoscalingDeployDecisionAlreadyCurrent {
 		t.Fatalf("expected already-current skip, op=%+v outcome=%+v", noop, outcome)
 	}
@@ -472,9 +385,7 @@ func TestCreateAutoscalingDeployOperationRejectsAlreadyCurrentState(t *testing.T
 		t.Fatalf("expected no noop operation to be created, got %+v", noop)
 	}
 	ops, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected only the completed operation, got %+v", ops)
 	}
@@ -482,23 +393,12 @@ func TestCreateAutoscalingDeployOperationRejectsAlreadyCurrentState(t *testing.T
 
 func TestCreateImageRebuildOperationReusesActiveOperation(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("image rebuild reuse")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "image rebuild reuse")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	app, err := s.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 	}, model.AppSource{Type: model.AppSourceTypeUpload, UploadID: "upload_1", BuildStrategy: model.AppBuildStrategyDockerfile})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	operation := model.Operation{
 		TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport,
 		RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageRebuild,
@@ -521,17 +421,8 @@ func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testi
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Right-Sizing Policy Isolation")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Right-Sizing Policy Isolation")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
@@ -546,9 +437,7 @@ func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testi
 			MinSamples:  12,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	staleDesired := app.Spec
 	staleDesired.Replicas = 2
@@ -558,17 +447,13 @@ func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testi
 		AppID:       app.ID,
 		DesiredSpec: &staleDesired,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	updated, err := s.UpdateAppRightSizing(app.ID, model.AppRightSizingSpec{
 		Mode:        model.AppRightSizingModeRecommend,
 		WindowHours: 24,
 		MinSamples:  6,
 	})
-	if err != nil {
-		t.Fatalf("update right-sizing policy while deploy is pending: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := updated.Spec.RightSizing; got == nil || got.Mode != model.AppRightSizingModeRecommend {
 		t.Fatalf("unexpected independently updated policy: %+v", got)
 	}
@@ -579,16 +464,12 @@ func TestDeployCompletionPreservesIndependentlyUpdatedRightSizingPolicy(t *testi
 		t.Fatal("expected pending deploy operation")
 	}
 	completed, err := s.CompleteManagedOperation(deploy.ID, "/tmp/demo.yaml", "deployed")
-	if err != nil {
-		t.Fatalf("complete deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.DesiredSpec == nil || completed.DesiredSpec.RightSizing == nil || completed.DesiredSpec.RightSizing.Mode != model.AppRightSizingModeRecommend {
 		t.Fatalf("completed deploy snapshot rolled back right-sizing policy: %+v", completed.DesiredSpec)
 	}
 	stored, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get completed app: %v", err)
-	}
+	mustNoErr(t, err)
 	if stored.Spec.Replicas != 2 {
 		t.Fatalf("expected workload deploy to apply replicas=2, got %d", stored.Spec.Replicas)
 	}
@@ -601,17 +482,9 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Node Updater Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Updater Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	updater, token, err := s.EnrollNodeUpdater(
 		nodeSecret,
@@ -624,9 +497,7 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 		"join-v1",
 		[]string{"tasks", "heartbeat", "tasks"},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	if updater.ID == "" || token == "" {
 		t.Fatalf("expected updater id and token, got updater=%+v token=%q", updater, token)
 	}
@@ -638,9 +509,7 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 	}
 
 	authenticated, principal, err := s.AuthenticateNodeUpdater(token)
-	if err != nil {
-		t.Fatalf("authenticate node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	if authenticated.ID != updater.ID || principal.ActorType != model.ActorTypeNodeUpdater || principal.ActorID != updater.ID {
 		t.Fatalf("unexpected authenticated updater=%+v principal=%+v", authenticated, principal)
 	}
@@ -654,9 +523,7 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 		Arch:              "amd64",
 		LastError:         "previous task failed",
 	})
-	if err != nil {
-		t.Fatalf("heartbeat node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	if heartbeat.UpdaterVersion != "v2" || heartbeat.K3SVersion == "" || heartbeat.LastHeartbeatAt == nil {
 		t.Fatalf("unexpected heartbeat updater: %+v", heartbeat)
 	}
@@ -667,58 +534,41 @@ func TestNodeUpdaterTaskLifecycle(t *testing.T) {
 		TenantID:  tenant.ID,
 	}
 	firstTask, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypeDiagnoseNode, map[string]string{"reason": "first"})
-	if err != nil {
-		t.Fatalf("create first node update task: %v", err)
-	}
+	mustNoErr(t, err)
 	secondTask, err := s.CreateNodeUpdateTask(requester, "", updater.ClusterNodeName, "", model.NodeUpdateTaskTypeRestartK3SAgent, nil)
-	if err != nil {
-		t.Fatalf("create second node update task by node name: %v", err)
-	}
+	mustNoErr(t, err)
 
 	pending, err := s.ListPendingNodeUpdateTasks(updater.ID, 1)
-	if err != nil {
-		t.Fatalf("list pending tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pending) != 1 || pending[0].ID != firstTask.ID {
 		t.Fatalf("expected first pending task, got %+v", pending)
 	}
 
 	claimed, err := s.ClaimNodeUpdateTask(firstTask.ID, updater.ID)
-	if err != nil {
-		t.Fatalf("claim task: %v", err)
-	}
+	mustNoErr(t, err)
 	if claimed.Status != model.NodeUpdateTaskStatusRunning || claimed.ClaimedAt == nil {
 		t.Fatalf("expected running claimed task, got %+v", claimed)
 	}
 
 	logged, err := s.AppendNodeUpdateTaskLog(firstTask.ID, updater.ID, "diagnosis complete")
-	if err != nil {
-		t.Fatalf("append task log: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(logged.Logs) != 1 || logged.Logs[0].Message != "diagnosis complete" {
 		t.Fatalf("expected task log, got %+v", logged.Logs)
 	}
 
 	completed, err := s.CompleteNodeUpdateTask(firstTask.ID, updater.ID, model.NodeUpdateTaskStatusCompleted, "ok", "")
-	if err != nil {
-		t.Fatalf("complete task: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.Status != model.NodeUpdateTaskStatusCompleted || completed.CompletedAt == nil {
 		t.Fatalf("expected completed task, got %+v", completed)
 	}
 
 	pending, err = s.ListPendingNodeUpdateTasks(updater.ID, 10)
-	if err != nil {
-		t.Fatalf("list pending tasks after completion: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pending) != 1 || pending[0].ID != secondTask.ID {
 		t.Fatalf("expected second task to remain pending, got %+v", pending)
 	}
 
-	otherTenant, err := s.CreateTenant("Other Tenant")
-	if err != nil {
-		t.Fatalf("create other tenant: %v", err)
-	}
+	otherTenant := mustCreateTenant(t, s, "Other Tenant")
 	_, err = s.CreateNodeUpdateTask(model.Principal{
 		ActorType: model.ActorTypeAPIKey,
 		ActorID:   "apikey_other",
@@ -733,17 +583,9 @@ func TestListPendingNodeUpdateTasksPrioritizesUpdaterUpgradeInventoryAndStorageM
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Node Updater Priority Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Updater Priority Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := s.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -764,9 +606,7 @@ func TestListPendingNodeUpdateTasksPrioritizesUpdaterUpgradeInventoryAndStorageM
 			model.NodeUpdateTaskTypeUpgradeUpdater,
 		},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	requester := model.Principal{
 		ActorType: model.ActorTypeAPIKey,
 		ActorID:   "apikey_test",
@@ -776,51 +616,35 @@ func TestListPendingNodeUpdateTasksPrioritizesUpdaterUpgradeInventoryAndStorageM
 		"app_id": "app_1",
 		"images": "registry.example/app:stale",
 	})
-	if err != nil {
-		t.Fatalf("create prepull task: %v", err)
-	}
+	mustNoErr(t, err)
 	replicate, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypeReplicateAppImage, map[string]string{
 		"priority": model.ImageReplicationPriorityDeployBlocking,
 		"image_id": "image_1",
 	})
-	if err != nil {
-		t.Fatalf("create deploy-blocking replication task: %v", err)
-	}
+	mustNoErr(t, err)
 	report, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypeReportImageCache, map[string]string{
 		"reason": "test-inventory",
 	})
-	if err != nil {
-		t.Fatalf("create inventory report task: %v", err)
-	}
+	mustNoErr(t, err)
 	prune, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypePruneImageCache, map[string]string{
 		"dry_run": "true",
 	})
-	if err != nil {
-		t.Fatalf("create image-cache prune task: %v", err)
-	}
+	mustNoErr(t, err)
 	decommission, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypeDecommissionLocalPV, map[string]string{
 		"dry_run": "true",
 	})
-	if err != nil {
-		t.Fatalf("create localpv decommission task: %v", err)
-	}
+	mustNoErr(t, err)
 	upgrade, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypeUpgradeUpdater, nil)
-	if err != nil {
-		t.Fatalf("create updater upgrade task: %v", err)
-	}
+	mustNoErr(t, err)
 
 	pending, err := s.ListPendingNodeUpdateTasks(updater.ID, 1)
-	if err != nil {
-		t.Fatalf("list pending tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pending) != 1 || pending[0].ID != upgrade.ID {
 		t.Fatalf("expected updater upgrade to be delivered first, got %+v", pending)
 	}
 
 	pending, err = s.ListPendingNodeUpdateTasks(updater.ID, 10)
-	if err != nil {
-		t.Fatalf("list all pending tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pending) != 6 ||
 		pending[0].ID != upgrade.ID ||
 		pending[1].ID != replicate.ID ||
@@ -836,17 +660,8 @@ func TestAppDatabaseImportJobAndAccessGrantLifecycle(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Database Import Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Database Import Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Replicas:  1,
@@ -857,13 +672,9 @@ func TestAppDatabaseImportJobAndAccessGrantLifecycle(t *testing.T) {
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	upload, err := s.CreateSourceUpload(tenant.ID, "dump.sql", "application/sql", []byte("select 1;"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	job, err := s.CreateAppDatabaseImportJob(model.AppDatabaseImportJob{
 		AppID:                app.ID,
 		TenantID:             tenant.ID,
@@ -873,34 +684,24 @@ func TestAppDatabaseImportJobAndAccessGrantLifecycle(t *testing.T) {
 		Format:               model.AppDatabaseImportFormatSQL,
 		Status:               model.OperationStatusPending,
 	})
-	if err != nil {
-		t.Fatalf("create import job: %v", err)
-	}
+	mustNoErr(t, err)
 	pending, err := s.ListPendingAppDatabaseImportJobs(10)
-	if err != nil {
-		t.Fatalf("list pending jobs: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pending) != 1 || pending[0].ID != job.ID {
 		t.Fatalf("expected pending import job, got %+v", pending)
 	}
 	claimed, err := s.ClaimAppDatabaseImportJob(job.ID)
-	if err != nil {
-		t.Fatalf("claim import job: %v", err)
-	}
+	mustNoErr(t, err)
 	if claimed.Status != model.OperationStatusRunning || claimed.StartedAt == nil {
 		t.Fatalf("unexpected claimed job: %+v", claimed)
 	}
 	logged, err := s.AppendAppDatabaseImportJobLog(job.ID, "loaded dump")
-	if err != nil {
-		t.Fatalf("append job log: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(logged.Logs) != 1 || logged.Logs[0].Message != "loaded dump" {
 		t.Fatalf("unexpected job logs: %+v", logged.Logs)
 	}
 	completed, err := s.CompleteAppDatabaseImportJob(job.ID, model.OperationStatusCompleted, "done", "")
-	if err != nil {
-		t.Fatalf("complete import job: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil || completed.ResultMessage != "done" {
 		t.Fatalf("unexpected completed job: %+v", completed)
 	}
@@ -913,23 +714,17 @@ func TestAppDatabaseImportJobAndAccessGrantLifecycle(t *testing.T) {
 		Mode:      model.AppDatabaseAccessModeReadWrite,
 		ExpiresAt: &expiresAt,
 	})
-	if err != nil {
-		t.Fatalf("create access grant: %v", err)
-	}
+	mustNoErr(t, err)
 	if secret == "" || grant.TokenHash != "" || grant.TokenPrefix == "" {
 		t.Fatalf("expected one-time secret and redacted grant, got grant=%+v secret=%q", grant, secret)
 	}
 	authenticated, err := s.AuthenticateAppDatabaseAccessGrant(app.ID, grant.ID, secret)
-	if err != nil {
-		t.Fatalf("authenticate access grant: %v", err)
-	}
+	mustNoErr(t, err)
 	if authenticated.ID != grant.ID || authenticated.LastUsedAt == nil {
 		t.Fatalf("unexpected authenticated grant: %+v", authenticated)
 	}
 	removed, err := s.RevokeAppDatabaseAccessGrant(app.ID, grant.ID)
-	if err != nil {
-		t.Fatalf("revoke access grant: %v", err)
-	}
+	mustNoErr(t, err)
 	if !removed {
 		t.Fatal("expected access grant to be revoked")
 	}
@@ -942,17 +737,9 @@ func TestCreateNodeUpdateTaskRejectsUnsupportedUpdaterCapabilities(t *testing.T)
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Node Updater Capability Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Updater Capability Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := s.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -964,9 +751,7 @@ func TestCreateNodeUpdateTaskRejectsUnsupportedUpdaterCapabilities(t *testing.T)
 		"join-v1",
 		nil,
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	requester := model.Principal{
 		ActorType: model.ActorTypeAPIKey,
 		ActorID:   "apikey_test",
@@ -976,9 +761,7 @@ func TestCreateNodeUpdateTaskRejectsUnsupportedUpdaterCapabilities(t *testing.T)
 		t.Fatalf("expected prepull-app-images to be rejected for legacy updater, got %v", err)
 	}
 	supported, err := s.NodeUpdaterTargetSupportsTask(updater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages)
-	if err != nil {
-		t.Fatalf("check legacy updater support: %v", err)
-	}
+	mustNoErr(t, err)
 	if supported {
 		t.Fatal("expected legacy updater to not support prepull-app-images")
 	}
@@ -989,16 +772,12 @@ func TestCreateNodeUpdateTaskRejectsUnsupportedUpdaterCapabilities(t *testing.T)
 		Capabilities:   []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 		UpdaterVersion: "v2",
 	})
-	if err != nil {
-		t.Fatalf("heartbeat node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, map[string]string{"images": "registry.example/app@sha256:abc"}); err != nil {
 		t.Fatalf("expected prepull-app-images to be allowed after capability heartbeat: %v", err)
 	}
 	supported, err = s.NodeUpdaterTargetSupportsTask("", updater.ClusterNodeName, "", model.NodeUpdateTaskTypePrepullAppImages)
-	if err != nil {
-		t.Fatalf("check capable updater support: %v", err)
-	}
+	mustNoErr(t, err)
 	if !supported {
 		t.Fatal("expected capable updater to support prepull-app-images")
 	}
@@ -1008,17 +787,9 @@ func TestCreateNodeUpdateTaskDeduplicatesPendingPrepullAppImages(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Node Updater Dedup Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Updater Dedup Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := s.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -1030,9 +801,7 @@ func TestCreateNodeUpdateTaskDeduplicatesPendingPrepullAppImages(t *testing.T) {
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	requester := model.Principal{
 		ActorType: model.ActorTypeAPIKey,
 		ActorID:   "apikey_test",
@@ -1040,32 +809,22 @@ func TestCreateNodeUpdateTaskDeduplicatesPendingPrepullAppImages(t *testing.T) {
 	}
 	payload := map[string]string{"images": "registry.example/app:git-abc", "app_id": "app_1"}
 	first, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, payload)
-	if err != nil {
-		t.Fatalf("create first prepull task: %v", err)
-	}
+	mustNoErr(t, err)
 	second, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, map[string]string{"app_id": "app_1", "images": "registry.example/app:git-abc"})
-	if err != nil {
-		t.Fatalf("create duplicate prepull task: %v", err)
-	}
+	mustNoErr(t, err)
 	if second.ID != first.ID {
 		t.Fatalf("expected duplicate prepull task to reuse %s, got %s", first.ID, second.ID)
 	}
 	tasks, err := s.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 1 {
 		t.Fatalf("expected one deduplicated task, got %+v", tasks)
 	}
 
 	claimed, err := s.ClaimNodeUpdateTask(first.ID, updater.ID)
-	if err != nil {
-		t.Fatalf("claim task: %v", err)
-	}
+	mustNoErr(t, err)
 	third, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, payload)
-	if err != nil {
-		t.Fatalf("create duplicate running prepull task: %v", err)
-	}
+	mustNoErr(t, err)
 	if third.ID != claimed.ID {
 		t.Fatalf("expected running duplicate prepull task to reuse %s, got %s", claimed.ID, third.ID)
 	}
@@ -1073,9 +832,7 @@ func TestCreateNodeUpdateTaskDeduplicatesPendingPrepullAppImages(t *testing.T) {
 		t.Fatalf("complete task: %v", err)
 	}
 	fourth, err := s.CreateNodeUpdateTask(requester, updater.ID, "", "", model.NodeUpdateTaskTypePrepullAppImages, payload)
-	if err != nil {
-		t.Fatalf("create prepull task after completion: %v", err)
-	}
+	mustNoErr(t, err)
 	if fourth.ID == first.ID {
 		t.Fatalf("expected new task after completion, got reused %s", fourth.ID)
 	}
@@ -1085,13 +842,7 @@ func TestProjectDefaultRuntimeAppliesToNewAppsAndServices(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Default Runtime Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Default Runtime Tenant")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    2_000,
 		MemoryMebibytes:  4_096,
@@ -1100,17 +851,10 @@ func TestProjectDefaultRuntimeAppliesToNewAppsAndServices(t *testing.T) {
 		t.Fatalf("raise billing cap: %v", err)
 	}
 	defaultRuntime, _, err := s.CreateRuntime(tenant.ID, "primary-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create default runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	otherRuntime, _, err := s.CreateRuntime(tenant.ID, "secondary-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create secondary runtime: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "", defaultRuntime.ID)
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	mustNoErr(t, err)
+	project := mustCreateProject(t, s, tenant.ID, "apps", "", defaultRuntime.ID)
 	if project.DefaultRuntimeID != defaultRuntime.ID {
 		t.Fatalf("expected project default runtime %q, got %q", defaultRuntime.ID, project.DefaultRuntimeID)
 	}
@@ -1120,9 +864,7 @@ func TestProjectDefaultRuntimeAppliesToNewAppsAndServices(t *testing.T) {
 		Ports:    []int{80},
 		Replicas: 1,
 	})
-	if err != nil {
-		t.Fatalf("create defaulted app: %v", err)
-	}
+	mustNoErr(t, err)
 	if defaultedApp.Spec.RuntimeID != defaultRuntime.ID {
 		t.Fatalf("expected app runtime %q, got %q", defaultRuntime.ID, defaultedApp.Spec.RuntimeID)
 	}
@@ -1136,9 +878,7 @@ func TestProjectDefaultRuntimeAppliesToNewAppsAndServices(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: otherRuntime.ID,
 	})
-	if err != nil {
-		t.Fatalf("create explicitly moved app: %v", err)
-	}
+	mustNoErr(t, err)
 	if movedApp.Spec.RuntimeID != otherRuntime.ID {
 		t.Fatalf("expected explicit runtime %q, got %q", otherRuntime.ID, movedApp.Spec.RuntimeID)
 	}
@@ -1149,9 +889,7 @@ func TestProjectDefaultRuntimeAppliesToNewAppsAndServices(t *testing.T) {
 			User:     "app",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create defaulted backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if service.Spec.Postgres == nil || service.Spec.Postgres.RuntimeID != defaultRuntime.ID {
 		t.Fatalf("expected service runtime %q, got %+v", defaultRuntime.ID, service.Spec.Postgres)
 	}
@@ -1166,13 +904,7 @@ func TestProjectRuntimeReservationRestrictsOtherProjects(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Dedicated Runtime Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Dedicated Runtime Tenant")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    4_000,
 		MemoryMebibytes:  8_192,
@@ -1180,27 +912,15 @@ func TestProjectRuntimeReservationRestrictsOtherProjects(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
-	projectA, err := s.CreateProject(tenant.ID, "alpha", "")
-	if err != nil {
-		t.Fatalf("create alpha project: %v", err)
-	}
-	projectB, err := s.CreateProject(tenant.ID, "beta", "")
-	if err != nil {
-		t.Fatalf("create beta project: %v", err)
-	}
+	projectA := mustCreateProject(t, s, tenant.ID, "alpha", "")
+	projectB := mustCreateProject(t, s, tenant.ID, "beta", "")
 	dedicatedRuntime, _, err := s.CreateRuntime(tenant.ID, "alpha-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create dedicated runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	sharedRuntime, _, err := s.CreateRuntime(tenant.ID, "beta-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create shared runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	reservation, err := s.ReserveProjectRuntime(projectA.ID, dedicatedRuntime.ID)
-	if err != nil {
-		t.Fatalf("reserve project runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if reservation.ProjectID != projectA.ID || reservation.RuntimeID != dedicatedRuntime.ID {
 		t.Fatalf("unexpected reservation: %+v", reservation)
 	}
@@ -1222,9 +942,7 @@ func TestProjectRuntimeReservationRestrictsOtherProjects(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: sharedRuntime.ID,
 	})
-	if err != nil {
-		t.Fatalf("create movable alpha app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeMigrate,
@@ -1239,9 +957,7 @@ func TestProjectRuntimeReservationRestrictsOtherProjects(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: sharedRuntime.ID,
 	})
-	if err != nil {
-		t.Fatalf("create beta app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeMigrate,
@@ -1284,25 +1000,11 @@ func TestProjectRuntimeReservationRejectsSharedRuntimeAndExistingBlockers(t *tes
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Dedicated Runtime Blocker Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	projectA, err := s.CreateProject(tenant.ID, "alpha", "")
-	if err != nil {
-		t.Fatalf("create alpha project: %v", err)
-	}
-	projectB, err := s.CreateProject(tenant.ID, "beta", "")
-	if err != nil {
-		t.Fatalf("create beta project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Dedicated Runtime Blocker Tenant")
+	projectA := mustCreateProject(t, s, tenant.ID, "alpha", "")
+	projectB := mustCreateProject(t, s, tenant.ID, "beta", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "used-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := s.ReserveProjectRuntime(projectA.ID, model.DefaultManagedRuntimeID); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected managed shared reservation to be invalid, got %v", err)
@@ -1319,18 +1021,9 @@ func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "web project")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Acme")
+	project := mustCreateProject(t, s, tenant.ID, "web", "web project")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:   500,
 		MemoryMebibytes: 1024,
@@ -1353,13 +1046,9 @@ func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	externalRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-vps-1", model.RuntimeTypeExternalOwned, "https://vps.example.com", nil)
-	if err != nil {
-		t.Fatalf("create external runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "registry.pull.example/fugue-apps/demo:git-new"
@@ -1382,14 +1071,10 @@ func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 		DesiredSpec:     &desiredSpec,
 		DesiredSource:   &desiredSource,
 	})
-	if err != nil {
-		t.Fatalf("create migrate operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim migrate operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected migrate operation")
 	}
@@ -1403,9 +1088,7 @@ func TestMigrateOperationAppliesDesiredSpecAndSource(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after migrate: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := app.Spec.RuntimeID; got != externalRuntime.ID {
 		t.Fatalf("expected runtime %q, got %q", externalRuntime.ID, got)
 	}
@@ -1433,31 +1116,17 @@ func TestSyncManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Acme")
 
 	_, secretReady, err := s.CreateNodeKey(tenant.ID, "ready")
-	if err != nil {
-		t.Fatalf("create ready node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, runtimeReady, err := s.BootstrapClusterNode(secretReady, "cluster-ready", "https://ready.example.com", nil, "cluster-ready", "cluster-ready")
-	if err != nil {
-		t.Fatalf("bootstrap ready node: %v", err)
-	}
+	mustNoErr(t, err)
 	_, secretNotReady, err := s.CreateNodeKey(tenant.ID, "not-ready")
-	if err != nil {
-		t.Fatalf("create not-ready node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, runtimeNotReady, err := s.BootstrapClusterNode(secretNotReady, "cluster-not-ready", "https://not-ready.example.com", nil, "cluster-not-ready", "cluster-not-ready")
-	if err != nil {
-		t.Fatalf("bootstrap not-ready node: %v", err)
-	}
+	mustNoErr(t, err)
 	readyNodeName := runtimeReady.ClusterNodeName
 	if readyNodeName == "" {
 		readyNodeName = runtimeReady.Name
@@ -1478,17 +1147,13 @@ func TestSyncManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 		readyNodeName:    true,
 		notReadyNodeName: false,
 	})
-	if err != nil {
-		t.Fatalf("sync managed-owned cluster runtime statuses: %v", err)
-	}
+	mustNoErr(t, err)
 	if changed != 2 {
 		t.Fatalf("expected 2 runtime status changes, got %d", changed)
 	}
 
 	runtimeReady, err = s.GetRuntime(runtimeReady.ID)
-	if err != nil {
-		t.Fatalf("get ready runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if runtimeReady.Status != model.RuntimeStatusActive {
 		t.Fatalf("expected ready runtime active, got %q", runtimeReady.Status)
 	}
@@ -1499,16 +1164,12 @@ func TestSyncManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 		t.Fatalf("expected ready runtime last_heartbeat_at to advance, got %v <= %v", runtimeReady.LastHeartbeatAt, beforeHeartbeatAt)
 	}
 	runtimeNotReady, err = s.GetRuntime(runtimeNotReady.ID)
-	if err != nil {
-		t.Fatalf("get not-ready runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if runtimeNotReady.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected not-ready runtime offline, got %q", runtimeNotReady.Status)
 	}
 	notReadyMachine, err := s.GetMachineByClusterNodeName(notReadyNodeName)
-	if err != nil {
-		t.Fatalf("get not-ready machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if notReadyMachine.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected not-ready machine offline, got %q", notReadyMachine.Status)
 	}
@@ -1517,23 +1178,17 @@ func TestSyncManagedOwnedClusterRuntimeStatuses(t *testing.T) {
 		readyNodeName:    false,
 		notReadyNodeName: true,
 	})
-	if err != nil {
-		t.Fatalf("resync managed-owned cluster runtime statuses: %v", err)
-	}
+	mustNoErr(t, err)
 	if changed != 2 {
 		t.Fatalf("expected 2 runtime status changes, got %d", changed)
 	}
 	readyMachine, err := s.GetMachineByClusterNodeName(readyNodeName)
-	if err != nil {
-		t.Fatalf("get ready machine after resync: %v", err)
-	}
+	mustNoErr(t, err)
 	if readyMachine.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected ready machine offline after resync, got %q", readyMachine.Status)
 	}
 	notReadyMachine, err = s.GetMachineByClusterNodeName(notReadyNodeName)
-	if err != nil {
-		t.Fatalf("get not-ready machine after resync: %v", err)
-	}
+	mustNoErr(t, err)
 	if notReadyMachine.Status != model.RuntimeStatusActive {
 		t.Fatalf("expected not-ready machine active after resync, got %q", notReadyMachine.Status)
 	}
@@ -1543,26 +1198,13 @@ func TestStatefulFailoverOperationUsesAppFailoverPolicy(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Failover Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Failover Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-node", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-node", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -1577,18 +1219,14 @@ func TestStatefulFailoverOperationUsesAppFailoverPolicy(t *testing.T) {
 			Auto:            true,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	op, err := s.CreateOperation(model.Operation{
 		TenantID: tenant.ID,
 		Type:     model.OperationTypeFailover,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create failover operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := op.SourceRuntimeID; got != sourceRuntime.ID {
 		t.Fatalf("expected source runtime %q, got %q", sourceRuntime.ID, got)
 	}
@@ -1609,30 +1247,15 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Database Switchover")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Database Switchover")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appRuntime, _, err := s.CreateRuntime(tenant.ID, "app-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create app runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	databaseSource, _, err := s.CreateRuntime(tenant.ID, "db-source", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create database source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	databaseTarget, _, err := s.CreateRuntime(tenant.ID, "db-target", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create database target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -1643,13 +1266,9 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 			RuntimeID: databaseSource.ID,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	currentApp, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get current app: %v", err)
-	}
+	mustNoErr(t, err)
 	currentDatabase := OwnedManagedPostgresSpec(currentApp)
 	if currentDatabase == nil {
 		t.Fatalf("expected owned managed postgres spec, got app=%+v", currentApp)
@@ -1665,9 +1284,7 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
@@ -1678,9 +1295,7 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 		AppID:           app.ID,
 		TargetRuntimeID: databaseTarget.ID,
 	})
-	if err != nil {
-		t.Fatalf("create database switchover operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := switchoverOp.SourceRuntimeID; got != databaseSource.ID {
 		t.Fatalf("expected database source runtime %q, got %q", databaseSource.ID, got)
 	}
@@ -1707,9 +1322,7 @@ func TestDatabaseSwitchoverOperationUsesManagedPostgresPrimaryAndPreservesAppSta
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "deployed" {
 		t.Fatalf("expected app phase to remain deployed, got %q", app.Status.Phase)
 	}
@@ -1747,26 +1360,13 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Failover Postgres Continuity")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Failover Postgres Continuity")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -1780,9 +1380,7 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 			Auto:            true,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	failoverSpec := FailoverDesiredSpec(app, targetRuntime.ID)
 	if failoverSpec == nil {
@@ -1806,18 +1404,14 @@ func TestFailoverOperationPreservesManagedPostgresPlacement(t *testing.T) {
 		Type:     model.OperationTypeFailover,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create failover operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := s.CompleteManagedOperationWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil); err != nil {
 		t.Fatalf("complete failover operation: %v", err)
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := app.Spec.RuntimeID; got != targetRuntime.ID {
 		t.Fatalf("expected app runtime %q after failover, got %q", targetRuntime.ID, got)
 	}
@@ -1856,26 +1450,13 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Failover Continuity Consume")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Failover Continuity Consume")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -1894,9 +1475,7 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 			Auto:            true,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	failoverSpec := FailoverDesiredSpec(app, targetRuntime.ID)
 	if failoverSpec == nil {
@@ -1929,18 +1508,14 @@ func TestFailoverOperationConsumesManagedPostgresContinuityTarget(t *testing.T) 
 		Type:     model.OperationTypeFailover,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create failover operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := s.CompleteManagedOperationWithResult(op.ID, "/tmp/demo-failover.yaml", "failed over", failoverSpec, nil); err != nil {
 		t.Fatalf("complete failover operation: %v", err)
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.Failover != nil {
 		t.Fatalf("expected app failover config to be consumed after failover, got %+v", app.Spec.Failover)
 	}
@@ -1978,26 +1553,13 @@ func TestOwnedManagedPostgresSpecPreservesPendingPlacementWhileFailoverEnabled(t
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Postgres Pending Rebalance")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Postgres Pending Rebalance")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -2013,9 +1575,7 @@ func TestOwnedManagedPostgresSpecPreservesPendingPlacementWhileFailoverEnabled(t
 			PrimaryPlacementPendingRebalance: true,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	currentDatabase := OwnedManagedPostgresSpec(app)
 	if currentDatabase == nil {
@@ -2067,9 +1627,7 @@ func TestOwnedManagedPostgresSpecUsesBoundServiceWhenOwnerMissing(t *testing.T) 
 	}
 
 	target, err := ManagedPostgresOperationTargetForApp(app, "")
-	if err != nil {
-		t.Fatalf("resolve operation target: %v", err)
-	}
+	mustNoErr(t, err)
 	if target == nil {
 		t.Fatal("expected operation target for bound managed postgres")
 	}
@@ -2131,9 +1689,7 @@ func TestApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testing.
 		},
 	}
 
-	if err := applyDesiredSpecBackingServicesState(state, &state.Apps[0], desired); err != nil {
-		t.Fatalf("apply desired bound service spec: %v", err)
-	}
+	mustNoErr(t, applyDesiredSpecBackingServicesState(state, &state.Apps[0], desired))
 	if desired.Postgres != nil {
 		t.Fatalf("expected backing-service postgres spec to be consumed, got %+v", desired.Postgres)
 	}
@@ -2172,9 +1728,7 @@ func TestOverlayDesiredManagedPostgresUpdatesBoundServiceWhenOwnerMissing(t *tes
 	}
 
 	got, err := OverlayDesiredManagedPostgres(app)
-	if err != nil {
-		t.Fatalf("overlay desired bound service spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.Spec.Postgres != nil {
 		t.Fatalf("expected postgres app spec to be consumed, got %+v", got.Spec.Postgres)
 	}
@@ -2188,35 +1742,20 @@ func TestMigrateOperationRejectsExternalRuntimeWhenAppHasBoundManagedPostgres(t 
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Bound Managed Postgres")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Bound Managed Postgres")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	externalRuntime, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeExternalOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create external runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: sourceRuntime.ID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	service, err := s.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			Database: "demo",
@@ -2224,9 +1763,7 @@ func TestMigrateOperationRejectsExternalRuntimeWhenAppHasBoundManagedPostgres(t 
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatalf("bind backing service: %v", err)
 	}
@@ -2245,19 +1782,11 @@ func TestSharedNodeKeyBootstrapsMultipleNodesAndCanBeRevoked(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Shared Nodes")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Shared Nodes")
 
 	key, secret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if key.ID == "" || secret == "" {
 		t.Fatal("expected node key secret")
 	}
@@ -2266,9 +1795,7 @@ func TestSharedNodeKeyBootstrapsMultipleNodesAndCanBeRevoked(t *testing.T) {
 	}
 
 	issuedKey, nodeA, runtimeKeyA, err := s.BootstrapNode(secret, "worker", "https://a.example.com", map[string]string{"zone": "a"}, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap first node: %v", err)
-	}
+	mustNoErr(t, err)
 	if issuedKey.ID != key.ID {
 		t.Fatalf("expected issued key id %s, got %s", key.ID, issuedKey.ID)
 	}
@@ -2283,9 +1810,7 @@ func TestSharedNodeKeyBootstrapsMultipleNodesAndCanBeRevoked(t *testing.T) {
 	}
 
 	_, nodeB, runtimeKeyB, err := s.BootstrapNode(secret, "worker", "https://b.example.com", map[string]string{"zone": "b"}, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap second node: %v", err)
-	}
+	mustNoErr(t, err)
 	if runtimeKeyB == "" {
 		t.Fatal("expected second runtime key")
 	}
@@ -2297,9 +1822,7 @@ func TestSharedNodeKeyBootstrapsMultipleNodesAndCanBeRevoked(t *testing.T) {
 	}
 
 	keys, err := s.ListNodeKeys(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list node keys: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(keys) != 1 {
 		t.Fatalf("expected 1 node key, got %d", len(keys))
 	}
@@ -2308,17 +1831,13 @@ func TestSharedNodeKeyBootstrapsMultipleNodesAndCanBeRevoked(t *testing.T) {
 	}
 
 	nodes, err := s.ListNodes(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 2 {
 		t.Fatalf("expected 2 nodes, got %d", len(nodes))
 	}
 
 	revoked, err := s.RevokeNodeKey(key.ID)
-	if err != nil {
-		t.Fatalf("revoke node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if revoked.Status != model.NodeKeyStatusRevoked || revoked.RevokedAt == nil {
 		t.Fatalf("expected revoked node key, got %+v", revoked)
 	}
@@ -2333,25 +1852,15 @@ func TestNodeAndKeyDefaultsWhenNamesAreOmitted(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	clusterTenant, err := s.CreateTenant("Cluster Tenant")
-	if err != nil {
-		t.Fatalf("create cluster tenant: %v", err)
-	}
+	clusterTenant := mustCreateTenant(t, s, "Cluster Tenant")
 	clusterKey, clusterSecret, err := s.CreateNodeKey(clusterTenant.ID, "")
-	if err != nil {
-		t.Fatalf("create cluster node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if clusterKey.Label != "default" {
 		t.Fatalf("expected default node key label, got %q", clusterKey.Label)
 	}
 	_, clusterRuntime, err := s.BootstrapClusterNode(clusterSecret, "", "https://cluster.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node without name: %v", err)
-	}
+	mustNoErr(t, err)
 	if clusterRuntime.Name != "node" {
 		t.Fatalf("expected default cluster runtime name node, got %q", clusterRuntime.Name)
 	}
@@ -2359,18 +1868,11 @@ func TestNodeAndKeyDefaultsWhenNamesAreOmitted(t *testing.T) {
 		t.Fatalf("expected private access mode for joined cluster runtime, got %q", clusterRuntime.AccessMode)
 	}
 
-	externalTenant, err := s.CreateTenant("External Tenant")
-	if err != nil {
-		t.Fatalf("create external tenant: %v", err)
-	}
+	externalTenant := mustCreateTenant(t, s, "External Tenant")
 	_, externalSecret, err := s.CreateNodeKey(externalTenant.ID, "")
-	if err != nil {
-		t.Fatalf("create external node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, externalRuntime, runtimeKey, err := s.BootstrapNode(externalSecret, "", "https://external.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap external node without name: %v", err)
-	}
+	mustNoErr(t, err)
 	if runtimeKey == "" {
 		t.Fatal("expected runtime key from bootstrap node")
 	}
@@ -2381,18 +1883,11 @@ func TestNodeAndKeyDefaultsWhenNamesAreOmitted(t *testing.T) {
 		t.Fatalf("expected private access mode for joined external runtime, got %q", externalRuntime.AccessMode)
 	}
 
-	enrollTenant, err := s.CreateTenant("Enroll Tenant")
-	if err != nil {
-		t.Fatalf("create enroll tenant: %v", err)
-	}
+	enrollTenant := mustCreateTenant(t, s, "Enroll Tenant")
 	_, enrollSecret, err := s.CreateEnrollmentToken(enrollTenant.ID, "worker", time.Hour)
-	if err != nil {
-		t.Fatalf("create enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 	enrolledRuntime, enrolledKey, err := s.ConsumeEnrollmentToken(enrollSecret, "", "https://enroll.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("consume enrollment token without name: %v", err)
-	}
+	mustNoErr(t, err)
 	if enrolledKey == "" {
 		t.Fatal("expected runtime key from enrollment")
 	}
@@ -2408,19 +1903,11 @@ func TestEnsureDefaultProjectReusesExistingProject(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Default Project Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Default Project Tenant")
 
 	projectA, err := s.EnsureDefaultProject(tenant.ID)
-	if err != nil {
-		t.Fatalf("ensure default project first call: %v", err)
-	}
+	mustNoErr(t, err)
 	if projectA.Name != "default" {
 		t.Fatalf("expected default project name, got %q", projectA.Name)
 	}
@@ -2429,17 +1916,13 @@ func TestEnsureDefaultProjectReusesExistingProject(t *testing.T) {
 	}
 
 	projectB, err := s.EnsureDefaultProject(tenant.ID)
-	if err != nil {
-		t.Fatalf("ensure default project second call: %v", err)
-	}
+	mustNoErr(t, err)
 	if projectA.ID != projectB.ID {
 		t.Fatalf("expected same default project id, got %s and %s", projectA.ID, projectB.ID)
 	}
 
 	projects, err := s.ListProjects(tenant.ID)
-	if err != nil {
-		t.Fatalf("list projects: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(projects) != 1 {
 		t.Fatalf("expected 1 project after ensure default project, got %d", len(projects))
 	}
@@ -2449,18 +1932,9 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Stateful Create")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Stateful Create")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	cap := model.DefaultManagedPostgresBillingResources()
 	cap.CPUMilliCores += model.DefaultManagedAppCPUMilliCores
 	if _, err := s.UpdateTenantBilling(tenant.ID, cap); err != nil {
@@ -2478,9 +1952,7 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if app.Spec.Postgres != nil {
 		t.Fatal("expected inline postgres to be removed from app spec")
@@ -2518,9 +1990,7 @@ func TestCreateAppConvertsInlinePostgresToBackingService(t *testing.T) {
 	}
 
 	persisted, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.Spec.Postgres != nil {
 		t.Fatal("expected persisted app spec without inline postgres")
 	}
@@ -2533,18 +2003,9 @@ func TestCreateAppGeneratesManagedPostgresPasswordWhenMissing(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Stateful Create Password")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Stateful Create Password")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.DefaultManagedPostgresBillingResources()); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
@@ -2559,9 +2020,7 @@ func TestCreateAppGeneratesManagedPostgresPasswordWhenMissing(t *testing.T) {
 			User:     "root",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected 1 backing service, got %d", len(app.BackingServices))
 	}
@@ -2580,20 +2039,11 @@ func TestCreateAppRejectsReservedCNPGPostgresUser(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Stateful Create Validation")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Stateful Create Validation")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
-	_, err = s.CreateApp(tenant.ID, project.ID, "fugue-web", "", model.AppSpec{
+	_, err := s.CreateApp(tenant.ID, project.ID, "fugue-web", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8000},
 		Replicas:  1,
@@ -2613,18 +2063,9 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Stateful Deploy")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Stateful Deploy")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -2632,9 +2073,7 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    750,
 		MemoryMebibytes:  1536,
@@ -2657,9 +2096,7 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 		AppID:       app.ID,
 		DesiredSpec: &desiredSpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
@@ -2667,9 +2104,7 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 	}
 
 	completed, err := s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "deployed")
-	if err != nil {
-		t.Fatalf("complete managed operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.DesiredSpec == nil {
 		t.Fatal("expected desired spec on completed operation")
 	}
@@ -2678,9 +2113,7 @@ func TestDeployOperationConvertsInlinePostgresToBackingServiceOnComplete(t *test
 	}
 
 	persisted, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.Spec.Postgres != nil {
 		t.Fatal("expected persisted app spec without inline postgres after deploy")
 	}
@@ -2708,18 +2141,9 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Stateful Deploy Password")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Stateful Deploy Password")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -2727,9 +2151,7 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	cap := model.DefaultManagedPostgresBillingResources()
 	cap.CPUMilliCores += model.DefaultManagedAppCPUMilliCores
 	if _, err := s.UpdateTenantBilling(tenant.ID, cap); err != nil {
@@ -2748,9 +2170,7 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 		AppID:       app.ID,
 		DesiredSpec: &desiredSpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on deploy operation, got %+v", op.DesiredSpec)
 	}
@@ -2768,9 +2188,7 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 	}
 
 	persisted, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	redeploySpec := persisted.Spec
 	redeploySpec.Postgres = &model.AppPostgresSpec{
 		Database: "demo",
@@ -2782,9 +2200,7 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 		AppID:       app.ID,
 		DesiredSpec: &redeploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create redeploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if redeployOp.DesiredSpec == nil || redeployOp.DesiredSpec.Postgres == nil {
 		t.Fatalf("expected desired postgres spec on redeploy operation, got %+v", redeployOp.DesiredSpec)
 	}
@@ -2800,9 +2216,7 @@ func TestCreateDeployOperationGeneratesManagedPostgresPasswordWhenMissing(t *tes
 		t.Fatalf("complete redeploy operation: %v", err)
 	}
 	persisted, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after redeploy: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(persisted.BackingServices) != 1 || persisted.BackingServices[0].Spec.Postgres == nil {
 		t.Fatalf("expected one postgres backing service after redeploy, got %+v", persisted.BackingServices)
 	}
@@ -2815,18 +2229,9 @@ func TestDeployOperationRejectsReservedCNPGPostgresUser(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Stateful Deploy Validation")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Stateful Deploy Validation")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -2834,9 +2239,7 @@ func TestDeployOperationRejectsReservedCNPGPostgresUser(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Postgres = &model.AppPostgresSpec{
@@ -2859,20 +2262,11 @@ func TestCreateAppRejectsManagedPostgresFailoverTargetMatchingPrimary(t *testing
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Stateful Failover Validation")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Stateful Failover Validation")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
-	_, err = s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
+	_, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8000},
 		Replicas:  1,
@@ -2891,27 +2285,15 @@ func TestBootstrapNodeReusesRuntimeByFingerprint(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Machine Reuse")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Machine Reuse")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, runtimeA, runtimeKeyA, err := s.BootstrapNode(nodeSecret, "worker", "https://a.example.com", map[string]string{"zone": "a"}, "alicehk2", "fingerprint-1")
-	if err != nil {
-		t.Fatalf("bootstrap first machine: %v", err)
-	}
+	mustNoErr(t, err)
 	_, runtimeB, runtimeKeyB, err := s.BootstrapNode(nodeSecret, "worker", "https://b.example.com", map[string]string{"zone": "b"}, "alicehk2-renamed", "fingerprint-1")
-	if err != nil {
-		t.Fatalf("bootstrap same machine again: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if runtimeA.ID != runtimeB.ID {
 		t.Fatalf("expected same runtime id, got %s and %s", runtimeA.ID, runtimeB.ID)
@@ -2933,9 +2315,7 @@ func TestBootstrapNodeReusesRuntimeByFingerprint(t *testing.T) {
 	}
 
 	nodes, err := s.ListNodes(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 1 {
 		t.Fatalf("expected 1 compatibility node runtime, got %d", len(nodes))
 	}
@@ -2945,18 +2325,10 @@ func TestListRuntimesByNodeKey(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Node Key Usage")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Key Usage")
 	key, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, _, _, err := s.BootstrapNode(nodeSecret, "worker-a", "https://a.example.com", nil, "worker-a", "fingerprint-a"); err != nil {
 		t.Fatalf("bootstrap machine a: %v", err)
@@ -2966,9 +2338,7 @@ func TestListRuntimesByNodeKey(t *testing.T) {
 	}
 
 	runtimes, err := s.ListRuntimesByNodeKey(key.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list runtimes by node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(runtimes) != 2 {
 		t.Fatalf("expected 2 runtimes for node key, got %d", len(runtimes))
 	}
@@ -2978,9 +2348,6 @@ func TestEnsurePlatformMachineForClusterNodeReusesSeededBootstrapMachine(t *test
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	seeded, err := s.EnsurePlatformMachineForClusterNode(
 		"gcp1",
@@ -2989,9 +2356,7 @@ func TestEnsurePlatformMachineForClusterNodeReusesSeededBootstrapMachine(t *test
 		"gcp1",
 		"machine-id-gcp1",
 	)
-	if err != nil {
-		t.Fatalf("seed bootstrap platform machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if seeded.Scope != model.MachineScopePlatformNode {
 		t.Fatalf("expected seeded machine scope %q, got %q", model.MachineScopePlatformNode, seeded.Scope)
 	}
@@ -3003,9 +2368,7 @@ func TestEnsurePlatformMachineForClusterNodeReusesSeededBootstrapMachine(t *test
 	}
 
 	key, secret, err := s.CreateScopedNodeKey("", "bootstrap-control-plane", model.NodeKeyScopePlatformNode)
-	if err != nil {
-		t.Fatalf("create platform node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	returnedKey, attached, runtimeObj, err := s.BootstrapClusterAttachment(
 		secret,
@@ -3015,9 +2378,7 @@ func TestEnsurePlatformMachineForClusterNodeReusesSeededBootstrapMachine(t *test
 		"gcp1-renamed",
 		"machine-id-gcp1",
 	)
-	if err != nil {
-		t.Fatalf("attach seeded bootstrap machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if runtimeObj != nil {
 		t.Fatalf("expected no runtime for platform machine attach, got %#v", runtimeObj)
 	}
@@ -3035,9 +2396,7 @@ func TestEnsurePlatformMachineForClusterNodeReusesSeededBootstrapMachine(t *test
 	}
 
 	machines, err := s.ListMachines("", true)
-	if err != nil {
-		t.Fatalf("list machines: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(machines) != 1 {
 		t.Fatalf("expected 1 platform machine after attach, got %d", len(machines))
 	}
@@ -3047,9 +2406,6 @@ func TestEnsurePlatformMachineForClusterNodePreservesEditedDefaultPolicy(t *test
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	seeded, err := s.EnsurePlatformMachineForClusterNode(
 		"gcp1",
@@ -3058,9 +2414,7 @@ func TestEnsurePlatformMachineForClusterNodePreservesEditedDefaultPolicy(t *test
 		"gcp1",
 		"machine-id-gcp1",
 	)
-	if err != nil {
-		t.Fatalf("seed bootstrap platform machine: %v", err)
-	}
+	mustNoErr(t, err)
 
 	time.Sleep(10 * time.Millisecond)
 
@@ -3069,9 +2423,7 @@ func TestEnsurePlatformMachineForClusterNodePreservesEditedDefaultPolicy(t *test
 		AllowSharedPool:         false,
 		DesiredControlPlaneRole: model.MachineControlPlaneRoleNone,
 	})
-	if err != nil {
-		t.Fatalf("set bootstrap platform machine policy: %v", err)
-	}
+	mustNoErr(t, err)
 	if !edited.UpdatedAt.After(seeded.UpdatedAt) {
 		t.Fatalf("expected edited machine updated_at to advance, seeded=%s edited=%s", seeded.UpdatedAt, edited.UpdatedAt)
 	}
@@ -3087,9 +2439,7 @@ func TestEnsurePlatformMachineForClusterNodePreservesEditedDefaultPolicy(t *test
 		"gcp1",
 		"machine-id-gcp1",
 	)
-	if err != nil {
-		t.Fatalf("refresh bootstrap platform machine policy: %v", err)
-	}
+	mustNoErr(t, err)
 	if preserved.ID != seeded.ID {
 		t.Fatalf("expected refresh to reuse machine %q, got %q", seeded.ID, preserved.ID)
 	}
@@ -3105,18 +2455,10 @@ func TestBootstrapClusterNodeSeedsMachinePolicyFromJoinLabels(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Builder Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Builder Tenant")
 	_, secret, err := s.CreateNodeKey(tenant.ID, "builder")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	labels := map[string]string{
 		runtimepkg.BuildNodeLabelKey:          runtimepkg.BuildNodeLabelValue,
@@ -3131,14 +2473,10 @@ func TestBootstrapClusterNodeSeedsMachinePolicyFromJoinLabels(t *testing.T) {
 		"builder-1",
 		"builder-1-fingerprint",
 	)
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	machine, err := s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName)
-	if err != nil {
-		t.Fatalf("get machine by cluster node name: %v", err)
-	}
+	mustNoErr(t, err)
 	if !machine.Policy.AllowBuilds {
 		t.Fatalf("expected machine builds enabled from join labels, got %#v", machine.Policy)
 	}
@@ -3151,18 +2489,10 @@ func TestBootstrapClusterNodeSeedsEdgeOnlyMachinePolicyFromJoinLabels(t *testing
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Edge Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Edge Tenant")
 	_, secret, err := s.CreateNodeKey(tenant.ID, "edge")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, runtimeObj, err := s.BootstrapClusterNode(
 		secret,
@@ -3172,14 +2502,10 @@ func TestBootstrapClusterNodeSeedsEdgeOnlyMachinePolicyFromJoinLabels(t *testing
 		"edge-1",
 		"edge-1-fingerprint",
 	)
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	machine, err := s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName)
-	if err != nil {
-		t.Fatalf("get machine by cluster node name: %v", err)
-	}
+	mustNoErr(t, err)
 	if machine.Policy.AllowAppRuntime {
 		t.Fatalf("expected edge-only join labels to disable app runtime, got %#v", machine.Policy)
 	}
@@ -3195,35 +2521,17 @@ func TestRuntimeSharingGrantControlsVisibilityAndUsage(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	owner, err := s.CreateTenant("Runtime Owner")
-	if err != nil {
-		t.Fatalf("create owner tenant: %v", err)
-	}
-	grantee, err := s.CreateTenant("Runtime Grantee")
-	if err != nil {
-		t.Fatalf("create grantee tenant: %v", err)
-	}
-	project, err := s.CreateProject(grantee.ID, "shared-apps", "")
-	if err != nil {
-		t.Fatalf("create grantee project: %v", err)
-	}
+	owner := mustCreateTenant(t, s, "Runtime Owner")
+	grantee := mustCreateTenant(t, s, "Runtime Grantee")
+	project := mustCreateProject(t, s, grantee.ID, "shared-apps", "")
 	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	visible, err := s.RuntimeVisibleToTenant(runtimeObj.ID, grantee.ID, false)
-	if err != nil {
-		t.Fatalf("check pre-grant visibility: %v", err)
-	}
+	mustNoErr(t, err)
 	if visible {
 		t.Fatal("expected runtime to be hidden before grant")
 	}
@@ -3240,24 +2548,18 @@ func TestRuntimeSharingGrantControlsVisibilityAndUsage(t *testing.T) {
 	}
 
 	grant, err := s.GrantRuntimeAccess(runtimeObj.ID, owner.ID, grantee.ID)
-	if err != nil {
-		t.Fatalf("grant runtime access: %v", err)
-	}
+	mustNoErr(t, err)
 	if grant.RuntimeID != runtimeObj.ID || grant.TenantID != grantee.ID {
 		t.Fatalf("unexpected runtime grant: %+v", grant)
 	}
 
 	visible, err = s.RuntimeVisibleToTenant(runtimeObj.ID, grantee.ID, false)
-	if err != nil {
-		t.Fatalf("check granted visibility: %v", err)
-	}
+	mustNoErr(t, err)
 	if !visible {
 		t.Fatal("expected runtime to be visible after grant")
 	}
 	nodes, err := s.ListNodes(grantee.ID, false)
-	if err != nil {
-		t.Fatalf("list grantee nodes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 1 || nodes[0].ID != runtimeObj.ID {
 		t.Fatalf("expected granted tenant to see shared node, got %+v", nodes)
 	}
@@ -3270,31 +2572,23 @@ func TestRuntimeSharingGrantControlsVisibilityAndUsage(t *testing.T) {
 		t.Fatalf("create app on granted runtime: %v", err)
 	}
 	reservation, err := s.ReserveProjectRuntime(project.ID, runtimeObj.ID)
-	if err != nil {
-		t.Fatalf("reserve granted runtime for project: %v", err)
-	}
+	mustNoErr(t, err)
 	if reservation.ProjectID != project.ID || reservation.RuntimeID != runtimeObj.ID {
 		t.Fatalf("unexpected runtime reservation: %+v", reservation)
 	}
 
 	removed, err := s.RevokeRuntimeAccess(runtimeObj.ID, owner.ID, grantee.ID)
-	if err != nil {
-		t.Fatalf("revoke runtime access: %v", err)
-	}
+	mustNoErr(t, err)
 	if !removed {
 		t.Fatal("expected runtime grant to be removed")
 	}
 	visible, err = s.RuntimeVisibleToTenant(runtimeObj.ID, grantee.ID, false)
-	if err != nil {
-		t.Fatalf("check post-revoke visibility: %v", err)
-	}
+	mustNoErr(t, err)
 	if visible {
 		t.Fatal("expected runtime to be hidden after revoke")
 	}
 	nodes, err = s.ListNodes(grantee.ID, false)
-	if err != nil {
-		t.Fatalf("list grantee nodes after revoke: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 0 {
 		t.Fatalf("expected no shared nodes after revoke, got %+v", nodes)
 	}
@@ -3312,50 +2606,28 @@ func TestRuntimePlatformSharedVisibleToAllTenants(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	owner, err := s.CreateTenant("Platform Shared Owner")
-	if err != nil {
-		t.Fatalf("create owner tenant: %v", err)
-	}
-	consumer, err := s.CreateTenant("Platform Shared Consumer")
-	if err != nil {
-		t.Fatalf("create consumer tenant: %v", err)
-	}
-	project, err := s.CreateProject(consumer.ID, "shared-project", "")
-	if err != nil {
-		t.Fatalf("create consumer project: %v", err)
-	}
+	owner := mustCreateTenant(t, s, "Platform Shared Owner")
+	consumer := mustCreateTenant(t, s, "Platform Shared Consumer")
+	project := mustCreateProject(t, s, consumer.ID, "shared-project", "")
 	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "cluster-public", "https://cluster-public.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	runtimeObj, err = s.SetRuntimeAccessMode(runtimeObj.ID, owner.ID, model.RuntimeAccessModePlatformShared)
-	if err != nil {
-		t.Fatalf("set runtime access mode: %v", err)
-	}
+	mustNoErr(t, err)
 	if runtimeObj.AccessMode != model.RuntimeAccessModePlatformShared {
 		t.Fatalf("expected platform-shared access mode, got %q", runtimeObj.AccessMode)
 	}
 
 	visible, err := s.RuntimeVisibleToTenant(runtimeObj.ID, consumer.ID, false)
-	if err != nil {
-		t.Fatalf("check platform-shared visibility: %v", err)
-	}
+	mustNoErr(t, err)
 	if !visible {
 		t.Fatal("expected platform-shared runtime to be visible")
 	}
 	runtimes, err := s.ListRuntimes(consumer.ID, false)
-	if err != nil {
-		t.Fatalf("list visible runtimes: %v", err)
-	}
+	mustNoErr(t, err)
 	found := false
 	for _, candidate := range runtimes {
 		if candidate.ID == runtimeObj.ID {
@@ -3367,9 +2639,7 @@ func TestRuntimePlatformSharedVisibleToAllTenants(t *testing.T) {
 		t.Fatalf("expected platform-shared runtime %s in visible runtime list", runtimeObj.ID)
 	}
 	nodes, err := s.ListNodes(consumer.ID, false)
-	if err != nil {
-		t.Fatalf("list visible nodes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 1 || nodes[0].ID != runtimeObj.ID {
 		t.Fatalf("expected platform-shared node in visible node list, got %+v", nodes)
 	}
@@ -3387,9 +2657,6 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	if err := s.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "HK"},
@@ -3400,17 +2667,13 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 	}
 
 	baseRuntime, err := s.GetRuntime(model.DefaultManagedRuntimeID)
-	if err != nil {
-		t.Fatalf("get base managed shared runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := baseRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey]; got != "" {
 		t.Fatalf("expected base managed shared runtime to stay unconstrained, got country code %q", got)
 	}
 
 	hkRuntime, err := s.GetRuntime("runtime_managed_shared_loc_country-hk-56a83941")
-	if err != nil {
-		t.Fatalf("get hong kong managed shared runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if hkRuntime.Type != model.RuntimeTypeManagedShared {
 		t.Fatalf("expected hong kong runtime type %q, got %q", model.RuntimeTypeManagedShared, hkRuntime.Type)
 	}
@@ -3419,9 +2682,7 @@ func TestSyncManagedSharedLocationRuntimesMaterializesSelectableTargets(t *testi
 	}
 
 	jpRuntime, err := s.GetRuntime("runtime_managed_shared_loc_country-jp-a0543d60")
-	if err != nil {
-		t.Fatalf("get japan managed shared runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := jpRuntime.Labels[runtimepkg.LocationCountryCodeLabelKey]; got != "jp" {
 		t.Fatalf("expected japan runtime country code %q, got %q", "jp", got)
 	}
@@ -3431,18 +2692,9 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	if err := s.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "HK"},
@@ -3491,9 +2743,7 @@ func TestSyncManagedSharedLocationRuntimesDeletesUnusedTargetsAndKeepsReferenced
 	}
 
 	jpRuntime, err := s.GetRuntime(jpRuntimeID)
-	if err != nil {
-		t.Fatalf("expected referenced japan runtime to remain readable: %v", err)
-	}
+	mustNoErr(t, err)
 	if jpRuntime.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected referenced japan runtime to become offline, got %q", jpRuntime.Status)
 	}
@@ -3514,35 +2764,17 @@ func TestBootstrapNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	ownerA, err := s.CreateTenant("Owner A")
-	if err != nil {
-		t.Fatalf("create owner A tenant: %v", err)
-	}
-	ownerB, err := s.CreateTenant("Owner B")
-	if err != nil {
-		t.Fatalf("create owner B tenant: %v", err)
-	}
-	viewer, err := s.CreateTenant("Viewer")
-	if err != nil {
-		t.Fatalf("create viewer tenant: %v", err)
-	}
+	ownerA := mustCreateTenant(t, s, "Owner A")
+	ownerB := mustCreateTenant(t, s, "Owner B")
+	viewer := mustCreateTenant(t, s, "Viewer")
 	keyA, secretA, err := s.CreateNodeKey(ownerA.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key A: %v", err)
-	}
+	mustNoErr(t, err)
 	_, secretB, err := s.CreateNodeKey(ownerB.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key B: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, runtimeA, runtimeKeyA, err := s.BootstrapNode(secretA, "worker", "https://owner-a.example.com", map[string]string{"zone": "a"}, "worker-a", "transfer-fingerprint")
-	if err != nil {
-		t.Fatalf("bootstrap node for owner A: %v", err)
-	}
+	mustNoErr(t, err)
 	if runtimeKeyA == "" {
 		t.Fatal("expected runtime key for owner A bootstrap")
 	}
@@ -3551,9 +2783,7 @@ func TestBootstrapNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	}
 
 	visible, err := s.RuntimeVisibleToTenant(runtimeA.ID, viewer.ID, false)
-	if err != nil {
-		t.Fatalf("check viewer visibility before transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if !visible {
 		t.Fatal("expected viewer to see granted runtime before transfer")
 	}
@@ -3576,18 +2806,10 @@ func TestBootstrapClusterNodeNormalizesKubernetesNodeName(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Cluster Name Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Cluster Name Tenant")
 	_, secret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, runtimeObj, err := s.BootstrapClusterNode(
 		secret,
@@ -3597,9 +2819,7 @@ func TestBootstrapClusterNodeNormalizesKubernetesNodeName(t *testing.T) {
 		"VM-0-17-ubuntu",
 		"cluster-name-fingerprint",
 	)
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if runtimeObj.Name != "vm-0-17-ubuntu-2" {
 		t.Fatalf("expected normalized runtime name, got %q", runtimeObj.Name)
@@ -3616,26 +2836,16 @@ func TestDeleteRuntimeRemovesOfflineOwnedRuntime(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Delete Runtime Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Delete Runtime Tenant")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "orphaned-node", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.DetachRuntimeOwnership(runtimeObj.ID); err != nil {
 		t.Fatalf("detach runtime ownership: %v", err)
 	}
 
 	deletedRuntime, err := s.DeleteRuntime(runtimeObj.ID)
-	if err != nil {
-		t.Fatalf("delete runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if deletedRuntime.ID != runtimeObj.ID {
 		t.Fatalf("expected deleted runtime %q, got %q", runtimeObj.ID, deletedRuntime.ID)
 	}
@@ -3648,18 +2858,9 @@ func TestDeleteRuntimeRejectsReferencedOfflineRuntime(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Delete Runtime Blocked Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "blocked-runtime", "blocked runtime project")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Delete Runtime Blocked Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "blocked-runtime", "blocked runtime project")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:   500,
 		MemoryMebibytes: 1024,
@@ -3667,9 +2868,7 @@ func TestDeleteRuntimeRejectsReferencedOfflineRuntime(t *testing.T) {
 		t.Fatalf("raise billing cap: %v", err)
 	}
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "blocked-node", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CreateApp(tenant.ID, project.ID, "blocked-app", "", model.AppSpec{
 		Image:     "nginx:1.27",
 		Ports:     []int{80},
@@ -3695,18 +2894,9 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("App Metadata Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "metadata", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "App Metadata Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "metadata", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    2_000,
 		MemoryMebibytes:  4_096,
@@ -3727,14 +2917,10 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 			RuntimeID: "runtime_managed_shared",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fullApps, err := s.ListApps(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list apps: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(fullApps) != 1 {
 		t.Fatalf("expected one full app, got %+v", fullApps)
 	}
@@ -3743,9 +2929,7 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 	}
 
 	metadataApps, err := s.ListAppsMetadata(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list app metadata: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(metadataApps) != 1 {
 		t.Fatalf("expected one metadata app, got %+v", metadataApps)
 	}
@@ -3760,9 +2944,7 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 	}
 
 	metadataByID, err := s.ListAppsMetadataByIDs([]string{"", created.ID, created.ID})
-	if err != nil {
-		t.Fatalf("list app metadata by ids: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(metadataByID) != 1 {
 		t.Fatalf("expected one metadata app by id, got %+v", metadataByID)
 	}
@@ -3774,9 +2956,7 @@ func TestListAppsMetadataOmitsHydratedBackingServices(t *testing.T) {
 	}
 
 	metadataByProject, err := s.ListAppsMetadataByProjectIDs([]string{"", project.ID, project.ID})
-	if err != nil {
-		t.Fatalf("list app metadata by project ids: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(metadataByProject) != 1 {
 		t.Fatalf("expected one metadata app by project, got %+v", metadataByProject)
 	}
@@ -3792,35 +2972,17 @@ func TestBootstrapClusterNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	ownerA, err := s.CreateTenant("Cluster Owner A")
-	if err != nil {
-		t.Fatalf("create owner A tenant: %v", err)
-	}
-	ownerB, err := s.CreateTenant("Cluster Owner B")
-	if err != nil {
-		t.Fatalf("create owner B tenant: %v", err)
-	}
-	viewer, err := s.CreateTenant("Cluster Viewer")
-	if err != nil {
-		t.Fatalf("create viewer tenant: %v", err)
-	}
+	ownerA := mustCreateTenant(t, s, "Cluster Owner A")
+	ownerB := mustCreateTenant(t, s, "Cluster Owner B")
+	viewer := mustCreateTenant(t, s, "Cluster Viewer")
 	keyA, secretA, err := s.CreateNodeKey(ownerA.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key A: %v", err)
-	}
+	mustNoErr(t, err)
 	_, secretB, err := s.CreateNodeKey(ownerB.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key B: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, runtimeA, err := s.BootstrapClusterNode(secretA, "worker", "https://cluster-a.example.com", map[string]string{"zone": "a"}, "worker-a", "cluster-transfer-fingerprint")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node for owner A: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.GrantRuntimeAccess(runtimeA.ID, ownerA.ID, viewer.ID); err != nil {
 		t.Fatalf("grant cluster runtime access before transfer: %v", err)
 	}
@@ -3832,9 +2994,7 @@ func TestBootstrapClusterNodePreservesOwnershipAcrossTenants(t *testing.T) {
 	}
 
 	visible, err := s.RuntimeVisibleToTenant(runtimeA.ID, viewer.ID, false)
-	if err != nil {
-		t.Fatalf("check viewer visibility before cluster transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if !visible {
 		t.Fatal("expected viewer to see cluster runtime before transfer")
 	}
@@ -3857,34 +3017,20 @@ func TestSetRuntimePoolModeOnlyAllowsManagedOwnedRuntimes(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Pool Mode Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Pool Mode Tenant")
 	_, clusterSecret, err := s.CreateNodeKey(tenant.ID, "cluster")
-	if err != nil {
-		t.Fatalf("create cluster node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, managedRuntime, err := s.BootstrapClusterNode(clusterSecret, "worker", "https://worker.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	updatedRuntime, err := s.SetRuntimePoolMode(managedRuntime.ID, model.RuntimePoolModeInternalShared)
-	if err != nil {
-		t.Fatalf("set managed runtime pool mode: %v", err)
-	}
+	mustNoErr(t, err)
 	if updatedRuntime.PoolMode != model.RuntimePoolModeInternalShared {
 		t.Fatalf("expected managed runtime pool mode %q, got %q", model.RuntimePoolModeInternalShared, updatedRuntime.PoolMode)
 	}
 	machine, err := s.GetMachineByClusterNodeName(managedRuntime.ClusterNodeName)
-	if err != nil {
-		t.Fatalf("get managed runtime machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if machine.Policy.AllowBuilds {
 		t.Fatalf("pool membership must preserve saved build permission, got %#v", machine.Policy)
 	}
@@ -3893,13 +3039,9 @@ func TestSetRuntimePoolModeOnlyAllowsManagedOwnedRuntimes(t *testing.T) {
 	}
 
 	_, externalSecret, err := s.CreateNodeKey(tenant.ID, "external")
-	if err != nil {
-		t.Fatalf("create external node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, externalRuntime, _, err := s.BootstrapNode(externalSecret, "agent", "https://agent.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap external node: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.SetRuntimePoolMode(externalRuntime.ID, model.RuntimePoolModeInternalShared); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("expected ErrInvalidInput for external runtime pool mode, got %v", err)
 	}
@@ -3912,30 +3054,16 @@ func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Delete Me")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	otherTenant, err := s.CreateTenant("Keep Me")
-	if err != nil {
-		t.Fatalf("create other tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Delete Me")
+	otherTenant := mustCreateTenant(t, s, "Keep Me")
 
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	if _, _, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"project.write"}); err != nil {
 		t.Fatalf("create api key: %v", err)
 	}
 	token, enrollSecret, err := s.CreateEnrollmentToken(tenant.ID, "external", time.Hour)
-	if err != nil {
-		t.Fatalf("create enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 	if token.ID == "" || enrollSecret == "" {
 		t.Fatal("expected enrollment token secret")
 	}
@@ -3946,13 +3074,9 @@ func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 	}
 
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "cluster")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, managedRuntime, err := s.BootstrapClusterNode(nodeSecret, "worker-1", "https://node1.example.com", map[string]string{"zone": "a"}, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "nginx:1.27",
@@ -3965,9 +3089,7 @@ func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	if _, err := s.CreateOperation(model.Operation{
@@ -3990,9 +3112,7 @@ func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 	}
 
 	deletedTenant, err := s.DeleteTenant(tenant.ID)
-	if err != nil {
-		t.Fatalf("delete tenant: %v", err)
-	}
+	mustNoErr(t, err)
 	if deletedTenant.ID != tenant.ID {
 		t.Fatalf("expected deleted tenant id %s, got %s", tenant.ID, deletedTenant.ID)
 	}
@@ -4002,81 +3122,61 @@ func TestDeleteTenantRemovesTenantOwnedResources(t *testing.T) {
 	}
 
 	tenants, err := s.ListTenants()
-	if err != nil {
-		t.Fatalf("list tenants: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tenants) != 1 || tenants[0].ID != otherTenant.ID {
 		t.Fatalf("expected only other tenant to remain, got %+v", tenants)
 	}
 
 	projects, err := s.ListProjects(tenant.ID)
-	if err != nil {
-		t.Fatalf("list projects: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(projects) != 0 {
 		t.Fatalf("expected no projects for deleted tenant, got %+v", projects)
 	}
 
 	keys, err := s.ListAPIKeys(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list api keys: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(keys) != 0 {
 		t.Fatalf("expected no api keys for deleted tenant, got %+v", keys)
 	}
 
 	tokens, err := s.ListEnrollmentTokens(tenant.ID)
-	if err != nil {
-		t.Fatalf("list enrollment tokens: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tokens) != 0 {
 		t.Fatalf("expected no enrollment tokens for deleted tenant, got %+v", tokens)
 	}
 
 	nodeKeys, err := s.ListNodeKeys(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list node keys: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodeKeys) != 0 {
 		t.Fatalf("expected no node keys for deleted tenant, got %+v", nodeKeys)
 	}
 
 	nodes, err := s.ListNodes(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list nodes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 0 {
 		t.Fatalf("expected no nodes for deleted tenant, got %+v", nodes)
 	}
 
 	apps, err := s.ListApps(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list apps: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(apps) != 0 {
 		t.Fatalf("expected no apps for deleted tenant, got %+v", apps)
 	}
 
 	ops, err := s.ListOperations(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 0 {
 		t.Fatalf("expected no operations for deleted tenant, got %+v", ops)
 	}
 
 	events, err := s.ListAuditEvents("", true, 0)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(events) != 0 {
 		t.Fatalf("expected tenant audit events to be deleted, got %+v", events)
 	}
 
 	runtimes, err := s.ListRuntimes("", true)
-	if err != nil {
-		t.Fatalf("list runtimes: %v", err)
-	}
+	mustNoErr(t, err)
 	foundShared := false
 	for _, runtime := range runtimes {
 		if runtime.ID == "runtime_managed_shared" {
@@ -4095,18 +3195,9 @@ func TestCreateImportedAppRejectsDuplicateHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Imported Apps")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Imported Apps")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 
 	spec := model.AppSpec{
 		Image:     "127.0.0.1:30500/fugue-apps/demo:latest",
@@ -4128,9 +3219,7 @@ func TestCreateImportedAppRejectsDuplicateHostname(t *testing.T) {
 	}
 
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route)
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Route == nil || app.Route.Hostname != route.Hostname {
 		t.Fatalf("expected route hostname %s, got %+v", route.Hostname, app.Route)
 	}
@@ -4141,9 +3230,7 @@ func TestCreateImportedAppRejectsDuplicateHostname(t *testing.T) {
 	}
 
 	found, err := s.GetAppByHostname(route.Hostname)
-	if err != nil {
-		t.Fatalf("lookup app by hostname: %v", err)
-	}
+	mustNoErr(t, err)
 	if found.ID != app.ID {
 		t.Fatalf("expected app id %s, got %s", app.ID, found.ID)
 	}
@@ -4153,18 +3240,9 @@ func TestUpdateAppRouteReleasesPreviousHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Route Updates")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Route Updates")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "127.0.0.1:30500/fugue-apps/demo:latest",
@@ -4177,18 +3255,14 @@ func TestUpdateAppRouteReleasesPreviousHostname(t *testing.T) {
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	updated, err := s.UpdateAppRoute(app.ID, model.AppRoute{
 		Hostname:   "fresh.apps.example.com",
 		BaseDomain: "apps.example.com",
 		PublicURL:  "https://fresh.apps.example.com",
 	})
-	if err != nil {
-		t.Fatalf("update app route: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.Route == nil || updated.Route.Hostname != "fresh.apps.example.com" {
 		t.Fatalf("expected updated hostname fresh.apps.example.com, got %+v", updated.Route)
 	}
@@ -4197,9 +3271,7 @@ func TestUpdateAppRouteReleasesPreviousHostname(t *testing.T) {
 	}
 
 	found, err := s.GetAppByHostname("fresh.apps.example.com")
-	if err != nil {
-		t.Fatalf("lookup updated hostname: %v", err)
-	}
+	mustNoErr(t, err)
 	if found.ID != app.ID {
 		t.Fatalf("expected updated hostname to resolve to app %s, got %s", app.ID, found.ID)
 	}
@@ -4212,18 +3284,9 @@ func TestUpdateAppRouteRejectsDuplicateHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Route Conflicts")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Route Conflicts")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 
 	spec := model.AppSpec{
 		Image:     "127.0.0.1:30500/fugue-apps/demo:latest",
@@ -4237,18 +3300,14 @@ func TestUpdateAppRouteRejectsDuplicateHostname(t *testing.T) {
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = s.CreateAppWithRoute(tenant.ID, project.ID, "taken", "", spec, model.AppRoute{
 		Hostname:    "taken.apps.example.com",
 		BaseDomain:  "apps.example.com",
 		PublicURL:   "https://taken.apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create taken app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, err = s.UpdateAppRoute(app.ID, model.AppRoute{
 		Hostname:   "taken.apps.example.com",
@@ -4264,18 +3323,9 @@ func TestCreateImportedAppAllowsPendingImportPlaceholder(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Pending Import")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Pending Import")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "",
@@ -4293,9 +3343,7 @@ func TestCreateImportedAppAllowsPendingImportPlaceholder(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create placeholder imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "importing" {
 		t.Fatalf("expected importing phase, got %q", app.Status.Phase)
 	}
@@ -4308,18 +3356,9 @@ func TestDeployOperationUpdatesImportedAppSource(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Rebuild")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Rebuild")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "127.0.0.1:30500/fugue-apps/demo:git-old",
@@ -4339,9 +3378,7 @@ func TestDeployOperationUpdatesImportedAppSource(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	spec.Image = "127.0.0.1:30500/fugue-apps/demo:git-new"
@@ -4361,9 +3398,7 @@ func TestDeployOperationUpdatesImportedAppSource(t *testing.T) {
 		DesiredSpec:   &spec,
 		DesiredSource: &source,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim operation: %v", err)
@@ -4376,9 +3411,7 @@ func TestDeployOperationUpdatesImportedAppSource(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.Image != spec.Image {
 		t.Fatalf("expected image %s, got %s", spec.Image, app.Spec.Image)
 	}
@@ -4397,29 +3430,16 @@ func TestImportOperationClaimsAsManagedEvenForExternalRuntime(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("External Import")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "External Import")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	token, secret, err := s.CreateEnrollmentToken(tenant.ID, "worker", time.Hour)
-	if err != nil {
-		t.Fatalf("create enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 	if token.ID == "" {
 		t.Fatal("expected enrollment token id")
 	}
 	externalRuntime, _, err := s.ConsumeEnrollmentToken(secret, "tenant-vps-1", "https://vps.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("consume enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "",
@@ -4437,9 +3457,7 @@ func TestImportOperationClaimsAsManagedEvenForExternalRuntime(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 3000,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -4450,14 +3468,10 @@ func TestImportOperationClaimsAsManagedEvenForExternalRuntime(t *testing.T) {
 		DesiredSpec:   &spec,
 		DesiredSource: &source,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected claimed import operation")
 	}
@@ -4476,18 +3490,9 @@ func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Route Port")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Route Port")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:old",
 		Ports:     []int{80},
@@ -4504,9 +3509,7 @@ func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	spec.Image = "registry.example.com/demo:new"
@@ -4517,9 +3520,7 @@ func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &spec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
@@ -4530,9 +3531,7 @@ func TestDeployOperationUpdatesRouteServicePort(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Route == nil {
 		t.Fatal("expected route to remain present")
 	}
@@ -4545,18 +3544,9 @@ func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Background Route")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "workers", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Background Route")
+	project := mustCreateProject(t, s, tenant.ID, "workers", "")
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:old",
 		Ports:     []int{80},
@@ -4573,9 +3563,7 @@ func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	spec.Image = "registry.example.com/demo:new"
@@ -4587,9 +3575,7 @@ func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &spec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
@@ -4600,9 +3586,7 @@ func TestDeployOperationClearsRouteForBackgroundApps(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Route != nil {
 		t.Fatalf("expected background deploy to clear route, got %+v", app.Route)
 	}
@@ -4612,18 +3596,9 @@ func TestFailedOperationMarksAppFailed(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Failed Operation")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Failed Operation")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "",
 		Replicas:  1,
@@ -4638,9 +3613,7 @@ func TestFailedOperationMarksAppFailed(t *testing.T) {
 		BaseDomain: "example.com",
 		PublicURL:  "https://demo.example.com",
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -4651,9 +3624,7 @@ func TestFailedOperationMarksAppFailed(t *testing.T) {
 		DesiredSpec:   &spec,
 		DesiredSource: &source,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim operation: %v", err)
@@ -4666,9 +3637,7 @@ func TestFailedOperationMarksAppFailed(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "failed" {
 		t.Fatalf("expected app phase failed, got %q", app.Status.Phase)
 	}
@@ -4684,18 +3653,9 @@ func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Progress Test")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Progress Test")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:old",
 		Ports:     []int{3000},
@@ -4707,9 +3667,7 @@ func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -4720,22 +3678,16 @@ func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 		DesiredSpec:   &spec,
 		DesiredSource: &source,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected operation to be claimed")
 	}
 
 	progressMessage := "import still running (2m); waiting for source build or image push"
 	progress, err := s.UpdateOperationProgress(op.ID, progressMessage)
-	if err != nil {
-		t.Fatalf("update operation progress: %v", err)
-	}
+	mustNoErr(t, err)
 	if !progress.UpdatedAt.After(claimed.UpdatedAt) {
 		t.Fatalf("expected progress update to advance updated_at, claimed=%s progress=%s", claimed.UpdatedAt, progress.UpdatedAt)
 	}
@@ -4744,9 +3696,7 @@ func TestUpdateOperationProgressRefreshesRunningOperationAndApp(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.LastMessage != progressMessage {
 		t.Fatalf("expected app last message to track progress, got %q", app.Status.LastMessage)
 	}
@@ -4766,18 +3716,9 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Failed Rebuild")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Failed Rebuild")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:old",
 		Ports:     []int{3000},
@@ -4794,9 +3735,7 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 3000,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deploySpec := app.Spec
 	deploySource := *app.Source
@@ -4807,9 +3746,7 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 		DesiredSpec:   &deploySpec,
 		DesiredSource: &deploySource,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found {
@@ -4828,9 +3765,7 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 		DesiredSpec:   &rebuildSpec,
 		DesiredSource: &rebuildSource,
 	})
-	if err != nil {
-		t.Fatalf("create rebuild import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim rebuild import operation: %v", err)
 	} else if !found {
@@ -4841,9 +3776,7 @@ func TestFailedRebuildKeepsDeployedPhaseWhenLiveVersionExists(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "unknown" {
 		t.Fatalf("expected unknown phase until fresh runtime evidence, got %q", app.Status.Phase)
 	}
@@ -4865,18 +3798,9 @@ func TestSyncObservedManagedAppBaselineUpdatesSpecAndSource(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Observed Baseline")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Observed Baseline")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo:git-old",
 		Ports:     []int{8080},
@@ -4893,9 +3817,7 @@ func TestSyncObservedManagedAppBaselineUpdatesSpecAndSource(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "registry.pull.example/fugue-apps/demo:git-newcommit"
@@ -4910,9 +3832,7 @@ func TestSyncObservedManagedAppBaselineUpdatesSpecAndSource(t *testing.T) {
 	desiredSource.ResolvedImageRef = "registry.push.example/fugue-apps/demo:git-newcommit"
 
 	updated, err := s.SyncObservedManagedAppBaseline(app.ID, desiredSpec, &desiredSource)
-	if err != nil {
-		t.Fatalf("sync observed managed app baseline: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := updated.Spec.Image; got != desiredSpec.Image {
 		t.Fatalf("expected updated spec image %q, got %q", desiredSpec.Image, got)
 	}
@@ -4942,26 +3862,15 @@ func TestCreateOperationStripsInjectedFugueEnvFromDesiredSpec(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Operation Env")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Operation Env")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Env = map[string]string{
@@ -4976,9 +3885,7 @@ func TestCreateOperationStripsInjectedFugueEnvFromDesiredSpec(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &desiredSpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec")
 	}
@@ -4999,18 +3906,9 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Immediate Refresh")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Immediate Refresh")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:old",
 		Ports:     []int{80},
@@ -5027,9 +3925,7 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importSpec := app.Spec
 	importSource := *app.Source
@@ -5040,9 +3936,7 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 		DesiredSpec:   &importSpec,
 		DesiredSource: &importSource,
 	})
-	if err != nil {
-		t.Fatalf("create failed import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed import operation: %v", err)
 	} else if !found {
@@ -5060,14 +3954,10 @@ func TestCreateOperationImmediatelyRefreshesFailedAppStatus(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "deploying" {
 		t.Fatalf("expected phase deploying after create, got %q", app.Status.Phase)
 	}
@@ -5083,48 +3973,29 @@ func TestFailedOperationIsExposedAsHistoryWithoutServingAsRuntimeEvidence(t *tes
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Failure history")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Failure history")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example/demo:old",
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &desired})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim operation: %v", err)
 	}
 	beforeFailure, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app before failure: %v", err)
-	}
+	mustNoErr(t, err)
 	failed, err := s.FailOperation(op.ID, "image missing")
-	if err != nil {
-		t.Fatalf("fail operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if failed.Status != model.OperationStatusFailed || failed.ResultMessage != "image missing" || failed.CompletedAt == nil {
 		t.Fatalf("failure must replace in-progress message and set terminal state: %+v", failed)
 	}
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.LastFailedOperation == nil || app.Status.LastFailedOperation.ID != failed.ID || app.Status.LastFailedOperation.ErrorMessage != "image missing" {
 		t.Fatalf("expected redacted last failure summary, got %#v", app.Status.LastFailedOperation)
 	}
@@ -5137,13 +4008,9 @@ func TestFailedOperationIsExposedAsHistoryWithoutServingAsRuntimeEvidence(t *tes
 
 	// Re-open/repair proves the history is also backfilled for pre-existing
 	// failed operations rather than depending on the failure transition hook.
-	if err := s.Init(); err != nil {
-		t.Fatalf("repair store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get repaired app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.LastFailedOperation == nil || app.Status.LastFailedOperation.ID != failed.ID {
 		t.Fatalf("expected failed operation history after repair, got %#v", app.Status.LastFailedOperation)
 	}
@@ -5153,27 +4020,16 @@ func TestClaimAndRequeueManagedOperationRefreshAppStatus(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Claim Refresh")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Claim Refresh")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "nginx:1.27",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:   500,
 		MemoryMebibytes: 1024,
@@ -5188,22 +4044,16 @@ func TestClaimAndRequeueManagedOperationRefreshAppStatus(t *testing.T) {
 		AppID:           app.ID,
 		DesiredReplicas: &replicas,
 	})
-	if err != nil {
-		t.Fatalf("create scale operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after create: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "scaling" || app.Status.LastMessage != "scale queued" {
 		t.Fatalf("expected scaling/scale queued after create, got phase=%q message=%q", app.Status.Phase, app.Status.LastMessage)
 	}
 
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim scale operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected claimed scale operation")
 	}
@@ -5212,17 +4062,13 @@ func TestClaimAndRequeueManagedOperationRefreshAppStatus(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after claim: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "scaling" || app.Status.LastMessage != "scale in progress" {
 		t.Fatalf("expected scaling/scale in progress after claim, got phase=%q message=%q", app.Status.Phase, app.Status.LastMessage)
 	}
 
 	requeued, err := s.RequeueManagedOperation(op.ID, "operation requeued after controller restart")
-	if err != nil {
-		t.Fatalf("requeue managed operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if requeued.Status != model.OperationStatusPending {
 		t.Fatalf("expected requeued status pending, got %q", requeued.Status)
 	}
@@ -5231,9 +4077,7 @@ func TestClaimAndRequeueManagedOperationRefreshAppStatus(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after requeue: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "scaling" {
 		t.Fatalf("expected phase scaling after requeue, got %q", app.Status.Phase)
 	}
@@ -5249,27 +4093,16 @@ func TestScaleOperationAllowsZeroAndDisablesApp(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Disable App")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Disable App")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "nginx:1.27",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	replicas := 0
 	op, err := s.CreateOperation(model.Operation{
@@ -5278,9 +4111,7 @@ func TestScaleOperationAllowsZeroAndDisablesApp(t *testing.T) {
 		AppID:           app.ID,
 		DesiredReplicas: &replicas,
 	})
-	if err != nil {
-		t.Fatalf("create scale operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim operation: %v", err)
 	} else if !found {
@@ -5291,9 +4122,7 @@ func TestScaleOperationAllowsZeroAndDisablesApp(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.Replicas != 0 || app.Status.CurrentReplicas != 0 {
 		t.Fatalf("expected replicas=0 after disable, got spec=%d status=%d", app.Spec.Replicas, app.Status.CurrentReplicas)
 	}
@@ -5306,18 +4135,9 @@ func TestDeleteOperationTombstonesAppAndFreesNameAndHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Delete App")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Delete App")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 
 	spec := model.AppSpec{
 		Image:     "registry.example.com/demo:latest",
@@ -5339,18 +4159,14 @@ func TestDeleteOperationTombstonesAppAndFreesNameAndHostname(t *testing.T) {
 	}
 
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route)
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	op, err := s.CreateOperation(model.Operation{
 		TenantID: tenant.ID,
 		Type:     model.OperationTypeDelete,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
@@ -5368,17 +4184,13 @@ func TestDeleteOperationTombstonesAppAndFreesNameAndHostname(t *testing.T) {
 	}
 
 	apps, err := s.ListApps(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list apps: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(apps) != 0 {
 		t.Fatalf("expected no visible apps after delete, got %+v", apps)
 	}
 
 	recreated, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route)
-	if err != nil {
-		t.Fatalf("recreate imported app after delete: %v", err)
-	}
+	mustNoErr(t, err)
 	if recreated.ID == app.ID {
 		t.Fatalf("expected recreated app to have a new id, got %s", recreated.ID)
 	}
@@ -5388,36 +4200,21 @@ func TestIdempotencyRecordLifecycle(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Idempotency")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Idempotency")
 
-	project, err := s.CreateProject(tenant.ID, "example", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "example", "")
 	app, err := s.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "example", "", model.AppSpec{Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/source"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	record, fresh, err := s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", "hash-a")
-	if err != nil {
-		t.Fatalf("reserve idempotency record: %v", err)
-	}
+	mustNoErr(t, err)
 	if !fresh || record.Status != model.IdempotencyStatusPending {
 		t.Fatalf("expected fresh pending reservation, got fresh=%v record=%+v", fresh, record)
 	}
 
 	record, fresh, err = s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", "hash-a")
-	if err != nil {
-		t.Fatalf("reserve same idempotency record: %v", err)
-	}
+	mustNoErr(t, err)
 	if fresh {
 		t.Fatalf("expected existing reservation, got fresh=%v", fresh)
 	}
@@ -5427,17 +4224,13 @@ func TestIdempotencyRecordLifecycle(t *testing.T) {
 	}
 
 	record, err = s.CompleteIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", app.ID, "op_demo")
-	if err != nil {
-		t.Fatalf("complete idempotency record: %v", err)
-	}
+	mustNoErr(t, err)
 	if record.Status != model.IdempotencyStatusCompleted || record.AppID != app.ID || record.OperationID != "op_demo" {
 		t.Fatalf("unexpected completed idempotency record: %+v", record)
 	}
 
 	record, fresh, err = s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-1", "hash-a")
-	if err != nil {
-		t.Fatalf("reserve completed idempotency record: %v", err)
-	}
+	mustNoErr(t, err)
 	if fresh || record.Status != model.IdempotencyStatusCompleted {
 		t.Fatalf("expected completed record replay, got fresh=%v record=%+v", fresh, record)
 	}
@@ -5447,9 +4240,7 @@ func TestIdempotencyRecordLifecycle(t *testing.T) {
 	} else if !fresh {
 		t.Fatal("expected fresh second key")
 	}
-	if err := s.ReleaseIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-2"); err != nil {
-		t.Fatalf("release idempotency record: %v", err)
-	}
+	mustNoErr(t, s.ReleaseIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-2"))
 	if _, fresh, err := s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, "key-2", "hash-z"); err != nil {
 		t.Fatalf("reserve released idempotency record: %v", err)
 	} else if !fresh {
@@ -5461,18 +4252,9 @@ func TestDeleteProjectConflictsUntilAppDeleted(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Project Delete Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Project Delete Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appResources := model.DefaultManagedAppResources()
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -5481,9 +4263,7 @@ func TestDeleteProjectConflictsUntilAppDeleted(t *testing.T) {
 		Resources: &appResources,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	const recreateKey = "example-recreate"
 	if _, _, err := s.ReserveIdempotencyRecord(model.IdempotencyScopeAppImportGitHub, tenant.ID, recreateKey, "request-hash"); err != nil {
@@ -5502,9 +4282,7 @@ func TestDeleteProjectConflictsUntilAppDeleted(t *testing.T) {
 		Type:     model.OperationTypeDelete,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
@@ -5515,17 +4293,13 @@ func TestDeleteProjectConflictsUntilAppDeleted(t *testing.T) {
 	}
 
 	deletedProject, err := s.DeleteProject(project.ID)
-	if err != nil {
-		t.Fatalf("delete project: %v", err)
-	}
+	mustNoErr(t, err)
 	if deletedProject.ID != project.ID {
 		t.Fatalf("expected deleted project id %s, got %s", project.ID, deletedProject.ID)
 	}
 
 	projects, err := s.ListProjects(tenant.ID)
-	if err != nil {
-		t.Fatalf("list projects: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(projects) != 0 {
 		t.Fatalf("expected project to be removed, got %+v", projects)
 	}
@@ -5539,18 +4313,9 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Project Delete Request Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "stack", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Project Delete Request Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "stack", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    2000,
 		MemoryMebibytes:  4096,
@@ -5567,9 +4332,7 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 		Resources: &appResources,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	service, err := s.CreateBackingService(tenant.ID, project.ID, "main-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			Database: "demo",
@@ -5577,9 +4340,7 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 			User:     "demo",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatalf("bind backing service: %v", err)
 	}
@@ -5615,9 +4376,7 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 		Type:     model.OperationTypeDelete,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
@@ -5634,9 +4393,7 @@ func TestRequestedProjectDeleteFinalizesAfterLastAppDelete(t *testing.T) {
 		t.Fatalf("expected backing service to be deleted after project cleanup, got %v", err)
 	}
 	events, err := s.ListAuditEvents(tenant.ID, false, 0)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(events) != 1 {
 		t.Fatalf("expected one finalizer audit event, got %+v", events)
 	}
@@ -5661,18 +4418,9 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Delete Tombstone Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Delete Tombstone Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 
 	spec := model.AppSpec{
 		Image:     "registry.example.com/demo:latest",
@@ -5697,18 +4445,14 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 	}
 
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", spec, source, route)
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deleteOp, err := s.CreateOperation(model.Operation{
 		TenantID: tenant.ID,
 		Type:     model.OperationTypeDelete,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
@@ -5729,9 +4473,7 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 		DesiredSpec:   &deploySpec,
 		DesiredSource: &deploySource,
 	})
-	if err != nil {
-		t.Fatalf("create failed deploy on tombstone: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed deploy: %v", err)
 	} else if !found {
@@ -5746,9 +4488,7 @@ func TestDeletedAppRemainsHiddenAfterLaterFailedDeploy(t *testing.T) {
 	}
 
 	apps, err := s.ListAppsMetadataByProjectIDs([]string{project.ID})
-	if err != nil {
-		t.Fatalf("list project app metadata: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(apps) != 0 {
 		t.Fatalf("expected deleted tombstone to be excluded from project app metadata, got %+v", apps)
 	}
@@ -5762,18 +4502,9 @@ func TestPurgeAppRemovesImportedPlaceholderResources(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Purge Import Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "imports", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Purge Import Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "imports", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    750,
 		MemoryMebibytes:  1536,
@@ -5794,9 +4525,7 @@ func TestPurgeAppRemovesImportedPlaceholderResources(t *testing.T) {
 		RepoURL:       "https://github.com/example/demo",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	specCopy := cloneAppSpec(&app.Spec)
 	sourceCopy := cloneAppSource(app.Source)
 	if _, err := s.CreateOperation(model.Operation{
@@ -5810,9 +4539,7 @@ func TestPurgeAppRemovesImportedPlaceholderResources(t *testing.T) {
 	}
 
 	purgedApp, err := s.PurgeApp(app.ID)
-	if err != nil {
-		t.Fatalf("purge app: %v", err)
-	}
+	mustNoErr(t, err)
 	if purgedApp.ID != app.ID {
 		t.Fatalf("expected purged app id %s, got %s", app.ID, purgedApp.ID)
 	}
@@ -5821,16 +4548,12 @@ func TestPurgeAppRemovesImportedPlaceholderResources(t *testing.T) {
 		t.Fatalf("expected app to be removed, got %v", err)
 	}
 	services, err := s.ListBackingServices(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list backing services: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(services) != 0 {
 		t.Fatalf("expected owned backing services to be removed, got %+v", services)
 	}
 	ops, err := s.ListOperations(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 0 {
 		t.Fatalf("expected operations to be removed with purged app, got %+v", ops)
 	}
@@ -5840,45 +4563,30 @@ func TestListOperationsWithDesiredSourceByApps(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Image Usage Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Image Usage Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	firstApp, err := s.CreateApp(tenant.ID, project.ID, "first", "", model.AppSpec{
 		Image:     "registry.example.com/first:old",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create first app: %v", err)
-	}
+	mustNoErr(t, err)
 	secondApp, err := s.CreateApp(tenant.ID, project.ID, "second", "", model.AppSpec{
 		Image:     "registry.example.com/second:old",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create second app: %v", err)
-	}
+	mustNoErr(t, err)
 	thirdApp, err := s.CreateApp(tenant.ID, project.ID, "third", "", model.AppSpec{
 		Image:     "registry.example.com/third:old",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create third app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	firstSource := model.AppSource{
 		Type:             model.AppSourceTypeDockerImage,
@@ -5897,9 +4605,7 @@ func TestListOperationsWithDesiredSourceByApps(t *testing.T) {
 		DesiredSpec:   &firstSpec,
 		DesiredSource: &firstSource,
 	})
-	if err != nil {
-		t.Fatalf("create first source operation: %v", err)
-	}
+	mustNoErr(t, err)
 	secondOp, err := s.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		Type:          model.OperationTypeDeploy,
@@ -5907,9 +4613,7 @@ func TestListOperationsWithDesiredSourceByApps(t *testing.T) {
 		DesiredSpec:   &secondSpec,
 		DesiredSource: &secondSource,
 	})
-	if err != nil {
-		t.Fatalf("create second source operation: %v", err)
-	}
+	mustNoErr(t, err)
 	thirdSpec := thirdApp.Spec
 	if _, err := s.CreateOperation(model.Operation{
 		TenantID:    tenant.ID,
@@ -5927,9 +4631,7 @@ func TestListOperationsWithDesiredSourceByApps(t *testing.T) {
 		"",
 		firstApp.ID,
 	})
-	if err != nil {
-		t.Fatalf("list operations with desired source by apps: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if got := opsByAppID[firstApp.ID]; len(got) != 1 || got[0].ID != firstOp.ID {
 		t.Fatalf("expected first app operation %s, got %#v", firstOp.ID, got)
@@ -5946,36 +4648,23 @@ func TestManagedPostgresBindingIsExclusivePerService(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Binding Exclusivity Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Binding Exclusivity Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appA, err := s.CreateApp(tenant.ID, project.ID, "demo-a", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo-a:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app a: %v", err)
-	}
+	mustNoErr(t, err)
 	appB, err := s.CreateApp(tenant.ID, project.ID, "demo-b", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo-b:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app b: %v", err)
-	}
+	mustNoErr(t, err)
 	service, err := s.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			Database: "demo",
@@ -5983,14 +4672,10 @@ func TestManagedPostgresBindingIsExclusivePerService(t *testing.T) {
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backing service: %v", err)
-	}
+	mustNoErr(t, err)
 
 	bindingA, err := s.BindBackingService(tenant.ID, appA.ID, service.ID, "", nil)
-	if err != nil {
-		t.Fatalf("bind service to app a: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.BindBackingService(tenant.ID, appB.ID, service.ID, "", nil); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict for second managed postgres binding, got %v", err)
 	}
@@ -5999,9 +4684,7 @@ func TestManagedPostgresBindingIsExclusivePerService(t *testing.T) {
 		t.Fatalf("unbind service from app a: %v", err)
 	}
 	bindingB, err := s.BindBackingService(tenant.ID, appB.ID, service.ID, "", nil)
-	if err != nil {
-		t.Fatalf("bind service to app b after unbind: %v", err)
-	}
+	mustNoErr(t, err)
 	if bindingB.AppID != appB.ID {
 		t.Fatalf("expected binding to app b, got %s", bindingB.AppID)
 	}
@@ -6011,18 +4694,9 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Project Move Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	sourceProject, err := s.CreateProject(tenant.ID, "default", "")
-	if err != nil {
-		t.Fatalf("create source project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Project Move Tenant")
+	sourceProject := mustCreateProject(t, s, tenant.ID, "default", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    1000,
 		MemoryMebibytes:  2048,
@@ -6041,13 +4715,9 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 || len(app.Bindings) != 1 {
 		t.Fatalf("expected owned postgres and binding, got services=%d bindings=%d", len(app.BackingServices), len(app.Bindings))
 	}
@@ -6060,9 +4730,7 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 		IncludeOwnedServices: true,
 		OnConflict:           ProjectMoveConflictFail,
 	})
-	if err != nil {
-		t.Fatalf("move app project: %v blockers=%v", err, plan.Blockers)
-	}
+	mustNoErr(t, err)
 	if plan.DryRun {
 		t.Fatal("expected write plan")
 	}
@@ -6077,9 +4745,7 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 	}
 
 	movedApp, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get moved app: %v", err)
-	}
+	mustNoErr(t, err)
 	if movedApp.ProjectID != plan.CreatedProjects[0].ID {
 		t.Fatalf("expected app project %s, got %s", plan.CreatedProjects[0].ID, movedApp.ProjectID)
 	}
@@ -6090,9 +4756,7 @@ func TestMoveAppProjectMovesOwnedPostgresAtomically(t *testing.T) {
 		t.Fatalf("expected original binding to remain attached, got %+v", movedApp.Bindings)
 	}
 	services, err := s.ListBackingServices(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list services: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, service := range services {
 		if service.ID == ownedServiceID && service.ProjectID != movedApp.ProjectID {
 			t.Fatalf("expected service project %s, got %s", movedApp.ProjectID, service.ProjectID)
@@ -6104,18 +4768,9 @@ func TestCreateAppAllowsPersistentWorkspaceOnManagedSharedRuntime(t *testing.T) 
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Workspace Validation Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Workspace Validation Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -6124,9 +4779,7 @@ func TestCreateAppAllowsPersistentWorkspaceOnManagedSharedRuntime(t *testing.T) 
 		RuntimeID: "runtime_managed_shared",
 		Workspace: &model.AppWorkspaceSpec{},
 	})
-	if err != nil {
-		t.Fatalf("expected managed-shared workspace app to be valid, got %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.RuntimeID != "runtime_managed_shared" {
 		t.Fatalf("expected runtime_managed_shared, got %q", app.Spec.RuntimeID)
 	}
@@ -6139,18 +4792,9 @@ func TestCreateAppAllowsPersistentStorageOnManagedSharedRuntime(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Persistent Storage Validation Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Persistent Storage Validation Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -6171,9 +4815,7 @@ func TestCreateAppAllowsPersistentStorageOnManagedSharedRuntime(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("expected managed-shared persistent storage app to be valid, got %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.PersistentStorage == nil || len(app.Spec.PersistentStorage.Mounts) != 2 {
 		t.Fatalf("expected persistent storage to be preserved, got %+v", app.Spec.PersistentStorage)
 	}
@@ -6183,18 +4825,9 @@ func TestCreateAppDefaultsSmallCPURequestGuaranteeWhenNotSpecified(t *testing.T)
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Unbounded App Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Unbounded App Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -6202,9 +4835,7 @@ func TestCreateAppDefaultsSmallCPURequestGuaranteeWhenNotSpecified(t *testing.T)
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.Resources == nil || app.Spec.Resources.CPUMilliCores != model.DefaultManagedAppCPUMilliCores {
 		t.Fatalf("expected default app CPU request guarantee, got %+v", app.Spec.Resources)
 	}
@@ -6217,24 +4848,13 @@ func TestCreateCriticalAppDefaultsCriticalCPURequestGuarantee(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Critical App Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Critical App Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "critical", "", model.AppSpec{
 		Image: "ghcr.io/example/critical:latest", Ports: []int{8080}, Replicas: 1,
 		RuntimeID: "runtime_managed_shared", WorkloadClass: model.WorkloadClassCritical,
 	})
-	if err != nil {
-		t.Fatalf("create critical app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.Resources == nil || app.Spec.Resources.CPUMilliCores != 100 || app.Spec.Resources.CPULimitMilliCores != 0 {
 		t.Fatalf("expected 100m critical CPU guarantee without implicit limit, got %+v", app.Spec.Resources)
 	}
@@ -6335,19 +4955,11 @@ func TestSyncTenantBillingImageStorageContributesToCommittedStorageAndEstimate(t
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Image Billing Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Image Billing Tenant")
 
 	summary, err := s.syncTenantBillingImageStorage(tenant.ID, 5)
-	if err != nil {
-		t.Fatalf("sync image storage: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if got := summary.ManagedCommitted.StorageGibibytes; got != 5 {
 		t.Fatalf("expected committed image storage 5 GiB, got %d", got)
@@ -6373,14 +4985,8 @@ func TestSetTenantBillingBalanceRecordsSignedAdjustments(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Balance Adjustment Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Balance Adjustment Tenant")
 
 	metadata := map[string]string{
 		"source":     "platform-admin",
@@ -6399,9 +5005,7 @@ func TestSetTenantBillingBalanceRecordsSignedAdjustments(t *testing.T) {
 		t.Fatalf("set balance to 1000 cents: %v", err)
 	}
 	summary, err := s.SetTenantBillingBalance(tenant.ID, 300, metadata)
-	if err != nil {
-		t.Fatalf("set balance to 300 cents: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if summary.BalanceMicroCents != 300*microCentsPerCent {
 		t.Fatalf("expected final balance 300 cents, got %d microcents", summary.BalanceMicroCents)
@@ -6436,9 +5040,7 @@ func TestSetTenantBillingBalanceRecordsSignedAdjustments(t *testing.T) {
 	}
 
 	noOpSummary, err := s.SetTenantBillingBalance(tenant.ID, 300, metadata)
-	if err != nil {
-		t.Fatalf("repeat balance set: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(noOpSummary.Events) != len(summary.Events) {
 		t.Fatalf("expected no-op balance set to avoid creating a new event, got %+v", noOpSummary.Events)
 	}
@@ -6451,18 +5053,9 @@ func TestBillingRejectsLoweringCapBelowCurrentCommitted(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Billing Overcap Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Billing Overcap Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appResources := model.DefaultManagedAppResources()
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -6471,9 +5064,7 @@ func TestBillingRejectsLoweringCapBelowCurrentCommitted(t *testing.T) {
 		Resources: &appResources,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	doubleAppCap := model.BillingResourceSpec{
 		CPUMilliCores:   model.DefaultManagedAppResources().CPUMilliCores * 2,
@@ -6494,9 +5085,7 @@ func TestBillingRejectsLoweringCapBelowCurrentCommitted(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "done"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
@@ -6510,18 +5099,9 @@ func TestCreateBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Backing Service Billing Cap Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Backing Service Billing Cap Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{}); err != nil {
 		t.Fatalf("set billing cap: %v", err)
 	}
@@ -6542,18 +5122,9 @@ func TestBindBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Binding Billing Cap Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Binding Billing Cap Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	appResources := model.DefaultManagedAppResources()
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -6562,9 +5133,7 @@ func TestBindBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 		Resources: &appResources,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpecFromResourceSpec(appResources)); err != nil {
 		t.Fatalf("set billing cap: %v", err)
 	}
@@ -6576,9 +5145,7 @@ func TestBindBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "done"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
@@ -6590,9 +5157,7 @@ func TestBindBackingServiceRejectsManagedCapacityBeyondCap(t *testing.T) {
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backing service: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); !errors.Is(err, ErrBillingCapExceeded) {
 		t.Fatalf("expected ErrBillingCapExceeded, got %v", err)
@@ -6603,18 +5168,9 @@ func TestCreateAppWithInlineManagedPostgresRejectsManagedCapacityBeyondCap(t *te
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Inline Postgres Billing Cap Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Inline Postgres Billing Cap Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{}); err != nil {
 		t.Fatalf("set billing cap: %v", err)
 	}

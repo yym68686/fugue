@@ -13,9 +13,7 @@ func TestAppStaticDNSRequiresAdminRegistrationAndCAS(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg, err := s.CreateStaticEdgeRegistration(model.StaticEdgeRegistration{TenantID: app.TenantID, ProjectID: app.ProjectID, Name: "independent", EdgeID: "static-a", Transport: "mtls", ManagerURL: "https://1.1.1.1:9443", CertificateFingerprint: strings.Repeat("b", 64), SigningKeyID: "signer", PossessionProofDigest: "sha256:" + strings.Repeat("c", 64)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.UpdateStaticEdgeRegistrationProof(reg.ID, app.TenantID, "sha256:"+strings.Repeat("d", 64), "signer", true); err != nil {
 		t.Fatal(err)
 	}

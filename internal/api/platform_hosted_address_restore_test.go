@@ -92,14 +92,10 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 				ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 1, MaxProbes: 10,
 			}})
 			policyDigest, err := pc.Digest(policy)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			probe := pc.DNSReadinessProbe{EdgeID: "edge-a", EdgeGroupID: "cell-a", Address: "8.8.8.8", Hostname: "app.example.test", Path: "/", RouteDigest: digest}
 			probe.ID, err = pc.DNSReadinessProbeID(probe)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			lineage := pc.Lineage{IntentGeneration: "intent", PolicyGeneration: policy.Generation, IntentDigest: digest, PolicyDigest: policyDigest, InputSnapshotDigest: digest, CompilerVersion: pc.CompilerVersion}
 			record := pc.DNSIntent{Hostname: target, Type: "A", TTL: 60, Values: []string{probe.Address}, RecordKind: model.EdgeDNSRecordKindCustomDomainTarget, AppID: "app-a", TenantID: "tenant-a"}
 			if tc.declared {
@@ -112,34 +108,24 @@ func TestHostedRestoreDiscoveryAfterExactRollback(t *testing.T) {
 			asJSON := func(v any) string {
 				t.Helper()
 				raw, err := json.Marshal(v)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return string(raw)
 			}
 			var content map[string]any
-			if err := json.Unmarshal([]byte(asJSON(payload)), &content); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal([]byte(asJSON(payload)), &content))
 			child, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
 				Generation: "dns", Status: model.PlatformArtifactStatusValidated, Content: content, Metadata: pc.LineageMetadata(lineage)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			parent, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
 				Generation: "publication", Status: model.PlatformArtifactStatusValidated,
 				Content: map[string]any{"artifact_ids": []string{child.ID}, "artifact_kinds": []string{child.ArtifactKind}}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			at := time.Now().UTC().Truncate(time.Microsecond)
 			lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "signed-lkg", ArtifactID: parent.ID,
 				ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion,
 				Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance,
 				VerifiedByReleaseID: previous, VerificationEvidenceHash: digest, ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}, s.bundleKeyring())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// Seed the durable state left by an earlier verification and a later
 			// rollback. Do not create any converged consumer receipts for the new fence.
 			db := openStoreTestSQL(t, fixture)

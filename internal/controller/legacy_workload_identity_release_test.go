@@ -97,9 +97,7 @@ func TestManagedAppLiveGuardLegacyIdentityDefaultRollout(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate || prepared.Spec.Image != desired.Spec.Image ||
 				!zeroDowntimeDeploymentStrategyIsSafe(svc.zeroDowntimeManagedAppDeployment(prepared, scheduling)) {
 				t.Fatal("legacy predecessor was not prepared for a safe online image update")

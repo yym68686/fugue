@@ -22,12 +22,8 @@ func workersFixture(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	for name, content := range files {
 		path := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.MkdirAll(filepath.Dir(path), 0755))
+		mustNoErr(t, os.WriteFile(path, []byte(content), 0644))
 	}
 	return root
 }
@@ -81,9 +77,7 @@ func TestWorkersOverlayAndSourceBoundary(t *testing.T) {
 	root := workersFixture(t, map[string]string{"src/worker.js": `export default { fetch(req) { return new Response(req.url) } };`, "src/wrangler.toml": "main = 'worker.js'"})
 	before, _ := os.ReadFile(filepath.Join(root, "src/worker.js"))
 	p, files, err := workersBuildOverlay(root, "src")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if p.Main != "worker.js" || len(files) < 5 {
 		t.Fatalf("incomplete overlay: %+v", p)
 	}
@@ -100,9 +94,7 @@ func TestWorkersOverlayAndSourceBoundary(t *testing.T) {
 		}
 	}
 	outside := workersFixture(t, map[string]string{"outside.js": "export default {}"})
-	if err := os.Symlink(filepath.Join(outside, "outside.js"), filepath.Join(root, "src/link.js")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Symlink(filepath.Join(outside, "outside.js"), filepath.Join(root, "src/link.js")))
 	if _, err := workersSafePath(filepath.Join(root, "src"), "link.js"); err == nil {
 		t.Fatal("accepted escaping symlink")
 	}
@@ -130,29 +122,21 @@ func TestWorkersRuntime(t *testing.T) {
 			}
 			root := workersFixture(t, map[string]string{"handler.js": code, "wrangler.jsonc": `{"main":"handler.js","vars":{"MESSAGE":"hello","OPTIONS":{"enabled":true}}}`})
 			_, overlay, err := workersBuildOverlay(root, ".")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			for _, f := range overlay {
 				path := filepath.Join(root, f.RelativePath)
 				os.MkdirAll(filepath.Dir(path), 0755)
-				if err := os.WriteFile(path, []byte(f.Content), 0644); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(path, []byte(f.Content), 0644))
 			}
 			runtime := filepath.Join(root, workersOverlayDir)
-			if err := os.Symlink(modules, filepath.Join(runtime, "node_modules")); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.Symlink(modules, filepath.Join(runtime, "node_modules")))
 			output := filepath.Join(root, "out")
 			build := exec.Command("node", filepath.Join(runtime, "build.mjs"), root, output)
 			if out, err := build.CombinedOutput(); err != nil {
 				t.Fatalf("build: %v\n%s", err, out)
 			}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			addr := listener.Addr().String()
 			listener.Close()
 			ctx, cancel := context.WithCancel(context.Background())
@@ -160,15 +144,11 @@ func TestWorkersRuntime(t *testing.T) {
 			command := exec.CommandContext(ctx, "node", filepath.Join(runtime, "launch.mjs"), "--socket-addr", "http="+addr)
 			command.Env = append(os.Environ(), "FUGUE_WORKERS_APP_DIR="+output, "MESSAGE=hello", "OPTIONS={\"enabled\":true}", "AUTH_TOKEN=test-runtime-secret")
 			logs, err := os.Create(filepath.Join(root, "runtime.log"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer logs.Close()
 			command.Stdout = logs
 			command.Stderr = logs
-			if err := command.Start(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, command.Start())
 			defer func() { command.Process.Signal(os.Interrupt); command.Wait(); cancel() }()
 			client := &http.Client{Timeout: time.Second}
 			for until := time.Now().Add(15 * time.Second); ; {
@@ -191,15 +171,11 @@ func TestWorkersRuntime(t *testing.T) {
 					req.Header.Set("X-Forwarded-Proto", "https")
 					req.Header.Set("Origin", "https://app.example.test")
 					resp, err := client.Do(req)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					data, _ := io.ReadAll(resp.Body)
 					resp.Body.Close()
 					var body map[string]any
-					if err := json.Unmarshal(data, &body); err != nil {
-						t.Fatalf("response %d: %s", resp.StatusCode, data)
-					}
+					mustNoErr(t, json.Unmarshal(data, &body))
 					publicAuthority := authority
 					if authority == "APP.EXAMPLE.TEST:443" {
 						publicAuthority = "app.example.test"
@@ -214,14 +190,10 @@ func TestWorkersRuntime(t *testing.T) {
 			}
 			if format == "modules" {
 				connection, _, err := websocket.DefaultDialer.Dial("ws://"+addr, http.Header{"X-Fugue-Edge-Route": []string{"app.example.test"}, "X-Forwarded-Host": []string{"app.example.test"}, "X-Forwarded-Proto": []string{"https"}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer connection.Close()
 				connection.SetReadDeadline(time.Now().Add(3 * time.Second))
-				if err := connection.WriteMessage(websocket.BinaryMessage, []byte("echo")); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, connection.WriteMessage(websocket.BinaryMessage, []byte("echo")))
 				kind, data, err := connection.ReadMessage()
 				if err != nil || kind != websocket.BinaryMessage || string(data) != "echo" {
 					t.Fatalf("WebSocket echo: %s %v", data, err)

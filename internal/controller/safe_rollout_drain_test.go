@@ -61,16 +61,12 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 	old, err := st.CreateAppRelease(model.AppRelease{ID: "release-old", TenantID: app.TenantID, AppID: app.ID,
 		RuntimeID: "runtime-old", ResolvedImageRef: app.Spec.Image, DeploymentName: "workload-old", ServiceName: "service-old",
 		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, SpecSnapshot: specSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	unbound := len(historical) > 0 && historical[0]
 	if !unbound {
 		old, err = st.BindAppReleaseWorkload(context.Background(), old, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID), DeploymentName: old.DeploymentName, DeploymentUID: "deployment-uid", DeploymentGeneration: 1, ServiceName: old.ServiceName, ServiceUID: "service-uid", ReleaseKey: "release-key", RuntimeID: old.RuntimeID, ImageRef: old.ResolvedImageRef})
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	old.Role, old.Status = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining
 	if unbound {
 		options := runtime.RenderOptions{Revision: safeRolloutCandidateRevision(old.ID)}
@@ -87,13 +83,9 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 		old.StatusReason = "canary latency gate failed"
 	}
 	old, err = st.UpdateAppRelease(old)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if unbound {
-		if err := st.AppendAuditEvent(model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: "app.release.promote", TargetType: "app_release", TargetID: old.ID, Metadata: map[string]string{"app_id": app.ID, "app_release_id": old.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, st.AppendAuditEvent(model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: "app.release.promote", TargetType: "app_release", TargetID: old.ID, Metadata: map[string]string{"app_id": app.ID, "app_release_id": old.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}))
 	}
 	if canceled {
 		_, err = cancelFixtureOperation(st, op, "superseded after promotion")
@@ -102,19 +94,13 @@ func newDrainWorkloadFixtureWithTerminalOutcome(t *testing.T, failed, snapshot, 
 	} else {
 		_, err = st.CompleteManagedOperation(op.ID, "", "done")
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	old, err = st.GetAppRelease(app.TenantID, false, old.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stable, err := st.CreateAppRelease(model.AppRelease{ID: "release-current", TenantID: app.TenantID, AppID: app.ID,
 		RuntimeID: "runtime-current", ResolvedImageRef: "ghcr.io/example/api:v2", DeploymentName: "workload-current",
 		Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := st.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID,
 		Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100}); err != nil {
 		t.Fatal(err)
@@ -224,14 +210,10 @@ func TestFailedCandidateRetiresOnlyAfterVerifiedRollbackAndDrain(t *testing.T) {
 				failed.Role, failed.Status = model.AppReleaseRoleCandidate, model.AppReleaseStatusFailed
 				var err error
 				failed, err = s.Store.UpdateAppRelease(failed)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			policy, err := s.Store.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
@@ -270,9 +252,7 @@ func TestFailedCandidateRetiresOnlyAfterVerifiedRollbackAndDrain(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := s.Store.GetAppRelease(app.TenantID, false, failed.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario != "idle" {
 				if got.Status == model.AppReleaseStatusRetired || f.deleteCalls != 0 {
 					t.Fatalf("failed release lost without proof: %s, deletes=%d", got.Status, f.deleteCalls)
@@ -298,17 +278,11 @@ func TestIdleRetirementRunsBeforeUnreadyCanonicalReconciliation(t *testing.T) {
 	s, app, failed, f := newDrainWorkloadFixtureWithOutcome(t, true)
 	s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
 	stored, err := s.Store.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(stored, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	client, err := s.kubeClient()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// The fake cluster deliberately has no canonical Deployment. Executable
 	// reconciliation cannot establish readiness, but that must not starve the
 	// independent failed revision's verified zero-connection retirement.
@@ -326,9 +300,7 @@ func TestBoundRevisionRetiresAfterCanonicalAlignmentAndRetriesFailedDeletion(t *
 	old.DeploymentName, old.ServiceName = runtime.RuntimeAppResourceName(app), runtime.RuntimeAppServiceName(app)
 	var err error
 	old, err = s.Store.UpdateAppRelease(old)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
 	f.failDelete = true
 	if err = s.retryDrainingAppReleaseRetirement(context.Background(), app); err != nil {
@@ -490,9 +462,7 @@ func TestReleaseDrainRequiresCompleteStablePodSet(t *testing.T) {
 			r.DeploymentName, r.ServiceName = runtime.RuntimeAppResourceName(a), runtime.RuntimeAppServiceName(a)
 			var err error
 			*r, err = s.Store.UpdateAppRelease(*r)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		}},
 		{name: "unbound", mutate: func(_ *Service, _ model.App, r *model.AppRelease, _ *drainWorkloadFixture) { r.RevisionWorkload = nil }},
 		{name: "replaced_service", mutate: func(_ *Service, _ model.App, _ *model.AppRelease, f *drainWorkloadFixture) {

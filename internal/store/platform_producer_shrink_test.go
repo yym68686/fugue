@@ -64,9 +64,7 @@ func testProducerMembershipShrink(t *testing.T, address string) {
 			r, err := f.release()
 			success := scenario == "success" || scenario == "failed gray"
 			if success {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if retry, err := f.release(); err != nil || retry.ID != r.ID {
 					t.Fatal("idempotency", err)
 				}
@@ -105,9 +103,7 @@ func shrinkFixture(t *testing.T, address string) reconfigurationFixture {
 	f.policy = p
 	f.old = f.save(t, p)
 	_, r, _, _, err := f.s.ReleasePlatformArtifact(f.old.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.request.ProducerReconfiguration.PreviousPolicy = model.PlatformPublicationPrecondition{ArtifactID: f.old.ID, ContentHash: f.old.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	f.seedCompletedPublication(t, r.ID, platformproducer.Actor)
 	a, _ := f.s.GetPlatformArtifact(p.StaticIntentArtifactID)
@@ -115,9 +111,7 @@ func shrinkFixture(t *testing.T, address string) reconfigurationFixture {
 	raw, _ := json.Marshal(a.Content)
 	json.Unmarshal(raw, &intent)
 	topology, err := platformconfig.TrafficConsumerTopologyFromIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// Seed the two-member signed checkpoint. This fixture tests configuration
 	// transactions; end-to-end candidate evidence has separate admission tests.
 	parent, _ := f.s.GetPlatformArtifact(f.lkg.ArtifactID)
@@ -128,14 +122,10 @@ func shrinkFixture(t *testing.T, address string) reconfigurationFixture {
 	parent.ContentHash, _ = platformconfig.Digest(parent.Content)
 	parent.Metadata["consumer_topology_digest"], _ = platformconfig.Digest(topology)
 	parent, err = platformsafety.SignPlatformArtifact(parent, celldns.Keys())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.lkg.ContentHash, f.lkg.ArtifactProvenance = parent.ContentHash, parent.Provenance
 	f.lkg, err = platformsafety.SignPlatformLKGSnapshot(f.lkg, celldns.Keys())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	content, _ := json.Marshal(parent.Content)
 	metadata, _ := json.Marshal(parent.Metadata)
@@ -145,9 +135,7 @@ func shrinkFixture(t *testing.T, address string) reconfigurationFixture {
 		_, err = pgUpsertPlatformLKGSnapshot(context.Background(), f.s.db, f.lkg)
 	}
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stored, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, p.TargetScope)
 	if err != nil || stored == nil {
 		t.Fatal("persisted checkpoint", err)

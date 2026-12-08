@@ -42,9 +42,7 @@ func TestTUIEntrypointsExposeSharedFlags(t *testing.T) {
 	for _, path := range [][]string{{"app", "top"}, {"project", "top"}, {"admin", "cluster", "top"}, {"console"}} {
 		root := newCLI(&bytes.Buffer{}, &bytes.Buffer{}).newRootCommand()
 		cmd, _, err := root.Find(path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, name := range []string{"mouse", "theme", "graph", "window", "screen-mode", "interval", "once", "plain"} {
 			if cmd.Flags().Lookup(name) == nil {
 				t.Fatalf("%v lacks --%s", path, name)
@@ -55,10 +53,8 @@ func TestTUIEntrypointsExposeSharedFlags(t *testing.T) {
 func TestAdminTUIAppearanceParsingAndSnapshotCompatibility(t *testing.T) {
 	server := newAdminClusterTopServer(t)
 	defer server.Close()
-	out, stderr, err := runMonitorCommand(server.URL, "admin", "cluster", "top", "--mouse=false", "--theme", "carbon", "--window", "5m", "--once")
-	if err != nil {
-		t.Fatalf("example flags: %v %s", err, stderr)
-	}
+	out, _, err := runMonitorCommand(server.URL, "admin", "cluster", "top", "--mouse=false", "--theme", "carbon", "--window", "5m", "--once")
+	mustNoErr(t, err)
 	if strings.Contains(out, "\x1b") || !strings.Contains(out, "Admin cluster top") {
 		t.Fatal("snapshot contract changed")
 	}
@@ -83,9 +79,7 @@ func TestClusterComponentScopeAndPodDrilldown(t *testing.T) {
 	defer server.Close()
 	p := &tuiProvider{client: &Client{baseURL: server.URL, token: "test", httpClient: server.Client()}}
 	s, err := p.Load(context.Background(), tui.Request{Target: tui.Target{Kind: "component", ID: "control-api"}, Section: "overview"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var pod *tui.Target
 	for _, table := range s.Tables {
 		if table.ID == "component-pods" {

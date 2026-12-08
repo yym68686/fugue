@@ -19,9 +19,7 @@ func TestExtractUploadArchiveSupportsZipAndNormalizesSingleRoot(t *testing.T) {
 		"__MACOSX/._src/index.js":      "ignored\n",
 		"demo-main/.well-known/ok.txt": "ok\n",
 	}))
-	if err != nil {
-		t.Fatalf("extract upload archive: %v", err)
-	}
+	mustNoErr(t, err)
 
 	expectedRoot := filepath.Join(rootDir, "demo-main")
 	if extractedRoot != expectedRoot {
@@ -57,15 +55,11 @@ func mustUploadZipArchive(t *testing.T, files map[string]string) []byte {
 	writer := zip.NewWriter(&buffer)
 	for name, content := range files {
 		entry, err := writer.Create(name)
-		if err != nil {
-			t.Fatalf("create zip entry: %v", err)
-		}
+		mustNoErr(t, err)
 		if _, err := entry.Write([]byte(content)); err != nil {
 			t.Fatalf("write zip entry: %v", err)
 		}
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close zip writer: %v", err)
-	}
+	mustNoErr(t, writer.Close())
 	return buffer.Bytes()
 }

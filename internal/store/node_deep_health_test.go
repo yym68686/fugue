@@ -20,9 +20,7 @@ func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *tes
 			Observed: "lookup timeout",
 		}},
 	})
-	if err != nil {
-		t.Fatalf("record failed health: %v", err)
-	}
+	mustNoErr(t, err)
 	if !failed.ObservedOnly {
 		t.Fatalf("node deep health must be observe-only before repair automation is enabled")
 	}
@@ -50,9 +48,7 @@ func TestRecordNodeDeepHealthObserveOnlyHardFailDegradesWithoutQuarantine(t *tes
 			Status: model.NodeDeepHealthStatusPass,
 		}},
 	})
-	if err != nil {
-		t.Fatalf("record recovered health: %v", err)
-	}
+	mustNoErr(t, err)
 	if recovered.QuarantineState != model.NodeQuarantineStateClear || recovered.QuarantineReason != "" || recovered.QuarantineExpiresAt != nil {
 		t.Fatalf("expected clear quarantine after passing hard check, got %+v", recovered)
 	}
@@ -74,9 +70,7 @@ func TestRecordNodeDeepHealthUnknownGateCannotEnforce(t *testing.T) {
 			Observed: "failed",
 		}},
 	})
-	if err != nil {
-		t.Fatalf("record unknown gate health: %v", err)
-	}
+	mustNoErr(t, err)
 	if result.QuarantineState != model.NodeQuarantineStateDegraded || result.QuarantineExpiresAt != nil {
 		t.Fatalf("unknown enforced gate must degrade without quarantine, got %+v", result)
 	}
@@ -125,9 +119,7 @@ func TestRecordNodeDeepHealthDetectsStaleManagedIptablesIncidentShape(t *testing
 			},
 		}},
 	})
-	if err != nil {
-		t.Fatalf("record stale iptables health: %v", err)
-	}
+	mustNoErr(t, err)
 	if result.QuarantineState != model.NodeQuarantineStateDegraded || result.QuarantineReason != "warning_or_soft_fail" || result.QuarantineExpiresAt != nil {
 		t.Fatalf("expected observed-only iptables hard fail to degrade without quarantine, got %+v", result)
 	}

@@ -14,9 +14,7 @@ func TestRetiredMigrationEndpointsNeverReadOrPublishLegacyConfiguration(t *testi
 	s.platformRoutes = []model.PlatformRoute{{Hostname: "legacy.example.test", UpstreamURL: "http://old:8080"}}
 	s.dnsStaticRecords = []model.EdgeDNSRecord{{Name: "legacy.example.test", Type: "A", Values: []string{"8.8.8.8"}, TTL: 60}}
 	before, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, path := range []string{"/v1/admin/platform-config/dns/compare", "/v1/admin/platform-config/routes/compare"} {
 		for _, tc := range []struct {
 			token  string

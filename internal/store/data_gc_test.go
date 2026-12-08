@@ -10,23 +10,13 @@ import (
 
 func TestDataGCReferencesFenceWritersAndPreserveExpiredAuthorization(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "tenant")
 	w, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "data"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	expired := time.Now().Add(-24 * time.Hour)
 	manifest := model.DataManifest{Entries: []model.DataManifestEntry{{Kind: "file", SHA256: "abcd", RelativePath: "file", AssetName: "asset", Size: 1}}}
 	_, err = s.CreateDataTransfer(model.DataTransfer{WorkspaceID: w.ID, Direction: "upload", Status: "running", Manifest: manifest, ExpiresAt: &expired})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	refs, err := s.ListDataGCReferences(context.Background())
 	if err != nil || len(refs) == 0 {
 		t.Fatalf("expired authorization lost live references: %+v %v", refs, err)

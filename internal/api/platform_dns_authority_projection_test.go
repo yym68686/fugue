@@ -10,9 +10,7 @@ import (
 func TestDNSAuthorityCaptureMakesLegacyDefaultsExplicit(t *testing.T) {
 	w := appsv1.DaemonSet{Spec: appsv1.DaemonSetSpec{Template: corev1.PodTemplateSpec{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "dns", Env: []corev1.EnvVar{{Name: "FUGUE_DNS_ZONE", Value: "example.test"}, {Name: "FUGUE_EDGE_GROUP_ID", Value: "edge-group-a"}, {Name: "FUGUE_DNS_TTL", Value: "45"}}}}}}}}
 	groups, err := dnsAuthorityFromWorkloads([]appsv1.DaemonSet{w})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", Zones: []string{"example.test", "other.test"}}}}, Policy: platformconfig.PolicySnapshot{Generation: "p"}}
 	if err = projectDNSAuthorityPolicies(&result, groups); err != nil {
 		t.Fatal(err)

@@ -13,9 +13,7 @@ import (
 
 func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{db: db}
 	policy := storageaudit.Policy{Version: 1, Mode: "audit", EffectiveFrom: time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
@@ -57,7 +55,5 @@ func TestStorageLifecycleStatusReadsOnlyWorkerProjection(t *testing.T) {
 	if got := s.StorageLifecycleObservation(); got.Sample == nil || !got.LastRunFailed {
 		t.Fatalf("unexpected owner replaced the worker sample: %+v", got)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

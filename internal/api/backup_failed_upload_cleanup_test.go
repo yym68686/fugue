@@ -109,15 +109,10 @@ func TestBackupObjectUploadTransactionCleansAttemptedPutAfterFailure(t *testing.
 	fake := newFailedUploadS3(t)
 	backend := newTestDataObjectBackend(t, fake.URL, "backup-root")
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	run := model.BackupRun{ID: "backup_run_cleanup", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
 	key := "control-plane/2026/07/29/21/backup_run_cleanup/control-plane.dump"
-	if err := tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4); err != nil {
-		t.Fatalf("put object: %v", err)
-	}
+	mustNoErr(t, tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4))
 	rootErr := errors.New("verify failed")
 	retErr := rootErr
 	tx.CleanupOnError(context.Background(), &retErr)
@@ -137,9 +132,6 @@ func TestBackupObjectUploadTransactionCleansAmbiguousFailedPut(t *testing.T) {
 	fake.setFailPutsAfterStore(true)
 	backend := newTestDataObjectBackend(t, fake.URL)
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	run := model.BackupRun{ID: "backup_run_ambiguous_put", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
 	key := "control-plane/2026/07/29/21/backup_run_ambiguous_put/control-plane.dump"
@@ -163,18 +155,11 @@ func TestBackupObjectUploadTransactionPreservesCommittedArtifact(t *testing.T) {
 	fake := newFailedUploadS3(t)
 	backend := newTestDataObjectBackend(t, fake.URL)
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	run, err := stateStore.CreateBackupRun(model.BackupRun{ID: "backup_run_committed", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	key := "control-plane/2026/07/29/21/backup_run_committed/control-plane.dump"
 	tx := newBackupObjectUploadTransaction(&Server{store: stateStore}, run, backend)
-	if err := tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4); err != nil {
-		t.Fatalf("put object: %v", err)
-	}
+	mustNoErr(t, tx.Put(context.Background(), key, bytes.NewReader([]byte("dump")), 4))
 	if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
 		RunID:     run.ID,
 		Target:    run.Target,
@@ -246,30 +231,17 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 	fake := newFailedUploadS3(t)
 	fake.setCorruptGets(true)
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Failed Upload Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Failed Upload Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	runtime, _, err := stateStore.CreateRuntime(tenant.ID, "runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{
 		Image:     "ghcr.io/example/app:latest",
 		RuntimeID: runtime.ID,
 		Replicas:  1,
 		Postgres:  &model.AppPostgresSpec{Database: "appdb"},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
 		TenantID: tenant.ID,
 		Name:     "cleanup-s3",
@@ -282,9 +254,7 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 			SecretAccessKey: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backup backend: %v", err)
-	}
+	mustNoErr(t, err)
 	pgDump := writeFailedUploadPGDump(t)
 	t.Setenv("FUGUE_PG_DUMP_BIN", pgDump)
 	// Large app backups must work without staging the dump on the API disk.
@@ -316,9 +286,6 @@ func TestAppDatabaseBackupVerificationFailureDeletesUploadedDump(t *testing.T) {
 func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *testing.T) {
 	fake := newFailedUploadS3(t)
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
 		Name:     "cleanup-s3",
 		Provider: model.DataBackendProviderS3,
@@ -331,9 +298,7 @@ func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *te
 			SecretAccessKey: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backup backend: %v", err)
-	}
+	mustNoErr(t, err)
 	finishedAt := time.Now().UTC().Add(-2 * time.Hour)
 	run, err := stateStore.CreateBackupRun(model.BackupRun{
 		ID:         "backup_run_orphan",
@@ -342,9 +307,7 @@ func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *te
 		Status:     model.BackupRunStatusFailed,
 		FinishedAt: &finishedAt,
 	})
-	if err != nil {
-		t.Fatalf("create failed backup run: %v", err)
-	}
+	mustNoErr(t, err)
 	orphanKey := "backup-root/control-plane/2026/07/29/20/" + run.ID + "/control-plane.dump"
 	unrelatedKey := "backup-root/control-plane/2026/07/29/20/backup_run_other/control-plane.dump"
 	referencedRun, err := stateStore.CreateBackupRun(model.BackupRun{
@@ -354,9 +317,7 @@ func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *te
 		Status:     model.BackupRunStatusFailed,
 		FinishedAt: &finishedAt,
 	})
-	if err != nil {
-		t.Fatalf("create referenced failed backup run: %v", err)
-	}
+	mustNoErr(t, err)
 	referencedKey := "backup-root/control-plane/2026/07/29/20/" + referencedRun.ID + "/control-plane.dump"
 	if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
 		RunID:     referencedRun.ID,
@@ -387,9 +348,7 @@ func TestSweepFailedBackupRunObjectsDeletesOnlyExactUnreferencedRunObjects(t *te
 		Before: time.Now().UTC(),
 		Limit:  10,
 	})
-	if err != nil {
-		t.Fatalf("list cleanup candidates: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(candidates) != 0 {
 		t.Fatalf("expected durable cleanup marker to suppress retry, got %+v", candidates)
 	}
@@ -574,9 +533,6 @@ func (f *failedUploadS3) setFailPutsAfterStore(fail bool) {
 func newFailedUploadBackupStore(t *testing.T, endpoint, tenantID string) (*store.Store, model.BackupBackend) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
 		TenantID: tenantID,
 		Name:     "cleanup-s3",
@@ -589,9 +545,7 @@ func newFailedUploadBackupStore(t *testing.T, endpoint, tenantID string) (*store
 			SecretAccessKey: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backup backend: %v", err)
-	}
+	mustNoErr(t, err)
 	return stateStore, backend
 }
 
@@ -610,8 +564,6 @@ while [ "$#" -gt 0 ]; do
 done
 printf 'synthetic backup dump'
 `
-	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
-		t.Fatalf("write fake pg_dump: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(script), 0o755))
 	return path
 }

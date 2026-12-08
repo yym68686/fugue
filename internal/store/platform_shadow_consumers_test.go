@@ -18,29 +18,19 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	t.Helper()
 	ids := parent.Content["artifact_ids"].([]any)
 	child, err := s.GetPlatformArtifact(ids[0].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	topology, _, err := platformcontrol.DeclaredTrafficConsumerTopology(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: child.Generation, Revision: 1, PreparedAt: time.Now().UTC(), Topology: topology})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err = s.CreatePlatformExpectedConsumerSet(set)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	before, err := s.ListPlatformConsumers(child.ArtifactKind, parent.ScopeKey)
 	if err != nil || len(before) != 1 {
 		t.Fatal("missing real serving baseline", err)
 	}
 	lkg, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	member := set.Consumers[0]
 	claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: before[0].CredentialID, TokenID: "isolated-shadow-token", Component: member.Component, NodeID: member.NodeID, AuthorityID: member.AuthorityID, ScopeKey: parent.ScopeKey, ArtifactKinds: []string{child.ArtifactKind}, IssuedAtUnix: time.Now().Add(-time.Minute).Unix(), ExpiresAtUnix: time.Now().Add(time.Hour).Unix()}
 	ring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "identity", Keys: map[string]string{"identity": "synthetic-shadow-identity"}}
@@ -55,9 +45,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: parent.ScopeKey, ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: time.Now().UTC(), Nonce: model.NewID("nonce"), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, CandidateGeneration: child.Generation, CompatibilityCapabilities: before[0].CompatibilityCapabilities, ApplyStatus: "staged", ProbeStatus: "shadow_validated"}
 	seal := func(h *platformcontrol.PlatformConsumerHeartbeatEnvelope) {
 		h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(*h)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	preserve := func() {
 		t.Helper()
@@ -112,9 +100,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	}
 	plan, err := s.planConsumerInputPreparation(t.Context(), ConsumerInputPreparationContract{Version: 1, Mode: "shadow", ExpectedSetID: set.ID, Heartbeat: &h, OperationKey: "neutral-shadow-preparation",
 		CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 32, MaxRawBytes: 128 << 20, MaxStoredBytes: 128 << 20, MaxGetBytes: 448 << 20, MaxGetRequests: 32768, MaxSeconds: 30}}, "sha256:"+strings.Repeat("b", 64))
-	if err != nil {
-		t.Fatal("shadow purpose-specific preparation", err)
-	}
+	mustNoErr(t, err)
 	objects := &archiveTestObjects{failGet: true}
 	if restored, err := restoreConsumerInputs(t.Context(), s.db, plan.Ticket, plan.VerificationKey, objects); err != nil || restored.Prepared || restored.ConsumerActivated || restored.Usage.GetRequests != 0 || consumerInputCounts(t, s) != counts {
 		t.Fatal("shadow local full-readback changed business", restored, err)
@@ -125,9 +111,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 	// No objects or archive reader are configured. The original full DNS
 	// fixture now proceeds from a new pool using only durable local pins.
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { db.Close() })
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -200,9 +184,7 @@ func testShadowObservationIsolation(t *testing.T, s *Store, parent model.Platfor
 		t.Fatal("shadow and serving could not advance independently", results)
 	}
 	before, err = s.ListPlatformConsumers(child.ArtifactKind, parent.ScopeKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	preserve()
 	// No shadow facts may satisfy serving convergence, even after a capability read.
 

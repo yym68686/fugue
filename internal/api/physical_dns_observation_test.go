@@ -23,9 +23,7 @@ func TestPhysicalDNSProbeBindsReplayedRealAnswerAfterJournalDelay(t *testing.T) 
 	exchange := func(ctx context.Context, query *dns.Msg, address string) (*dns.Msg, time.Duration, error) {
 		now := time.Now().UTC()
 		wire, err := query.Pack()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": now, "max_stale_seconds": 3600,
 			"authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
 			"zone":        "example.test", "record_name": "app.example.test", "exists": true, "query_at": now,
@@ -52,9 +50,7 @@ func TestPhysicalDNSProbeBindsReplayedRealAnswerAfterJournalDelay(t *testing.T) 
 		response.Authoritative = true
 		for _, raw := range receipt.RRSet {
 			record, err := dns.NewRR(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			response.Answer = append(response.Answer, record)
 		}
 		return response, 0, nil
@@ -207,9 +203,7 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 			hostname = hostname[:len(hostname)-1]
 		}
 		wire, err := query.Pack()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		stage := map[string]any{"publication": dnsserver.DNSDecisionPublication{}, "applied_at": ts, "max_stale_seconds": 3600,
 			"authorities": []platformconfig.DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60}},
 			"zone":        "example.test", "record_name": hostname, "exists": true, "query_at": ts,
@@ -236,9 +230,7 @@ func TestPrefetchPhysicalDNSAnswersBatchesMultipleHostnamesIntoSingleRead(t *tes
 		response.Authoritative = true
 		for _, raw := range receipt.RRSet {
 			record, err := dns.NewRR(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			response.Answer = append(response.Answer, record)
 		}
 		return response, 0, nil

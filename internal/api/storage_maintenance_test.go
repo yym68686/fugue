@@ -11,9 +11,6 @@ import (
 
 func TestStorageMaintenanceRequiresAdminAndPersistsPreview(t *testing.T) {
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := db.CreateTenant("test")
 	_, admin, _ := db.CreateAPIKey(tenant.ID, "admin", []string{"platform.admin"})
 	_, reader, _ := db.CreateAPIKey(tenant.ID, "reader", []string{"storage.admin"})

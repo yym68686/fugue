@@ -15,7 +15,5 @@ func TestRetiredPendingRetentionDoesNotEraseLegacyRequirements(t *testing.T) {
 			t.Fatal("invalid legacy retention state treated as empty")
 		}
 	}
-	if err := validateGroupPendingRoots(persistentGroupState{}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateGroupPendingRoots(persistentGroupState{}))
 }

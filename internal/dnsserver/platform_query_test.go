@@ -51,9 +51,7 @@ func TestDNSQueryExecutionRequiresFreshAllPathFactsAndPreservesStaticExpiry(t *t
 	view, plan, policy, facts, now := queryExecutionFixture()
 	before, _ := json.Marshal(view)
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if records[0].TTL != 30 || len(records[0].Candidates) != 2 || len(records[1].Values) != 0 {
 		t.Fatal("fresh lease bound or ACME expiry lost")
 	}
@@ -121,9 +119,7 @@ func TestDNSQueryMaterializationPreservesPartialTXTExpiryAcrossRepeatedReads(t *
 	view.Records[1].Values = []string{"expired", "surviving"}
 	view.Records[1].ValueExpirations["surviving"] = now.Add(20 * time.Second)
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	answers, err := executeDNSQueryRecord(records[1], dnsGeoHint{}, now.Add(time.Second))
 	if err != nil || len(answers) != 1 || answers[0].(*dns.TXT).Txt[0] != "surviving" || answers[0].Header().Ttl != 19 {
 		t.Fatalf("partial expiry lost live TXT value: %v %v", answers, err)

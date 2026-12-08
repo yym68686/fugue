@@ -18,9 +18,7 @@ func TestColdSeedEvidenceReadsCompleteLargeReceipt(t *testing.T) {
 		want.MetadataEntries = append(want.MetadataEntries, coldMetadataEntry{Path: fmt.Sprintf("base/42/%d", i), Mode: 0600, UID: 26, GID: 26, Size: 8192})
 	}
 	body, err := json.Marshal(want)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(body) <= 5*16384 {
 		t.Fatal("receipt must span more than five CRI records")
 	}
@@ -57,9 +55,7 @@ func TestColdCutoverOnlyChangesStableServiceSelector(t *testing.T) {
 					t.Fatal("cutover must use compare-and-swap selector patch")
 				}
 				var patch []map[string]any
-				if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 				if len(patch) != 4 || patch[0]["op"] != "test" || patch[0]["path"] != "/metadata/uid" || patch[0]["value"] != "service-uid" || patch[1]["op"] != "test" || patch[1]["path"] != "/metadata/resourceVersion" || patch[1]["value"] != "42" || patch[2]["op"] != "test" || patch[2]["path"] != "/spec/selector" || patch[3]["op"] != "replace" || patch[3]["path"] != "/spec/selector" {
 					t.Fatal("cutover lost CAS or changed non-selector state", patch)
 				}
@@ -98,9 +94,7 @@ func TestColdTargetBootstrapNeverTouchesSourceOrServingEndpoint(t *testing.T) {
 			t.Errorf("unexpected mutation: %s %s", r.Method, r.URL.Path)
 		}
 		var obj map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&obj); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&obj))
 		writes = append(writes, obj)
 		json.NewEncoder(w).Encode(obj)
 	}))
@@ -110,9 +104,7 @@ func TestColdTargetBootstrapNeverTouchesSourceOrServingEndpoint(t *testing.T) {
 	app := model.App{Bindings: []model.ServiceBinding{{ServiceID: "service_test", AppID: "app_test", Alias: "postgres"}}, ID: "app_test", Name: "consumer", TenantID: "tenant_test", Spec: model.AppSpec{Image: "example.invalid/app:v1", Replicas: 0}, BackingServices: []model.BackingService{{ID: "service_test", Name: "database", Type: model.BackingServiceTypePostgres, Provisioner: model.BackingServiceProvisionerManaged, Spec: model.BackingServiceSpec{Postgres: &pg}}}}
 	st := &coldPostgresState{ServiceID: "service_test", TargetName: "restored", SeedName: "seed", SeedUID: "seed-uid", TargetClass: "cloneable", TargetSize: "4Gi", FileDigest: strings.Repeat("a", 64), SystemID: "1234"}
 	svc := &Service{}
-	if err := svc.ensureColdTarget(context.Background(), c, "namespace", st, app, pg, runtimepkg.SchedulingConstraints{}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.ensureColdTarget(context.Background(), c, "namespace", st, app, pg, runtimepkg.SchedulingConstraints{}))
 	if len(writes) != 1 {
 		t.Fatalf("writes=%d", len(writes))
 	}
@@ -156,12 +148,8 @@ func TestColdSourceFenceSurvivesReconcileAndReplacement(t *testing.T) {
 	c := &kubeClient{baseURL: server.URL, client: server.Client()}
 	desired := cloneKubeMap(live)
 	desired["spec"] = map[string]any{"storage": map[string]any{"size": "10Gi"}}
-	if err := c.applyObject(context.Background(), desired, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.replaceObjectSpec(context.Background(), desired); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.applyObject(context.Background(), desired, nil))
+	mustNoErr(t, c.replaceObjectSpec(context.Background(), desired))
 	if mutations != 0 {
 		t.Fatal("reconcile mutated retained source")
 	}
@@ -196,9 +184,7 @@ func TestColdStateRetryKeepsUIDsAndUsesResourceVersion(t *testing.T) {
 			return
 		}
 		var obj map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&obj); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&obj))
 		m := normalizeKubeMap(obj["metadata"])
 		if saved != nil && (r.Method != http.MethodPut || m["resourceVersion"] != normalizeKubeMap(saved["metadata"])["resourceVersion"]) {
 			http.Error(w, "conflict", http.StatusConflict)
@@ -214,18 +200,14 @@ func TestColdStateRetryKeepsUIDsAndUsesResourceVersion(t *testing.T) {
 	c := &kubeClient{baseURL: server.URL, client: server.Client()}
 	st := &coldPostgresState{Version: 1, ServiceID: "service_fixture", SourceUID: "source-uid", SeedUID: "seed-uid", TargetUID: "target-uid", Phase: "restoring"}
 	rv := ""
-	if err := saveColdState(context.Background(), c, "ns", st, &rv); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, saveColdState(context.Background(), c, "ns", st, &rv))
 	restored, readRV, err := loadColdState(context.Background(), c, "ns", st.ServiceID)
 	if err != nil || readRV != rv || restored.Phase != "restoring" || restored.TargetUID != "target-uid" || restored.SeedUID != "seed-uid" {
 		t.Fatalf("lost durable state: %+v %v", restored, err)
 	}
 	stale := rv
 	st.Phase = "validated"
-	if err := saveColdState(context.Background(), c, "ns", st, &rv); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, saveColdState(context.Background(), c, "ns", st, &rv))
 	st.Phase = "copying"
 	if err := saveColdState(context.Background(), c, "ns", st, &stale); err == nil {
 		t.Fatal("stale worker overwrote validated phase")

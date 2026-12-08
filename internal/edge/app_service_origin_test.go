@@ -71,15 +71,11 @@ func TestAppServiceOriginFollowsEndpointHandoffWithinSameRoute(t *testing.T) {
 	request := func(method, path string, body io.Reader) (*http.Response, *edgeProxyObservation) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(ctx, method, route.UpstreamURL+path, body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		req.GetBody = nil
 		observed := &edgeProxyObservation{Route: route}
 		response, err := service.newEdgeProxyTransport(observed).RoundTrip(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return response, observed
 	}
 	verify := func(method string, body io.Reader, want string) {

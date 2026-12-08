@@ -48,9 +48,7 @@ func externalFourRouteEditWithThirdEndpoint(t *testing.T, extra bool) (HostedAdd
 	r.RuntimeSnapshot.TLSDomains = []TLSDomainObservation{{Ref: "test-cert", Hostname: h, TenantID: d.TenantID, AppID: d.AppID, Status: "verified", VerifiedAt: &now}}
 	r.RuntimeSnapshot.Origins = []OriginObservation{{Ref: root.OriginRef, ObservedAt: now, Status: "active", RuntimeID: root.RuntimeID}}
 	prior, err := Compile(r)
-	if err != nil {
-		t.Fatal("prior", err)
-	}
+	mustNoErr(t, err)
 	decode := func(a model.PlatformArtifact, out any) {
 		t.Helper()
 		b, e := json.Marshal(a.Content)
@@ -104,9 +102,7 @@ func TestExternalPathThreeAddressReplaySeparatesDeclarationAndEligibility(t *tes
 		}
 	}
 	stage, capture, err := CompileHostedPathWithCapture(edit, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = BuildHostedScopeProposals(source, stage, capture)
 	var conflict *ExternalTargetConflict
 	if !errors.As(err, &conflict) || conflict.Target != target || conflict.RecordType != "A" ||
@@ -200,9 +196,7 @@ func TestCompileExternalPathProducesReversibleProposalWithoutAddressHold(t *test
 		fresh.Intent.Routes = slices.Clone(fresh.Intent.Routes)
 		fresh.Intent.Routes[0].DeploymentGeneration = "current-origin"
 		staged, err := stageBaselineExternalPaths(src.PriorIntent, fresh, captured.ExternalHosts)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if len(staged.Intent.Routes) != 1 || staged.Intent.Routes[0].PathPrefix != "/" ||
 			staged.Intent.Routes[0].DeploymentGeneration != "current-origin" || len(staged.Intent.DNS[0].Route.Bindings) != 0 ||
 			len(fresh.Intent.Routes) != 4 || len(fresh.Intent.DNS[0].Route.Bindings) != 4 {

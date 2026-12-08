@@ -25,15 +25,11 @@ func TestOrphanPolicyAndArtifactDurability(t *testing.T) {
 					t.Fatal("test database required")
 				}
 				db, err := sql.Open("pgx", dsn)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer db.Close()
 				s = &Store{db: db, databaseURL: dsn}
 				tx, err := db.BeginTx(context.Background(), nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err = s.applyPostgresSchemaTx(context.Background(), tx); err != nil {
 					tx.Rollback()
 					t.Fatal(err)
@@ -52,9 +48,7 @@ func TestOrphanPolicyAndArtifactDurability(t *testing.T) {
 			p.RepositoryPrefixes = []string{"apps"}
 			p.QuarantineSeconds = 600
 			saved, err := s.UpdateImageOrphanPolicy(p, 0, "admin")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = s.UpdateImageOrphanPolicy(p, 0, "other"); !errors.Is(err, ErrConflict) {
 				t.Fatal("policy compare-and-swap missing", err)
 			}
@@ -65,17 +59,13 @@ func TestOrphanPolicyAndArtifactDurability(t *testing.T) {
 			now := time.Now().UTC()
 			a := model.BuildArtifact{AppID: "sample", TenantID: "tenant", OperationID: "op", JobName: "job", ImageRef: "registry.example/apps/sample:unique"}
 			a, err = s.SaveBuildArtifact(a)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			a.Digest = "sha256:" + strings.Repeat("a", 64)
 			a.CacheEndpoint = "http://worker:5000"
 			a.ClusterNodeName = "worker"
 			a.VerifiedAt = &now
 			a, err = s.SaveBuildArtifact(a)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			reg := a
 			reg.Digest = ""
 			reg.VerifiedAt = nil

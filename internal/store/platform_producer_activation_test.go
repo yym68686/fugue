@@ -16,9 +16,7 @@ func activationFixture(t *testing.T, address string) reconfigurationFixture {
 	t.Helper()
 	f := newReconfigurationFixture(t, address)
 	r, err := f.release()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.old = f.next
 	f.request.ProducerReconfiguration.PreviousPolicy = model.PlatformPublicationPrecondition{ArtifactID: f.old.ID, ContentHash: f.old.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	f.request.ProducerReconfiguration.Operation = "activate_serving"
@@ -68,9 +66,7 @@ func testProducerServingActivation(t *testing.T, address string) {
 			f.bindKey(t)
 			r, err := f.release()
 			if scenario == "success" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				again, err := f.release()
 				if err != nil || r.ID != again.ID {
 					t.Fatal("activation retry", err)
@@ -109,9 +105,7 @@ func TestProducerServingActivationPostgres(t *testing.T) {
 func (f reconfigurationFixture) setBaselineVerification(t *testing.T, verified bool) {
 	t.Helper()
 	r, err := f.s.GetPlatformArtifactRelease(f.lkg.VerifiedByReleaseID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r.VerificationState, r.VerifiedLKGGeneration = "", ""
 	if verified {
 		r.VerificationState, r.VerifiedLKGGeneration = model.PlatformArtifactVerificationStateVerified, r.Generation
@@ -119,7 +113,5 @@ func (f reconfigurationFixture) setBaselineVerification(t *testing.T, verified b
 
 	_, err = pgUpdatePlatformArtifactReleaseVerification(context.Background(), f.s.db, r)
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }

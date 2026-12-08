@@ -19,15 +19,11 @@ import (
 
 func TestPublicClientSamplerNeverBlocksBusinessAndBindsExactRequest(t *testing.T) {
 	directory, err := os.MkdirTemp("/tmp", "edge-client-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	path := filepath.Join(directory, "network.sock")
 	listener, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var calls atomic.Int64
 	server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
@@ -88,15 +84,11 @@ func TestPublicClientSamplerNeverBlocksBusinessAndBindsExactRequest(t *testing.T
 
 func TestPublicClientSamplerDoesNotSuppressAnotherPeerCohort(t *testing.T) {
 	directory, err := os.MkdirTemp("/tmp", "edge-cohort-")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { os.RemoveAll(directory) })
 	path := filepath.Join(directory, "network.sock")
 	listener, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var calls atomic.Int64
 	server := &http.Server{Handler: http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		var query frontnetwork.Request

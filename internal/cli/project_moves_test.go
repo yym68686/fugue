@@ -23,9 +23,7 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"projects":[{"id":"project_source","tenant_id":"tenant_123","name":"default","slug":"default"},{"id":"project_backend","tenant_id":"tenant_123","name":"backend","slug":"backend"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/projects/project_source/split":
-			if err := json.NewDecoder(r.Body).Decode(&splitRequest); err != nil {
-				t.Fatalf("decode split request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&splitRequest))
 			_, _ = w.Write([]byte(`{"plan":{"dry_run":false,"source_project":{"id":"project_source","tenant_id":"tenant_123","name":"default","slug":"default"},"target_projects":[{"id":"project_backend","tenant_id":"tenant_123","name":"backend","slug":"backend"}],"apps":[],"backing_services":[],"bindings":[],"warnings":[],"blockers":[]}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -44,9 +42,7 @@ func TestProjectSplitAppsToShorthandBuildsStructuredTargets(t *testing.T) {
 		"--to", "backend",
 		"--confirm",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("project split: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if len(splitRequest.Targets) != 2 {
 		t.Fatalf("expected two split targets, got %+v", splitRequest)

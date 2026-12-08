@@ -20,21 +20,11 @@ func TestCompletedBuilderRegistersSharedRuntimeImageOnActualNode(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := state.CreateTenant("Tenant")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, state, "Tenant")
 			_, secret, err := state.CreateNodeKey(tenant.ID, "default")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			updater, _, err := state.EnrollNodeUpdater(secret, "worker-1", "https://203.0.113.30:9443", nil, "worker-1", "machine-1", "v2", "join-v2", []string{"heartbeat", "tasks"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app := model.App{ID: "app-1", TenantID: tenant.ID}
 			op := model.Operation{ID: "op-1", AppID: app.ID, TenantID: tenant.ID}
 			labels := map[string]string{"fugue.pro/app-id": app.ID, "fugue.pro/tenant-id": tenant.ID, "fugue.pro/operation-id": op.ID}
@@ -107,16 +97,12 @@ func TestCompletedBuilderRegistersSharedRuntimeImageOnActualNode(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if !verified || len(images) != 1 || images[0].CanonicalDigest != digest {
 				t.Fatalf("missing verified image identity: %+v", images)
 			}
 			replicas, err := state.ListImageReplicas(model.ImageReplicaFilter{ImageID: images[0].ID, PlatformAdmin: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if len(replicas) != 1 || replicas[0].RuntimeID != updater.RuntimeID || replicas[0].ClusterNodeName != "worker-1" || replicas[0].Status != model.ImageReplicaStatusPresent {
 				t.Fatalf("replica not attributed to actual successful builder: %+v", replicas)
 			}

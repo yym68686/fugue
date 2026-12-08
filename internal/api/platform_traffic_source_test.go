@@ -23,9 +23,7 @@ func TestTrafficRouteEndpointNeverBootstrapsFromBusinessOrStandaloneLKG(t *testi
 	server.platformRoutes = []model.PlatformRoute{{Hostname: "ambient.example.test", UpstreamURL: "http://ambient:8080"}}
 	server.auth.EdgeRouteIntentIdentityKeyring = edgeRouteIntentTestKeyring()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	check := func() {
 		t.Helper()
 		r := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test", token, nil)
@@ -67,14 +65,10 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 	compiled := compile("candidate", "candidate.example.test")
 	principal := model.Principal{ActorType: "test", ActorID: "test"}
 	_, gray, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first", IdempotencyKey: "first"}, principal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server.auth.EdgeRouteIntentIdentityKeyring = edgeRouteIntentTestKeyring()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, tc := range []struct {
 		query  string
 		status int
@@ -94,9 +88,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 			revision++
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision, Topology: topology})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = state.CreatePlatformExpectedConsumerSet(set); err != nil {
 				t.Fatal(err)
 			}
@@ -108,18 +100,12 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 				keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-source-identity"}}
 				claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "test", Component: member.Component, NodeID: member.NodeID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}
 				token, err := platformcontrol.IssuePlatformComponentIdentity(keys, claims, now, time.Minute)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				claims, err = platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: revision, IssuedAt: now, Nonce: fmt.Sprintf("%032d", revision), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, ActualGeneration: child.Generation, LKGGeneration: child.Generation, ApplyStatus: "applied", ProbeStatus: "passed"}
 				h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err = state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
 					t.Fatal(err)
 				}
@@ -168,9 +154,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "dns", Keys: map[string]string{"dns": "synthetic-dns-serving-selection"}}
 		server.auth.PlatformComponentIdentityKeyring = keys
 		dnsToken, err := platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "dns-reader", Component: model.PlatformConsumerComponentDNSServer, NodeID: "dns-a", ScopeKey: "global", ArtifactKinds: []string{model.PlatformArtifactKindDNSAnswerBundle}}, time.Now().UTC(), time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		response := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/assignment?serving_only=true", dnsToken, nil)
 		var serving model.PlatformConsumerAssignmentResponse
 		mustDecodeJSON(t, response, &serving)
@@ -191,9 +175,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 	}
 	prepare(gray, "edge-group-test-a", true)
 	_, _, _, _, err = state.VerifyPlatformArtifactReleaseLKG(gray.ID, model.PlatformArtifactVerifyLKGRequest{FencingToken: gray.FencingToken, AllowInitialLKG: true, Reason: "verified initial gray", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{"synthetic-bootstrap"}}}, principal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// Without an applicable full release, unselected groups retain their
 	// existing executor cache; neither member nor standalone LKG is republished.
 	unselected := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test-b", token, nil)
@@ -206,9 +188,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 		readsDuringPromotion++
 		if full.ID == "" {
 			_, full, _, _, err = state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", IdempotencyKey: "full"}, principal)
-			if err != nil {
-				t.Fatal("full release failed", err)
-			}
+			mustNoErr(t, err)
 			prepare(full, "edge-group-test-a", false)
 		}
 		return state.GetPlatformArtifact(id)
@@ -219,9 +199,7 @@ func TestTrafficRouteSourceRequiresPreparedReleaseAndPreservesOtherGroups(t *tes
 	assertSource(full)
 	compiled = compile("next-candidate", "next.example.test")
 	_, newGray, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first", IdempotencyKey: "new-canary"}, principal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prepare(newGray, "edge-group-test-a", false)
 	assertSource(newGray)
 	server.bundleRevokedKeyIDs = append(server.bundleRevokedKeyIDs, compiled.RouteArtifact.Provenance.KeyID)

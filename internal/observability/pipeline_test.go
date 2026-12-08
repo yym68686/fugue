@@ -18,9 +18,7 @@ func mustReadQueuedEvent(t *testing.T, pipeline *Pipeline) Event {
 	t.Helper()
 	queued := <-pipeline.queue
 	var event Event
-	if err := json.Unmarshal(queued.payload, &event); err != nil {
-		t.Fatalf("decode queued event: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(queued.payload, &event))
 	return event
 }
 
@@ -682,9 +680,7 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 		MemoryLimitBytes: 1 << 20,
 		RetryMaxAttempts: 1,
 	}, nil)
-	if err := pipeline.Start(context.Background()); err != nil {
-		t.Fatalf("start telemetry pipeline: %v", err)
-	}
+	mustNoErr(t, pipeline.Start(context.Background()))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
@@ -705,9 +701,7 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 		"ttftMs":      240,
 	}
 	summaryJSON, err := json.Marshal(summary)
-	if err != nil {
-		t.Fatalf("marshal request summary: %v", err)
-	}
+	mustNoErr(t, err)
 	admissionSummary := map[string]any{
 		"decision":                        "reject",
 		"reason":                          "large_body_capacity_exhausted",
@@ -723,9 +717,7 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 		}},
 	}
 	admissionSummaryJSON, err := json.Marshal(admissionSummary)
-	if err != nil {
-		t.Fatalf("marshal admission summary: %v", err)
-	}
+	mustNoErr(t, err)
 	payload, err := json.Marshal(map[string]any{
 		"service": "sample-api-web-api",
 		"events": []map[string]any{{
@@ -776,18 +768,12 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 			"summary_json": string(admissionSummaryJSON),
 		}},
 	})
-	if err != nil {
-		t.Fatalf("marshal sample-app request summary envelope: %v", err)
-	}
+	mustNoErr(t, err)
 	req, err := http.NewRequest(http.MethodPost, receiver.URL+"/v1/logs", bytes.NewReader(payload))
-	if err != nil {
-		t.Fatalf("create telemetry request: %v", err)
-	}
+	mustNoErr(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := receiver.Client().Do(req)
-	if err != nil {
-		t.Fatalf("post telemetry request: %v", err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted {
 		body, _ := io.ReadAll(resp.Body)
@@ -825,9 +811,7 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 		t.Fatalf("complete request summary was rerouted as incomplete: %s", insert.body)
 	}
 	var row requestFactRow
-	if err := json.Unmarshal(bytes.TrimSpace(insert.body), &row); err != nil {
-		t.Fatalf("decode request_facts JSONEachRow body: %v\nbody=%s", err, insert.body)
-	}
+	mustNoErr(t, json.Unmarshal(bytes.TrimSpace(insert.body), &row))
 	if row.AppID != "app_zero_zero_contract" ||
 		row.PathTemplate != "/v1/tasks" ||
 		row.StatusCode != http.StatusServiceUnavailable ||
@@ -846,9 +830,7 @@ func TestOTLPHTTPReceiverExportsRequestAndAdmissionContractsToClickHouse(t *test
 		t.Fatalf("read admission app_events insert: %v", appInsert.err)
 	}
 	var appRow appEventRow
-	if err := json.Unmarshal(bytes.TrimSpace(appInsert.body), &appRow); err != nil {
-		t.Fatalf("decode app_events JSONEachRow body: %v\nbody=%s", err, appInsert.body)
-	}
+	mustNoErr(t, json.Unmarshal(bytes.TrimSpace(appInsert.body), &appRow))
 	if appRow.EventType != "large_body_admission_decision" ||
 		appRow.AppID != "app_ember_contract" ||
 		appRow.Severity != "warning" {
@@ -971,9 +953,7 @@ func TestEventFromLogLineDropsStructuredSecrets(t *testing.T) {
 		"level":         "info",
 		"Authorization": "Bearer secret",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	event, redacted := EventFromLogLine("unit", string(line))
 	if redacted == 0 {
 		t.Fatal("expected redaction")
@@ -1000,9 +980,7 @@ func TestBatchExporterFlushesByBytesBeforeRecordLimit(t *testing.T) {
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, BatchSize: 16, MemoryLimitBytes: 32 << 10}, nil)
 	exporter := byteBoundTestExporter{batches: make(chan []Event, 10)}
 	p.exporter = exporter
-	if err := p.Start(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, p.Start(t.Context()))
 	defer p.Stop(context.Background())
 	for i := 0; i < 8; i++ {
 		if !p.Ingest(t.Context(), Event{Kind: EventKindLog, Message: strings.Repeat("x", 2100)}) {

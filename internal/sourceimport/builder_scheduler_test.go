@@ -30,9 +30,7 @@ func TestFormatKubeTimestampUsesMicrosecondPrecision(t *testing.T) {
 	}
 
 	parsed, err := time.Parse("2006-01-02T15:04:05.000000Z07:00", formatted)
-	if err != nil {
-		t.Fatalf("parse formatted timestamp: %v", err)
-	}
+	mustNoErr(t, err)
 	if !parsed.UTC().Equal(time.Date(2026, time.March, 24, 12, 34, 56, 123456000, time.UTC)) {
 		t.Fatalf("unexpected parsed time: %s", parsed.UTC().Format(time.RFC3339Nano))
 	}
@@ -57,9 +55,7 @@ func TestSelectBuilderCandidatesLightPrefersHigherOverallHeadroom(t *testing.T) 
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{
 		builderTestNode("higher-headroom", "higher-headroom", policy, "4000m", "16Gi", "20Gi", "200m", "12Gi", "2Gi"),
@@ -79,9 +75,7 @@ func TestSelectBuilderCandidatesHeavyPrefersHigherOverallHeadroom(t *testing.T) 
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{
 		builderTestNode("higher-headroom", "higher-headroom", policy, "4000m", "16Gi", "20Gi", "200m", "11Gi", "2Gi"),
@@ -102,9 +96,7 @@ func TestBuilderDemandForProfileUsesRequestedResourcesWhenPresent(t *testing.T) 
 	policy := defaultBuilderPodPolicy()
 
 	lightDemand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("light builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 	if lightDemand.CPUMilli != parseBuilderCPUMilli("250m") {
 		t.Fatalf("expected light cpu demand 250m, got %dm", lightDemand.CPUMilli)
 	}
@@ -116,9 +108,7 @@ func TestBuilderDemandForProfileUsesRequestedResourcesWhenPresent(t *testing.T) 
 	}
 
 	heavyDemand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("heavy builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 	if heavyDemand.CPUMilli != parseBuilderCPUMilli("250m") {
 		t.Fatalf("expected heavy cpu demand 250m, got %dm", heavyDemand.CPUMilli)
 	}
@@ -135,9 +125,7 @@ func TestEscalatedBuilderDemandReservesOOMMemoryTier(t *testing.T) {
 
 	policy := builderPodPolicyForRetryCounts(defaultBuilderPodPolicy(), builderWorkloadProfileHeavy, 1, 0)
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 	if demand.MemoryBytes != parseBuilderBytes("512Mi") {
 		t.Fatalf("expected OOM escalation to retain the dynamic 512Mi admission floor, got %d bytes", demand.MemoryBytes)
 	}
@@ -191,9 +179,7 @@ func TestEscalatedBuilderDemandReservesEphemeralTier(t *testing.T) {
 
 	policy := builderPodPolicyForRetryCounts(defaultBuilderPodPolicy(), builderWorkloadProfileHeavy, 0, 1)
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 	if demand.EphemeralBytes != parseBuilderBytes("12Gi") {
 		t.Fatalf("expected escalated builder to reserve 12Gi ephemeral storage, got %d bytes", demand.EphemeralBytes)
 	}
@@ -205,9 +191,7 @@ func TestSelectBuilderCandidatesExcludesNodesBelowReservedDemand(t *testing.T) {
 	policy := builderPodPolicyForRetryCounts(defaultBuilderPodPolicy(), builderWorkloadProfileHeavy, 1, 0)
 	policy.HeavyMemoryMinimum = "8Gi"
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{
 		builderTestNode("too-small", "too-small", policy, "4000m", "10Gi", "20Gi", "0", "1Gi", "0"),
 		builderTestNode("fits", "fits", policy, "4000m", "16Gi", "20Gi", "0", "1Gi", "0"),
@@ -223,9 +207,7 @@ func TestSelectBuilderCandidatesReservationsReduceHeadroom(t *testing.T) {
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{
 		builderTestNode("medium-a", "medium-a", policy, "3000m", "8Gi", "8Gi", "0", "0", "0"),
@@ -253,9 +235,7 @@ func TestSelectBuilderCandidatesFallsBackWhenNoBuildPoolLabelsExist(t *testing.T
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	snapshots := []builderNodeSnapshot{
 		{
@@ -293,9 +273,7 @@ func TestSelectBuilderCandidatesFallbackExcludesTenantScopedNodes(t *testing.T) 
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	snapshots := []builderNodeSnapshot{
 		builderTestNodeWithFS("shared-a", "shared-a", policy, "2000m", "8Gi", "10Gi", "18Gi", "0", "0", "0"),
@@ -334,9 +312,7 @@ func TestSelectBuilderCandidatesIncludesExplicitBuildPoolTenantScopedNodes(t *te
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	shared := builderTestNode("shared-a", "shared-a", policy, "4000m", "16Gi", "24Gi", "250m", "1536Mi", "3Gi")
 	alicehk2 := builderTestNode("alicehk2", "fortedrape8", policy, "4000m", "16Gi", "30Gi", "250m", "768Mi", "2Gi")
@@ -359,9 +335,7 @@ func TestSelectBuilderCandidatesIncludesInternalSharedPoolManagedOwnedNodesWitho
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	sharedPoolNode := builderTestNode("alicehk2", "fortedrape8", policy, "4000m", "8Gi", "30Gi", "250m", "768Mi", "2Gi")
 	delete(sharedPoolNode.Labels, policy.BuildNodeLabelKey)
@@ -383,9 +357,7 @@ func TestSelectBuilderCandidatesRanksSharedNodesAheadOfExhaustedBuildPoolNodes(t
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	exhaustedBuilder := builderTestNode("alicehk2", "fortedrape8", policy, "2000m", "4Gi", "12Gi", "1800m", "3500Mi", "10Gi")
 	sharedFallback := builderTestNode("gcp2", "instance-20260322-112431", policy, "4000m", "8Gi", "20Gi", "250m", "1Gi", "2Gi")
@@ -405,9 +377,7 @@ func TestSelectBuilderCandidatesFiltersByRequiredNodeLabels(t *testing.T) {
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	tokyo := builderTestNode("tokyo-a", "tokyo-a", policy, "2000m", "8Gi", "10Gi", "0", "0", "0")
 	tokyo.Labels[runtime.RegionLabelKey] = "ap-northeast-1"
@@ -436,9 +406,7 @@ func TestSelectBuilderCandidatesExcludesUntoleratedNoScheduleTaints(t *testing.T
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	node := builderTestNode("builder-a", "builder-a", policy, "2000m", "8Gi", "10Gi", "0", "0", "0")
 	node.Taints = []builderKubeNodeTaint{
@@ -464,9 +432,7 @@ func TestSelectBuilderCandidatesAllowsConfiguredTolerations(t *testing.T) {
 		},
 	}
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	node := builderTestNode("builder-a", "builder-a", policy, "2000m", "8Gi", "10Gi", "0", "0", "0")
 	node.Taints = []builderKubeNodeTaint{
@@ -484,9 +450,7 @@ func TestSelectBuilderCandidatesUsesFilesystemAvailabilityForEphemeralHeadroom(t
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileLight)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileLight, demand, []builderNodeSnapshot{
 		builderTestNodeWithFS("gcp1", "gcp1", policy, "2000m", "4Gi", "9140Mi", "18Gi", "484m", "1500Mi", "20Mi"),
@@ -605,9 +569,7 @@ func TestSelectBuilderCandidatesHeavyAllowsSharedFourGiNodesWithModerateHeadroom
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	candidates := selectBuilderCandidates(policy, builderWorkloadProfileHeavy, demand, []builderNodeSnapshot{
 		builderTestNode("fortedrape8", "fortedrape8", policy, "2", "16Gi", "40Gi", "162m", "2Gi", "0"),
@@ -636,9 +598,7 @@ func TestBuildBuildpacksJobObjectPlacementOverridesGenericAffinity(t *testing.T)
 			PreferredHostname:  "host-b",
 		},
 	})
-	if err != nil {
-		t.Fatalf("build buildpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	nodeAffinity := podSpec["affinity"].(map[string]any)["nodeAffinity"].(map[string]any)
@@ -706,9 +666,7 @@ func TestLoadNodeSnapshotsSkipsUnavailableNodeSummaries(t *testing.T) {
 	}
 
 	snapshots, err := scheduler.loadNodeSnapshots(context.Background())
-	if err != nil {
-		t.Fatalf("load node snapshots: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(snapshots) != 1 {
 		t.Fatalf("expected 1 snapshot after skipping unavailable summary, got %d", len(snapshots))
 	}
@@ -802,9 +760,7 @@ func TestHeavyBuilderBudgetUsesPhysicalSafetyAndRequestHeadroomAsSeparateCeiling
 			reserved := []builderReservation{{Demand: builderResourceDemand{MemoryBytes: parseBuilderBytes(test.reservation)}}}
 			available := builderAvailableResources(node, reserved, builderSafetyBuffer(node.Allocatable, builderWorkloadProfileHeavy))
 			demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if got := builderDemandFits(available, demand); got != test.fits {
 				t.Fatalf("expected fits=%t, got fits=%t for available=%+v", test.fits, got, available)
 			}
@@ -867,9 +823,7 @@ func TestInspectPlacementReportsReservationsLocksAndNodeReasons(t *testing.T) {
 
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatalf("builder demand: %v", err)
-	}
+	mustNoErr(t, err)
 	nodeA := builderTestKubeNode("node-a", "host-a", policy)
 	nodeB := builderTestKubeNode("node-b", "host-b", policy)
 	delete(nodeB.Metadata.Labels, policy.BuildNodeLabelKey)
@@ -942,9 +896,7 @@ func TestInspectPlacementReportsReservationsLocksAndNodeReasons(t *testing.T) {
 	}
 
 	report, err := scheduler.inspectPlacement(context.Background(), model.AppBuildStrategyDockerfile)
-	if err != nil {
-		t.Fatalf("inspect placement: %v", err)
-	}
+	mustNoErr(t, err)
 	if report.Profile != "heavy" {
 		t.Fatalf("expected heavy profile, got %+v", report)
 	}
@@ -999,12 +951,8 @@ func TestTryAcquireNodeLockCreateUsesMicrosecondPrecision(t *testing.T) {
 			http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
 		case r.Method == http.MethodPost && r.URL.Path == "/apis/coordination.k8s.io/v1/namespaces/fugue-system/leases":
 			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Fatalf("read request body: %v", err)
-			}
-			if err := json.Unmarshal(body, &created); err != nil {
-				t.Fatalf("decode lease body: %v", err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, json.Unmarshal(body, &created))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(body)
 		default:
@@ -1022,9 +970,7 @@ func TestTryAcquireNodeLockCreateUsesMicrosecondPrecision(t *testing.T) {
 	}
 
 	acquired, err := scheduler.tryAcquireNodeLock(context.Background(), "node-a", "job-a")
-	if err != nil {
-		t.Fatalf("try acquire node lock: %v", err)
-	}
+	mustNoErr(t, err)
 	if !acquired {
 		t.Fatalf("expected lock acquisition to succeed")
 	}
@@ -1053,12 +999,8 @@ func TestUpsertReservationUpdateUsesMicrosecondPrecision(t *testing.T) {
 			}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/apis/coordination.k8s.io/v1/namespaces/fugue-system/leases/reservation-a":
 			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Fatalf("read request body: %v", err)
-			}
-			if err := json.Unmarshal(body, &updated); err != nil {
-				t.Fatalf("decode lease body: %v", err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, json.Unmarshal(body, &updated))
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(body)
 		default:
@@ -1081,9 +1023,7 @@ func TestUpsertReservationUpdateUsesMicrosecondPrecision(t *testing.T) {
 		reservationLeaseDuration: 2 * time.Minute,
 	}
 
-	if err := scheduler.upsertReservation(context.Background(), "reservation-a", "node-a", scheduler.demand); err != nil {
-		t.Fatalf("upsert reservation: %v", err)
-	}
+	mustNoErr(t, scheduler.upsertReservation(context.Background(), "reservation-a", "node-a", scheduler.demand))
 	assertMicrosecondKubeTimestamp(t, updated.Spec.AcquireTime)
 	assertMicrosecondKubeTimestamp(t, updated.Spec.RenewTime)
 }
@@ -1207,7 +1147,5 @@ func writeBuilderTestJSON(t *testing.T, w http.ResponseWriter, value any) {
 	t.Helper()
 
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(value); err != nil {
-		t.Fatalf("encode response: %v", err)
-	}
+	mustNoErr(t, json.NewEncoder(w).Encode(value))
 }

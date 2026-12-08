@@ -17,15 +17,11 @@ func cachedProjectionFixture(t testing.TB) (model.PlatformArtifact, model.Platfo
 		req.Policy.TrafficRolloutCohorts = append(req.Policy.TrafficRolloutCohorts, TrafficRolloutCohort{ID: fmt.Sprintf("cohort-%s%d", strings.Repeat("a", 80), i), EdgeGroupIDs: []string{"cell-a"}})
 	}
 	out, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent, child := out.ReleaseArtifact, out.RouteArtifact
 	// Exercise the same generic JSON tree returned by PostgreSQL.
 	raw, _ := json.Marshal(child.Content)
-	if err := json.Unmarshal(raw, &child.Content); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &child.Content))
 	parent.ScopeKey, child.ScopeKey = parent.Scope.Key, child.Scope.Key
 	return parent, child
 }
@@ -34,9 +30,7 @@ func TestTrafficProjectionCacheChecksActualPolicyAndBindings(t *testing.T) {
 	for _, scenario := range []string{"child scope", "parent scope", "parent kind", "parent generation", "parent policy digest", "child policy digest", "child topology digest", "unknown policy field", "missing policy", "parent cohort", "parent membership"} {
 		t.Run(scenario, func(t *testing.T) {
 			parent, child := cachedProjectionFixture(t)
-			if err := ValidateTrafficCohortProjection(parent, child); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, ValidateTrafficCohortProjection(parent, child))
 			raw, _ := json.Marshal(child.Content["policy"])
 			key, ok := trafficProjectionKey(parent, child, raw)
 			if !ok || !trafficProjectionCached(key) {
@@ -93,9 +87,7 @@ func TestTrafficProjectionCacheConcurrentAndBounded(t *testing.T) {
 	wg.Wait()
 	for i := 0; i < 300; i++ {
 		child.ID = fmt.Sprintf("artifact-%d", i)
-		if err := ValidateTrafficCohortProjection(parent, child); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, ValidateTrafficCohortProjection(parent, child))
 	}
 	trafficProjectionValidations.Lock()
 	defer trafficProjectionValidations.Unlock()

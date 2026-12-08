@@ -39,16 +39,12 @@ func TestQualityDNSPrimarySinceComesFromAnsweredPhysicalArtifact(t *testing.T) {
 			}
 			var err error
 			state, err = buildDNSServingState(state.record, payload, "route", "dns-a", "edge-group-a", state.facts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			request := new(dns.Msg)
 			request.SetQuestion("target.example.test.", dns.TypeA)
 			receipt := captureDecision(t, state, request, "198.51.100.2:1234", now)
 			evidence, err := QualityEvidenceFromDNSDecision(receipt, now, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if name == "signed_primary" || name == "preserved_order" {
 				if evidence.PrimarySince == nil || !evidence.PrimarySince.Equal(primarySince) {
 					t.Fatal("lost signed assignment history", evidence)
@@ -65,9 +61,7 @@ func TestPhysicalSelectionPrimarySinceValidationAndClone(t *testing.T) {
 	selection := physicalSelectionTestRecord(now).AnswerPolicy.PhysicalSelection
 	primarySince := now.Add(-time.Minute)
 	selection.PrimarySince = &primarySince
-	if err := model.ValidateDNSPhysicalSelection(selection); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, model.ValidateDNSPhysicalSelection(selection))
 	clone := model.CloneDNSPhysicalSelection(selection)
 	*clone.PrimarySince = now.Add(time.Second)
 	if !selection.PrimarySince.Equal(primarySince) || model.ValidateDNSPhysicalSelection(clone) == nil {
@@ -126,9 +120,7 @@ func TestQualityDNSBindingRejectsFailedWritesAndTampering(t *testing.T) {
 func TestCapturedDNSQualityRevalidationKeepsOriginalProofTimeAndCurrentFreshnessBound(t *testing.T) {
 	receipt, capturedAt := qualityEvidenceFixture(t)
 	original, err := QualityEvidenceFromDNSDecision(receipt, capturedAt, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	later := capturedAt.Add(31 * time.Second)
 	if _, err := QualityEvidenceFromDNSDecision(receipt, later, time.Minute); err == nil {
 		t.Fatal("current readiness incorrectly admitted an expired proof")

@@ -24,14 +24,10 @@ func businessSelectionRecord(t *testing.T, now time.Time) model.EdgeDNSRecord {
 	receipt, err := edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api",
 		Candidates: []edgequality.Candidate{{EdgeID: "edge-a", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now},
 			{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	selection.Version = model.DNSPhysicalBusinessSelectionVersion
 	selection.BusinessAllocation = &model.DNSBusinessAllocation{Policy: policy, State: receipt.Decision.State, ValidUntil: receipt.Decision.ValidUntil, ReceiptDigest: receipt.Digest}
-	if err := model.ValidateDNSPhysicalSelection(selection); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, model.ValidateDNSPhysicalSelection(selection))
 	return record
 }
 
@@ -51,15 +47,11 @@ func TestUnifiedDNSSeparatesExplorationAndQualityAcrossExecutors(t *testing.T) {
 	receipt, err := edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api", Candidates: []edgequality.Candidate{
 		{EdgeID: "edge-a", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now},
 		{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	selection.PrimarySince = &receipt.Decision.State.Unified.PrimarySince
 	for _, nodeID := range []string{"dns-a", "dns-b"} {
 		selection.BusinessAllocation = &model.DNSBusinessAllocation{ExecutionNodeID: nodeID, Policy: policy, State: receipt.Decision.State, ReceiptDigest: receipt.Digest, ValidUntil: receipt.Decision.ValidUntil}
-		if err := model.ValidateDNSPhysicalSelection(selection); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, model.ValidateDNSPhysicalSelection(selection))
 		counts, kinds := map[string]int{}, map[string]int{}
 		for bucket := 0; bucket < 10000; bucket++ {
 			ordered, decision := edgeDNSOrderedCandidatesWithDecision(record, businessBucketHint(bucket), now, false)
@@ -191,9 +183,7 @@ func TestBusinessDNSRealReceiptReplaysAndRetainsBaselineIdentity(t *testing.T) {
 		}
 	}
 	state, err := buildDNSServingState(state.record, payload, "route", "dns-a", "edge-group-a", state.facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	query := new(dns.Msg)
 	query.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, query, "198.51.100.2:1234", now)
@@ -202,9 +192,7 @@ func TestBusinessDNSRealReceiptReplaysAndRetainsBaselineIdentity(t *testing.T) {
 		t.Fatal("business DNS receipt failed replay", replayed, err)
 	}
 	var input dnsDecisionReplay
-	if err := json.Unmarshal(receipt.ReplayInput, &input); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(receipt.ReplayInput, &input))
 	found := false
 	for _, stage := range input.Stages {
 		for _, selection := range stage.Selections {

@@ -15,9 +15,7 @@ func TestServicePostgresImageMigrationDefaultsToReadOnlyPlan(t *testing.T) {
 		case "/v1/backing-services":
 			w.Write([]byte(resizeServiceListJSON))
 		case "/v1/backing-services/svc_pg/migrate-image":
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 			w.Write([]byte(`{"dry_run":true,"plan":{"service_id":"svc_pg","app_id":"app_123","ownership":"independent","target_image":"verified","config_hash":"config-hash","requires_downtime":true,"live_preflight_pending":true,"stages":[]}}`))
 		default:
 			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -25,16 +23,12 @@ func TestServicePostgresImageMigrationDefaultsToReadOnlyPlan(t *testing.T) {
 	}))
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "service", "postgres", "migrate-image", "main-db"}, &stdout, &stderr); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "service", "postgres", "migrate-image", "main-db"}, &stdout, &stderr))
 	if request.Apply || request.Acknowledge || request.Expected != "" {
 		t.Fatalf("default plan requested mutation: %+v", request)
 	}
 	var response postgresImageMigrationResponse
-	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &response))
 	if !response.DryRun || response.Operation != nil || response.Plan.Ownership != "independent" || response.Plan.AppID != "app_123" {
 		t.Fatal("plan returned an operation")
 	}

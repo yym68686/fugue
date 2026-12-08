@@ -15,9 +15,7 @@ import (
 func TestDNSDynamicSourceIdenticalVerifiedRenewal(t *testing.T) {
 	state, child := dnsSourceObservationFixture(t, true)
 	previous, err := platformconfig.DecodePreviousTrafficPublication(child)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state.PlatformArtifacts = append(state.PlatformArtifacts, previous.DNS)
 	if err = validateCellDNSReferencesInState(&state, child, celldns.Keys()); err != nil {
 		t.Fatal("baseline invalid", err)
@@ -44,9 +42,7 @@ func TestDNSDynamicSourceIdenticalVerifiedRenewal(t *testing.T) {
 		}
 	}
 	err = validateCellDNSReferencesInState(&state, child, celldns.Keys())
-	if err != nil {
-		t.Fatalf("same immutable verified artifact renewal blocked DNS: %v", err)
-	}
+	mustNoErr(t, err)
 }
 
 // Advance a signed source to a different immutable parent and route/TLS
@@ -55,9 +51,7 @@ func advancedDNSRouteSource(t *testing.T, p platformconfig.PreviousTrafficPublic
 	t.Helper()
 	raw, _ := json.Marshal(p)
 	var next platformconfig.PreviousTrafficPublicationInput
-	if err := json.Unmarshal(raw, &next); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &next))
 	generation := p.Parent.Generation + "-next"
 	for _, a := range []*model.PlatformArtifact{&next.Route, &next.TLS, &next.DNS} {
 		a.Metadata["release_set_generation"] = generation
@@ -85,9 +79,7 @@ func TestDNSDynamicSourceAdvanceAndHistoricalBoundaries(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			state, child := dnsSourceObservationFixture(t, true)
 			previous, err := platformconfig.DecodePreviousTrafficPublication(child)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			state.PlatformArtifacts = append(state.PlatformArtifacts, previous.DNS)
 			artifacts, next := advancedDNSRouteSource(t, *previous)
 			state.PlatformArtifacts = append(state.PlatformArtifacts, artifacts...)
@@ -101,9 +93,7 @@ func TestDNSDynamicSourceAdvanceAndHistoricalBoundaries(t *testing.T) {
 					lane.Version++
 				}
 			}
-			if err := validateCellDNSReferencesInState(&state, child, celldns.Keys()); err != nil {
-				t.Fatal("approved producer advance blocked DNS", err)
-			}
+			mustNoErr(t, validateCellDNSReferencesInState(&state, child, celldns.Keys()))
 			original := &state.PlatformArtifactReleases[i]
 			current := &state.PlatformArtifactReleases[len(state.PlatformArtifactReleases)-1]
 			switch scenario {
@@ -119,9 +109,7 @@ func TestDNSDynamicSourceAdvanceAndHistoricalBoundaries(t *testing.T) {
 				child = celldns.Compile(t, req).DNSArtifact
 			case "failed source retains LKG":
 				current.VerificationState = model.PlatformArtifactVerificationStateFailed
-				if err := validateCellDNSReferencesInState(&state, child, celldns.Keys()); err != nil {
-					t.Fatal("failed candidate invalidated positive LKG", err)
-				}
+				mustNoErr(t, validateCellDNSReferencesInState(&state, child, celldns.Keys()))
 				return
 			case "missing history":
 				original.ID = "missing"

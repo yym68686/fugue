@@ -44,20 +44,14 @@ func TestStaticEdgeObservationTransportOverrideIncludesPeers(t *testing.T) {
 	peer.Name, peer.EdgeID, peer.SSHHost = "peer-context", "peer-edge", "peer-alias"
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "unexpected-ssh")
-	if err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf called > \"$OBS_SSH_SENTINEL\"\nexit 73\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\nprintf called > \"$OBS_SSH_SENTINEL\"\nexit 73\n"), 0700))
 	t.Setenv("OBS_SSH_SENTINEL", marker)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FUGUE_STATIC_EDGE_CONTEXT_FILE", filepath.Join(dir, "contexts.json"))
-	if err := saveStaticEdgeContexts(staticEdgeContextFile{SchemaVersion: 1, Contexts: []staticEdgeContext{cfg, peer}}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, saveStaticEdgeContexts(staticEdgeContextFile{SchemaVersion: 1, Contexts: []staticEdgeContext{cfg, peer}}))
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"--json", "static-edge", "requests", "explain", cfg.Name, "--request-id", "fixture-request", "--peer", peer.Name, "--transport", "mtls"}, &out, &stderr)
-	if err != nil {
-		t.Fatalf("explicit mTLS must apply to both independent contexts: %v; %s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if calls.Load() != 2 {
 		t.Fatalf("expected two mTLS requests, got %d", calls.Load())
 	}
@@ -109,24 +103,16 @@ func TestStaticEdgeExportReceiptCountsAllSavedPeerRecords(t *testing.T) {
 	cfg.ManagerURL, peer.ManagerURL = server.URL, server.URL
 	dir := t.TempDir()
 	t.Setenv("FUGUE_STATIC_EDGE_CONTEXT_FILE", filepath.Join(dir, "contexts.json"))
-	if err := saveStaticEdgeContexts(staticEdgeContextFile{SchemaVersion: 1, Contexts: []staticEdgeContext{cfg, peer}}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, saveStaticEdgeContexts(staticEdgeContextFile{SchemaVersion: 1, Contexts: []staticEdgeContext{cfg, peer}}))
 	file := filepath.Join(dir, "evidence.json")
 	var stdout, stderr bytes.Buffer
-	if err := runWithStreams([]string{"--json", "static-edge", "requests", "export", cfg.Name, "--request-id", "request-fixture", "--peer", peer.Name, "--transport", "mtls", "--file", file}, &stdout, &stderr); err != nil {
-		t.Fatal(err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--json", "static-edge", "requests", "export", cfg.Name, "--request-id", "request-fixture", "--peer", peer.Name, "--transport", "mtls", "--file", file}, &stdout, &stderr))
 	var receipt struct {
 		Records int `json:"records"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &receipt))
 	raw, err := os.ReadFile(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var saved struct {
 		Results []o.Result `json:"results"`
 	}

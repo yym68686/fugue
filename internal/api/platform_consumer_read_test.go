@@ -23,9 +23,7 @@ func TestConsumerArtifactReadsAreRequestScopedAndDoNotCacheFailures(t *testing.T
 	}
 	read := newConsumerArtifactReader(load)
 	first, err := read(" child ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	second, err := read("child")
 	if err != nil || !reflect.DeepEqual(first, second) || calls != 1 {
 		t.Fatal("duplicate read not eliminated", calls, err)

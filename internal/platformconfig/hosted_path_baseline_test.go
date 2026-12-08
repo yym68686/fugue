@@ -104,7 +104,5 @@ func (r *RouteIntent) RecordOriginForTest(t *testing.T, path, runtime string) {
 	r.RuntimeID = runtime
 	var err error
 	r.OriginRef, err = OriginObservationRef(r.Hostname, path, r.AppID, r.RuntimeID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }

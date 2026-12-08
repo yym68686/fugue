@@ -78,9 +78,7 @@ func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
 	})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	evictedPod := fakePod("demo-7c9d89d4c6-old", "Failed", time.Date(2026, 4, 16, 0, 0, 0, 0, time.UTC), containerName)
@@ -193,10 +191,7 @@ func TestGetAppDiagnosisExplainsEvictionVolumeAffinityChain(t *testing.T) {
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -232,9 +227,7 @@ func TestGetAppDiagnosisCountsOnlyActivePodsWhenReadyReplicaExists(t *testing.T)
 		RuntimeID: "runtime_managed_shared",
 	})
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	evictedPod := fakePod("demo-old", "Failed", time.Date(2026, 4, 16, 0, 0, 0, 0, time.UTC), containerName)
@@ -267,10 +260,7 @@ func TestGetAppDiagnosisCountsOnlyActivePodsWhenReadyReplicaExists(t *testing.T)
 		}),
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -297,9 +287,7 @@ func TestGetAppDiagnosisPrefersCurrentImagePullFailureOverHistoricalEviction(t *
 		RuntimeID: "runtime_managed_shared",
 	})
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	evictedPod := fakePod("demo-old", "Failed", time.Date(2026, 4, 16, 0, 0, 0, 0, time.UTC), containerName)
@@ -323,10 +311,7 @@ func TestGetAppDiagnosisPrefersCurrentImagePullFailureOverHistoricalEviction(t *
 		return fake, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -354,9 +339,7 @@ func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
 	})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	pod := fakePod("demo-ready", "Running", time.Date(2026, 7, 5, 0, 1, 0, 0, time.UTC), containerName)
@@ -443,10 +426,7 @@ func TestGetAppDiagnosisIncludesStrictDrainEvidence(t *testing.T) {
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -546,9 +526,7 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPTimeout(t *testing.T) {
 		RuntimeID: "runtime_managed_shared",
 	})
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
@@ -574,10 +552,7 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPTimeout(t *testing.T) {
 		}),
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -616,9 +591,7 @@ func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *tes
 		},
 	})
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
@@ -638,10 +611,7 @@ func TestGetAppDiagnosisTreatsRestrictedIngressProbeFailureAsInconclusive(t *tes
 		}),
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -673,9 +643,7 @@ func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) 
 		},
 	})
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
@@ -695,10 +663,7 @@ func TestGetAppDiagnosisExplainsEstablishedTCPWithoutHTTPResponse(t *testing.T) 
 		}),
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -752,9 +717,7 @@ func TestGetAppDiagnosisKeepsHealthzTimeoutWhenRootResponds(t *testing.T) {
 		RuntimeID: "runtime_managed_shared",
 	})
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
@@ -788,10 +751,7 @@ func TestGetAppDiagnosisKeepsHealthzTimeoutWhenRootResponds(t *testing.T) {
 		}),
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -815,9 +775,7 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPHealthFailure(t *testing.T) {
 		RuntimeID: "runtime_managed_shared",
 	})
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	readyPod := fakePod("demo-ready", "Running", time.Date(2026, 4, 16, 0, 1, 0, 0, time.UTC), containerName)
@@ -848,10 +806,7 @@ func TestGetAppDiagnosisDetectsReadyPodHTTPHealthFailure(t *testing.T) {
 		}),
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -880,9 +835,7 @@ func TestGetAppDiagnosisIncludesCrashLogSnippetForPodFailure(t *testing.T) {
 	})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	pod := fakePod("demo-crash", "Running", time.Date(2026, 4, 16, 0, 2, 0, 0, time.UTC), containerName)
@@ -914,10 +867,7 @@ func TestGetAppDiagnosisIncludesCrashLogSnippetForPodFailure(t *testing.T) {
 		return fake, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`
@@ -943,9 +893,7 @@ func TestGetAppDiagnosisClassifiesServiceProcessExit(t *testing.T) {
 	})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	pod := fakePod("demo-exited", "Succeeded", time.Date(2026, 4, 16, 0, 3, 0, 0, time.UTC), containerName)
@@ -966,10 +914,7 @@ func TestGetAppDiagnosisClassifiesServiceProcessExit(t *testing.T) {
 		return fake, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis appDiagnosis `json:"diagnosis"`

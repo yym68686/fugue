@@ -10,32 +10,18 @@ import (
 
 func TestMachineEdgeEnrollmentPreservesTenantAccessAndRejectsAuthorityMigration(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("enrollment fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "enrollment fixture")
 	_, secret, err := s.CreateNodeKey(tenant.ID, "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, runtime, err := s.BootstrapClusterNode(secret, "node-new", "https://node.example.test", nil, "node-new", "fixture-fingerprint")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	machine, err := s.GetMachineByClusterNodeName(runtime.ClusterNodeName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy := machine.Policy
 	policy.AllowEdge = true
 	for range 2 {
 		got, err := s.SetMachineEdgePolicyByClusterNodeName(runtime.ClusterNodeName, policy, "edge-group-fixture")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if got.Labels[runtimepkg.EdgeGroupIDLabelKey] != "edge-group-fixture" || got.Labels[runtimepkg.EdgeWorkloadLabelKey] != "dynamic" || !reflect.DeepEqual(got.Policy, policy) || got.TenantID != tenant.ID || got.RuntimeID != runtime.ID {
 			t.Fatalf("enrollment changed identity or role intent: %+v", got)
 		}
@@ -55,9 +41,7 @@ func TestMachineEdgeEnrollmentPreservesTenantAccessAndRejectsAuthorityMigration(
 		t.Fatal("rejected enrollment changed saved machine")
 	}
 	gotRuntime, err := s.GetRuntime(runtime.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if gotRuntime.AccessMode != model.RuntimeAccessModePrivate || gotRuntime.PoolMode != model.RuntimePoolModeDedicated {
 		t.Fatalf("changed tenant access: %+v", gotRuntime)
 	}

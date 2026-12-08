@@ -58,9 +58,7 @@ func TestRunAppDiagnoseShowsSchedulingRootCause(t *testing.T) {
 		"--token", "token",
 		"app", "diagnose", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app diagnose: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -208,9 +206,7 @@ func TestRunAdminClusterNodeInspectShowsHostEvidence(t *testing.T) {
 		"--token", "token",
 		"admin", "cluster", "node", "inspect", "gcp1",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin cluster node inspect: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -248,9 +244,7 @@ func TestRunAdminClusterNodeCommandsRequestOnlyTheirScope(t *testing.T) {
 			}))
 			defer server.Close()
 			var stdout, stderr bytes.Buffer
-			if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "node", scope, "fixture", "--json"}, &stdout, &stderr); err != nil {
-				t.Fatalf("run %s diagnosis: %v", scope, err)
-			}
+			mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "node", scope, "fixture", "--json"}, &stdout, &stderr))
 		})
 	}
 }
@@ -304,9 +298,7 @@ func TestRunAdminUsersResolveShowsWorkspaceMapping(t *testing.T) {
 		"--token", "token",
 		"admin", "users", "resolve", "user@example.com",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin users resolve: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{

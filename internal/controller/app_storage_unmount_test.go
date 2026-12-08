@@ -28,9 +28,7 @@ func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
 		},
 	}}
 	want, _, err := model.AppSpecWithoutPersistentMount(app.Spec, "/config")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate := app
 	candidate.Spec = want
 	candidate.Spec.StorageUnmountOperationID = "op_unmount"
@@ -54,12 +52,8 @@ func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
 					continue
 				}
 				data, err := json.Marshal(object)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := json.Unmarshal(data, out); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
+				mustNoErr(t, json.Unmarshal(data, out))
 			}
 			if service.Name == "" || live.Name != name {
 				t.Fatalf("missing canonical workload: %q, %q", live.Name, service.Name)
@@ -87,16 +81,12 @@ func TestStorageUnmountPreservesLiveServiceFence(t *testing.T) {
 				t.Fatalf("expected current fence %q, got %q: %v", epoch, got, err)
 			}
 			desired, err := s.renderStorageUnmountDeployment(candidate, scheduling, live, got)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			podLabels := objectStringMapValue(nestedObjectValue(desired, "spec", "template", "metadata", "labels"))
 			if podLabels[runtime.FugueLabelFenceEpoch] != epoch {
 				t.Fatalf("Pod fence label did not match the lease")
 			}
-			if err := verifyStorageUnmountServices(ctx, client, ns, service.Name, podLabels); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, verifyStorageUnmountServices(ctx, client, ns, service.Name, podLabels))
 			if epoch != "" {
 				if _, err := s.renderStorageUnmountDeployment(candidate, scheduling, live, ""); err == nil {
 					t.Fatal("a candidate without the fence matched the live deployment")
@@ -230,9 +220,7 @@ func TestStorageUnmountHoldAndRetirementAreFencedWrites(t *testing.T) {
 		replicas, surge, unavailable float64
 	}{{true, 2, 0, 1}, {false, 1, 1, 0}} {
 		intent := storageUnmountTransition{OperationID: "exact-op", RetireAllowed: !tc.paused}
-		if err := setStorageUnmountDeploymentPaused(context.Background(), c, "/deployment", dep, intent, tc.paused); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, setStorageUnmountDeploymentPaused(context.Background(), c, "/deployment", dep, intent, tc.paused))
 		patch := <-patches
 		if len(patch) != 6 || patch[0]["op"] != "test" || patch[0]["value"] != "dep-uid" ||
 			patch[1]["op"] != "test" || patch[1]["value"] != "7" || patch[3]["path"] != "/spec/paused" || patch[3]["value"] != tc.paused ||

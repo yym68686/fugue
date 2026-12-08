@@ -30,9 +30,7 @@ func TestHostedDNSFlattenObservationFencesConcurrentIntent(t *testing.T) {
 	changedIntent.FlattenTarget = "new.example.net"
 	changedIntent.TTL = 420
 	changedIntent, err := s.PutDNSRecord(zone, changedIntent, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// The exact current revision accepts derived answers without receiving
 	// authority to apply any user fields copied into the observation.
 	result.Values = []string{"other.example.net"}
@@ -58,9 +56,7 @@ $1,$2,$3,$4,$5,$6,'["1.1.1.1"]'::jsonb,'[]'::jsonb,$7,$8,$9,'','')`,
 		t.Fatalf("current answer did not commit: changed=%t err=%v", changed, err)
 	}
 	current, err := s.GetDNSRecord(zone.ID, record.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if current.TTL != 420 || current.FlattenTarget != "new.example.net" ||
 		len(current.FlattenedA) != 1 || current.FlattenedA[0] != "1.1.1.1" ||
 		!current.UpdatedAt.After(changedIntent.UpdatedAt) {
@@ -72,9 +68,7 @@ $1,$2,$3,$4,$5,$6,'["1.1.1.1"]'::jsonb,'[]'::jsonb,$7,$8,$9,'','')`,
 	suspended := zone
 	suspended.Status = model.HostedZoneStatusSuspended
 	suspended, err = s.UpdateHostedZoneStatus(suspended)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if changed, err := commit(current); err != nil || changed {
 		t.Fatalf("suspended zone accepted an answer: changed=%t err=%v", changed, err)
 	}
@@ -100,17 +94,13 @@ func TestHostedDNSZonesAreTenantScoped(t *testing.T) {
 	putHostedDNSTestZone(t, s, b, "example.net")
 
 	zones, err := s.ListHostedZones(a, false)
-	if err != nil {
-		t.Fatalf("list tenant hosted zones: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(zones) != 1 || zones[0].ZoneName != "example.com" {
 		t.Fatalf("expected tenant scoped zones, got %+v", zones)
 	}
 
 	allZones, err := s.ListHostedZones("", true)
-	if err != nil {
-		t.Fatalf("list platform hosted zones: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(allZones) != 2 {
 		t.Fatalf("expected platform admin to see both zones, got %+v", allZones)
 	}
@@ -127,9 +117,7 @@ func TestHostedDNSPatchKeepsObservationCommittedWhileWaitingForZone(t *testing.T
 		TTL: 300, Source: model.DNSRecordSourceUser, Status: model.DNSRecordStatusActive,
 	})
 	worker, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer worker.Rollback()
 	if _, err := worker.ExecContext(ctx, `SELECT 1 FROM fugue_dns_zones WHERE id=$1 FOR UPDATE`, zone.ID); err != nil {
 		t.Fatal(err)
@@ -167,9 +155,7 @@ WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%fug
 flatten_status='resolved', last_resolved_at=clock_timestamp(), updated_at=clock_timestamp() WHERE id=$1`, record.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := worker.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, worker.Commit())
 	select {
 	case got := <-finished:
 		if got.err != nil || got.record.TTL != 600 || got.record.FlattenStatus != model.DNSRecordFlattenStatusResolved ||
@@ -254,9 +240,7 @@ func TestHostedDNSRecordsDeleteBySourceRef(t *testing.T) {
 	})
 
 	deleted, err := s.DeleteDNSRecordsBySourceRef(zone.ID, model.DNSRecordSourceAppDomain, model.DNSRecordSourceRefTypeAppDomain, "example.com")
-	if err != nil {
-		t.Fatalf("delete by source ref: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(deleted) != 1 || deleted[0].ID != managed.ID {
 		t.Fatalf("expected only managed source ref record to be deleted, got %+v", deleted)
 	}
@@ -267,19 +251,13 @@ func TestHostedDNSRecordsDeleteBySourceRef(t *testing.T) {
 
 func createHostedDNSTestTenant(t *testing.T, s *Store, name string) string {
 	t.Helper()
-	tenant, err := s.CreateTenant(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, name)
 	return tenant.ID
 }
 
 func newHostedDNSTestStore(t *testing.T) *Store {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	return s
 }
 
@@ -295,17 +273,13 @@ func putHostedDNSTestZone(t *testing.T, s *Store, tenantID, zoneName string) mod
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	})
-	if err != nil {
-		t.Fatalf("put hosted DNS zone %s: %v", zoneName, err)
-	}
+	mustNoErr(t, err)
 	return zone
 }
 
 func putHostedDNSTestRecord(t *testing.T, s *Store, zone model.HostedZone, record model.DNSRecord) model.DNSRecord {
 	t.Helper()
 	out, err := s.PutDNSRecord(zone, record, false)
-	if err != nil {
-		t.Fatalf("put hosted DNS record %s %s: %v", record.Name, record.Type, err)
-	}
+	mustNoErr(t, err)
 	return out
 }

@@ -26,9 +26,7 @@ func TestDatabaseDiagnosticsAcceptPoolDSNWithoutForwardingPoolParameters(t *test
 		t.Skip("FUGUE_TEST_DATABASE_URL is not configured")
 	}
 	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	q := u.Query()
 	q.Set("pool_max_conns", "20")
 	q.Set("pool_min_conns", "2")
@@ -36,26 +34,19 @@ func TestDatabaseDiagnosticsAcceptPoolDSNWithoutForwardingPoolParameters(t *test
 	q.Set("application_name", "diagnostic-pool-parser")
 	u.RawQuery = q.Encode()
 	db, err := openAppDiagnosticDatabase("pgx", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	result, err := queryAppDatabase(ctx, db, appDatabaseConnection{}, `select current_setting('application_name') as application_name,current_setting('transaction_read_only') as read_only`, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(result.Rows) != 1 || result.Rows[0]["application_name"] != "diagnostic-pool-parser" || result.Rows[0]["read_only"] != "on" {
 		t.Fatalf("server parameters or read-only safety changed: %+v", result)
 	}
 	// Exercise NewServer's default opener as well: a helper-only test would
 	// miss initialization still wiring the old sql.Open path in production.
 	_, server, apiKey, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared", Env: map[string]string{"DATABASE_URL": u.String()}})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": `select current_setting('transaction_read_only') as read_only`})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("default HTTP database opener failed: status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": `select current_setting('transaction_read_only') as read_only`}, http.StatusOK)
 	var response appDatabaseQueryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if !response.ReadOnly || len(response.Rows) != 1 || response.Rows[0]["read_only"] != "on" {
@@ -78,10 +69,7 @@ func TestQueryAppDatabaseRequiresBindingBeforeOpen(t *testing.T) {
 		t.Fatal("database opened without a managed binding")
 		return nil, nil
 	}
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", key, map[string]any{"sql": "select 1"})
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("unexpected status %d", response.Code)
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", key, map[string]any{"sql": "select 1"}, http.StatusForbidden)
 }
 
 func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
@@ -97,9 +85,7 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 	})
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock new: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	server.openAppDatabase = func(driverName, dsn string) (*sql.DB, error) {
@@ -124,9 +110,7 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 		"sql":      "select id, status from gateway_request_logs order by id",
 		"max_rows": 10,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Database string                   `json:"database"`
@@ -152,9 +136,7 @@ func TestQueryAppDatabaseUsesEffectiveConnection(t *testing.T) {
 	if got := response.Rows[0]["status"]; got != "ok" {
 		t.Fatalf("expected first row status ok, got %#v", got)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sql expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestQueryAppDatabaseMapsExecutionErrors(t *testing.T) {
@@ -185,9 +167,7 @@ func TestQueryAppDatabaseMapsExecutionErrors(t *testing.T) {
 				Postgres:  &model.AppPostgresSpec{ServiceName: "demo-db", Database: "demo", User: "demo", Password: "secret"},
 			})
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("sqlmock new: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			server.openAppDatabase = func(string, string) (*sql.DB, error) { return db, nil }
 			mock.ExpectBegin()
@@ -207,9 +187,7 @@ func TestQueryAppDatabaseMapsExecutionErrors(t *testing.T) {
 			if apiError.Code != tc.wantCode {
 				t.Fatalf("unexpected error code: got=%q want=%q", apiError.Code, tc.wantCode)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatalf("sql expectations: %v", err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -230,15 +208,11 @@ func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 	})
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock new: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	storedApp, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	bound, ok := firstManagedPostgresBinding(storedApp)
 	if !ok || bound.Service.Spec.Postgres == nil {
 		t.Fatalf("expected managed postgres binding, got app=%+v", storedApp)
@@ -262,9 +236,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
 		"sql": "select 1",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Host string `json:"host"`
@@ -273,9 +245,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresHost(t *testing.T) {
 	if response.Host != expectedHost {
 		t.Fatalf("expected host %q, got %q", expectedHost, response.Host)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sql expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
@@ -298,9 +268,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 	})
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock new: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	expectedHost := "demo-postgres." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
@@ -322,9 +290,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
 		"sql": "select 1",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Host string `json:"host"`
@@ -333,9 +299,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresDatabaseURL(t *testing.T) {
 	if response.Host != expectedHost {
 		t.Fatalf("expected host %q, got %q", expectedHost, response.Host)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sql expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testing.T) {
@@ -358,9 +322,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testi
 	})
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock new: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	expectedHost := "demo-postgres." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
@@ -382,9 +344,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testi
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{
 		"sql": "select 1",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Host string `json:"host"`
@@ -393,9 +353,7 @@ func TestQueryAppDatabaseQualifiesManagedPostgresBaseServiceDatabaseURL(t *testi
 	if response.Host != expectedHost {
 		t.Fatalf("expected host %q, got %q", expectedHost, response.Host)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sql expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestRequestAppInternalHTTPUsesEnvBackedHeader(t *testing.T) {
@@ -433,9 +391,7 @@ func TestRequestAppInternalHTTPUsesEnvBackedHeader(t *testing.T) {
 	defer backend.Close()
 
 	backendURL, err := url.Parse(backend.URL)
-	if err != nil {
-		t.Fatalf("parse backend url: %v", err)
-	}
+	mustNoErr(t, err)
 	backendTransport := backend.Client().Transport
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -453,9 +409,7 @@ func TestRequestAppInternalHTTPUsesEnvBackedHeader(t *testing.T) {
 		"query":            map[string][]string{"page": []string{"2"}, "status": []string{"500"}},
 		"headers_from_env": map[string]string{"X-Service-Key": "SERVICE_KEY"},
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		StatusCode   int    `json:"status_code"`

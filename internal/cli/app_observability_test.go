@@ -35,9 +35,7 @@ func TestRunAppMetricsUsesObservabilityEndpoint(t *testing.T) {
 		"app", "metrics", "demo",
 		"--since", "30m",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app metrics: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"observability_status=disabled", "reason=observability is disabled", "metrics=0"} {
 		if !strings.Contains(out, want) {
@@ -67,9 +65,7 @@ func TestRunAppEdgeRouteDecisionsUsesDomainTimeQuery(t *testing.T) {
 		"--base-url", server.URL, "--token", "token", "app", "observability", "edge-route-decisions", "demo",
 		"--domain", "fugue.pro", "--since", "30m", "--limit", "25",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run edge route decisions: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{"domain=fugue.pro", "decisions=1", "missing_links=0"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("output missing %q: %s", want, stdout.String())
@@ -107,9 +103,7 @@ func TestRunAppMetricsQueryUsesObservabilityEndpoint(t *testing.T) {
 		"--since", "5m",
 		"--query", "p95 latency",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app metrics --query: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"observability_status=disabled", "query=p95 latency", "metrics=0"} {
 		if !strings.Contains(out, want) {
@@ -152,9 +146,7 @@ func TestRunAppLogsQueryUsesObservabilityEndpoint(t *testing.T) {
 		"--level", "error",
 		"--trace", "trace_123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app logs query: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if out := stdout.String(); !strings.Contains(out, "logs=0") || !strings.Contains(out, "observability_status=disabled") {
 		t.Fatalf("expected disabled observability log output, got %q", out)
 	}
@@ -187,9 +179,7 @@ func TestRunAppLogsQueryKeepsBusinessTableCompatibility(t *testing.T) {
 		"--match", "status=500",
 		"--since", "1h",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run compatible app logs query --table: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stdout.String(), "500") {
 		t.Fatalf("expected business table query output, got %q", stdout.String())
 	}
@@ -296,9 +286,7 @@ func TestRunAppRequestsFollowUsesObservabilityStream(t *testing.T) {
 		"--follow",
 		"--fields", "timestamp,status,duration,summary.stage",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app requests --follow: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"TIMESTAMP\tSTATUS_CODE\tDURATION_MS\tSUMMARY_STAGE", "2026-04-20T00:00:01Z\t503\t1200\tretry"} {
 		if !strings.Contains(out, want) {
@@ -336,9 +324,7 @@ func TestRunAppDiagnoseWindowUsesObservabilityEndpoint(t *testing.T) {
 		"app", "diagnose", "demo",
 		"--window", "5m",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app diagnose --window: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"bottleneck=unavailable", "evidence=observability is disabled", "next_action=enable observability"} {
 		if !strings.Contains(out, want) {
@@ -427,9 +413,7 @@ func TestRunAppObservabilityExportBundlesExistingEndpoints(t *testing.T) {
 		"--limit", "3",
 		"--trace", "trace_123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app observability export: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	for _, key := range []string{"metrics", "logs", "requests", "trace", "diagnosis"} {
 		if !seen[key] {
 			t.Fatalf("expected %s endpoint to be queried", key)

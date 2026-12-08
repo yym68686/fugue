@@ -42,9 +42,7 @@ func TestRecoveryCLIInspectAndReleaseUseCapturedIdentity(t *testing.T) {
 	for _, action := range []string{"inspect", "release"} {
 		var out, stderr bytes.Buffer
 		err := runWithStreams([]string{"--base-url", server.URL, "--token", "fixture-token", "app", "recovery", action, app.ID, record.ID}, &out, &stderr)
-		if err != nil {
-			t.Fatal(err, stderr.String())
-		}
+		mustNoErr(t, err)
 		if action == "inspect" && (!strings.Contains(out.String(), "UID=original-uid") || !strings.Contains(out.String(), "--container business-worker")) {
 			t.Fatal("investigation command lost container identity", out.String())
 		}

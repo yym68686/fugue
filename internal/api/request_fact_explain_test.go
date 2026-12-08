@@ -67,9 +67,7 @@ func TestRequestExplainQueriesRealIDsAcrossRequestFactsAndPlatformEvents(t *test
 			at := time.Now().UTC().Add(-time.Minute)
 			id := "edge_abcd_1234"
 			// An aggregate with even the same ID must not supply the request's status.
-			if err := storeState.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{ID: id, Hostname: "wrong.example.test", StatusCode: 200, SampledAt: at, SampleCount: 1}}, time.Time{}); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, storeState.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{{ID: id, Hostname: "wrong.example.test", StatusCode: 200, SampledAt: at, SampleCount: 1}}, time.Time{}))
 			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				query := r.URL.Query().Get("query")
 				for _, want := range []string{"FROM request_facts", "FROM app_events", "event_type = 'request_fact_incomplete'", "JSONExtractString(summary_json, 'edge_request_id')", "trace_id = '" + id + "'", "LIMIT 2", "max_threads = 1", "max_memory_usage = 134217728"} {

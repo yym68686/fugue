@@ -44,19 +44,13 @@ func TestRejectedDNSCandidateRefreshesRetainedReleaseWithoutRenewingAuthority(t 
 				// A trusted publisher can send a policy this reader cannot decode.
 				// Reject it without changing the independent positive checkpoint.
 				candidate.Artifact = model.PlatformArtifact{}
-				if err := json.Unmarshal(mustDNSJSON(t, baseline.Artifact), &candidate.Artifact); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(mustDNSJSON(t, baseline.Artifact), &candidate.Artifact))
 				candidate.Artifact.Content["policy"].(map[string]any)["dns_query_policy"] = map[string]any{"ranking_mode": "active"}
 				var err error
 				candidate.Artifact.ContentHash, err = platformconfig.Digest(candidate.Artifact.Content)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				candidate.Artifact, err = platformsafety.SignPlatformArtifact(candidate.Artifact, bundleauth.NewKeyring("synthetic-dns-serving-secret", "key", "", "", nil))
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				candidate.Assignment.ContentHash = candidate.Artifact.ContentHash
 			}
 			var reports atomic.Int32
@@ -97,13 +91,9 @@ func TestRejectedDNSCandidateRefreshesRetainedReleaseWithoutRenewingAuthority(t 
 			cfg := config.DNSConfig{APIURL: remote.URL, DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", CachePath: filepath.Join(dir, "cache"), BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}
 			s := NewService(cfg, nil)
 			s.PlatformTokenFile = filepath.Join(dir, "token")
-			if err := os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600))
 			p, routeID, err := s.verifyDNSServingRelease(parent, baseline)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			applied := time.Now().Add(-time.Minute)
 			if scenario == "expired-checkpoint" {
 				applied = time.Now().Add(-2 * time.Hour)
@@ -118,9 +108,7 @@ func TestRejectedDNSCandidateRefreshesRetainedReleaseWithoutRenewingAuthority(t 
 				t.Fatal(err)
 			}
 			old, err := buildDNSServingState(checkpoint, p, routeID, cfg.DNSNodeID, cfg.EdgeGroupID, nil, time.Now().Add(-time.Hour))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			s.platformServing.Store(old)
 			s.platformServingBound.Store(true)
 			if scenario == "persistence" {
@@ -217,9 +205,7 @@ func TestRetainedDNSRefreshReusesOnlyBoundObservations(t *testing.T) {
 	parent, candidate := dnsServingFixture(t, true)
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 	payload, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	facts := make([]dnsReadinessFact, 0, len(payload.Plan.Probes))
 	for _, requirement := range payload.Plan.Probes {

@@ -50,9 +50,7 @@ func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			app := model.App{ID: "app-a", TenantID: "tenant-a", Name: "worker", Spec: model.AppSpec{Image: "registry.example/worker:v1", Replicas: 1, Ports: []int{8080}, RuntimeID: "runtime-a"}}
 			managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			managed.Metadata.Generation = 2
 			managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2}
 			ns := runtime.NamespaceForTenant(app.TenantID)
@@ -66,18 +64,14 @@ func TestManagedAppServingIdentityRequiresHealthyCurrentCohort(t *testing.T) {
 				"spec":     map[string]any{"replicas": 1, "template": map[string]any{"spec": map[string]any{"containers": []map[string]any{{"image": app.Spec.Image}}}}},
 				"status":   map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 2},
 			}, &deployment)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			snapshot := managedAppKubeSnapshot{namespaces: map[string]struct{}{ns: {}}, deployments: map[string]kubeDeploymentRuntimeEvidence{key: deployment}, services: map[string]struct{}{key: {}}, endpointSlicesAvailable: true, endpointSlices: map[string]kubeEndpointRuntimeEvidence{key: {Present: true, ReadyAddresses: 1}}}
 			release := model.AppRelease{ID: "release-a", AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, ServiceName: name, DeploymentName: name}
 			frozen := &managedAppStoreSnapshot{policies: map[string]model.AppTrafficPolicy{app.ID: {Mode: model.AppTrafficModeSingle, StableWeight: 100, StableReleaseID: release.ID}}, releases: map[string]model.AppRelease{release.ID: release}}
 			server := &Server{store: newStoreTestDatabase(t, "")}
 			test.change(&snapshot, key)
 			evidence, err := server.buildManagedAppRuntimeEvidenceWithStoreSnapshot(app, managed, true, snapshot, frozen)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			observed := server.applyManagedAppObservation(app, managedAppStatusCacheEntry{Managed: managed, Found: true, OK: test.complete, ClusterID: "cluster-a", Evidence: evidence, RefreshedAt: time.Now().UTC()}, nil, test.fresh, "")
 			if observed.ObservedStatus == nil {
 				t.Fatal("observation missing")

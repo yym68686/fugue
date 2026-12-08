@@ -10,9 +10,7 @@ import (
 
 func TestPostgresNodeUpdateTaskSummaryProjectsOutLargeFields(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: "postgres://test", dbReady: true}
 	query := `SELECT id, tenant_id, node_updater_id, machine_id, runtime_id, node_key_id, cluster_node_name, task_type, status, '{}'::jsonb AS payload_json, result_message, error_message, '[]'::jsonb AS logs_json, requested_by_type, requested_by_id, created_at, updated_at, claimed_at, completed_at FROM fugue_node_update_tasks WHERE id = $1 AND tenant_id = $2 AND node_updater_id = $3 AND status = $4 ORDER BY created_at DESC, id DESC LIMIT $5`
@@ -20,27 +18,19 @@ func TestPostgresNodeUpdateTaskSummaryProjectsOutLargeFields(t *testing.T) {
 	if _, err := s.ListNodeUpdateTasksWithOptions("tenant", false, "worker", "completed", NodeUpdateTaskListOptions{TaskID: "task", Summary: true, Limit: 1}); err != nil {
 		t.Fatal(err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresNodeUpdateTaskSummaryRealDatabase(t *testing.T) {
 	s := metricsProjectionTestDB(t)
 	for _, tenant := range []string{"tenant-a", "tenant-b"} {
 		_, err := s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,tenant_id,node_updater_id,task_type,status,payload_json,logs_json,created_at,updated_at) VALUES($1,$1,'worker','diagnose-node','completed',jsonb_build_object('detail',repeat('x',100000)),jsonb_build_array(jsonb_build_object('message',repeat('y',100000))),now(),now())`, tenant)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	full, err := s.ListNodeUpdateTasks("tenant-a", false, "worker", "completed")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	summary, err := s.ListNodeUpdateTasksWithOptions("tenant-a", false, "worker", "completed", NodeUpdateTaskListOptions{Limit: 1, Summary: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(full) != 1 || len(summary) != 1 || full[0].ID != summary[0].ID || len(summary[0].Payload) != 0 || len(summary[0].Logs) != 0 {
 		t.Fatalf("projection mismatch: full=%d summary=%+v", len(full), summary)
 	}

@@ -44,9 +44,7 @@ func TestPhysicalPublicationReconstructsMeasuredEvidenceRatherThanTrustingScores
 		t.Run(test.name, func(t *testing.T) {
 			raw, _ := json.Marshal(snapshot)
 			var changed edgequality.Snapshot
-			if err := json.Unmarshal(raw, &changed); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &changed))
 			test.edit(&changed)
 			if validateBoundPhysicalQualitySnapshot(changed, evidence) == nil {
 				t.Fatal("accepted reconstructed-evidence mismatch")
@@ -54,9 +52,7 @@ func TestPhysicalPublicationReconstructsMeasuredEvidenceRatherThanTrustingScores
 		})
 	}
 	snapshot.Observations = append(snapshot.Observations, edgequality.Observation{ID: "diagnostic", ClientSource: "legacy_unverified", ServiceSource: "legacy_unverified", Diagnostics: map[string]float64{"ttfb_ms": 90000}})
-	if err := validateBoundPhysicalQualitySnapshot(snapshot, evidence); err != nil {
-		t.Fatal("business diagnostics were treated as network evidence", err)
-	}
+	mustNoErr(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence))
 }
 
 func TestPhysicalAliasKeepsActualQuerySeparateFromMeasuredService(t *testing.T) {
@@ -70,9 +66,7 @@ func TestPhysicalAliasKeepsActualQuerySeparateFromMeasuredService(t *testing.T) 
 		t.Fatal("alias discarded or relabeled its declared service evidence", snapshot)
 	}
 	receipt, err := edgequality.Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := edgequality.Replay(receipt); err != nil {
 		t.Fatal(err)
 	}
@@ -92,9 +86,7 @@ func TestPhysicalPublicationRejectsAbsentActualDNSReceipt(t *testing.T) {
 	for _, raw := range []json.RawMessage{nil, json.RawMessage(`{}`), json.RawMessage(`{"write_succeeded":true}`)} {
 		snapshot.ActualDNSReceipt = raw
 		receipt, err := edgequality.Capture(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err := compileBoundPhysicalQualitySelection(receipt, snapshot.CapturedAt); err == nil {
 			t.Fatal("unbound shadow receipt became serving authority")
 		}

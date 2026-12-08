@@ -38,14 +38,9 @@ func TestAlignedReleaseRevisionContractKeepsServingRelease(t *testing.T) {
 func TestAlignedReleaseRevisionPostgresDiscovery(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "aligned", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "aligned", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "aligned", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	binding, _ := json.Marshal(model.AppReleaseWorkload{DeploymentName: "original", ServiceName: "original"})
 	// Seed immutable historical provenance without manufacturing a running
 	// operation; discovery must depend on facts, not executable snapshots.
@@ -53,9 +48,7 @@ func TestAlignedReleaseRevisionPostgresDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	targets, err := s.ListAppReleaseRetirementTargets(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	count := 0
 	for _, target := range targets {
 		if target.AppID == app.ID && target.TenantID == tenant.ID {
@@ -69,9 +62,7 @@ func TestAlignedReleaseRevisionPostgresDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	targets, err = s.ListAppReleaseRetirementTargets(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, target := range targets {
 		if target.AppID == app.ID {
 			t.Fatal("Postgres queued a release whose Service still uses the original workload")

@@ -12,9 +12,7 @@ func TestResolveIdempotencyKeyPrefersHeader(t *testing.T) {
 	req.Header.Set("Idempotency-Key", "header-key")
 
 	key, err := resolveIdempotencyKey(req, "")
-	if err != nil {
-		t.Fatalf("resolve idempotency key: %v", err)
-	}
+	mustNoErr(t, err)
 	if key != "header-key" {
 		t.Fatalf("expected header-key, got %s", key)
 	}
@@ -37,15 +35,11 @@ func TestHashImportGitHubRequestChangesWhenRequestChanges(t *testing.T) {
 		Name:      "demo",
 	}
 	hashA, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request a: %v", err)
-	}
+	mustNoErr(t, err)
 
 	req.Name = "demo-2"
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request b: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if hashA == hashB {
 		t.Fatal("expected different hashes for different requests")
@@ -63,15 +57,11 @@ func TestHashImportGitHubRequestChangesWhenEnvChanges(t *testing.T) {
 		},
 	}
 	hashA, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request a: %v", err)
-	}
+	mustNoErr(t, err)
 
 	req.Env["OPENAI_API_KEY"] = "sk-updated"
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request b: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if hashA == hashB {
 		t.Fatal("expected different hashes when env changes")
@@ -93,15 +83,11 @@ func TestHashImportGitHubRequestChangesWhenPersistentStorageSeedFilesChange(t *t
 		},
 	}
 	hashA, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request a: %v", err)
-	}
+	mustNoErr(t, err)
 
 	req.PersistentStorageSeedFiles[0].SeedContent = "providers:\n  - openai\n"
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request b: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if hashA == hashB {
 		t.Fatal("expected different hashes when persistent storage seed files change")
@@ -129,15 +115,11 @@ func TestHashImportGitHubRequestChangesWhenPersistentStorageChanges(t *testing.T
 		},
 	}
 	hashA, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request a: %v", err)
-	}
+	mustNoErr(t, err)
 
 	req.PersistentStorage.Mounts[1].SeedContent = "{\"demo\":false}"
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request b: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if hashA == hashB {
 		t.Fatal("expected different hashes when persistent storage changes")
@@ -154,15 +136,11 @@ func TestHashImportGitHubRequestChangesWhenStartupCommandChanges(t *testing.T) {
 		StartupCommand: &command,
 	}
 	hashA, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request a: %v", err)
-	}
+	mustNoErr(t, err)
 
 	command = "npm run worker"
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request b: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if hashA == hashB {
 		t.Fatal("expected different hashes when startup command changes")
@@ -177,15 +155,11 @@ func TestHashImportGitHubRequestChangesWhenNetworkModeChanges(t *testing.T) {
 		Name:      "demo",
 	}
 	hashA, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request a: %v", err)
-	}
+	mustNoErr(t, err)
 
 	req.NetworkMode = model.AppNetworkModeBackground
 	hashB, err := hashImportGitHubRequest("tenant_1", req, "runtime_managed_shared", 1)
-	if err != nil {
-		t.Fatalf("hash request b: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if hashA == hashB {
 		t.Fatal("expected different hashes when network mode changes")

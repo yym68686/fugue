@@ -51,18 +51,14 @@ func TestDecodeManagedAppCachedRefreshesOnResourceVersionChange(t *testing.T) {
 		},
 	}
 	first, err := inf.decodeManagedAppCached(obj)
-	if err != nil {
-		t.Fatalf("first decode failed: %v", err)
-	}
+	mustNoErr(t, err)
 	if first.Spec.AppID != "app_sample_1" || first.Metadata.ResourceVersion != "10" {
 		t.Fatalf("unexpected first decode: %+v", first)
 	}
 
 	// Same UID and ResourceVersion hits cache.
 	second, err := inf.decodeManagedAppCached(obj)
-	if err != nil {
-		t.Fatalf("cached decode failed: %v", err)
-	}
+	mustNoErr(t, err)
 	if second.Metadata.ResourceVersion != "10" {
 		t.Fatalf("unexpected cached decode: %+v", second)
 	}
@@ -71,9 +67,7 @@ func TestDecodeManagedAppCachedRefreshesOnResourceVersionChange(t *testing.T) {
 	obj.SetResourceVersion("11")
 	obj.Object["spec"].(map[string]any)["appId"] = "app_sample_2"
 	third, err := inf.decodeManagedAppCached(obj)
-	if err != nil {
-		t.Fatalf("refreshed decode failed: %v", err)
-	}
+	mustNoErr(t, err)
 	if third.Spec.AppID != "app_sample_2" || third.Metadata.ResourceVersion != "11" {
 		t.Fatalf("expected refreshed decode, got %+v", third)
 	}
@@ -83,13 +77,9 @@ func TestPrewarmVerifiedPhysicalSelectionAndHistoryMeta(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
 	now := receipt.Snapshot.CapturedAt
 	selection, deadline, err := compileBoundPhysicalQualitySelectionWithDeadline(receipt, now)
-	if err != nil {
-		t.Fatalf("compileBoundPhysicalQualitySelectionWithDeadline: %v", err)
-	}
+	mustNoErr(t, err)
 	raw, err := marshalCanonicalPhysicalEvidence(receipt)
-	if err != nil {
-		t.Fatalf("marshalCanonicalPhysicalEvidence: %v", err)
-	}
+	mustNoErr(t, err)
 	prewarmVerifiedPhysicalSelection(raw, receipt, selection, deadline, now)
 	entry, hit := lookupVerifiedPhysicalSelection(raw, now)
 	if !hit {

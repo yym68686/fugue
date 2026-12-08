@@ -32,9 +32,7 @@ func streamBackoffCollector(t *testing.T, body func(*http.Request) io.Reader) (*
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(body(r)), Request: r}, nil
 	})
 	client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: observeLogHTTPResponse(transport)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, KubernetesLogPollInterval: 15 * time.Second}, nil)
 	return newKubernetesLogCollectorWithClient(p, client), p
 }
@@ -107,9 +105,7 @@ func TestCursorGapOnNodeBackoffPreservesOtherSourcesTrigger(t *testing.T) {
 	collectStreamTarget(c, t.Context(), trigger)
 	collectStreamTarget(c, t.Context(), sibling)
 	value, err := p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	rows := value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)
 	if requests != 1 || len(rows) != 1 || rows[0].Outcome != "node_backoff" || rows[0].ReadExchange != nil || rows[0].LastErrorClass != "not_found" {
 		t.Fatalf("skipped source issued a request or lost its original context: requests=%d rows=%+v", requests, rows)
@@ -127,9 +123,7 @@ func TestCursorGapOnNodeBackoffPreservesOtherSourcesTrigger(t *testing.T) {
 	}
 	p.observeLogSource(logSourceObservation{Identity: "ordinary-gap", Outcome: "drained", GapEvents: 1})
 	value, err = p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)[1])
 	if err != nil || strings.Contains(string(raw), "node_backoff_trigger") {
 		t.Fatalf("ordinary gap invented a node trigger: %s %v", raw, err)

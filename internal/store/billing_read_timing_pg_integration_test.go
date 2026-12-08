@@ -9,14 +9,10 @@ import (
 func TestBillingReadTimingRecordsActualTransactionStages(t *testing.T) {
 	s := billingBatchPGStore(t)
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s.db = db
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	tenant := billingBatchPGTenant(t, s)
 	stages := map[string]time.Duration{}
 	ctx := WithReadStageObserver(context.Background(), func(name string, duration time.Duration) { stages[name] += duration })

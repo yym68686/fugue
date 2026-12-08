@@ -37,9 +37,7 @@ func TestCompletedStandbyRollbackStillRequiresExactAuthorityIdentity(t *testing.
 			group := "edge-group-restore-test"
 			client := fake.NewSimpleClientset()
 			store, err := NewAuthorityStore(client, "control")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			current := CurrentAuthority{APIVersion: APIVersion, Kind: CurrentAuthorityKind, GroupID: group,
 				CurrentRecordDigest: otherDigest, CurrentWorkerSlot: AuthoritySlotA, CurrentFrontGeneration: 11,
 				CurrentBundleGeneration: "candidate.p23.r7", CurrentWorkerSourceSHA: strings.Repeat("2", 40), CurrentWorkerImageDigest: otherDigest,
@@ -50,9 +48,7 @@ func TestCompletedStandbyRollbackStillRequiresExactAuthorityIdentity(t *testing.
 			}
 			// fake clients do not assign Kubernetes UID/resourceVersion themselves.
 			cm, err := client.CoreV1().ConfigMaps("control").Get(ctx, currentAuthorityName(group), metav1.GetOptions{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			cm.UID, cm.ResourceVersion = "restore-current", "30"
 			if _, err := client.CoreV1().ConfigMaps("control").Update(ctx, cm, metav1.UpdateOptions{}); err != nil {
 				t.Fatal(err)
@@ -68,14 +64,10 @@ func TestCompletedStandbyRollbackStillRequiresExactAuthorityIdentity(t *testing.
 			controller, err := NewAuthorityControllerWithActivators(testAuthorityDecisionStore{AuthorityStore: store},
 				map[string]CandidateCanaryVerifier{group: {KeyID: "candidate-canary-v1", Key: make([]byte, 32)}},
 				map[string]FrontAuthorityActivator{group: standbyRestoreActivator{restore: tx}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			receipt, restoreErr := controller.Revert(ctx, group, current.CurrentRecordDigest, testDigest)
 			live, _, _, err := store.LoadCurrent(ctx, group)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if test.change == nil {
 				if restoreErr != nil || receipt.Validate() != nil || !tx.committed || tx.rolledBack || live.CurrentWorkerSlot != AuthoritySlotB || live.CurrentBundleGeneration != tx.receipt.TargetBundleGeneration {
 					t.Fatalf("completed standby rollback not recorded: live=%+v receipt=%+v err=%v", live, receipt, restoreErr)

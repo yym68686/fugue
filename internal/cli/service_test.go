@@ -57,16 +57,12 @@ func TestServiceMigrationWaitReportsFinalOperation(t *testing.T) {
 					}
 					return
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				var result struct {
 					Operation      model.Operation      `json:"operation"`
 					BackingService model.BackingService `json:"backing_service"`
 				}
-				if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
 				wantStatus, wantSize, wantPolls := "completed", "10Gi", 1
 				if outcome == "no-wait" {
 					wantStatus, wantSize, wantPolls = "pending", "4Gi", 0
@@ -108,16 +104,12 @@ func TestAppDatabaseLocalizeWaitReportsFinalOperation(t *testing.T) {
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "fixture", "--json", "app", "db", "localize", "application", "--storage-size", "10Gi"}, &stdout, &stderr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var result struct {
 		Operation model.Operation `json:"operation"`
 		App       model.App       `json:"app"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
 	if !polled || result.Operation.Status != model.OperationStatusCompleted || result.App.Spec.Postgres.StorageSize != "10Gi" {
 		t.Fatalf("stale localization result: %+v", result)
 	}
@@ -136,9 +128,7 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/backing-services/svc_pg":
 			_, _ = w.Write([]byte(`{"backing_service":{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo","service_name":"demo-postgres","failover_target_runtime_id":"runtime_b"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backing-services/svc_pg/localize":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode localize body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"backing_service":{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo","service_name":"demo-postgres","failover_target_runtime_id":"runtime_b"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"operation":{"id":"op_localize","tenant_id":"tenant_123","app_id":"app_123","service_id":"svc_pg","type":"database-localize","status":"pending","execution_mode":"managed","target_runtime_id":"runtime_b","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		default:
@@ -160,9 +150,7 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 		"--storage-class", "fugue-postgres-rwo",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run service localize: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	if gotBody["target_runtime_id"] != "runtime_b" || gotBody["target_node_name"] != "ns101351" {
 		t.Fatalf("expected localize target runtime/node, got %+v", gotBody)
@@ -181,9 +169,7 @@ func TestRunServiceLocalizeUsesBackingServiceLocalizeEndpoint(t *testing.T) {
 		StorageSize    string `json:"storage_size"`
 		StorageClass   string `json:"storage_class"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
-		t.Fatalf("decode stdout JSON: %v body=%s", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &response))
 	if response.Operation.ID != "op_localize" || response.Operation.Type != "database-localize" || response.Operation.ServiceID != "svc_pg" {
 		t.Fatalf("unexpected operation response: %+v", response.Operation)
 	}
@@ -210,9 +196,7 @@ func TestRunServiceMigrateStorageDefaultsToCurrentRuntime(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/backing-services/svc_pg":
 			_, _ = w.Write([]byte(`{"backing_service":{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo","service_name":"demo-postgres","storage_class_name":"fugue-local-rwo"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backing-services/svc_pg/localize":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode localize body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"backing_service":{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo","service_name":"demo-postgres","storage_class_name":"fugue-local-rwo"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"operation":{"id":"op_storage","tenant_id":"tenant_123","app_id":"app_123","service_id":"svc_pg","type":"database-localize","status":"pending","execution_mode":"managed","target_runtime_id":"runtime_a","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		default:
@@ -231,9 +215,7 @@ func TestRunServiceMigrateStorageDefaultsToCurrentRuntime(t *testing.T) {
 		"--storage-class", "fugue-postgres-rwo",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run service migrate-storage: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	if gotBody["target_runtime_id"] != "runtime_a" || gotBody["storage_class_name"] != "fugue-postgres-rwo" || gotBody["storage_size"] != "5Gi" {
 		t.Fatalf("expected current runtime storage migration body, got %+v", gotBody)

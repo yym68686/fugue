@@ -161,9 +161,7 @@ func storageFixtureNode(name string) kubeNode {
 func TestStoragePlacementRejectsCSIOnlyNodeAndAllowsDisklessManager(t *testing.T) {
 	f := newStoragePlacementFixture(t)
 	plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "data", Class: "network-storage"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if reason := plan.rejection(storageFixtureNode("compute-only")); !strings.Contains(reason, "Ready Longhorn") {
 		t.Fatalf("CSI-only node accepted: %q", reason)
 	}
@@ -237,9 +235,7 @@ func TestStoragePlacementFailsClosedAndHonorsAttachmentOwnership(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if reason := plan.rejection(storageFixtureNode("storage-ready")); reason == "" {
 				t.Fatal("unsafe attachment accepted")
 			}
@@ -280,9 +276,7 @@ func TestStoragePlacementNewPVCRespectsDelayedBindingAndTopology(t *testing.T) {
 	f.class.VolumeBindingMode = &mode
 	f.class.AllowedTopologies = []corev1.TopologySelectorTerm{{MatchLabelExpressions: []corev1.TopologySelectorLabelRequirement{{Key: kubeHostnameLabelKey, Values: []string{"compute-only"}}}}}
 	plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "new-data", Class: "network-storage"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if plan.rejection(storageFixtureNode("storage-ready")) == "" {
 		t.Fatal("allowedTopologies ignored")
 	}
@@ -299,9 +293,7 @@ func TestStoragePlacementBoundNonCSIVolumeDoesNotRequireCSINode(t *testing.T) {
 	f.pv.Spec.NFS = &corev1.NFSVolumeSource{Server: "nfs.example.test", Path: "/exports"}
 	f.failPath = "/apis/storage.k8s.io/v1/csi"
 	plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "data", Class: "network-storage"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if reason := plan.rejection(storageFixtureNode("compute-only")); reason != "" {
 		t.Fatalf("non-CSI shared volume incorrectly requires a CSI attachment node: %s", reason)
 	}
@@ -315,34 +307,22 @@ func TestStoragePlacementRechecksBeforeWritingAndDoesNotBlockStop(t *testing.T) 
 	f.pvc.Spec.StorageClassName = &f.class.Name // Newly provisioned shape for the rendered claim name.
 	scheduling := schedulingPinnedToNode(runtime.SchedulingConstraints{}, "storage-ready")
 	objects := svc.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)
-	if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects))
 	f.ready = nil
 	if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects); err == nil {
 		t.Fatal("stale placement accepted after storage node disappeared")
 	}
 	f.failPath = "/"
 	app.Spec.Replicas = 0
-	if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects); err != nil {
-		t.Fatalf("stop depends on storage health: %v", err)
-	}
+	mustNoErr(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects))
 }
 
 func TestManagedStoragePlacementValidatesOwnedRuntimeAndPreservesServingNode(t *testing.T) {
 	f := newStoragePlacementFixture(t)
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("storage tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "storage tenant")
 	rt, _, err := state.CreateRuntime(tenant.ID, "storage runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app := managedAppLiveGuardTestApp(&model.AppPersistentStorageSpec{Mode: model.AppPersistentStorageModeDedicatedPVC, StorageClassName: "network-storage", StorageSize: "10Gi", Mounts: []model.AppPersistentStorageMount{{Kind: model.AppPersistentStorageMountKindDirectory, Path: "/data"}}})
 	app.Spec.RuntimeID = rt.ID
 	app.TenantID = tenant.ID
@@ -353,9 +333,7 @@ func TestManagedStoragePlacementValidatesOwnedRuntimeAndPreservesServingNode(t *
 	}
 	app.Spec.RuntimeID = model.DefaultManagedRuntimeID
 	scheduling, err := svc.managedSchedulingConstraintsForApp(context.Background(), app)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if scheduling.NodeSelector[kubeHostnameLabelKey] != "storage-ready" {
 		t.Fatal(scheduling)
 	}
@@ -400,9 +378,7 @@ func TestStoragePlacementLoadsRequestedSizeAndCapacityTopology(t *testing.T) {
 	f.pvc.Spec.VolumeName = ""
 	f.capacities.Items = []storagev1.CSIStorageCapacity{{StorageClassName: f.class.Name, Capacity: resource.NewQuantity(5<<30, resource.BinarySI), NodeTopology: &metav1.LabelSelector{MatchLabels: map[string]string{kubeHostnameLabelKey: "storage-ready"}}}}
 	plan, err := loadStoragePlacement(context.Background(), f.client, "tenant", []storageClaimRequest{{Name: "data", Class: f.class.Name, RequestedBytes: 10 << 30}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if reason := plan.rejection(storageFixtureNode("storage-ready")); !strings.Contains(reason, "CSIStorageCapacity") {
 		t.Fatalf("oversized claim accepted: %s", reason)
 	}

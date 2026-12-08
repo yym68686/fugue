@@ -15,9 +15,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{db: db, databaseURL: "postgres://automation-dispatch-test", dbReady: true}
 
@@ -36,9 +34,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	dispatch.UpdatedAt = now
 	dispatch.WALHash = automationActionDispatchWALHash(dispatch)
 	decisionJSON, err := json.Marshal(dispatch.SafetyDecision)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock\(hashtextextended\(\$1, 0\)\)`).
@@ -72,9 +68,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	mock.ExpectCommit()
 
 	created, wasCreated, err := stateStore.CreateAutomationActionDispatch(dispatch)
-	if err != nil {
-		t.Fatalf("create dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if !wasCreated || created.ID != dispatch.ID || created.FencingToken != 1 {
 		t.Fatalf("unexpected created dispatch: %+v created=%t", created, wasCreated)
 	}
@@ -95,9 +89,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	replay := dispatch
 	replay.SafetyDecision.GeneratedAt = replay.SafetyDecision.GeneratedAt.Add(time.Second)
 	reused, wasCreated, err := stateStore.CreateAutomationActionDispatch(replay)
-	if err != nil {
-		t.Fatalf("replay dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if wasCreated || reused.ID != dispatch.ID || reused.FencingToken != 1 {
 		t.Fatalf("unexpected replay dispatch: %+v created=%t", reused, wasCreated)
 	}
@@ -138,9 +130,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 	gotClaim, didClaim, err := stateStore.ClaimAutomationActionDispatch(
 		dispatch.ID, "executor-a", claimedAt, 10*time.Second,
 	)
-	if err != nil {
-		t.Fatalf("claim dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if !didClaim || gotClaim.FencingToken != 2 || gotClaim.Version != 2 {
 		t.Fatalf("unexpected claim: %+v claimed=%t", gotClaim, didClaim)
 	}
@@ -173,9 +163,7 @@ func TestPostgresAutomationActionDispatchCreateClaimAndFence(t *testing.T) {
 		t.Fatalf("stale fence error=%v, want conflict", err)
 	}
 
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func automationActionDispatchSQLRows(
@@ -193,9 +181,7 @@ func automationActionDispatchSQLRows(
 	})
 	for _, dispatch := range dispatches {
 		safetyJSON, err := json.Marshal(dispatch.SafetyDecision)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		rows.AddRow(
 			dispatch.ID, dispatch.IntentID, dispatch.TenantID, dispatch.ProjectID, dispatch.PolicyID,
 			dispatch.PolicyGeneration, dispatch.RuleID, dispatch.Scope.Type, dispatch.Scope.ID,

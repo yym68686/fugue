@@ -66,14 +66,10 @@ func TestBoundDNSDoesNotUseShadowOnServingErrorsOrRetainedState(t *testing.T) {
 			dir := t.TempDir()
 			s := NewService(config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: "authority-cell:cell-dns", CachePath: filepath.Join(dir, "cache")}, log.New(io.Discard, "", 0))
 			s.PlatformTokenFile = filepath.Join(dir, "token")
-			if err := os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600))
 			s.platformServingBound.Store(true)
 			if mode == "corrupt-checkpoint" {
-				if err := os.WriteFile(s.Config.CachePath+".platform-serving.json", []byte("corrupt"), 0600); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(s.Config.CachePath+".platform-serving.json", []byte("corrupt"), 0600))
 				if err := s.LoadCache(); err == nil {
 					t.Fatal("corrupt checkpoint accepted")
 				}
@@ -138,9 +134,7 @@ func TestDNSShadowWithoutAssignmentWaitsWithoutServing(t *testing.T) {
 			dir := t.TempDir()
 			s := NewService(config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: a.ScopeKey, CachePath: filepath.Join(dir, "cache")}, log.New(io.Discard, "", 0))
 			s.PlatformTokenFile = filepath.Join(dir, "token")
-			if err := os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600))
 			if err := s.LoadCache(); err == nil {
 				t.Fatal("fresh enrollment must remain unready without serving state")
 			}
@@ -193,22 +187,16 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 		}
 	}
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a := compiled.DNSArtifact
 	a.ID = "dns-candidate"
 	a.ScopeKey = "global"
 	a.GenerationSequence = 1
 	a.Status = model.PlatformArtifactStatusValidated
 	a.ContentHash, err = platformconfig.Digest(a.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring(key, "signer", "", "", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	assignment := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "dns-set", ArtifactReleaseID: "release-1", ReleaseSetID: "release-set-1", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: a.ScopeKey, ExpectedGeneration: a.Generation, ContentHash: a.ContentHash, GenerationSequence: 1, FencingToken: 1, ReleaseChannel: "shadow"}
 	candidate := dnsPlatformCandidate{Artifact: a, Assignment: assignment, Release: model.PlatformArtifactRelease{ID: "release-1", ArtifactID: "release-set-1", ArtifactKind: model.PlatformArtifactKindReleaseSet, Generation: a.Metadata["release_set_generation"], ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1}}
 	lastSequence := int64(0)
@@ -271,9 +259,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	defer server.Close()
 	dir := t.TempDir()
 	tokenPath := filepath.Join(dir, "token")
-	if err := os.WriteFile(tokenPath, []byte("pod-credential"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenPath, []byte("pod-credential"), 0600))
 	cfg := config.DNSConfig{APIURL: server.URL, DNSNodeID: "physical-dns-node", EdgeGroupID: group, Zone: "example.test", AnswerIPs: []string{"192.0.2.1"}, TTL: 60, CachePath: filepath.Join(dir, "serving.json"), BundleSigningKey: key, BundleSigningKeyID: "signer", MaxStale: time.Hour}
 	create := func() *Service {
 		s := NewService(cfg, log.New(io.Discard, "", 0))
@@ -283,18 +269,14 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	loadLegacyBeforeEnrollment := func(s *Service) {
 		t.Helper()
 		s.PlatformTokenFile = ""
-		if err := s.LoadCache(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.LoadCache())
 		s.PlatformTokenFile = tokenPath
 	}
 	service := create()
 	var consumerLogs bytes.Buffer
 	service.Logger = log.New(&consumerLogs, "", 0)
 	legacy := bundleauth.SignEdgeDNSBundle(model.EdgeDNSBundle{Version: "legacy-generation", Generation: "legacy-generation", GeneratedAt: time.Now(), Zone: cfg.Zone, Records: []model.EdgeDNSRecord{{Name: "app.example.test", Type: "A", Values: []string{"192.0.2.1"}, TTL: 60, Status: "active"}}}, key, "signer", time.Hour)
-	if err := service.writeCache(cacheFile{Version: cacheFileVersion, Bundle: legacy, CachedAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.writeCache(cacheFile{Version: cacheFileVersion, Bundle: legacy, CachedAt: time.Now()}))
 	loadLegacyBeforeEnrollment(service)
 	before, _ := os.ReadFile(cfg.CachePath)
 	if bound, err := service.loadDNSServingCache(); !bound || err == nil {
@@ -374,9 +356,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	loseReceipt = false
 	again := create()
 	loadLegacyBeforeEnrollment(again)
-	if err := again.SyncPlatformShadowOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, again.SyncPlatformShadowOnce(context.Background()))
 	if reports != 3 || lastSequence <= first {
 		t.Fatal("cursor replay after restart")
 	}
@@ -384,9 +364,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 	overflow := candidate
 	overflow.Sequence = math.MaxInt64
 	overflowBytes, _ := json.Marshal(overflow)
-	if err := os.WriteFile(cfg.CachePath+".platform-shadow.json", overflowBytes, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(cfg.CachePath+".platform-shadow.json", overflowBytes, 0600))
 	if err := again.SyncPlatformShadowOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "cursor is corrupt") {
 		t.Fatalf("overflowed cursor reset: %v", err)
 	}
@@ -395,9 +373,7 @@ func testDNSPlatformShadowPreservesServingAndDurableCursor(t *testing.T, version
 		t.Fatal("overflow changed cursor or submitted heartbeat")
 	}
 	checkServing(again)
-	if err := os.WriteFile(cfg.CachePath+".platform-shadow.json", []byte("corrupt"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(cfg.CachePath+".platform-shadow.json", []byte("corrupt"), 0600))
 	if err := again.SyncPlatformShadowOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "cursor is corrupt") {
 		t.Fatalf("corrupt cursor was reset: %v", err)
 	}

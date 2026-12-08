@@ -23,18 +23,9 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain: "apps.example.com",
@@ -70,17 +61,13 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if response.App.ID == "" {
 		t.Fatal("expected app id in response")
 	}
@@ -92,9 +79,7 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSource == nil {
 		t.Fatal("expected desired source on queued operation")
 	}
@@ -106,9 +91,7 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	}
 
 	upload, archiveData, err := s.GetSourceUploadArchive(op.DesiredSource.UploadID)
-	if err != nil {
-		t.Fatalf("get source upload archive: %v", err)
-	}
+	mustNoErr(t, err)
 	if upload.TenantID != tenant.ID {
 		t.Fatalf("expected upload tenant %q, got %q", tenant.ID, upload.TenantID)
 	}
@@ -117,9 +100,7 @@ func TestImportUploadAppQueuesPendingImportWithPersistentStorage(t *testing.T) {
 	}
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.Spec.Command) != 3 || app.Spec.Command[0] != "sh" || app.Spec.Command[1] != "-lc" || app.Spec.Command[2] != startupCommand {
 		t.Fatalf("expected app command to wrap startup command, got %#v", app.Spec.Command)
 	}
@@ -159,18 +140,9 @@ func TestImportUploadAppPreservesManagedPostgresStorageOverride(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Postgres Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Postgres Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain: "apps.example.com",
@@ -198,21 +170,15 @@ func TestImportUploadAppPreservesManagedPostgresStorageOverride(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	postgres := store.OwnedManagedPostgresSpec(app)
 	if postgres == nil {
 		t.Fatalf("expected owned managed postgres spec, got %+v", app)
@@ -229,18 +195,9 @@ func TestImportUploadAppDerivesNameFromArchiveWhenRequestNameBlank(t *testing.T)
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Derive Name Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Derive Name Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain: "apps.example.com",
@@ -260,17 +217,13 @@ func TestImportUploadAppDerivesNameFromArchiveWhenRequestNameBlank(t *testing.T)
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if response.App.Name != "demo-main" {
 		t.Fatalf("expected derived app name demo-main, got %q", response.App.Name)
 	}
@@ -283,18 +236,9 @@ func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Zip Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Zip Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain: "apps.example.com",
@@ -314,17 +258,13 @@ func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if response.App.Name != "demo-main" {
 		t.Fatalf("expected derived app name demo-main, got %q", response.App.Name)
 	}
@@ -333,9 +273,7 @@ func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSource == nil {
 		t.Fatal("expected desired source on queued operation")
 	}
@@ -344,9 +282,7 @@ func TestImportUploadAppAcceptsZipArchive(t *testing.T) {
 	}
 
 	upload, archiveData, err := s.GetSourceUploadArchive(op.DesiredSource.UploadID)
-	if err != nil {
-		t.Fatalf("get source upload archive: %v", err)
-	}
+	mustNoErr(t, err)
 	if upload.Filename != "demo-main.zip" {
 		t.Fatalf("expected stored upload filename demo-main.zip, got %q", upload.Filename)
 	}
@@ -359,18 +295,9 @@ func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Background Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Background Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain: "apps.example.com",
@@ -394,22 +321,16 @@ func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.NetworkMode != model.AppNetworkModeBackground {
 		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
 	}
@@ -421,9 +342,7 @@ func TestImportUploadBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec on queued operation")
 	}
@@ -439,18 +358,9 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Internal Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Internal Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
@@ -472,17 +382,13 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
 		Operation model.Operation `json:"operation"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 
 	if response.App.InternalService == nil || response.App.InternalService.Port != 7777 {
 		t.Fatalf("expected internal service metadata with port 7777, got %+v", response.App.InternalService)
@@ -492,9 +398,7 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 	}
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.NetworkMode != model.AppNetworkModeInternal {
 		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
 	}
@@ -506,9 +410,7 @@ func TestImportUploadInternalModeSkipsRouteButExposesInternalService(t *testing.
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec on queued operation")
 	}
@@ -524,19 +426,10 @@ func TestImportUploadAppImportsComposeTopology(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Compose Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Compose Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain: "apps.example.com",
@@ -594,9 +487,7 @@ services:
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App        model.App         `json:"app"`
@@ -615,9 +506,7 @@ services:
 			} `json:"services"`
 		} `json:"compose_stack"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if response.Compose.ComposePath != "docker-compose.yml" {
 		t.Fatalf("expected compose path docker-compose.yml, got %q", response.Compose.ComposePath)
 	}
@@ -702,9 +591,7 @@ services:
 	}
 
 	storedApps, err := s.ListApps(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list apps: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(storedApps) != 2 {
 		t.Fatalf("expected 2 stored apps, got %d", len(storedApps))
 	}
@@ -714,18 +601,9 @@ func TestImportUploadAppRejectsStartupCommandForTopologyImport(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Compose Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Compose Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain: "apps.example.com",
@@ -753,16 +631,12 @@ services:
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusBadRequest)
 
 	var response struct {
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if response.Error != "startup_command is only supported for single-app imports" {
 		t.Fatalf("expected startup command topology error, got %q", response.Error)
 	}
@@ -772,18 +646,9 @@ func TestImportUploadAppRejectsPersistentStorageForTopologyImport(t *testing.T) 
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Upload Compose Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Upload Compose Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain: "apps.example.com",
@@ -817,16 +682,12 @@ services:
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusBadRequest)
 
 	var response struct {
 		Error string `json:"error"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if response.Error != "persistent_storage is only supported for single-app imports" {
 		t.Fatalf("expected persistent storage topology error, got %q", response.Error)
 	}
@@ -836,37 +697,25 @@ func TestGetSourceUploadArchiveRequiresDownloadToken(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Download Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Download Tenant")
 	archiveBytes := mustTarGz(t, map[string]string{
 		"index.html": "<h1>download</h1>\n",
 	})
 	upload, err := s.CreateSourceUpload(tenant.ID, "site.tgz", "application/gzip", archiveBytes)
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	missingTokenReq := httptest.NewRequest(http.MethodGet, "/v1/source-uploads/"+upload.ID+"/archive", nil)
 	missingTokenRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(missingTokenRecorder, missingTokenReq)
-	if missingTokenRecorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected missing token status %d, got %d body=%s", http.StatusBadRequest, missingTokenRecorder.Code, missingTokenRecorder.Body.String())
-	}
+	mustStatus(t, missingTokenRecorder, http.StatusBadRequest)
 
 	invalidTokenReq := httptest.NewRequest(http.MethodGet, "/v1/source-uploads/"+upload.ID+"/archive?download_token=wrong", nil)
 	invalidTokenRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(invalidTokenRecorder, invalidTokenReq)
-	if invalidTokenRecorder.Code != http.StatusNotFound {
-		t.Fatalf("expected invalid token status %d, got %d body=%s", http.StatusNotFound, invalidTokenRecorder.Code, invalidTokenRecorder.Body.String())
-	}
+	mustStatus(t, invalidTokenRecorder, http.StatusNotFound)
 
 	validTokenReq := httptest.NewRequest(http.MethodGet, "/v1/source-uploads/"+upload.ID+"/archive", nil)
 	validTokenQuery := url.Values{}
@@ -874,9 +723,7 @@ func TestGetSourceUploadArchiveRequiresDownloadToken(t *testing.T) {
 	validTokenReq.URL.RawQuery = validTokenQuery.Encode()
 	validTokenRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(validTokenRecorder, validTokenReq)
-	if validTokenRecorder.Code != http.StatusOK {
-		t.Fatalf("expected valid token status %d, got %d body=%s", http.StatusOK, validTokenRecorder.Code, validTokenRecorder.Body.String())
-	}
+	mustStatus(t, validTokenRecorder, http.StatusOK)
 	if got := validTokenRecorder.Body.Bytes(); !bytes.Equal(got, archiveBytes) {
 		t.Fatalf("unexpected archive response body length=%d want=%d", len(got), len(archiveBytes))
 	}
@@ -887,9 +734,7 @@ func TestGetSourceUploadArchiveRequiresDownloadToken(t *testing.T) {
 		t.Fatalf("expected Content-Length %d, got %q", len(archiveBytes), got)
 	}
 	disposition, params, err := mime.ParseMediaType(validTokenRecorder.Header().Get("Content-Disposition"))
-	if err != nil {
-		t.Fatalf("parse Content-Disposition: %v", err)
-	}
+	mustNoErr(t, err)
 	if disposition != "attachment" || params["filename"] != "site.tgz" {
 		t.Fatalf("unexpected Content-Disposition %q params=%v", disposition, params)
 	}
@@ -922,22 +767,10 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 			t.Parallel()
 
 			s := newStoreTestDatabase(t, "")
-			if err := s.Init(); err != nil {
-				t.Fatalf("init store: %v", err)
-			}
 
-			tenant, err := s.CreateTenant("Upload Override Tenant")
-			if err != nil {
-				t.Fatalf("create tenant: %v", err)
-			}
-			project, err := s.CreateProject(tenant.ID, "web", "")
-			if err != nil {
-				t.Fatalf("create project: %v", err)
-			}
-			_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
-			if err != nil {
-				t.Fatalf("create api key: %v", err)
-			}
+			tenant := mustCreateTenant(t, s, "Upload Override Tenant")
+			project := mustCreateProject(t, s, tenant.ID, "web", "")
+			_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 
 			app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 				Image:        "registry.pull.example/fugue-apps/demo:git-current",
@@ -956,9 +789,7 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 				ComposeService:   "gateway",
 				ComposeDependsOn: []string{"runtime"},
 			}, model.AppRoute{})
-			if err != nil {
-				t.Fatalf("create imported app: %v", err)
-			}
+			mustNoErr(t, err)
 
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 				AppBaseDomain: "apps.example.com",
@@ -979,22 +810,16 @@ func TestImportUploadExistingAppOriginOwnershipModes(t *testing.T) {
 
 			server.Handler().ServeHTTP(recorder, req)
 
-			if recorder.Code != http.StatusAccepted {
-				t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusAccepted)
 
 			var response struct {
 				App       model.App       `json:"app"`
 				Operation model.Operation `json:"operation"`
 			}
-			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-				t.Fatalf("decode response: %v", err)
-			}
+			mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 
 			op, err := s.GetOperation(response.Operation.ID)
-			if err != nil {
-				t.Fatalf("get operation: %v", err)
-			}
+			mustNoErr(t, err)
 			if op.DesiredSource == nil || op.DesiredSource.Type != model.AppSourceTypeUpload {
 				t.Fatalf("expected upload build source on override operation, got %+v", op.DesiredSource)
 			}
@@ -1078,21 +903,9 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 			t.Parallel()
 
 			s := newStoreTestDatabase(t, "")
-			if err := s.Init(); err != nil {
-				t.Fatalf("init store: %v", err)
-			}
-			tenant, err := s.CreateTenant("Upload Files Tenant")
-			if err != nil {
-				t.Fatalf("create tenant: %v", err)
-			}
-			project, err := s.CreateProject(tenant.ID, "web", "")
-			if err != nil {
-				t.Fatalf("create project: %v", err)
-			}
-			_, apiKey, err := s.CreateAPIKey(tenant.ID, "uploader", []string{"app.deploy"})
-			if err != nil {
-				t.Fatalf("create api key: %v", err)
-			}
+			tenant := mustCreateTenant(t, s, "Upload Files Tenant")
+			project := mustCreateProject(t, s, tenant.ID, "web", "")
+			_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "uploader", []string{"app.deploy"})
 			app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 				Image:     "registry.pull.example/fugue-apps/demo:git-current",
 				Replicas:  1,
@@ -1108,9 +921,7 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 				RepoBranch:    "main",
 				BuildStrategy: model.AppBuildStrategyDockerfile,
 			}, model.AppRoute{})
-			if err != nil {
-				t.Fatalf("create imported app: %v", err)
-			}
+			mustNoErr(t, err)
 
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 				AppBaseDomain: "apps.example.com",
@@ -1139,13 +950,9 @@ func TestImportUploadExistingAppCanReplaceDeclarativeFiles(t *testing.T) {
 			var response struct {
 				Operation model.Operation `json:"operation"`
 			}
-			if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-				t.Fatalf("decode response: %v", err)
-			}
+			mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 			op, err := s.GetOperation(response.Operation.ID)
-			if err != nil {
-				t.Fatalf("get operation: %v", err)
-			}
+			mustNoErr(t, err)
 			if op.DesiredSpec == nil {
 				t.Fatal("expected desired spec on operation")
 			}
@@ -1163,22 +970,14 @@ func newImportUploadMultipartBody(t *testing.T, req importUploadRequest, archive
 	writer := multipart.NewWriter(&body)
 
 	requestJSON, err := json.Marshal(req)
-	if err != nil {
-		t.Fatalf("marshal request: %v", err)
-	}
-	if err := writer.WriteField("request", string(requestJSON)); err != nil {
-		t.Fatalf("write request field: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, writer.WriteField("request", string(requestJSON)))
 	part, err := writer.CreateFormFile("archive", archiveName)
-	if err != nil {
-		t.Fatalf("create archive part: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := part.Write(archiveBytes); err != nil {
 		t.Fatalf("write archive part: %v", err)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close multipart writer: %v", err)
-	}
+	mustNoErr(t, writer.Close())
 	return &body, writer.FormDataContentType()
 }
 
@@ -1194,19 +993,13 @@ func mustTarGz(t *testing.T, files map[string]string) []byte {
 			Mode: 0o644,
 			Size: int64(len(content)),
 		}
-		if err := tarWriter.WriteHeader(header); err != nil {
-			t.Fatalf("write tar header: %v", err)
-		}
+		mustNoErr(t, tarWriter.WriteHeader(header))
 		if _, err := tarWriter.Write([]byte(content)); err != nil {
 			t.Fatalf("write tar content: %v", err)
 		}
 	}
-	if err := tarWriter.Close(); err != nil {
-		t.Fatalf("close tar writer: %v", err)
-	}
-	if err := gzipWriter.Close(); err != nil {
-		t.Fatalf("close gzip writer: %v", err)
-	}
+	mustNoErr(t, tarWriter.Close())
+	mustNoErr(t, gzipWriter.Close())
 	return buffer.Bytes()
 }
 
@@ -1217,15 +1010,11 @@ func mustZip(t *testing.T, files map[string]string) []byte {
 	writer := zip.NewWriter(&buffer)
 	for name, content := range files {
 		entry, err := writer.Create(name)
-		if err != nil {
-			t.Fatalf("create zip entry: %v", err)
-		}
+		mustNoErr(t, err)
 		if _, err := entry.Write([]byte(content)); err != nil {
 			t.Fatalf("write zip content: %v", err)
 		}
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close zip writer: %v", err)
-	}
+	mustNoErr(t, writer.Close())
 	return buffer.Bytes()
 }

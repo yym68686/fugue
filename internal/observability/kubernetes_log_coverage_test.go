@@ -29,9 +29,7 @@ func coverageCollector(t *testing.T, cfg Config, handler http.HandlerFunc) (*kub
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 100000, Burst: 100000})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(cfg, nil)
 	return newKubernetesLogCollectorWithClient(p, client), p
 }

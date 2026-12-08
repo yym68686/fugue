@@ -30,9 +30,7 @@ func TestCellDNSRetainsOriginalProofDeadlineWhileSourcePublicationAdvances(t *te
 				assignment := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "dns-set", Revision: 1, ArtifactReleaseID: release.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: release.FencingToken, ReleaseChannel: release.ReleaseChannel}
 				candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
 				payload, routeID, err := s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				facts := make([]dnsReadinessFact, 0, len(payload.Plan.Probes))
 				proofs := map[string]routeprobe.Proof{}
 				for _, requirement := range payload.Plan.Probes {
@@ -58,9 +56,7 @@ func TestCellDNSRetainsOriginalProofDeadlineWhileSourcePublicationAdvances(t *te
 				}
 				record := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: compiled.ReleaseArtifact, Candidate: candidate, AppliedAt: now.Add(-time.Minute), Positive: scenario != "not positive"}
 				old, err := buildDNSServingState(record, payload, routeID, "dns-a", "cell-dns", facts, now)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if scenario == "no previous facts" {
 					old.facts = nil
 				}
@@ -88,9 +84,7 @@ func TestCellDNSRetainsOriginalProofDeadlineWhileSourcePublicationAdvances(t *te
 					return proof, nil
 				}
 				refreshed, err := s.refreshedDNSServingFacts(context.Background(), old, probe, "control_plane_unavailable", nil, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				question := new(dns.Msg)
 				question.SetQuestion("app.example.test.", dns.TypeA)
 				answer := refreshed.answer(question, "", now)

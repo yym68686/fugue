@@ -16,9 +16,7 @@ func TestPGMarkBackupArtifactDeletedFiltersTenantAtomically(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -30,18 +28,14 @@ func TestPGMarkBackupArtifactDeletedFiltersTenantAtomically(t *testing.T) {
 	if _, err := stateStore.MarkBackupArtifactDeleted("artifact_victim", "tenant_attacker", false); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected tenant-filtered delete miss to return ErrNotFound, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGBackupTenantVisibilityExcludesPlatformRows(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -97,18 +91,14 @@ func TestPGBackupTenantVisibilityExcludesPlatformRows(t *testing.T) {
 			t.Fatalf("%s filter must exclude platform rows: %s", name, joined)
 		}
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGBackupBackendMutationsRequireTenantOwnership(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	query := `(?s)FROM fugue_backup_backends.*\(id = \$1 OR name = \$1 OR slug = \$2\) AND tenant_id = \$3`
@@ -126,9 +116,7 @@ func TestPGBackupBackendMutationsRequireTenantOwnership(t *testing.T) {
 	if _, err := stateStore.RecordBackupBackendTest("platform-shared", "tenant-user", false, false, "no"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected tenant test mutation of platform backend to be hidden, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func firstBackupFilterResult(clauses []string, _ []any) []string {

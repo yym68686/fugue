@@ -11,23 +11,15 @@ import (
 
 func TestNeutralControlCandidateHasIndependentStateAndNoCoreIssuer(t *testing.T) {
 	file, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	registry, err := DecodeRegistry(file)
 	file.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	topologyFile, err := os.Open("../../deploy/edge/topology.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	topology, err := edgetopology.Decode(topologyFile)
 	topologyFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checked := 0
 	for _, component := range registry.Components {
 		if !strings.HasPrefix(component.ID, "edge-control-") {

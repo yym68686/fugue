@@ -10,13 +10,9 @@ import (
 func TestDNSCheckpointReuseChecksActualFileAndCurrentTrust(t *testing.T) {
 	s, parent, candidate := sharedDNSPayloadFixture(t, 0)
 	record := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: s.Config.DNSNodeID, GroupID: s.Config.EdgeGroupID, Parent: parent, Candidate: candidate, AppliedAt: time.Now().UTC(), Positive: true}
-	if err := s.signDNSCheckpoint(&record); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.signDNSCheckpoint(&record))
 	raw, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.platformCheckpoint.Store(&dnsPersistedCheckpoint{sha256.Sum256(raw), record})
 	if !s.validPreviousDNSCheckpoint(raw) {
 		t.Fatal("valid materialized checkpoint rejected")

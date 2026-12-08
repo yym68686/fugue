@@ -20,31 +20,22 @@ func TestPostgresPlacementOperationWritesOnlyExactExistingCluster(t *testing.T) 
 	for _, scenario := range []string{"stage", "release hold", "foreign", "missing", "replaced", "concurrent", "inactive", "ordinary deploy"} {
 		t.Run(scenario, func(t *testing.T) {
 			st := newStoreTestDatabase(t, "")
-			if err := st.Init(); err != nil {
-				t.Fatal(err)
-			}
 			tenant, _ := st.CreateTenant("Operations")
 			project, _ := st.CreateProject(tenant.ID, "applications", "")
 			source, _, _ := st.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
 			destination, _, _ := st.CreateRuntime(tenant.ID, "destination", model.RuntimeTypeManagedOwned, "", nil)
 			app, err := st.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: source.ID, Image: "example.invalid/missing:historical", Replicas: 1, Postgres: &model.AppPostgresSpec{ServiceName: "sample-postgres", RuntimeID: source.ID, Database: "sample", User: "owner", Password: "fixture", StorageSize: "1Gi", Instances: 1}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app.Spec.Postgres = &model.AppPostgresSpec{ServiceName: "sample-postgres", RuntimeID: source.ID, Database: "sample", User: "owner", Password: "fixture", StorageSize: "1Gi", Instances: 2, PrimaryPlacementPendingRebalance: scenario != "release hold"}
 			app, err = store.OverlayDesiredManagedPostgres(app)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			kind := model.OperationTypeDatabaseLocalize
 			if scenario == "ordinary deploy" {
 				kind = model.OperationTypeDeploy
 			}
 			final := *cloneControllerAppSpec(&app.Spec)
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: kind, SourceRuntimeID: source.ID, TargetRuntimeID: destination.ID, DesiredSpec: &final})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "inactive" {
 				if _, err := st.FailOperation(op.ID, "test"); err != nil {
 					t.Fatal(err)

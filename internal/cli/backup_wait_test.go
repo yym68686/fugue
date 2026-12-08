@@ -17,9 +17,7 @@ func TestBackupRunWaitPollsInsteadOfServerWait(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backups/runs":
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode backup run request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			if body["wait"] != false {
 				t.Fatalf("expected CLI wait to send wait=false to API, got %+v", body)
 			}
@@ -47,9 +45,7 @@ func TestBackupRunWaitPollsInsteadOfServerWait(t *testing.T) {
 		"--color", "never",
 		"admin", "backup", "run", "--wait",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin backup --wait: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	mu.Lock()
 	defer mu.Unlock()
 	if !postSeen {

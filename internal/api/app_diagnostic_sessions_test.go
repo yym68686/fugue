@@ -60,9 +60,7 @@ func (f *fakeDiagnosticSessionBackend) ReadPodLogs(context.Context, string, stri
 
 func TestNormalizeDiagnosticStartRequestUsesBoundedDefaults(t *testing.T) {
 	req := diagnosticStartRequest{}
-	if err := normalizeDiagnosticStartRequest(&req); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, normalizeDiagnosticStartRequest(&req))
 	if req.Kind != "cpu-profile" || req.DurationSeconds != diagnosticDefaultDuration || req.FrequencyHz != diagnosticDefaultFrequency {
 		t.Fatalf("unexpected defaults: %+v", req)
 	}
@@ -89,9 +87,7 @@ func TestBuildDiagnosticJobIsBoundedAndDoesNotMutateTargetWorkload(t *testing.T)
 	}
 	req := diagnosticStartRequest{Kind: "cpu-profile", DurationSeconds: 60, FrequencyHz: 19}
 	job, err := buildDiagnosticJob(app, "diagnostic-123", "fugue-system", target, req, "registry.example/fugue-api@sha256:"+strings.Repeat("a", 64))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	if job.Namespace != "fugue-system" || job.Namespace == target.Namespace {
 		t.Fatalf("diagnostic job escaped the control-plane namespace: %q", job.Namespace)
@@ -150,9 +146,7 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 	server.diagnosticSessionBackend = backend
 
 	selector, container, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	logs := newFakeAppLogsClient()
 	var pod kubePodInfo
 	pod.Metadata.Name = "demo-7fcb6d9cc9-a1b2c"
@@ -166,9 +160,7 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/diagnostics/sessions", "bootstrap-secret", map[string]any{
 		"kind": "cpu-profile", "duration_seconds": 15, "frequency_hz": 17,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected 202, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 	if backend.created.Namespace != "fugue-system" || backend.created.Annotations[diagnosticTargetNamespaceAnnotation] == "fugue-system" {
 		t.Fatalf("diagnostic execution escaped namespace boundary: %+v", backend.created.ObjectMeta)
 	}
@@ -180,9 +172,7 @@ func TestDiagnosticStartCreatesControlPlaneJobForReadyAppContainer(t *testing.T)
 
 func TestDecodeDiagnosticReportIsStrictlyBounded(t *testing.T) {
 	report, err := decodeDiagnosticReport("runtime prefix\n{\"schema\":\"fugue.diagnostic.cpu_profile.v1\",\"samples\":12}\n")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	value, ok := report.(map[string]any)
 	if !ok || value["samples"] != json.Number("12") {
 		t.Fatalf("unexpected report: %#v", report)
@@ -200,17 +190,11 @@ func TestCountActiveDiagnosticJobsIgnoresCompletedJobs(t *testing.T) {
 	image := "registry.example/fugue-api@sha256:" + strings.Repeat("a", 64)
 	request := diagnosticStartRequest{Kind: "cpu-profile", DurationSeconds: 60, FrequencyHz: 19}
 	active, err := buildDiagnosticJob(model.App{ID: "app-a"}, "diagnostic-active", "fugue-system", target, request, image)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	other, err := buildDiagnosticJob(model.App{ID: "app-b"}, "diagnostic-other", "fugue-system", target, request, image)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	completed, err := buildDiagnosticJob(model.App{ID: "app-a"}, "diagnostic-completed", "fugue-system", target, request, image)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	completed.Status.Succeeded = 1
 	global, app := countActiveDiagnosticJobs([]batchv1.Job{active, other, completed}, "app-a")
 	if global != 2 || app != 1 {

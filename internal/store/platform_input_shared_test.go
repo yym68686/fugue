@@ -37,9 +37,7 @@ func TestSharedInputBlocksAndRecipeBounds(t *testing.T) {
 			t.Fatal("chunking changed bytes")
 		}
 		recipe, err := encodeSharedRecipe(refs, len(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if len(recipe) > 49181 {
 			t.Fatal("unbounded recipe")
 		}
@@ -60,12 +58,8 @@ func TestSharedInputBlocksAndRecipeBounds(t *testing.T) {
 
 func sharedInputTestStore(t testing.TB) *Store {
 	s := boundedContentTestStore(t)
-	if err := schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateCompilerInputShared(t.Context(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL))
+	mustNoErr(t, schemamigrate.MigrateCompilerInputShared(t.Context(), s.databaseURL))
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Shared.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
 	})
@@ -90,9 +84,7 @@ func TestSharedInputPostgresRoundtripReuseAndCompatibility(t *testing.T) {
 	s := sharedInputTestStore(t)
 	snapshot := sharedSnapshot(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	m, err := readInputManifest(t.Context(), s.db, digest)
 	if err != nil || m.Format != inputFormatSharedV3 {
 		t.Fatal(m, err)
@@ -111,18 +103,14 @@ func TestSharedInputPostgresRoundtripReuseAndCompatibility(t *testing.T) {
 	}
 	reader := &Store{databaseURL: s.databaseURL, db: s.db, dbReady: true}
 	got, err := reader.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := platformconfig.EncodeRuntimeSnapshot(got)
 	want, _ := platformconfig.EncodeRuntimeSnapshot(snapshot)
 	if !bytes.Equal(raw, want) {
 		t.Fatal("canonical bytes changed")
 	}
 	content, err := reader.GetPlatformArtifactContent(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	hash, err := platformconfig.RuntimeSnapshotContentDigest(content.Content)
 	if err != nil || hash != digest {
 		t.Fatal("content API changed", err)
@@ -169,13 +157,9 @@ func TestSharedInputPostgresCorruptionAndAtomicRollback(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			snapshot := sharedSnapshot(t)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-			if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 			tx, err := s.db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			// Use an isolated transaction to restore shared objects after corruption.
 			var key []byte
@@ -240,9 +224,7 @@ func TestSharedInputWarmOmissionVerifiesPhysicalBytes(t *testing.T) {
 	s := sharedInputTestStore(t)
 	snapshot := sharedSnapshot(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	if _, err := s.GetPlatformCompilerInputDNSSelections(digest, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -257,9 +239,7 @@ func TestSharedInputWarmOmissionVerifiesPhysicalBytes(t *testing.T) {
 		`DELETE FROM fugue_platform_input_shared_refs WHERE content_hash=$1`,
 	} {
 		tx, err := s.db.BeginTx(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err = tx.Exec(mutation, digest); err != nil {
 			tx.Rollback()
 			t.Fatal(err)
@@ -314,9 +294,7 @@ func TestSharedInputMetadataBudgetAtomicFallback(t *testing.T) {
 		t.Fatal("metadata budget ignored", err)
 	}
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.Exec(`SAVEPOINT shared_input_budget`); err != nil {
 		t.Fatal(err)

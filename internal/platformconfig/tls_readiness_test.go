@@ -12,9 +12,7 @@ func TestTLSReadinessPolicyIsBoundedVersionedAndImmutable(t *testing.T) {
 	rebindPlacement(&req)
 	before, _ := json.Marshal(req)
 	compiled, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	replay, err := Compile(req)
 	if err != nil || !reflect.DeepEqual(compiled.TLSArtifact.Content, replay.TLSArtifact.Content) {
 		t.Fatal("TLS policy replay changed", err)
@@ -31,9 +29,7 @@ func TestTLSReadinessPolicyIsBoundedVersionedAndImmutable(t *testing.T) {
 	req.Policy.TLSReadiness.FactFreshnessSeconds = 90
 	rebindPlacement(&req)
 	changed, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if changed.Lineage.PolicyDigest == compiled.Lineage.PolicyDigest || changed.TLSArtifact.Generation == compiled.TLSArtifact.Generation || changed.Lineage.IntentDigest != compiled.Lineage.IntentDigest {
 		t.Fatal("TLS observation policy is not independently versioned")
 	}

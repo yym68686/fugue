@@ -27,18 +27,14 @@ func TestAuthorityRuntimeRechecksTrafficReleaseAndNeverDowngradesToLegacy(t *tes
 	now := time.Now().UTC()
 	group := "edge-group-country-de"
 	state, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = state.StoreGroupInventoryCAS(ctx, group, 0, groupInventoryFixture(group, "a", "epoch", "inventory", false)); err != nil {
 		t.Fatal(err)
 	}
 	dir := privateFixtureDir(t)
 	writeGroupSigningFixture(t, dir, group, bytes.Repeat([]byte{0x33}, 32), now)
 	signer, err := NewProjectedGroupBundleSigner(dir, 30*time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := routeIntentFixture()
 	source := &changingTrafficSource{snapshots: []model.EdgeRouteIntentSnapshot{snapshot}}
 	runtime := &AuthorityRuntime{RouteIntents: source, Compiler: GroupShadowCompiler{Inventory: state, Ledger: state, Now: func() time.Time { return now }}, Publisher: GroupAuthorityPublisher{Store: state, Signer: signer, Now: func() time.Time { return now }}, GroupIDs: []string{group}}
@@ -47,9 +43,7 @@ func TestAuthorityRuntimeRechecksTrafficReleaseAndNeverDowngradesToLegacy(t *tes
 		t.Fatalf("baseline: %+v %v", first, err)
 	}
 	before, err := state.ReadGroupAuthority(ctx, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	d := "sha256:" + strings.Repeat("a", 64)
 	b := &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: "parent", ReleaseSetDigest: d, ReleaseSetGeneration: "parent-gen", RouteArtifactID: "route", RouteArtifactDigest: d, RouteArtifactGeneration: snapshot.Generation, RouteArtifactSequence: 1, ReleaseID: "release", ReleaseChannel: "gray", FencingToken: 4, ScopeKey: "global", IntentDigest: d, PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "compiler", ProjectionDigest: trafficbinding.ProjectionDigest(snapshot), CanaryRuleRef: "cohort=first", EdgeGroupIDs: []string{group}}
 	snapshot.TrafficRelease = b

@@ -32,8 +32,5 @@ func TestAppListSummaryPreservesResponseAndPagination(t *testing.T) {
 			t.Fatal("summary changed retained response data")
 		}
 	}
-	bad := performJSONRequest(t, server, http.MethodGet, "/v1/apps?view=unknown", key, nil)
-	if bad.Code != http.StatusBadRequest {
-		t.Fatal("unknown view accepted")
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?view=unknown", key, nil, http.StatusBadRequest)
 }

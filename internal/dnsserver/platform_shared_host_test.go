@@ -34,9 +34,7 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test",
 		BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 	payload, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	expected := map[string]string{}
 	for _, p := range payload.Plan.Probes {
 		if p.Hostname == host && p.Address == address {
@@ -47,14 +45,10 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 		t.Fatalf("expected independent root and API proof requirements, got %v", expected)
 	}
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer udp.Close()
 	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tcp.Close()
 	udpServer, tcpServer := &dns.Server{PacketConn: udp, Handler: s}, &dns.Server{Listener: tcp, Handler: s}
 	go udpServer.ActivateAndServe()
@@ -87,9 +81,7 @@ func TestSharedHostnamePublishesDNSOnlyWithEveryPathProof(t *testing.T) {
 		for _, transport := range []struct{ network, target string }{{"udp", udp.LocalAddr().String()}, {"tcp", tcp.Addr().String()}} {
 			q := new(dns.Msg).SetQuestion(dns.Fqdn(host), dns.TypeA)
 			answer, _, err := (&dns.Client{Net: transport.network, Timeout: time.Second}).Exchange(q, transport.target)
-			if err != nil {
-				t.Fatal(transport.network, err)
-			}
+			mustNoErr(t, err)
 			if missing != "" {
 				if answer.Rcode != dns.RcodeServerFailure || len(answer.Answer) != 0 {
 					t.Fatal("missing API proof became an answer", transport.network, answer)

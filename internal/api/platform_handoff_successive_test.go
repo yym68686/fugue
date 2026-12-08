@@ -24,9 +24,7 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 	persistHandoffBusiness(t, db, b)
 	ctx := context.Background()
 	source, err := s.readRetainedTrafficSource(ctx, p.Intent.Scope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	before, _ := json.Marshal(p)
 	if err = s.captureManagedHandoffPartitions(ctx, &p, b); err != nil {
 		t.Fatal(err)
@@ -42,9 +40,7 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 		t.Fatal("handoff invented readiness")
 	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var routes []platformconfig.CompiledRoute
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 	if err = json.Unmarshal(raw, &routes); err != nil {
@@ -62,9 +58,7 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 		t.Fatal("successive handoff refused independent admission", err)
 	}
 	stored, err := s.materializePlatformCompilation(ctx, compiled, platformProducerPrincipal(), nil)
-	if err != nil {
-		t.Fatal("successive handoff failed materialization", err)
-	}
+	mustNoErr(t, err)
 	// A complete proof read failure may defer capture, but cannot authorize
 	// copying even this correctly identified positive source.
 	var retry platformIntentProjectionResponse
@@ -91,15 +85,11 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 			req.CanaryRuleRef = "cohort=complete"
 		}
 		_, release, _, _, err := s.store.ReleasePlatformArtifact(stored.ReleaseArtifact.ID, req, platformProducerPrincipal())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		reportServingProducerAPI(t, s, stored.ReleaseArtifact, release)
 		if channel == "full" {
 			_, _, _, _, err = s.store.VerifyPlatformArtifactReleaseLKG(release.ID, model.PlatformArtifactVerifyLKGRequest{FencingToken: release.FencingToken, Reason: "synthetic successive handoff", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{"synthetic"}}}, platformProducerPrincipal())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		}
 	}
 	var repeated platformIntentProjectionResponse
@@ -111,9 +101,7 @@ func TestManagedHandoffAfterAutomaticStableSyncRetainsVerifiedPath(t *testing.T)
 		t.Fatal("repeated successive handoff lost exact route or renewed expiry")
 	}
 	compiled, err = platformconfig.Compile(platformconfig.CompileRequest{Intent: repeated.Intent, Policy: repeated.Policy, RuntimeSnapshot: repeated.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.validateRetainedTrafficCompilation(ctx, compiled); err != nil {
 		t.Fatal("repeated handoff refused admission", err)
 	}
@@ -156,16 +144,12 @@ func TestSuccessiveManagedHandoffRequiresAutomaticSelectionAndExactAuthority(t *
 			case "unrelated origin":
 				p.RuntimeSnapshot.Origins[0].StatusReason = "service identity differs"
 			}
-			if err := s.captureManagedHandoffPartitions(context.Background(), &p, b); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.captureManagedHandoffPartitions(context.Background(), &p, b))
 			// Other negative origins may carry a partition but must still close
 			// at compilation; a handoff never overrides unrelated runtime failure.
 			if scenario == "unrelated origin" {
 				compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				var routes []platformconfig.CompiledRoute
 				raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 				_ = json.Unmarshal(raw, &routes)

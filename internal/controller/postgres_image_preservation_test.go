@@ -52,9 +52,7 @@ func TestExistingPostgresDefaultImageIsNotResetByApplyOrSpecReplacement(t *testi
 			} else {
 				err = client.applyObject(context.Background(), desired, nil)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if writes != 0 {
 				t.Fatalf("unchanged image caused %d writes", writes)
 			}

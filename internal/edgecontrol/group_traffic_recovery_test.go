@@ -22,9 +22,7 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 	now := time.Now().UTC()
 	group := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = store.StoreGroupInventoryCAS(ctx, group, 0, groupInventoryFixture(group, "a", "epoch", "inventory", false)); err != nil {
 		t.Fatal(err)
 	}
@@ -42,9 +40,7 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 			t.Fatal("publish traffic", result, err)
 		}
 		state, err := store.ReadGroupAuthority(ctx, group)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		now = now.Add(time.Second)
 		return state
 	}
@@ -72,15 +68,11 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 	secret := bytes.Repeat([]byte{0x51}, 32)
 	writeGroupRecoveryFixture(t, dir, group, secret, now)
 	handler, err := NewGroupRecoveryHandler(GroupRecoveryHandlerConfig{Store: store, Signer: signer, GroupIDs: []string{group}, KeyringDir: dir, Now: func() time.Time { return now }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := func(target string, current GroupAuthorityState) *httptest.ResponseRecorder {
 		t.Helper()
 		r := GroupRecoveryRequest{Schema: GroupRecoveryRequestSchemaV1, KeyID: "recovery-de-1", GroupID: group, ExpectedPublicationSequence: current.Published.PublicationSequence, ExpectedRecoveryEpoch: current.Published.RecoveryEpoch, TargetBundleGeneration: target, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(), Nonce: strings.Repeat("n", 24), Reason: "recover code without selecting traffic configuration"}
-		if err := SignGroupRecoveryRequest(&r, secret); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, SignGroupRecoveryRequest(&r, secret))
 		raw, _ := json.Marshal(r)
 		httpRequest := httptest.NewRequest(http.MethodPost, GroupRecoveryPathV1, bytes.NewReader(raw))
 		httpRequest.Header.Set("Content-Type", "application/json")
@@ -90,9 +82,7 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 	}
 	for _, old := range []GroupAuthorityState{legacy, gray} {
 		before, err := os.ReadFile(store.groupStatePath(group))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		r := request(old.Published.Bundle.Generation, full)
 		if r.Code != http.StatusConflict || !strings.Contains(r.Body.String(), "traffic_release_conflict") {
 			t.Fatal("historical recovery changed traffic authority", r.Code, r.Body.String())
@@ -105,9 +95,7 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 	// Exercise the store boundary directly with a previously published signed
 	// gray bundle. The HTTP layer must not be the sole protection.
 	_, candidate, epoch, err := store.ReadGroupRecoveryTarget(ctx, group, gray.Published.Bundle.Generation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bundle := cloneEdgeRouteBundle(*candidate.Bundle)
 	bundle.Issuer = groupAuthorityIssuer
 	bundle.GeneratedAt = now
@@ -118,26 +106,18 @@ func TestGroupCodeRecoveryCannotRollBackTrafficAuthority(t *testing.T) {
 	bundle.PreviousGeneration = full.Published.Bundle.Generation
 	bundle.Version = groupPublicationVersion(bundle.Generation, full.LedgerHead.Sequence+1, epoch+1)
 	signed, err := signer.SignGroupBundle(ctx, group, bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	entry := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: group, Status: GroupAuthorityStatusPublished, CandidateLedgerSequence: candidate.Sequence, RouteIntentGeneration: candidate.RouteIntentGeneration, InventoryGeneration: candidate.InventoryGeneration, BundleGeneration: signed.Generation, LastPublishedBundleGeneration: signed.Generation, PublishedBundleDigest: signedGroupBundleDigest(signed), SigningKeyID: signed.KeyID, RecoveryEpoch: epoch + 1, RecoveryReason: "historical cross-channel recovery", Authority: "edge-control", PublicationEnabled: true, RecordedAt: now}
 	if _, err = store.RecoverGroupAuthorityCAS(ctx, group, full.Published.PublicationSequence, epoch, entry, signed); !errors.Is(err, ErrGroupAuthorityTrafficRecovery) {
 		t.Fatal("store accepted independent historical traffic rollback", err)
 	}
 	// Renewing the current configuration is available, including after restart.
 	store, err = OpenPersistentGroupStore(store.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	handler, err = NewGroupRecoveryHandler(GroupRecoveryHandlerConfig{Store: store, Signer: signer, GroupIDs: []string{group}, KeyringDir: dir, Now: func() time.Time { return now }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	current, err := store.ReadGroupAuthority(ctx, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if r := request(current.Published.Bundle.Generation, current); r.Code != http.StatusOK {
 		t.Fatal("current traffic renewal rejected", r.Code, r.Body.String())
 	}

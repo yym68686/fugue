@@ -15,35 +15,18 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
 
-	tenantA, err := stateStore.CreateTenant("Automation Tenant A")
-	if err != nil {
-		t.Fatal(err)
-	}
-	projectA, err := stateStore.CreateProject(tenantA.ID, "Project A", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	projectA2, err := stateStore.CreateProject(tenantA.ID, "Project A2", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tenantB, err := stateStore.CreateTenant("Automation Tenant B")
-	if err != nil {
-		t.Fatal(err)
-	}
-	projectB, err := stateStore.CreateProject(tenantB.ID, "Project B", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenantA := mustCreateTenant(t, stateStore, "Automation Tenant A")
+	projectA := mustCreateProject(t, stateStore, tenantA.ID, "Project A", "")
+	projectA2 := mustCreateProject(t, stateStore, tenantA.ID, "Project A2", "")
+	tenantB := mustCreateTenant(t, stateStore, "Automation Tenant B")
+	projectB := mustCreateProject(t, stateStore, tenantB.ID, "Project B", "")
 
 	input := testAutomationPolicy(tenantA.ID, projectA.ID, "API Recovery")
 	input.Generation = 99
 	input.CreatedAt = time.Unix(1, 0).UTC()
 	input.UpdatedAt = input.CreatedAt
 	created, err := stateStore.CreateAutomationPolicy(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.HasPrefix(created.ID, "automation_policy_") {
 		t.Fatalf("unexpected generated ID %q", created.ID)
 	}
@@ -70,32 +53,24 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 		t.Fatalf("same name in another project should be valid: %v", err)
 	}
 	tenantBPolicy, err := stateStore.CreateAutomationPolicy(testAutomationPolicy(tenantB.ID, projectB.ID, "API Recovery"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	tenantPolicies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenantA.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(tenantPolicies) != 2 {
 		t.Fatalf("tenant A policy count=%d, want 2", len(tenantPolicies))
 	}
 	projectPolicies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{
 		TenantID: tenantA.ID, ProjectID: projectA.ID,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(projectPolicies) != 1 || projectPolicies[0].ID != created.ID {
 		t.Fatalf("project policy list=%+v", projectPolicies)
 	}
 	adminProjectPolicies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{
 		ProjectID: projectB.ID, PlatformAdmin: true,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(adminProjectPolicies) != 1 || adminProjectPolicies[0].ID != tenantBPolicy.ID {
 		t.Fatalf("admin project filter leaked or omitted policies: %+v", adminProjectPolicies)
 	}
@@ -114,9 +89,7 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 	update.Mode = model.GatePolicyModeShadow
 	update.Description = " evaluate only "
 	updated, err := stateStore.UpdateAutomationPolicy(update, tenantA.ID, false, created.Generation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow || updated.Description != "evaluate only" {
 		t.Fatalf("unexpected update result: %+v", updated)
 	}
@@ -142,16 +115,12 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 
 	reopened := newStoreTestDatabase(t, storePath)
 	persisted, err := reopened.GetAutomationPolicy(updated.ID, tenantA.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if persisted.Generation != updated.Generation || persisted.Name != updated.Name {
 		t.Fatalf("reopened policy=%+v, want %+v", persisted, updated)
 	}
 	removed, err := reopened.DeleteAutomationPolicy(updated.ID, tenantA.ID, false, updated.Generation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if removed.ID != updated.ID {
 		t.Fatalf("removed policy=%+v", removed)
 	}
@@ -162,18 +131,9 @@ func TestAutomationPolicyPostgresLifecycleAndIsolation(t *testing.T) {
 
 func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	tenant, err := stateStore.CreateTenant("Automation Validation")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Validation Project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherTenant, err := stateStore.CreateTenant("Automation Validation Other")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Automation Validation")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Validation Project", "")
+	otherTenant := mustCreateTenant(t, stateStore, "Automation Validation Other")
 
 	tests := []struct {
 		name   string
@@ -319,9 +279,7 @@ func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "validation-app", "", model.AppSpec{
 		Image: "ghcr.io/example/validation:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	appPolicy := testAutomationPolicy(tenant.ID, project.ID, "Valid App Scope")
 	appPolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	if _, err := stateStore.CreateAutomationPolicy(appPolicy); err != nil {
@@ -341,14 +299,8 @@ func TestAutomationPolicyPostgresRejectsUnsafePersistence(t *testing.T) {
 
 func TestAutomationPolicyPostgresCascadesTenantAndProjectDeletion(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	tenant, err := stateStore.CreateTenant("Automation Cascade")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Cascade Project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Automation Cascade")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Cascade Project", "")
 	if _, err := stateStore.CreateAutomationPolicy(testAutomationPolicy(tenant.ID, project.ID, "Project Policy")); err != nil {
 		t.Fatal(err)
 	}
@@ -356,17 +308,12 @@ func TestAutomationPolicyPostgresCascadesTenantAndProjectDeletion(t *testing.T) 
 		t.Fatal(err)
 	}
 	policies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenant.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(policies) != 0 {
 		t.Fatalf("project deletion left policies: %+v", policies)
 	}
 
-	tenantProject, err := stateStore.CreateProject(tenant.ID, "Tenant Delete Project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenantProject := mustCreateProject(t, stateStore, tenant.ID, "Tenant Delete Project", "")
 	if _, err := stateStore.CreateAutomationPolicy(testAutomationPolicy(tenant.ID, tenantProject.ID, "Tenant Policy")); err != nil {
 		t.Fatal(err)
 	}
@@ -374,9 +321,7 @@ func TestAutomationPolicyPostgresCascadesTenantAndProjectDeletion(t *testing.T) 
 		t.Fatal(err)
 	}
 	policies, err = stateStore.ListAutomationPolicies(AutomationPolicyFilter{PlatformAdmin: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(policies) != 0 {
 		t.Fatalf("tenant deletion left policies: %+v", policies)
 	}
@@ -384,61 +329,40 @@ func TestAutomationPolicyPostgresCascadesTenantAndProjectDeletion(t *testing.T) 
 
 func TestAutomationPolicyPostgresFollowsAppProjectMoves(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	tenant, err := stateStore.CreateTenant("Automation App Move")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceProject, err := stateStore.CreateProject(tenant.ID, "Source", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	targetProject, err := stateStore.CreateProject(tenant.ID, "Target", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Automation App Move")
+	sourceProject := mustCreateProject(t, stateStore, tenant.ID, "Source", "")
+	targetProject := mustCreateProject(t, stateStore, tenant.ID, "Target", "")
 	app, err := stateStore.CreateApp(tenant.ID, sourceProject.ID, "api", "", model.AppSpec{
 		Image:     "ghcr.io/example/api:latest",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy := testAutomationPolicy(tenant.ID, sourceProject.ID, "API Recovery")
 	policy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	created, err := stateStore.CreateAutomationPolicy(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	dryRunPlan, err := stateStore.MoveAppProject(app.ID, AppProjectMoveOptions{
 		TargetProjectID: targetProject.ID,
 		DryRun:          true,
 	})
-	if err != nil {
-		t.Fatalf("dry-run move app project: %v blockers=%v", err, dryRunPlan.Blockers)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(strings.Join(dryRunPlan.Warnings, "\n"), "automation policy API Recovery will move with app api") {
 		t.Fatalf("dry-run plan did not disclose policy move: %+v", dryRunPlan.Warnings)
 	}
 	unchanged, err := stateStore.GetAutomationPolicy(created.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if unchanged.ProjectID != sourceProject.ID || unchanged.Generation != 1 {
 		t.Fatalf("dry run changed policy: %+v", unchanged)
 	}
 
-	movePlan, err := stateStore.MoveAppProject(app.ID, AppProjectMoveOptions{
+	_, err = stateStore.MoveAppProject(app.ID, AppProjectMoveOptions{
 		TargetProjectID: targetProject.ID,
 	})
-	if err != nil {
-		t.Fatalf("move app project: %v blockers=%v", err, movePlan.Blockers)
-	}
+	mustNoErr(t, err)
 	moved, err := stateStore.GetAutomationPolicy(created.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if moved.ProjectID != targetProject.ID || moved.Generation != 2 || !moved.UpdatedAt.After(created.UpdatedAt) {
 		t.Fatalf("policy did not move with generation CAS boundary: before=%+v after=%+v", created, moved)
 	}
@@ -449,36 +373,21 @@ func TestAutomationPolicyPostgresFollowsAppProjectMoves(t *testing.T) {
 
 func TestAutomationPolicyPostgresBlocksProjectMoveNameConflict(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	tenant, err := stateStore.CreateTenant("Automation App Move Conflict")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceProject, err := stateStore.CreateProject(tenant.ID, "Source", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	targetProject, err := stateStore.CreateProject(tenant.ID, "Target", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Automation App Move Conflict")
+	sourceProject := mustCreateProject(t, stateStore, tenant.ID, "Source", "")
+	targetProject := mustCreateProject(t, stateStore, tenant.ID, "Target", "")
 	sourceApp, err := stateStore.CreateApp(tenant.ID, sourceProject.ID, "source-api", "", model.AppSpec{
 		Image: "ghcr.io/example/source:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	targetApp, err := stateStore.CreateApp(tenant.ID, targetProject.ID, "target-api", "", model.AppSpec{
 		Image: "ghcr.io/example/target:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	sourcePolicy := testAutomationPolicy(tenant.ID, sourceProject.ID, "API Recovery")
 	sourcePolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: sourceApp.ID}
 	created, err := stateStore.CreateAutomationPolicy(sourcePolicy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	targetPolicy := testAutomationPolicy(tenant.ID, targetProject.ID, "api recovery")
 	targetPolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: targetApp.ID}
 	if _, err := stateStore.CreateAutomationPolicy(targetPolicy); err != nil {
@@ -493,13 +402,9 @@ func TestAutomationPolicyPostgresBlocksProjectMoveNameConflict(t *testing.T) {
 		t.Fatalf("move conflict did not identify automation policies: %+v", plan.Blockers)
 	}
 	appAfter, err := stateStore.GetApp(sourceApp.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policyAfter, err := stateStore.GetAutomationPolicy(created.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if appAfter.ProjectID != sourceProject.ID || policyAfter.ProjectID != sourceProject.ID || policyAfter.Generation != 1 {
 		t.Fatalf("blocked move partially mutated state: app=%+v policy=%+v", appAfter, policyAfter)
 	}
@@ -507,44 +412,27 @@ func TestAutomationPolicyPostgresBlocksProjectMoveNameConflict(t *testing.T) {
 
 func TestAutomationPolicyPostgresFollowsProjectSplit(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	tenant, err := stateStore.CreateTenant("Automation Project Split")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceProject, err := stateStore.CreateProject(tenant.ID, "Source", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	targetProject, err := stateStore.CreateProject(tenant.ID, "Target", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Automation Project Split")
+	sourceProject := mustCreateProject(t, stateStore, tenant.ID, "Source", "")
+	targetProject := mustCreateProject(t, stateStore, tenant.ID, "Target", "")
 	app, err := stateStore.CreateApp(tenant.ID, sourceProject.ID, "worker", "", model.AppSpec{
 		Image: "ghcr.io/example/worker:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy := testAutomationPolicy(tenant.ID, sourceProject.ID, "Worker Recovery")
 	policy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	created, err := stateStore.CreateAutomationPolicy(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
-	plan, err := stateStore.SplitProject(sourceProject.ID, ProjectSplitOptions{
+	_, err = stateStore.SplitProject(sourceProject.ID, ProjectSplitOptions{
 		Targets: []ProjectSplitTarget{{
 			AppID:           app.ID,
 			TargetProjectID: targetProject.ID,
 		}},
 	})
-	if err != nil {
-		t.Fatalf("split project: %v blockers=%v", err, plan.Blockers)
-	}
+	mustNoErr(t, err)
 	moved, err := stateStore.GetAutomationPolicy(created.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if moved.ProjectID != targetProject.ID || moved.Generation != 2 {
 		t.Fatalf("policy did not follow project split: %+v", moved)
 	}
@@ -552,14 +440,8 @@ func TestAutomationPolicyPostgresFollowsProjectSplit(t *testing.T) {
 
 func TestAutomationPolicyPostgresPurgesAppScopedPolicies(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	tenant, err := stateStore.CreateTenant("Automation App Purge")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Imports", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Automation App Purge")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Imports", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "pending-import", "", model.AppSpec{
 		Replicas: 1, RuntimeID: "runtime_managed_shared",
 	}, model.AppSource{
@@ -567,15 +449,11 @@ func TestAutomationPolicyPostgresPurgesAppScopedPolicies(t *testing.T) {
 		RepoURL:       "https://github.com/example/pending-import",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy := testAutomationPolicy(tenant.ID, project.ID, "Pending Import Recovery")
 	policy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	created, err := stateStore.CreateAutomationPolicy(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := stateStore.PurgeApp(app.ID); err != nil {
 		t.Fatal(err)

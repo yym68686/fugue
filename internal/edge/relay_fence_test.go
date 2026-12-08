@@ -15,14 +15,10 @@ import (
 
 func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now()
 	dir := filepath.Join(t.TempDir(), "private")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(dir, 0700))
 	state, policy := filepath.Join(dir, "state.json"), filepath.Join(dir, "policy.json")
 	ep := relayroute.Endpoint{Edge: "edge-a", Slot: "a", Address: "10.42.1.2:8443", TLSName: "a.example.test"}
 	mount := func(generation uint64, mode string, endpoint bool) {
@@ -36,25 +32,17 @@ func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
 			p.Endpoints = []relayroute.Endpoint{ep}
 		}
 		payload, err := json.Marshal(p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		raw, err := json.Marshal(relayroute.SignedPolicy{Payload: payload, Signature: ed25519.Sign(priv, payload)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(policy, raw, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
+		mustNoErr(t, os.WriteFile(policy, raw, 0600))
 	}
 	_, _, cert := relayFixtureCertificates(t, now)
 	leaf := cert(ep.TLSName, 7)
 	start := func() *edgeOriginRelay {
 		t.Helper()
 		f, err := openRelayPolicyFence(state, ep.Edge, ep.Slot, pub)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return &edgeOriginRelay{fence: f, key: pub, policyFile: policy, local: ep, certificate: leaf,
 			s: &Service{Config: config.EdgeConfig{EdgeID: ep.Edge, EdgeSlot: ep.Slot}}}
 	}
@@ -97,21 +85,13 @@ func TestRelayWithdrawalPersistsWithoutEndpointAcrossRestart(t *testing.T) {
 func TestRelayFenceFailsClosedWhenPersistenceFails(t *testing.T) {
 	key := make(ed25519.PublicKey, ed25519.PublicKeySize)
 	dir := filepath.Join(t.TempDir(), "private")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(dir, 0700))
 	path := filepath.Join(dir, "state.json")
 	f, err := openRelayPolicyFence(path, "edge-a", "a", key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	before := &relayroute.Policy{Mode: "off", Generation: 1}
-	if err := f.accept(before); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0755); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, f.accept(before))
+	mustNoErr(t, os.Chmod(dir, 0755))
 	off := &relayroute.Policy{Mode: "off", Generation: 2}
 	if err := f.accept(off); err == nil || f.durable {
 		t.Fatal("acknowledged an unpersisted fence")
@@ -119,9 +99,7 @@ func TestRelayFenceFailsClosedWhenPersistenceFails(t *testing.T) {
 	if err := f.accept(before); err == nil {
 		t.Fatal("old policy was accepted after failed persistence")
 	}
-	if err := os.Chmod(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chmod(dir, 0700))
 	if err := f.accept(off); err != nil || !f.durable {
 		t.Fatalf("same policy did not persist on retry: %v", err)
 	}

@@ -47,10 +47,7 @@ func TestAppActionReceiptReplaysAfterCASChangesAndIsActorScoped(t *testing.T) {
 	if rec.Code != 200 {
 		t.Fatalf("recover receipt %d: %s", rec.Code, rec.Body)
 	}
-	_, other, err := state.CreateAPIKey(app.TenantID, "other-actor", []string{"app.deploy"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, other := mustCreateAPIKey(t, state, app.TenantID, "other-actor", []string{"app.deploy"})
 	if rec := performJSONRequest(t, server, http.MethodGet, receiptPath, other, nil); rec.Code != 404 {
 		t.Fatalf("other actor read receipt: %d", rec.Code)
 	}
@@ -58,10 +55,7 @@ func TestAppActionReceiptReplaysAfterCASChangesAndIsActorScoped(t *testing.T) {
 
 func TestImageActionRejectsChangedDigest(t *testing.T) {
 	_, server, key, _, _, app, _, _, imageRef, _ := setupAppImagesTestServer(t)
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/redeploy", key, map[string]any{"image_ref": imageRef, "expected_digest": "sha256:" + strings.Repeat("0", 64)})
-	if response.Code != http.StatusPreconditionFailed {
-		t.Fatalf("changed digest status=%d body=%s", response.Code, response.Body)
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/redeploy", key, map[string]any{"image_ref": imageRef, "expected_digest": "sha256:" + strings.Repeat("0", 64)}, http.StatusPreconditionFailed)
 }
 
 func TestAuthContextDeclaresAtomicActionReceipts(t *testing.T) {
@@ -72,9 +66,7 @@ func TestAuthContextDeclaresAtomicActionReceipts(t *testing.T) {
 			Receipts bool `json:"app_action_receipts"`
 		} `json:"capabilities"`
 	}
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &body))
 	if response.Code != 200 || !body.Capabilities.Receipts {
 		t.Fatalf("missing capability: %s", response.Body)
 	}

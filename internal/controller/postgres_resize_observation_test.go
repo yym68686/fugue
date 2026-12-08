@@ -20,9 +20,7 @@ func TestObserveManagedPostgresResizeUsesActualContainerResources(t *testing.T) 
 	}
 
 	got, err := observeManagedPostgresResize(pod, managedPostgresMainContainerName)
-	if err != nil {
-		t.Fatalf("observe resize: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.PodUID != "pod-uid" || got.ResourceVersion != "42" || got.Generation != 7 || got.ObservedGeneration != 7 {
 		t.Fatalf("unexpected pod identity observation: %+v", got)
 	}
@@ -79,9 +77,7 @@ func TestGetPodResizeStateReadsTheOrdinaryPodResource(t *testing.T) {
 		namespace:   "tenant-a",
 	}
 	pod, found, err := client.getPodResizeState(context.Background(), "tenant-a", "database-1")
-	if err != nil {
-		t.Fatalf("read pod resize state: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found || pod.Metadata.Name != "database-1" {
 		t.Fatalf("unexpected pod response found=%t pod=%+v", found, pod)
 	}
@@ -96,9 +92,7 @@ func TestPatchPodContainerResourcesUsesResizeSubresource(t *testing.T) {
 			t.Fatalf("unexpected content type %q", got)
 		}
 		var patch kubeResizePodPatch
-		if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-			t.Fatalf("decode resize patch: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 		if patch.Metadata.ResourceVersion != "42" {
 			t.Fatalf("expected resourceVersion guard, got %+v", patch.Metadata)
 		}
@@ -135,9 +129,7 @@ func TestPatchPodContainerResourcesUsesResizeSubresource(t *testing.T) {
 			Requests: map[string]string{"cpu": "150m", "memory": "512Mi"},
 		},
 	)
-	if err != nil {
-		t.Fatalf("patch pod resources: %v", err)
-	}
+	mustNoErr(t, err)
 	if pod.Metadata.ResourceVersion != "43" || pod.Metadata.Generation != 8 {
 		t.Fatalf("unexpected resized pod response: %+v", pod.Metadata)
 	}

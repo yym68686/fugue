@@ -16,15 +16,11 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 	tenant, project, app, policy := createAutomationIntentParents(t, stateStore, "Dispatch")
 	intent := testObservedAutomationIntent(t, policy, app, now)
 	intent, _, err := stateStore.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatalf("create intent: %v", err)
-	}
+	mustNoErr(t, err)
 
 	dispatch := testAutomationActionDispatch(intent, now)
 	created, wasCreated, err := stateStore.CreateAutomationActionDispatch(dispatch)
-	if err != nil {
-		t.Fatalf("create dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if !wasCreated || created.FencingToken != 1 ||
 		created.Version != 1 ||
 		created.Status != model.AutomationActionDispatchStatusReady {
@@ -32,9 +28,7 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 	}
 
 	reused, wasCreated, err := stateStore.CreateAutomationActionDispatch(dispatch)
-	if err != nil {
-		t.Fatalf("reuse dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if wasCreated || reused.ID != created.ID || reused.FencingToken != created.FencingToken {
 		t.Fatalf("dispatch was not idempotently reused: first=%+v second=%+v created=%t", created, reused, wasCreated)
 	}
@@ -48,9 +42,7 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 		now.Add(time.Second),
 		10*time.Second,
 	)
-	if err != nil {
-		t.Fatalf("claim dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if !didClaim || claimed.Status != model.AutomationActionDispatchStatusClaimed ||
 		claimed.FencingToken != 2 || claimed.Version != 2 {
 		t.Fatalf("unexpected claimed dispatch: %+v claimed=%t", claimed, didClaim)
@@ -80,9 +72,7 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 		now.Add(12*time.Second),
 		10*time.Second,
 	)
-	if err != nil {
-		t.Fatalf("reclaim expired lease: %v", err)
-	}
+	mustNoErr(t, err)
 	if !didClaim || reclaimed.FencingToken != 3 || reclaimed.Version != 3 {
 		t.Fatalf("unexpected reclaimed dispatch: %+v claimed=%t", reclaimed, didClaim)
 	}
@@ -104,9 +94,7 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 	}
 
 	got, err := stateStore.GetAutomationActionDispatch(created.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("get dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.LeaseOwner != "executor-b" || got.ProjectID != project.ID || got.Scope.ID != app.ID {
 		t.Fatalf("dispatch identity changed: %+v", got)
 	}
@@ -116,9 +104,7 @@ func TestAutomationActionDispatchPostgresIsIdempotentAndFenced(t *testing.T) {
 		AppID:     app.ID,
 		Limit:     10,
 	})
-	if err != nil {
-		t.Fatalf("list dispatches: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 1 || listed[0].ID != created.ID {
 		t.Fatalf("unexpected dispatch list: %+v", listed)
 	}
@@ -132,9 +118,7 @@ func TestAutomationActionDispatchPostgresRejectsStaleIntentAndExpires(t *testing
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	intent := testObservedAutomationIntent(t, policy, app, now)
 	intent, _, err := stateStore.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatalf("create intent: %v", err)
-	}
+	mustNoErr(t, err)
 	dispatch := testAutomationActionDispatch(intent, now)
 	dispatch.TenantID = "wrong-tenant"
 	if _, _, err := stateStore.CreateAutomationActionDispatch(dispatch); !errors.Is(err, ErrConflict) {
@@ -144,9 +128,7 @@ func TestAutomationActionDispatchPostgresRejectsStaleIntentAndExpires(t *testing
 	dispatch = testAutomationActionDispatch(intent, now)
 	dispatch.ExpiresAt = now.Add(30 * time.Second)
 	created, _, err := stateStore.CreateAutomationActionDispatch(dispatch)
-	if err != nil {
-		t.Fatalf("create expired dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	expiryCheck := created.ExpiresAt.Add(time.Second)
 	if _, didClaim, err := stateStore.ClaimAutomationActionDispatch(
 		created.ID,
@@ -159,9 +141,7 @@ func TestAutomationActionDispatchPostgresRejectsStaleIntentAndExpires(t *testing
 		t.Fatal("expired dispatch was claimed")
 	}
 	got, err := stateStore.GetAutomationActionDispatch(created.ID, intent.TenantID, false)
-	if err != nil {
-		t.Fatalf("get expired dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.Status != model.AutomationActionDispatchStatusExpired ||
 		got.CompletedAt == nil ||
 		!got.CompletedAt.Equal(expiryCheck) {
@@ -177,9 +157,7 @@ func TestAutomationActionDispatchCreateRejectsUnsafeReadyOverrideAndKeepsFirstDe
 	_, _, app, policy := createAutomationIntentParents(t, stateStore, "DispatchStatus")
 	intent := testObservedAutomationIntent(t, policy, app, now)
 	intent, _, err := stateStore.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatalf("create intent: %v", err)
-	}
+	mustNoErr(t, err)
 
 	unsafe := testAutomationActionDispatch(intent, now)
 	unsafe.Status = model.AutomationActionDispatchStatusReady
@@ -199,9 +177,7 @@ func TestAutomationActionDispatchCreateRejectsUnsafeReadyOverrideAndKeepsFirstDe
 	replay.SafetyDecision.GeneratedAt = now.Add(time.Second)
 	replay.SafetyDecision.ExpiresAt = automationDispatchTestTimePtr(now.Add(2 * time.Minute))
 	reused, reusedNew, err := stateStore.CreateAutomationActionDispatch(replay)
-	if err != nil {
-		t.Fatalf("replay same intent: %v", err)
-	}
+	mustNoErr(t, err)
 	if reusedNew || reused.ID != created.ID ||
 		!reused.SafetyDecision.GeneratedAt.Equal(created.SafetyDecision.GeneratedAt) {
 		t.Fatalf("first durable decision was not retained: created=%+v reused=%+v new=%t", created, reused, reusedNew)
@@ -216,9 +192,7 @@ func TestAutomationActionDispatchCreateRejectsUnknownStateAndUnboundedSafetyTTL(
 	_, _, app, policy := createAutomationIntentParents(t, stateStore, "DispatchValidation")
 	intent := testObservedAutomationIntent(t, policy, app, now)
 	intent, _, err := stateStore.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatalf("create intent: %v", err)
-	}
+	mustNoErr(t, err)
 
 	unknown := testAutomationActionDispatch(intent, now)
 	unknown.Status = "running"

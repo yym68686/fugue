@@ -31,9 +31,7 @@ func TestOfflineMoveWaitsForDelayedReadModelConvergence(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := waitOfflineProjectAppConvergence(ctx, &Client{baseURL: server.URL, httpClient: server.Client()}, "app_fixture", "target", 1, time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, waitOfflineProjectAppConvergence(ctx, &Client{baseURL: server.URL, httpClient: server.Client()}, "app_fixture", "target", 1, time.Millisecond))
 	if reads != 3 {
 		t.Fatal("did not wait for the observed replica", reads)
 	}
@@ -116,17 +114,13 @@ func TestProjectOfflineMovePreflightsThenWaitsForDatabaseAndCopiesStoppedApp(t *
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := []string{"service-preflight", "app-preflight", "service-apply", "service-wait", "app-preflight", "app-apply", "app-wait"}
 			if !reflect.DeepEqual(calls, want) {
 				t.Fatalf("got calls=%v want=%v", calls, want)
 			}
 			calls = nil
-			if err := cli.moveProjectWithOfflineRecovery(client, project, []model.App{app}, []model.BackingService{service}, "target", opts); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, cli.moveProjectWithOfflineRecovery(client, project, []model.App{app}, []model.BackingService{service}, "target", opts))
 			if len(calls) != 0 {
 				t.Fatalf("successful rerun performed operations: %v", calls)
 			}
@@ -163,9 +157,7 @@ func TestOfflineMoveResumesColdEndpointAfterTargetWasPersisted(t *testing.T) {
 	var out, errout bytes.Buffer
 	c := &CLI{stdout: &out, stderr: &errout, root: rootOptions{JSONOutput: true}}
 	client := &Client{baseURL: server.URL, httpClient: server.Client()}
-	if err := c.moveProjectWithOfflineRecovery(client, model.Project{ID: "project_test", Name: "demo"}, nil, []model.BackingService{service}, "target", projectMoveCommandOptions{Wait: true, RecoverOffline: true, StorageClass: "cloneable"}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.moveProjectWithOfflineRecovery(client, model.Project{ID: "project_test", Name: "demo"}, nil, []model.BackingService{service}, "target", projectMoveCommandOptions{Wait: true, RecoverOffline: true, StorageClass: "cloneable"}))
 	if !reflect.DeepEqual(calls, []string{"preflight", "resume", "verify"}) {
 		t.Fatalf("skipped incomplete cutover: %v", calls)
 	}
@@ -192,9 +184,7 @@ func TestOfflineMoveDoesNotSkipObservedTargetWithUncommittedIntent(t *testing.T)
 	var out, errs bytes.Buffer
 	c := &CLI{stdout: &out, stderr: &errs, root: rootOptions{JSONOutput: true}}
 	opts := projectMoveCommandOptions{Wait: true, DryRun: true, RecoverOffline: true, StorageClass: "cloneable"}
-	if err := c.moveProjectWithOfflineRecovery(&Client{baseURL: server.URL, httpClient: server.Client()}, model.Project{ID: "project_fixture"}, []model.App{app}, nil, "target", opts); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.moveProjectWithOfflineRecovery(&Client{baseURL: server.URL, httpClient: server.Client()}, model.Project{ID: "project_fixture"}, []model.App{app}, nil, "target", opts))
 	if preflights != 1 {
 		t.Fatal("uncommitted target was skipped", out.String())
 	}

@@ -17,15 +17,11 @@ func TestPinnedRouteDefaultsPreserveMigrationThenChangeCompilerBehavior(t *testi
 		snapshot.Routes = append(snapshot.Routes, edgeRouteIntentFromPlatformRoute(r))
 	}
 	legacy, err := projectBusinessRouteDraft(snapshot, nil, nil, configured, nil, nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defaults := platformconfig.NormalizePolicySnapshot(legacy.Policy)
 	before, _ := json.Marshal(defaults)
 	pinned, err := projectBusinessRouteDraftWithPolicy(snapshot, nil, nil, configured, nil, nil, nil, nil, nil, nil, &defaults)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(legacy, pinned) {
 		t.Fatal("pinned route defaults changed migration output")
 	}
@@ -34,21 +30,15 @@ func TestPinnedRouteDefaultsPreserveMigrationThenChangeCompilerBehavior(t *testi
 	defaults.RouteConstraints[0].MinHealthyEdgeNodes = 4
 	defaults.DNSRouteStateConstraints = []platformconfig.DNSRouteStateConstraint{}
 	changed, err := projectBusinessRouteDraftWithPolicy(snapshot, nil, nil, configured, nil, nil, nil, nil, nil, nil, &defaults)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(changed.Intent, pinned.Intent) || changed.Policy.Generation == pinned.Policy.Generation {
 		t.Fatal("policy update mutated intent or lost identity")
 	}
 	// Complete compilation must carry the global threshold and hostname override.
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: changed.Intent, Policy: changed.Policy, RuntimeSnapshot: changed.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projected, err := projectPlatformRouteArtifact(compiled.RouteArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, r := range projected.Routes {
 		want := 3
 		if r.Hostname == "control.example.test" {
@@ -90,9 +80,7 @@ func TestPinnedRouteDefaultsExplicitBusinessOverrideAndOwnership(t *testing.T) {
 	defaults := platformconfig.NormalizePolicySnapshot(platformconfig.PolicySnapshot{Generation: "base", MinimumHealthyEdges: 2, MaxStaleSeconds: 60, RouteConstraints: []platformconfig.RoutePolicyConstraint{{ID: "base-host", Hostname: route.Hostname, RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: 3}}})
 	explicit := []model.EdgeRoutePolicy{{ID: "business", Hostname: route.Hostname, TenantID: "tenant", AppID: "app", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: 4}}
 	result, err := projectBusinessRouteDraftWithPolicy(snap, apps, apps, nil, explicit, nil, nil, nil, nil, nil, &defaults)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(result.Policy.RouteConstraints) != 1 || result.Policy.RouteConstraints[0].ID != "business" || result.Policy.RouteConstraints[0].MinHealthyEdgeNodes != 4 {
 		t.Fatal("business override lost", result.Policy.RouteConstraints)
 	}
@@ -103,9 +91,7 @@ func TestPinnedRouteDefaultsExplicitBusinessOverrideAndOwnership(t *testing.T) {
 	defaults.RouteConstraints[0].Hostname = route.Hostname
 	defaults.RouteConstraints[0].TenantID = "foreign"
 	result, err = projectBusinessRouteDraftWithPolicy(snap, apps, apps, nil, nil, nil, nil, nil, nil, nil, &defaults)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = platformconfig.ApplyRoutePolicyConstraints([]platformconfig.CompiledRoute{{RouteIntent: result.Intent.Routes[0]}}, result.Policy, &now)
 	if err == nil {
 		t.Fatal("foreign policy owner granted authority")

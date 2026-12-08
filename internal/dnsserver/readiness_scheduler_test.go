@@ -216,9 +216,7 @@ func TestDNSReadinessRetainsBoundedNonSensitiveFailureObservations(t *testing.T)
 		t.Fatal("failure observation permissions are not private", err)
 	}
 	scheduler.path = path + "/unwritable/observation.json"
-	if err := os.WriteFile(path, []byte("block directory creation"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte("block directory creation"), 0600))
 	facts := collectDNSReadinessFacts(context.Background(), &plan, &policy, probe, scheduler)
 	for _, fact := range facts {
 		if fact.Ready || fact.Reason != "probe_failed" {
@@ -479,9 +477,7 @@ func TestDNSReadinessReportsBudgetExhaustionAndBindsEveryFactToSweep(t *testing.
 		return routeprobe.Proof{}, ctx.Err()
 	})
 	raw, err := os.ReadFile(path + ".probe-observations.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var observations []struct {
 		ObservationID   string `json:"observation_id"`
 		BudgetExhausted bool   `json:"budget_exhausted"`

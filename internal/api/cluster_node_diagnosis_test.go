@@ -14,9 +14,6 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -128,10 +125,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 		},
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis", "bootstrap-secret", nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis clusterNodeDiagnosis `json:"diagnosis"`
@@ -167,10 +161,7 @@ func TestGetClusterNodeDiagnosisCollectsHostEvidenceWithoutSSH(t *testing.T) {
 
 	runner := &fakeFilesystemExecRunner{outputs: [][]byte{[]byte("2026-04-16T00:00:00Z metrics-server scrape failed\n")}}
 	server.filesystemExecRunner = runner
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?scope=metrics", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("metrics scope returned %d: %s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes/gcp1/diagnosis?scope=metrics", "bootstrap-secret", nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &response)
 	if len(runner.calls) != 1 || !strings.Contains(runner.calls[0].command[2], "journalctl") ||
 		len(response.Diagnosis.Filesystems) != 0 || len(response.Diagnosis.HotPaths) != 0 || len(response.Diagnosis.Journal) != 1 {

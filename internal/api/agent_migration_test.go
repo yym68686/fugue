@@ -18,31 +18,16 @@ import (
 func migrationAgentFixture(t *testing.T) (*store.Store, *Server, model.App, model.Operation, string, string) {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("migration-agent")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "migration-agent")
+	project := mustCreateProject(t, s, tenant.ID, "project", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "app", "", model.AppSpec{
 		Image: "registry.example/app:v1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	token, secret, err := s.CreateEnrollmentToken(tenant.ID, "target", time.Hour)
-	if err != nil {
-		t.Fatalf("create enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 	target, runtimeKey, err := s.ConsumeEnrollmentToken(secret, "target", "https://target.example", nil, "", "")
-	if err != nil {
-		t.Fatalf("consume enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 	if token.ID == "" || runtimeKey == "" {
 		t.Fatal("expected enrollment token and runtime key")
 	}
@@ -53,9 +38,7 @@ func migrationAgentFixture(t *testing.T) (*store.Store, *Server, model.App, mode
 		TargetRuntimeID: target.ID, DesiredSpec: &desired,
 		RequestedByType: model.ActorTypeAPIKey, RequestedByID: "operator-test",
 	})
-	if err != nil {
-		t.Fatalf("create migration operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := s.ClaimNextPendingOperation()
 	if err != nil || !found || claimed.ID != op.ID {
 		t.Fatalf("claim migration operation: found=%v claimed=%+v err=%v", found, claimed, err)
@@ -72,13 +55,9 @@ func TestAgentMigrationCompletionRequiresEvidenceAndRecordsFailure(t *testing.T)
 	req.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("missing migration evidence status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusConflict)
 	failed, err := s.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get failed migration: %v", err)
-	}
+	mustNoErr(t, err)
 	if failed.Status != model.OperationStatusFailed || failed.AssignedRuntimeID != targetID {
 		t.Fatalf("invalid completion must fail assigned operation: %+v", failed)
 	}
@@ -111,21 +90,15 @@ func TestAgentMigrationCompletionAcceptsVerifiedEvidence(t *testing.T) {
 		ObservedAt: time.Now().UTC(),
 	}
 	body, err := json.Marshal(map[string]any{"message": "migrated", "migration_ledger": ledger})
-	if err != nil {
-		t.Fatalf("marshal migration completion: %v", err)
-	}
+	mustNoErr(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/agent/operations/"+op.ID+"/complete", strings.NewReader(string(body)))
 	req.Header.Set("Authorization", "Bearer "+runtimeKey)
 	req.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("verified completion status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	completed, err := s.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get completed migration: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.Status != model.OperationStatusCompleted {
 		t.Fatalf("verified migration did not complete: %+v", completed)
 	}
@@ -157,9 +130,7 @@ func TestAgentMigrationCompletionRejectsMismatchedSourceCluster(t *testing.T) {
 		ObservedAt: time.Now().UTC(),
 	}
 	body, err := json.Marshal(map[string]any{"message": "migrated", "migration_ledger": ledger})
-	if err != nil {
-		t.Fatalf("marshal migration completion: %v", err)
-	}
+	mustNoErr(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/agent/operations/"+op.ID+"/complete", strings.NewReader(string(body)))
 	req.Header.Set("Authorization", "Bearer "+runtimeKey)
 	req.Header.Set("Content-Type", "application/json")

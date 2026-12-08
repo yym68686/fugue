@@ -18,9 +18,7 @@ func TestRetirementUnboundMissingWorkloadBacksOffWithoutRetiring(t *testing.T) {
 	release.SpecSnapshot.RuntimeID = ""
 	var err error
 	release, err = s.Store.UpdateAppRelease(release)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var missing, lists atomic.Int64
 	fixture.extra = func(w http.ResponseWriter, r *http.Request) bool {
 		if strings.Contains(r.URL.Path, "/deployments/") {
@@ -37,9 +35,7 @@ func TestRetirementUnboundMissingWorkloadBacksOffWithoutRetiring(t *testing.T) {
 	s.now = func() time.Time { return now }
 	run := func() {
 		t.Helper()
-		if err := s.retryDrainingAppReleaseRetirement(t.Context(), app); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.retryDrainingAppReleaseRetirement(t.Context(), app))
 	}
 	run()
 	if missing.Load() != 1 {

@@ -12,15 +12,11 @@ func TestProjectPolicySnapshotSeparatesDesiredConstraintsFromFacts(t *testing.T)
 	routes := []model.EdgeRoutePolicy{{ID: "route-policy", Hostname: "App.Example.", AppID: "app", TenantID: "tenant", EdgeGroupID: "edge-group-a", ExcludedEdgeIDs: []string{"edge-1"}, ExclusionReason: "maintenance", ExclusionExpiresAt: &expires, MinHealthyEdgeNodes: 2, RoutePolicy: model.EdgeRoutePolicyCanary, Enabled: true, ExclusionEvidenceFresh: true, ExclusionEvidenceCheckedAt: &expires, ExclusionOwnerDigest: "runtime-fact"}}
 	traffic := []model.AppTrafficPolicy{{ID: "traffic-policy", AppID: "app", Mode: model.AppTrafficModeCanary, StableReleaseID: "stable", CandidateReleaseID: "candidate", StableWeight: 90, CandidateWeight: 10, StickyHeader: "X-Release", StickyCookie: "release"}}
 	policy, err := ProjectPolicySnapshot(PolicySnapshot{RequireTLSReady: true, RequireRouteReady: true, MinimumHealthyEdges: 2, MaxStaleSeconds: 90}, routes, traffic, "policy-projected")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if policy.RouteConstraints[0].Hostname != "app.example" || policy.RouteConstraints[0].MinHealthyEdgeNodes != 2 || policy.TrafficConstraints[0].CandidateWeight != 10 || policy.Generation != "policy-projected" {
 		t.Fatalf("policy projection lost desired fields or leaked facts: %+v", policy)
 	}
-	if err := ValidatePolicySnapshot(policy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidatePolicySnapshot(policy))
 }
 
 func TestPolicyRuleValidationRejectsAmbiguousConstraints(t *testing.T) {
@@ -48,9 +44,7 @@ func TestApplyRoutePolicyConstraintsChangesArtifactOnly(t *testing.T) {
 	expires := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	policy := PolicySnapshot{RouteConstraints: []RoutePolicyConstraint{{ID: "route", Hostname: "app.example", RoutePolicy: model.EdgeRoutePolicyRouteAOnly, Enabled: false, MinHealthyEdgeNodes: 2, ExcludedEdgeIDs: []string{"edge-a"}, ExclusionReason: "maintenance", ExclusionExpiresAt: &expires}}}
 	got, err := ApplyRoutePolicyConstraints(routes, policy, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got[0].Enabled || got[0].UpstreamURL != "http://origin" || got[0].Status != model.EdgeRouteStatusDisabled || got[0].RoutePolicy != model.EdgeRoutePolicyRouteAOnly || got[0].MinHealthyEdgeNodes != 2 || len(got[0].ExcludedEdgeIDs) != 1 || got[0].ExclusionReason != "maintenance" {
 		t.Fatalf("route policy was not applied: %+v", got[0])
 	}
@@ -87,9 +81,7 @@ func TestProjectedHostnamePolicyPreservesSiblingAppConstraints(t *testing.T) {
 		{RouteIntent: RouteIntent{Hostname: legacy.Hostname, PathPrefix: "/v1", AppID: "app-b", TenantID: "tenant-a", Enabled: true}},
 	}
 	got, err := ApplyRoutePolicyConstraints(routes, policy, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, route := range got {
 		if len(route.ExcludedEdgeIDs) != 1 || route.ExclusionExpiresAt == nil || !route.ExclusionExpiresAt.Equal(expired) {
 			t.Fatal("hostname constraint or expired exclusion was lost")
@@ -121,9 +113,7 @@ func TestApplyRoutePolicyConstraintsKeepsDNSAndServingScopeSeparate(t *testing.T
 	routes := []CompiledRoute{{RouteIntent: RouteIntent{Hostname: "app.example", UpstreamURL: "http://origin", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled}}}
 	policy := PolicySnapshot{RouteConstraints: []RoutePolicyConstraint{{ID: "route", Hostname: "app.example", EdgeGroupID: "edge-group-a", MinHealthyEdgeNodes: 2, RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}}}
 	got, err := ApplyRoutePolicyConstraints(routes, policy, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got[0].EdgeGroupMode != "" || got[0].EdgeGroupID != "" || got[0].DNSPlacementEdgeGroupID != "edge-group-a" || got[0].MinHealthyEdgeNodes != 2 {
 		t.Fatalf("placement constraint was not materialized: %+v", got[0])
 	}

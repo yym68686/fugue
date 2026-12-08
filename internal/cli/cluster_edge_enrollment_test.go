@@ -100,13 +100,9 @@ func TestEdgeEnrollmentCommandWaitsForRuntimeAndRetriesWithoutTokenRotation(t *t
 	for range 2 {
 		var stdout, stderr bytes.Buffer
 		err := runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap-fixture", "admin", "cluster", "node-policy", "set", "node-new", "--edge", "on", "--edge-group", "edge-group-fixture", "--json"}, &stdout, &stderr)
-		if err != nil {
-			t.Fatalf("command failed: %v / %s", err, stderr.String())
-		}
+		mustNoErr(t, err)
 		var result map[string]any
-		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
 		if result["edge_ready"] != true {
 			t.Fatalf("runtime verification missing: %s", stdout.String())
 		}
@@ -178,9 +174,7 @@ func TestEdgeEnrollmentActivationRequiresProofsAndPreservesExistingState(t *test
 					return
 				}
 				var request clusterExecRequest
-				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 				execs++
 				if request.Namespace != pods[0].Namespace || request.Pod != pods[0].Name || request.Container != "edge" {
 					t.Errorf("exec escaped exact worker: %+v", request)

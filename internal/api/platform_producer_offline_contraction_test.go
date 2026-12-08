@@ -268,9 +268,7 @@ func TestOfflineContractionCompilesOnlyWithdrawalFromVerifiedInputs(t *testing.T
 	p.DNSClientPolicies = []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}
 	p.TrafficRolloutCohorts = []platformconfig.TrafficRolloutCohort{{ID: "complete", EdgeGroupIDs: []string{nodes[0].EdgeGroupID, nodes[1].EdgeGroupID}}}
 	projection.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: nodes[0].EdgeGroupID, ObservedAt: now, A: []string{nodes[0].PublicIPv4}}}
-	if err := projectDirectDNSQueries(&projection, strategy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, strategy, nodes, now))
 	// The prior measurement knew only the now-offline Edge. Keep the existing
 	// signed deterministic fallback; do not invent a new quality measurement.
 	p.DNSAnswerRules[0].SelectionMode, p.DNSAnswerRules[0].PhysicalOrder = model.DNSAnswerPolicyKindPhysicalQuality, nil
@@ -279,26 +277,18 @@ func TestOfflineContractionCompilesOnlyWithdrawalFromVerifiedInputs(t *testing.T
 	f.PhysicalSelection = &model.DNSPhysicalSelection{Version: f.RankingVersion, Scope: f.RankingScope, QualityState: "measured", CapturedAt: f.ObservedAt,
 		PrimaryEdgeID: nodes[0].ID, OrderedEdgeIDs: []string{nodes[0].ID}, EvidenceDigest: f.SourceDigest, LoadedDigest: f.SourceDigest, PolicyDigest: f.SourceDigest, DNSReceiptID: "observed"}
 	baseline, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: *p, RuntimeSnapshot: projection.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	baseline.DNSArtifact.ScopeKey = platformconfig.GlobalScopeKey
 	prior, err := platformconfig.DecodeDNSArtifact(baseline.DNSArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	h := platformconfig.HostedAddressHold{EdgeID: nodes[0].ID, EdgeGroupID: nodes[0].EdgeGroupID, Address: nodes[0].PublicIPv4}
 	source := platformconfig.HostedAddressSource{Prior: prior, PriorIntent: projection.Intent, PriorRuntime: baseline.InputSnapshot, PriorRoute: &baseline.RouteArtifact, PriorTLS: &baseline.TLSArtifact}
 	compiled, err := compileOfflineContractionCandidate(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "unrelated-new-input"}}, source,
 		map[string]platformconfig.HostedAddressHold{h.EdgeID: h}, map[string]bool{h.EdgeID: true}, []platformproducer.OfflineEdge{{EdgeID: h.EdgeID, EdgeGroupID: h.EdgeGroupID, PublicIPv4: h.Address, Reason: "network_unavailable"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	compiled.DNSArtifact.ScopeKey = platformconfig.GlobalScopeKey
 	next, err := platformconfig.DecodeDNSArtifact(compiled.DNSArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, rr := range next.QueryViews[0].Records {
 		if rr.Name == p.DNSAnswerRules[0].Hostname && rr.Type == "A" {
 			a := rr.AnswerPolicy

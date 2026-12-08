@@ -49,13 +49,9 @@ func inventoryPodFixture() *corev1.PodList {
 func inventoryPodEncodings(t testing.TB, pods *corev1.PodList) ([]byte, []byte) {
 	t.Helper()
 	text, err := json.Marshal(pods)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var binary bytes.Buffer
-	if err := clusterCoreProtobuf.Encode(pods, &binary); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, clusterCoreProtobuf.Encode(pods, &binary))
 	return text, binary.Bytes()
 }
 

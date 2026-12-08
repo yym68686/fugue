@@ -49,9 +49,7 @@ func TestDeclaredPhysicalOrderActualAnswerReplays(t *testing.T) {
 		}
 	}
 	state, err := buildDNSServingState(state.record, payload, "route", "dns-a", "edge-group-a", state.facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := new(dns.Msg)
 	request.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, request, "198.51.100.2:1234", now)

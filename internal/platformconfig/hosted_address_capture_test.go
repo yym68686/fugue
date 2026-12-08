@@ -13,9 +13,7 @@ func TestHostedAddressCompileKeepsDefaultAndScopedAdmissionIndependent(t *testin
 	req.Policy.MinimumHealthyEdges = 1
 	req.Intent.Scope, req.Policy.Scope = GlobalScopeKey, GlobalScopeKey
 	full, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := func(c CompileResult) DNSArtifactPayload {
 		t.Helper()
 		var p DNSArtifactPayload
@@ -35,16 +33,12 @@ func TestHostedAddressCompileKeepsDefaultAndScopedAdmissionIndependent(t *testin
 	s.SelectedEdgeGroupID = s.Candidates[0].EdgeGroupID
 	s.ScopedCandidates[0].Candidates = s.ScopedCandidates[0].Candidates[:1]
 	eligible, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	d := "sha256:" + strings.Repeat("b", 64)
 	pin := PreviousTrafficPublicationReference{ReleaseSetID: "parent-one", ReleaseSetDigest: d, ReleaseID: "full-one", FencingToken: 1, RouteArtifactID: "routes-one", RouteArtifactDigest: d, TLSArtifactID: "tls-one", TLSArtifactDigest: d, DNSArtifactID: "dns-one", DNSArtifactDigest: d}
 	source := HostedAddressSource{Publication: pin, Prior: p, EffectiveHolds: []HostedAddressHold{{"edge-b", "edge-group-b", "93.184.216.35"}}}
 	got, err := CompileWithHostedAddressSource(req, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	out, eff := snapshot(got), snapshot(eligible)
 	keys := map[hostedRecordKey]bool{{p.Records[0].Hostname, p.Records[0].Type}: true}
 	for _, test := range []string{"held static fallback", "no dynamic policy", "omitted selector", "static selector"} {

@@ -14,9 +14,7 @@ func TestPGUpsertAppImageTrackingCreatesMissingRow(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	s := &Store{
@@ -142,15 +140,11 @@ RETURNING id, tenant_id, app_id, image_ref, enabled, last_seen_digest, last_queu
 		ImageRef: imageRef,
 		Enabled:  true,
 	})
-	if err != nil {
-		t.Fatalf("UpsertAppImageTracking: %v", err)
-	}
+	mustNoErr(t, err)
 	if tracking.ID != "imgtrack_123" || tracking.ImageRef != imageRef {
 		t.Fatalf("unexpected tracking row: %+v", tracking)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func appImageTrackingTestColumns() []string {

@@ -35,9 +35,7 @@ func TestAgentResponseObservationsDistinguishCaptureFromSigningWithoutLeaking(t 
 				t.Fatal("public error contract changed or private diagnostic leaked", response.Body.String())
 			}
 			value, err := f.s.OperationSnapshot(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			raw, _ := json.Marshal(value)
 			var snapshot struct {
 				Stages []struct {

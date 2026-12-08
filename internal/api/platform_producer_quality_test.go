@@ -25,9 +25,7 @@ func TestProducerQualityPlanKeepsDetachedContextAndRejectsChangedPolicy(t *testi
 	query.ECSEnabled, query.ExplorationPercent = false, 0
 	query.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
 	query.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultDeliveryNetworkPolicy(), RefreshQueriesPerCycle: 4, RefreshConcurrency: 2}
-	if err := projectDirectDNSQueries(&projection, query, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, query, nodes, now))
 	projection.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "group-a", A: []string{"8.8.4.4"}, ObservedAt: now}}
 	policy := platformproducer.Policy{Generation: "producer-one", TargetScope: projection.Intent.Scope, DNSPolicyDigest: "signed-policy-one"}
 	server := &Server{}

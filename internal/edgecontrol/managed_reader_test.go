@@ -15,9 +15,7 @@ func TestManagedReaderIdentityIsNodeGroupPurposeAndTimeBound(t *testing.T) {
 	keyring := platformcontrol.DerivePlatformComponentIdentityKeyring("inventory-platform-identity-key-0123456789abcdef", "inventory-platform-current", "", "", nil)
 	claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-route-reader", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: node, ScopeKey: group, ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle}}
 	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, claims, now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	h := &groupBundleHandler{managedIdentityKeyringDir: dir, now: func() time.Time { return now }}
 	if !h.authenticateManagedReader(group, node, token) {
 		t.Fatal("valid node-bound reader rejected")

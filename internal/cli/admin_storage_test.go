@@ -24,9 +24,7 @@ func TestAdminStorageCommandsAreReadOnlyAndKeepUnknownSources(t *testing.T) {
 			}))
 			defer srv.Close()
 			var stdout, stderr bytes.Buffer
-			if err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test-token", "admin", "storage", command, "--json"}, &stdout, &stderr); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, runWithStreams([]string{"--base-url", srv.URL, "--token", "test-token", "admin", "storage", command, "--json"}, &stdout, &stderr))
 			if requests != 1 || !strings.Contains(stdout.String(), `"billing_status": "unavailable"`) || !strings.Contains(stdout.String(), `"buckets_complete": false`) {
 				t.Fatalf("unexpected output requests=%d %s", requests, stdout.String())
 			}

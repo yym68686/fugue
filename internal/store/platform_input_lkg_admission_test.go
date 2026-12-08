@@ -18,9 +18,7 @@ func lkgInputRelease(t *testing.T, s *Store, id string) model.PlatformArtifactRe
 		t.Fatal(err)
 	}
 	_, release, _, _, err := s.ReleasePlatformArtifact(id, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return release
 }
 
@@ -28,15 +26,9 @@ func assertLKGInputPromotionUnchanged(t *testing.T, s *Store, releaseID string, 
 	t.Helper()
 	var state string
 	var history, messages int
-	if err := s.db.QueryRow(`SELECT verification_state FROM fugue_platform_artifact_releases WHERE id=$1`, releaseID).Scan(&state); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_lkg_snapshot_history`).Scan(&history); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&messages); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT verification_state FROM fugue_platform_artifact_releases WHERE id=$1`, releaseID).Scan(&state))
+	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_lkg_snapshot_history`).Scan(&history))
+	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&messages))
 	if state == model.PlatformArtifactVerificationStateVerified || history != beforeHistory || messages != beforeMessages {
 		t.Fatal("refused admission modified release/history/messages", state, history, messages)
 	}
@@ -58,9 +50,7 @@ func TestLKGInputPostgresPromotionRequiresFullReadbackAndWorksWithoutOldChunks(t
 	}
 	// A fresh pool has no decoder/cache state and cannot read the old table.
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -80,19 +70,13 @@ func TestLKGInputPostgresRechecksExactReleaseAndAllPreparedDependencies(t *testi
 			release := lkgInputRelease(t, s, "activation-artifact-000")
 			originalReleaseID := release.ID
 			proof, err := s.prepareCompilerInputActivation(t.Context(), compilerInputLKGPromotionRoots(release.ID))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if change == "wrong-root" {
 				proof, err = s.prepareCompilerInputActivation(t.Context(), roots)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			proof, pins, err := s.prepareCompilerInputActivationPins(t.Context(), proof)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			request := completePlatformVerificationRequest(release.FencingToken, true)
 			switch change {
 			case "keyring":
@@ -148,27 +132,17 @@ func TestLKGInputPostgresPublicationLocksPrecedeDependencyRows(t *testing.T) {
 			s, _, _ := inputActivationFixture(t, 1)
 			release := lkgInputRelease(t, s, "activation-artifact-000")
 			proof, err := s.prepareCompilerInputActivation(t.Context(), compilerInputLKGPromotionRoots(release.ID))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			proof, pins, err := s.prepareCompilerInputActivationPins(t.Context(), proof)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			publisher, err := s.db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer publisher.Rollback()
 			var publisherPID int
-			if err := publisher.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&publisherPID); err != nil {
-				t.Fatal(err)
-			}
-			if err := pgLockPromotionScope(ctx, publisher, release.ScopeKey, false); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, publisher.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&publisherPID))
+			mustNoErr(t, pgLockPromotionScope(ctx, publisher, release.ScopeKey, false))
 			done := make(chan error, 1)
 			go func() {
 				workerCtx, trace := startPlatformMutationTrace(ctx, "platform-lkg-verify")
@@ -198,20 +172,14 @@ func TestLKGInputPostgresPublicationLocksPrecedeDependencyRows(t *testing.T) {
 			// lock dependency rows. Otherwise verifier row->scope and publisher
 			// scope->row form a cycle (or a spurious 250ms timeout).
 			var id string
-			if err := publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id=$1 FOR UPDATE NOWAIT`, release.ArtifactID).Scan(&id); err != nil {
-				t.Fatal("queued input admission held artifact ahead of publication scope", err)
-			}
-			if err := publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifact_releases WHERE id=$1 FOR UPDATE NOWAIT`, release.ID).Scan(&id); err != nil {
-				t.Fatal("queued input admission held release ahead of publication scope", err)
-			}
+			mustNoErr(t, publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id=$1 FOR UPDATE NOWAIT`, release.ArtifactID).Scan(&id))
+			mustNoErr(t, publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifact_releases WHERE id=$1 FOR UPDATE NOWAIT`, release.ID).Scan(&id))
 			if changed {
 				if _, err := publisher.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id=$1`, release.ArtifactID); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := publisher.Commit(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, publisher.Commit())
 			err = <-done
 			if changed {
 				if !errors.Is(err, ErrConflict) {
@@ -229,9 +197,7 @@ func TestLKGInputReleaseSetIncludesScopedPromotionPolicy(t *testing.T) {
 	a := model.PlatformArtifact{ID: "neutral-parent", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: "neutral-scope",
 		ContentHash: "sha256:" + strings.Repeat("a", 64), Content: map[string]any{"artifact_ids": []string{"neutral-child"}}, Metadata: map[string]string{"policy_generation": "neutral-policy"}}
 	node, err := compilerInputArtifactHotNode(a)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want := inputarchive.HotReference{Kind: "generation", ID: "neutral-policy", ArtifactKind: model.PlatformArtifactKindPolicySnapshot, ScopeKey: "neutral-scope"}
 	for _, ref := range node.References {
 		if ref == want {

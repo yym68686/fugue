@@ -12,9 +12,7 @@ func TestDNSContentBudgetDefersShadowAndCancelsServingWait(t *testing.T) {
 	shadow := &Service{shadowValidationParent: s, sharedContentBudget: s.contentBudget()}
 	renewal := &Service{sharedContentBudget: s.contentBudget()}
 	release, err := s.acquireDNSContent(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := shadow.acquireDNSContent(t.Context()); !errors.Is(err, errDNSContentBusy) {
 		t.Fatal("shadow queued heavy work behind serving", err)
 	}
@@ -25,8 +23,6 @@ func TestDNSContentBudgetDefersShadowAndCancelsServingWait(t *testing.T) {
 	}
 	release()
 	release, err = renewal.acquireDNSContent(t.Context())
-	if err != nil {
-		t.Fatal("permit leaked after cancellation", err)
-	}
+	mustNoErr(t, err)
 	release()
 }

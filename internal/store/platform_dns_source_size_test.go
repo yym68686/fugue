@@ -21,13 +21,9 @@ func TestDNSRouteSourceContentLengthMatchesWire(t *testing.T) {
 	third.Content = map[string]any{"nested": "changed body, same claimed digest"}
 	for _, a := range []model.PlatformArtifact{first, second, third} {
 		content, err := json.Marshal(a.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		want, err := json.Marshal(a)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		n, err := sizes.encodedSize(a, sha256.Sum256(content))
 		if err != nil || n != len(want) {
 			t.Fatalf("encoded size %d versus actual %d: %v", n, len(want), err)

@@ -12,32 +12,17 @@ import (
 func cpuResizeStoreFixture(t *testing.T) (*Store, model.App) {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("Resize Tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "services", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "Resize Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "services", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{
 		Image: "registry.example/service:one", RuntimeID: "runtime_managed_shared", Replicas: 1,
 		Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
-	if err := s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", &now, &now, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", &now, &now, nil))
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s, app
 }
 
@@ -48,9 +33,7 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 	desired.Env = map[string]string{"UNRELATED": "change"}
 	desired.Resources.CPUMilliCores, desired.Resources.MemoryMebibytes = 75, 999
 	op, err := s.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppCPUResize, DesiredSpec: &desired}, app.Spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec.Image != app.Spec.Image || op.DesiredSpec.Resources.MemoryMebibytes != 128 || len(op.DesiredSpec.Env) != 0 {
 		t.Fatal("resize accepted unrelated changes")
 	}
@@ -74,9 +57,7 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 		t.Fatal(err)
 	}
 	current, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100 {
 		t.Fatalf("target/template: %+v", current.Spec)
 	}
@@ -84,9 +65,7 @@ func TestAppCPUResizePreservesServingStateAndFencesOtherOperations(t *testing.T)
 		t.Fatal("serving identity/status changed")
 	}
 	deploy, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &current.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if deploy.DesiredSpec.CPURequestTemplateMilliCores != nil || deploy.DesiredSpec.Resources.CPUMilliCores != 75 {
 		t.Fatal("new release restored old CPU template")
 	}
@@ -125,9 +104,7 @@ func TestAppCPUResizeConfigurationRebaseFoldsVerifiedTarget(t *testing.T) {
 	app.Spec.Resources.CPUMilliCores = 75
 	app.Spec.CPURequestTemplateMilliCores = &cpu
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired}
-	if err := rebaseImportDeployConfiguration(&op, app, &base); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, rebaseImportDeployConfiguration(&op, app, &base))
 	if op.DesiredSpec.Resources.CPUMilliCores != 75 || op.DesiredSpec.CPURequestTemplateMilliCores != nil || op.DesiredSpec.Image != desired.Image {
 		t.Fatal("release lost independently verified CPU target")
 	}
@@ -140,9 +117,7 @@ func TestAppCPUResizeSurvivesStaleObservedBaseline(t *testing.T) {
 			desired := *cloneAppSpec(&app.Spec)
 			desired.Resources.CPUMilliCores = 75
 			op, err := s.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppCPUResize, DesiredSpec: &desired}, app.Spec)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// An observation read before the resize cannot write through its
 			// mutation interlock, including before the first Kubernetes PATCH.
 			sync := func() (model.App, error) {
@@ -166,9 +141,7 @@ func TestAppCPUResizeSurvivesStaleObservedBaseline(t *testing.T) {
 			// server-owned immutable CPU template marker.
 			for i := 0; i < 2; i++ {
 				current, err := sync()
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if current.Spec.Resources.CPUMilliCores != 75 || current.Spec.CPURequestTemplateMilliCores == nil || *current.Spec.CPURequestTemplateMilliCores != 100 {
 					t.Fatal("observed snapshot overwrote verified CPU target")
 				}

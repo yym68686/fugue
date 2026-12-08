@@ -16,9 +16,6 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	base := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
 	for i := 0; i < 6; i++ {
@@ -52,14 +49,9 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 		if cursor != "" {
 			target += "&cursor=" + url.QueryEscape(cursor)
 		}
-		recorder := performJSONRequest(t, server, http.MethodGet, target, "bootstrap-secret", nil)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("list page status=%d body=%s", recorder.Code, recorder.Body.String())
-		}
+		recorder := mustJSONRequest(t, server, http.MethodGet, target, "bootstrap-secret", nil, http.StatusOK)
 		var payload response
-		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
-			t.Fatalf("decode page: %v", err)
-		}
+		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 		if payload.PageInfo.Limit != 2 {
 			t.Fatalf("unexpected page limit: %+v", payload.PageInfo)
 		}
@@ -90,27 +82,19 @@ func TestBackupRunListCursorPaginationIsStableAndFilterBound(t *testing.T) {
 	changedFilter := performJSONRequest(t, server, http.MethodGet,
 		"/v1/backups/runs?limit=2&status=failed&cursor="+url.QueryEscape(firstCursor),
 		"bootstrap-secret", nil)
-	if changedFilter.Code != http.StatusBadRequest {
-		t.Fatalf("filter-bound cursor status=%d body=%s", changedFilter.Code, changedFilter.Body.String())
-	}
+	mustStatus(t, changedFilter, http.StatusBadRequest)
 }
 
 func TestBackupListsRejectOversizedServerPageInsteadOfSilentlyTruncating(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	for _, path := range []string{
 		"/v1/backups/runs?limit=501",
 		"/v1/backups/artifacts?limit=501",
 	} {
-		recorder := performJSONRequest(t, server, http.MethodGet, path, "bootstrap-secret", nil)
-		if recorder.Code != http.StatusBadRequest {
-			t.Fatalf("expected %s to return 400, got %d body=%s", path, recorder.Code, recorder.Body.String())
-		}
+		mustJSONRequest(t, server, http.MethodGet, path, "bootstrap-secret", nil, http.StatusBadRequest)
 	}
 }
 
@@ -118,9 +102,6 @@ func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	base := time.Date(2026, 7, 31, 2, 0, 0, 0, time.UTC)
 	for i := 0; i < 5; i++ {
 		if _, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
@@ -144,10 +125,7 @@ func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 		if cursor != "" {
 			target += "&cursor=" + url.QueryEscape(cursor)
 		}
-		recorder := performJSONRequest(t, server, http.MethodGet, target, "bootstrap-secret", nil)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("list artifact page status=%d body=%s", recorder.Code, recorder.Body.String())
-		}
+		recorder := mustJSONRequest(t, server, http.MethodGet, target, "bootstrap-secret", nil, http.StatusOK)
 		var payload struct {
 			Artifacts []model.BackupArtifact `json:"artifacts"`
 			PageInfo  struct {
@@ -155,9 +133,7 @@ func TestBackupArtifactListCursorPaginationReturnsEveryArtifact(t *testing.T) {
 				NextCursor  string `json:"next_cursor"`
 			} `json:"page_info"`
 		}
-		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
-			t.Fatalf("decode artifact page: %v", err)
-		}
+		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 		for _, artifact := range payload.Artifacts {
 			if _, duplicate := seen[artifact.ID]; duplicate {
 				t.Fatalf("duplicate artifact %s", artifact.ID)

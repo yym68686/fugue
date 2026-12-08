@@ -20,19 +20,13 @@ func sourceVerificationFixture(t *testing.T, s *Store) (model.PlatformArtifact, 
 	t.Helper()
 	generation := model.NewID("source_verify")
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: generation + "-intent"}, Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: generation + "-policy"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	create := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
 		a, err := s.CreatePlatformArtifact(a)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "neutral-source", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	return create(compiled.RouteArtifact), []model.PlatformArtifact{create(compiled.IntentArtifact), create(compiled.PolicyArtifact)}
@@ -59,21 +53,15 @@ func TestCompilerOriginalSourcesAuthenticateExactTypedSources(t *testing.T) {
 	clone := func(a model.PlatformArtifact) model.PlatformArtifact {
 		raw, _ := json.Marshal(a)
 		var b model.PlatformArtifact
-		if err := json.Unmarshal(raw, &b); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &b))
 		return b
 	}
 	resign := func(a model.PlatformArtifact) model.PlatformArtifact {
 		var err error
 		a.ContentHash, err = artifactcontent.Hash(a.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = platformsafety.SignPlatformArtifact(a, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	for _, name := range []string{"parent signature", "source signature", "missing intent", "revoked key", "wrong typed digest", "unknown typed field", "typed generation", "typed scope", "typed schema", "source metadata", "metadata lineage"} {
@@ -144,14 +132,10 @@ func TestCompilerSourceVerificationPostgresReadOnlyAndMissingSource(t *testing.T
 		t.Fatal(err)
 	}
 	u, err := url.Parse(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	u.User = url.UserPassword(roleName, password)
 	readerDB, err := openPostgresDatabase(u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, q := range []string{`SET temp_file_limit=-1`, `UPDATE fugue_platform_artifacts SET status=status`} {
 		_, err := readerDB.Exec(q)
 		var pgErr *pgconn.PgError
@@ -166,9 +150,7 @@ func TestCompilerSourceVerificationPostgresReadOnlyAndMissingSource(t *testing.T
 		t.Fatal("bounded read-only proof incomplete", report, err)
 	}
 	before, err := s.GetPlatformArtifact(parent.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.db.Exec(`UPDATE fugue_platform_artifacts SET metadata_json=jsonb_build_object('oversized',$2::text) WHERE id=$1`, sources[0].ID, strings.Repeat("x", 8<<20)); err != nil {
 		t.Fatal(err)
 	}
@@ -184,9 +166,7 @@ func TestCompilerSourceVerificationPostgresReadOnlyAndMissingSource(t *testing.T
 		t.Fatal("missing source supplied partial success", report, err)
 	}
 	after, err := s.GetPlatformArtifact(parent.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	b, _ := json.Marshal(before)
 	a, _ := json.Marshal(after)
 	if string(a) != string(b) {

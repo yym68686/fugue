@@ -51,9 +51,7 @@ func TestDeclaredPrivateDNSServicesMatchExecutorIdentityAndDigest(t *testing.T) 
 	count := 0
 	for _, manifest := range manifests {
 		raw, err := os.ReadFile(filepath.Join("..", "..", manifest))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var list struct {
 			Items []json.RawMessage `json:"items"`
 		}
@@ -68,9 +66,7 @@ func TestDeclaredPrivateDNSServicesMatchExecutorIdentityAndDigest(t *testing.T) 
 			switch meta.Kind {
 			case "Deployment":
 				var d appsv1.Deployment
-				if err := json.Unmarshal(item, &d); err != nil {
-					t.Fatalf("invalid Deployment in %s: %v", manifest, err)
-				}
+				mustNoErr(t, json.Unmarshal(item, &d))
 				deployments = append(deployments, d)
 			case "Service":
 				var s corev1.Service
@@ -319,21 +315,15 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	req.RuntimeSnapshot.DNSConsumers[0].NodeID = claims.NodeID
 	req.RuntimeSnapshot.DNSSelections[0].NodeID = claims.NodeID
 	declared, err := platformconfig.TrafficConsumerTopologyFromIntent(req.Intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	req.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(declared)
 	c := celldns.Compile(t, req)
 	now := time.Now().UTC()
 	r := model.PlatformArtifactRelease{ID: "dns-gray", ArtifactID: c.ReleaseArtifact.ID, ArtifactKind: c.ReleaseArtifact.ArtifactKind, Scope: c.ReleaseArtifact.Scope, ScopeKey: c.ReleaseArtifact.ScopeKey, Generation: c.ReleaseArtifact.Generation, ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete", FencingToken: 1, Status: model.PlatformArtifactReleaseStatusActive, ReleasedAt: now, LaneKey: platformsafety.ReleaseLaneKey(c.ReleaseArtifact.ArtifactKind, c.ReleaseArtifact.ScopeKey, "gray")}
 	topology, _, err := platformcontrol.DeclaredTrafficConsumerTopology(c.ReleaseArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: c.ReleaseArtifact.ID, ArtifactReleaseID: r.ID, ArtifactKind: c.DNSArtifact.ArtifactKind, Generation: c.DNSArtifact.Generation, Scope: c.ReleaseArtifact.Scope, ScopeKey: c.ReleaseArtifact.ScopeKey, Revision: 1, PreparedAt: now, Topology: topology})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state := platformPublicationFixture{artifacts: []model.PlatformArtifact{c.ReleaseArtifact, c.DNSArtifact},
 		releases: []model.PlatformArtifactRelease{r}, sets: []model.PlatformExpectedConsumerSet{set},
 		lanes: []model.PlatformReleaseLane{{LaneKey: r.LaneKey, ArtifactKind: r.ArtifactKind, ScopeKey: r.ScopeKey,
@@ -344,9 +334,7 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	shadowRequest.RuntimeSnapshot.IntentGeneration = ""
 	shadowRequest.RuntimeSnapshot.PolicyGeneration = ""
 	shadowCompiled, err := platformconfig.Compile(shadowRequest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	shadowCompiled.DNSArtifact = celldns.Sign(t, shadowCompiled.DNSArtifact, "dns-child-successor", 2)
 	shadowCompiled.ReleaseArtifact = celldns.Sign(t, platformconfig.BuildReleaseSetArtifact(shadowCompiled.ReleaseSet, []string{shadowCompiled.DNSArtifact.ID}, shadowRequest.CreatedAt), "dns-parent-successor", 2)
 	shadowRelease := r
@@ -375,13 +363,9 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	s.auth.PlatformComponentIdentityKeyring = ring
 	s.heartbeatAuditKeyring = trustedHeartbeatAuditTestKeyring()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(ring, claims, now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	claims, err = platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	heartbeat := func(sequence int64) platformcontrol.PlatformConsumerHeartbeatEnvelope {
 		h := trustedPlatformHeartbeatRequest(t, claims, set, time.Now().UTC(), sequence, c.DNSArtifact.GenerationSequence, r.FencingToken, model.NewID("nonce"))
 		h.LKGGeneration = c.DNSArtifact.Generation
@@ -389,14 +373,9 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 		h.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 		return h
 	}
-	response := performJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat(1))
-	if response.Code != http.StatusOK {
-		t.Fatalf("private heartbeat rejected: %d %s", response.Code, response.Body.String())
-	}
+	response := mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat(1), http.StatusOK)
 	before, err := st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(before) != 1 || !before[0].IdentityVerified {
 		t.Fatal("private scoped receipt missing")
 	}
@@ -416,10 +395,7 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 	shadowHeartbeat.ApplyStatus = "staged"
 	shadowHeartbeat.ProbeStatus = "shadow_validated"
 	shadowHeartbeat.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(shadowHeartbeat)
-	response = performJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, shadowHeartbeat)
-	if response.Code != http.StatusOK {
-		t.Fatalf("isolated shadow rejected: %d %s", response.Code, response.Body.String())
-	}
+	response = mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, shadowHeartbeat, http.StatusOK)
 	shadowFacts, e := st.ListPlatformShadowConsumers(set.ArtifactKind, set.ScopeKey)
 	if e != nil || len(shadowFacts) != 1 || shadowFacts[0].ExpectedConsumerSetID != shadowSet.ID {
 		t.Fatal("shadow observation missing", e)
@@ -441,34 +417,22 @@ func testPrivateDNSHeartbeatPersistence(t *testing.T, transport *Server, claims 
 		t.Fatal("serving receipt accepted on shadow endpoint")
 	}
 	auditBefore, err := st.ListAuditEvents("", true, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	invalidate()
-	response = performJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat(2))
-	if response.Code != http.StatusConflict {
-		t.Fatalf("changed validation transport accepted: %d %s", response.Code, response.Body.String())
-	}
+	response = mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat(2), http.StatusConflict)
 	shadowHeartbeat.Sequence++
 	shadowHeartbeat.IssuedAt = time.Now().UTC()
 	shadowHeartbeat.Nonce = model.NewID("nonce")
 	shadowHeartbeat.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(shadowHeartbeat)
-	response = performJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, shadowHeartbeat)
-	if response.Code != http.StatusConflict {
-		t.Fatal("changed private transport accepted isolated shadow", response.Code)
-	}
+	response = mustJSONRequest(t, s, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, shadowHeartbeat, http.StatusConflict)
 	afterShadow, e := st.ListPlatformShadowConsumers(set.ArtifactKind, set.ScopeKey)
 	if e != nil || !reflect.DeepEqual(shadowFacts, afterShadow) {
 		t.Fatal("rejected shadow changed isolated observation", e)
 	}
 	after, err := st.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	auditAfter, err := st.ListAuditEvents("", true, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(before, after) || !reflect.DeepEqual(auditBefore, auditAfter) {
 		t.Fatal("rejected private transport changed facts, cursor or audit")
 	}

@@ -25,9 +25,7 @@ func TestInactiveDNSRequiresExplicitPolicyAndExactStateEvidence(t *testing.T) {
 	r := errorPageDNSFixture()
 	before, _ := json.Marshal(r)
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if records := flattenedRecords(t, compiled); len(records) != 2 || len(records[0].ValueExpirations) != 2 {
 		t.Fatal(records)
 	}

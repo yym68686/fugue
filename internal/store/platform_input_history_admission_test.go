@@ -17,9 +17,7 @@ import (
 func historyPhase(t *testing.T, s *Store) string {
 	t.Helper()
 	var phase string
-	if err := s.db.QueryRow(`SELECT phase FROM fugue_platform_input_history_admission WHERE singleton`).Scan(&phase); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT phase FROM fugue_platform_input_history_admission WHERE singleton`).Scan(&phase))
 	return phase
 }
 
@@ -36,9 +34,7 @@ func TestHistoryPhasePostgresCapabilityPreservesRequestsButNeverPreparationProof
 	s, roots, pins := inputActivationFixturePhase(t, 1, false)
 	releaseHistoryFixturePins(t, s, pins)
 	a, err := s.GetPlatformArtifact("activation-root")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reads := []PlatformInputReadSelection{{ArtifactID: a.ID, ContentHash: a.ContentHash}}
 	if historyPhase(t, s) != "capability" || s.CheckPlatformInputRead(t.Context(), reads) != nil {
 		t.Fatal("capability compatibility required pre-existing verified pins")
@@ -47,9 +43,7 @@ func TestHistoryPhasePostgresCapabilityPreservesRequestsButNeverPreparationProof
 		t.Fatal("capability compatibility armed writer fence", r, err)
 	}
 	p, err := s.prepareCompilerInputActivation(t.Context(), roots)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := s.prepareCompilerInputActivationPins(t.Context(), p); !errors.Is(err, ErrConflict) {
 		t.Fatal("capability phase weakened explicit preparation confirmation", err)
 	}
@@ -70,9 +64,7 @@ func TestHistoryPhasePostgresCapabilityPreservesRequestsButNeverPreparationProof
 func TestHistoryPhasePostgresExistingEnforcementSurvivesNewPoolAndCannotDowngrade(t *testing.T) {
 	// A historical persisted state, not a new production enabling workflow.
 	s, _, pins := inputActivationFixture(t, 1)
-	if err := schemamigrate.MigrateCompilerInputArchive(t.Context(), s.databaseURL); err != nil {
-		t.Fatal("additive schema rerun failed", err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputArchive(t.Context(), s.databaseURL))
 	for _, q := range []string{
 		`UPDATE fugue_platform_input_history_admission SET phase='capability',plan_sha256='',enforced_at=NULL`,
 		`UPDATE fugue_platform_input_history_admission SET plan_sha256='` + strings.Repeat("b", 64) + `'`,
@@ -84,20 +76,14 @@ func TestHistoryPhasePostgresExistingEnforcementSurvivesNewPoolAndCannotDowngrad
 		}
 	}
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
 	a, err := fresh.GetPlatformArtifact("activation-root")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	read := []PlatformInputReadSelection{{ArtifactID: a.ID, ContentHash: a.ContentHash}}
-	if err := fresh.CheckPlatformInputRead(t.Context(), read); err != nil {
-		t.Fatal("existing enforcement failed in fresh process pool", err)
-	}
+	mustNoErr(t, fresh.CheckPlatformInputRead(t.Context(), read))
 	releaseHistoryFixturePins(t, s, pins)
 	if err := fresh.CheckPlatformInputRead(t.Context(), read); !errors.Is(err, ErrConflict) {
 		t.Fatal("fresh process ignored existing enforced missing pin", err)
@@ -109,9 +95,7 @@ func TestHistoryPhasePostgresCapabilityConsumerAndTaskKeepOriginalAuthority(t *t
 	releaseHistoryFixturePins(t, s, pins)
 	publicationInputValidate(t, s, "activation-artifact-000")
 	_, release, _, _, err := s.ReleasePlatformArtifact("activation-artifact-000", model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, claims, heartbeat := consumerInputEnvelope(t, s, release)
 	if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
 		t.Fatal("capability consumer registration required migration pins", err)
@@ -169,12 +153,8 @@ func TestHistoryPhasePostgresCapabilityTransactionGuardsLegacyStateAndMissingSta
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := update(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, update())
 	called := false
 	if err := s.withPreparedCompilerInputActivation(t.Context(), p, nil, func(context.Context, *sql.Tx) error { called = true; return nil }); !errors.Is(err, ErrConflict) || called {
 		t.Fatal("stale capability proof crossed persisted state change", err)

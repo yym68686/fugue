@@ -50,21 +50,15 @@ func TestOverlapWorkerOnlySelectedImageReportsThroughRollback(t *testing.T) {
 				continue
 			}
 			for _, write := range []func(context.Context) error{s.HeartbeatOnce, s.SyncPlatformShadowOnce, s.SyncPlatformTLSShadowOnce, s.SyncPlatformServingOnce, s.syncHostedRoutes} {
-				if err := write(t.Context()); err != nil {
-					t.Fatalf("inactive reporting: %v", err)
-				}
+				mustNoErr(t, write(t.Context()))
 			}
-			if err := s.inventoryHeartbeatAttempt(t.Context(), s.Config, Status{}); err != nil {
-				t.Fatalf("inactive inventory opened an identity or cursor: %v", err)
-			}
+			mustNoErr(t, s.inventoryHeartbeatAttempt(t.Context(), s.Config, Status{}))
 		}
 	}
 	change := func(fence uint64, from, to, image, op string, rollback uint64) {
 		t.Helper()
 		_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{GroupID: group, ExpectedGeneration: fence, ExpectedSlot: from, TargetSlot: to, BundleGeneration: "bundle-generation-1", WorkerSourceCommit: src, WorkerImageDigest: image, Operation: op, RollbackOfGeneration: rollback, Reason: "node local overlap fixture"}, now.Add(time.Duration(fence)*time.Second))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	check(a)
 	change(1, "a", "b", oldImage, edgegroupfront.ActivationOperationPromote, 0)

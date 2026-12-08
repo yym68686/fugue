@@ -19,9 +19,7 @@ func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testi
 			last := time.Now().Add(-2 * time.Hour)
 			tracking, err := s.Store.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: app.TenantID, AppID: app.ID,
 				ImageRef: "ghcr.io/example/service:main", Enabled: true, LastQueuedDigest: "sha256:old", LastTriggeredAt: &last})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "retired_cleanup_failed" {
 				if _, err := retireFixtureRelease(t.Context(), s.Store, old); err != nil {
 					t.Fatal(err)
@@ -60,13 +58,9 @@ func TestImageTrackingRetryWaitsForWithdrawnResourcesIncludingNewDigest(t *testi
 			}
 			s.now = func() time.Time { return time.Now() }
 			s.resolveRemoteImageDigest = func(context.Context, string) (string, error) { return digest, nil }
-			if err := s.imageTrackingPoller().Sync(context.Background()); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.imageTrackingPoller().Sync(context.Background()))
 			ops, err := s.Store.ListOperationSummariesFiltered(app.TenantID, true, store.OperationListFilter{AppID: app.ID, Types: []string{model.OperationTypeImport}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			clean := scenario == "cleaned" || scenario == "unbound_missing"
 			if (len(ops) == 1) != clean || reads > 2 {
 				t.Fatalf("tracking bypassed cleanup or amplified history reads: ops=%d metadata_reads=%d", len(ops), reads)
@@ -84,9 +78,7 @@ func TestImageTrackingConsecutiveFailureBackoffIsBoundedAndNewDigestResetsIt(t *
 	for i := 0; i < 8; i++ {
 		op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy,
 			RequestedByID: model.OperationRequestedByImageTracking, DesiredSpec: &app.Spec})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
 			t.Fatal("claim", err)
 		}

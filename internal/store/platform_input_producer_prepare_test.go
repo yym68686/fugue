@@ -35,24 +35,16 @@ func producerPreparationFixture(t *testing.T, action string) (servingFixture, Pu
 	}
 	seed := f.candidate(t)
 	_, initialShadow, _, _, err := s.ReleaseProducedPlatformArtifact(seed.ID, f.authority.ID, "", p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	baseline := prepareTrafficLKGFixture(t, s, "global", "gray", true)
 	_, full, _, _, err := s.ReleasePlatformArtifact(baseline.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reportProducedPublication(t, s, baseline.parent, full, true)
 	_, full, _, lkg, err := s.VerifyPlatformArtifactReleaseLKG(full.ID, completePlatformVerificationRequest(full.FencingToken, false), testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate := f.candidate(t)
 	_, shadow, _, _, err := s.ReleaseProducedPlatformArtifact(candidate.ID, f.authority.ID, initialShadow.ID, p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reportProducedPublication(t, s, candidate, shadow, true)
 	c.ArtifactID = candidate.ID
 	c.Producer.PreviousReleaseID, c.Producer.PreviousFullReleaseID, c.Producer.BaselineArtifactID = baseline.release.ID, full.ID, lkg.ArtifactID
@@ -65,9 +57,7 @@ func producerPreparationFixture(t *testing.T, action string) (servingFixture, Pu
 		}
 	}
 	_, gray, _, _, err := s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "gray", baseline.release.ID, full.ID, lkg.ArtifactID, f.policy.Serving.CanaryRuleRef, p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ageProducerPublication(t, s, full.ID, 10*time.Second)
 	ageProducerPublication(t, s, shadow.ID, 5*time.Second)
 	ageProducerPublication(t, s, gray.ID, 2*time.Second)
@@ -81,9 +71,7 @@ func producerPreparationFixture(t *testing.T, action string) (servingFixture, Pu
 		}
 	}
 	_, current, _, _, err := s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "full", full.ID, full.ID, lkg.ArtifactID, "", p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if action == "verify-recovery" {
 		// Recovery verification requires a prior verified producer baseline,
 		// including its signed source identity. An operator-only seed is not
@@ -91,28 +79,20 @@ func producerPreparationFixture(t *testing.T, action string) (servingFixture, Pu
 		ageProducerPublication(t, s, current.ID, 2*time.Second)
 		reportProducedPublication(t, s, candidate, current, true)
 		_, current, _, lkg, err = s.VerifyProducedTrafficLKG(current.ID, f.authority.ID, lkg.ArtifactID, completePlatformVerificationRequest(current.FencingToken, false), p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		baseline.parent = candidate
 		candidate = f.candidate(t)
 		_, shadow, _, _, err = s.ReleaseProducedPlatformArtifact(candidate.ID, f.authority.ID, shadow.ID, p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		reportProducedPublication(t, s, candidate, shadow, true)
 		_, gray, _, _, err = s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "gray", gray.ID, current.ID, lkg.ArtifactID, f.policy.Serving.CanaryRuleRef, p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		ageProducerPublication(t, s, current.ID, 10*time.Second)
 		ageProducerPublication(t, s, shadow.ID, 5*time.Second)
 		ageProducerPublication(t, s, gray.ID, 2*time.Second)
 		reportProducedPublication(t, s, candidate, gray, true)
 		_, current, _, _, err = s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "full", current.ID, current.ID, lkg.ArtifactID, "", p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		c.Producer.BaselineArtifactID = lkg.ArtifactID
 	}
 	rollback := model.PlatformArtifactRollbackRequest{ReleaseChannel: "full", ToGeneration: lkg.Generation, Reason: "neutral producer recovery"}
@@ -128,9 +108,7 @@ func producerPreparationFixture(t *testing.T, action string) (servingFixture, Pu
 			}
 		}
 		_, current, _, _, err = s.RollbackProducedTraffic(candidate.ID, current.ID, f.authority.ID, current.ID, lkg.ArtifactID, rollback, p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		candidate = baseline.parent
 	}
 	ageProducerPublication(t, s, current.ID, 2*time.Second)
@@ -154,9 +132,7 @@ func coldProducerPolicy(t *testing.T, f servingFixture) {
 	t.Helper()
 	s := f.s
 	var token int64
-	if err := s.db.QueryRow(`SELECT token FROM fugue_platform_input_local_pins WHERE pin_key='fixture/producer/source'`).Scan(&token); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT token FROM fugue_platform_input_local_pins WHERE pin_key='fixture/producer/source'`).Scan(&token))
 	if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: "fixture/producer/source", Digest: f.coldDigest, ExpectedToken: token, Release: true, Apply: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -187,9 +163,7 @@ func TestProducerPreparationPostgresColdAllOriginalWorkflows(t *testing.T) {
 				t.Fatal("cold guarded method advanced business state", err)
 			}
 			plan, err := s.planPublicationInputPreparation(t.Context(), c, "sha256:"+strings.Repeat("b", 64))
-			if err != nil {
-				t.Fatal("complete original producer intent", err)
-			}
+			mustNoErr(t, err)
 			found, lanes := false, 0
 			for _, m := range plan.Ticket.Inputs {
 				found = found || m.Digest == f.coldDigest
@@ -212,15 +186,11 @@ func TestProducerPreparationPostgresColdAllOriginalWorkflows(t *testing.T) {
 				t.Fatal("producer fresh confirmation", confirmed, err)
 			}
 			db, err := openPostgresDatabase(s.databaseURL)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			fresh := &Store{db: db, databaseURL: s.databaseURL}
 			fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
-			if err := invoke(fresh); err != nil {
-				t.Fatal("original guarded method after new pool without old chunks or remote GET", err)
-			}
+			mustNoErr(t, invoke(fresh))
 		})
 	}
 }
@@ -232,9 +202,7 @@ func TestProducerPreparationPostgresPolicyFenceAndBusinessAuthorityRemainIndepen
 				f, c, invoke := producerPreparationFixture(t, "shadow")
 				coldProducerPolicy(t, f)
 				plan, err := f.s.planPublicationInputPreparation(t.Context(), c, "sha256:"+strings.Repeat("b", 64))
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if phase != "before-get" {
 					if _, err := restorePublicationInputs(t.Context(), f.s.db, plan.Ticket, plan.VerificationKey, f.coldObjects); err != nil {
 						t.Fatal(err)
@@ -289,9 +257,7 @@ func TestProducerPreparationContractDerivesExactOriginalIntent(t *testing.T) {
 		CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 1, MaxRawBytes: 1, MaxStoredBytes: 1, MaxGetBytes: 1, MaxGetRequests: 1, MaxSeconds: 1},
 		Producer:                       &ProducerInputPreparationIntent{Action: "shadow", PolicyReleaseID: "neutral-policy"}}
 	c.Request, _ = producedShadowIntent(c.ArtifactID, c.Producer.PolicyReleaseID, "")
-	if err := c.Validate(false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.Validate(false))
 	for _, field := range []string{"request", "policy", "phase", "baseline", "evidence"} {
 		raw, _ := json.Marshal(c)
 		var bad PublicationInputPreparationContract

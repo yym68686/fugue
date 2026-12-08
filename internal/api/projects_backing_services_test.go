@@ -15,31 +15,17 @@ func TestPatchProjectUpdatesNameAndDescription(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Projects Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "legacy description")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "project-admin", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Projects Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "web", "legacy description")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{
 		"name":        "backend core",
 		"description": "core services",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Project model.Project `json:"project"`
@@ -60,34 +46,18 @@ func TestPatchProjectDefaultRuntime(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Project Runtime Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Project Runtime Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "primary-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "project-admin", []string{"project.write", "app.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write", "app.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{
 		"default_runtime_id": runtimeObj.ID,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		Project model.Project `json:"project"`
 	}
@@ -101,9 +71,7 @@ func TestPatchProjectDefaultRuntime(t *testing.T) {
 		Ports:    []int{80},
 		Replicas: 1,
 	})
-	if err != nil {
-		t.Fatalf("create defaulted app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.RuntimeID != runtimeObj.ID {
 		t.Fatalf("expected app runtime %q, got %q", runtimeObj.ID, app.Spec.RuntimeID)
 	}
@@ -111,9 +79,7 @@ func TestPatchProjectDefaultRuntime(t *testing.T) {
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/projects/"+project.ID, apiKey, map[string]any{
 		"clear_default_runtime_id": true,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected clear status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	response = struct {
 		Project model.Project `json:"project"`
 	}{}
@@ -127,32 +93,18 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Project Cascade Delete Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Project Cascade Delete Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.deploy", "app.write", "project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.deploy", "app.write", "project.write"})
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services", apiKey, map[string]any{
@@ -162,9 +114,7 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 			Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
 		},
 	})
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusCreated)
 
 	var createServiceResponse struct {
 		BackingService model.BackingService `json:"backing_service"`
@@ -174,14 +124,9 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/bindings", apiKey, map[string]any{
 		"service_id": createServiceResponse.BackingService.ID,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
-	recorder = performJSONRequest(t, server, http.MethodDelete, "/v1/projects/"+project.ID+"?cascade=true", apiKey, nil)
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/projects/"+project.ID+"?cascade=true", apiKey, nil, http.StatusAccepted)
 
 	var deleteResponse struct {
 		DeleteRequested bool              `json:"delete_requested"`
@@ -204,9 +149,7 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after project delete request: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := strings.TrimSpace(strings.ToLower(app.Status.Phase)); !strings.Contains(got, "deleting") {
 		t.Fatalf("expected deleting phase after cascade delete request, got %q", app.Status.Phase)
 	}
@@ -222,9 +165,7 @@ func TestDeleteProjectCascadeQueuesDeleteAndFinalizesProject(t *testing.T) {
 	}
 
 	events, err := s.ListAuditEvents(tenant.ID, false, 0)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	var sawDeleteRequest bool
 	var sawFinalDelete bool
 	for _, event := range events {
@@ -254,32 +195,18 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Backing Services Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Backing Services Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    750,
 		MemoryMebibytes:  1536,
@@ -295,9 +222,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 		"description": "primary database",
 		"spec":        model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"}},
 	})
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusCreated)
 
 	var createServiceResponse struct {
 		BackingService model.BackingService `json:"backing_service"`
@@ -311,9 +236,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/bindings", apiKey, map[string]any{
 		"service_id": service.ID,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var bindResponse struct {
 		Binding   model.ServiceBinding `json:"binding"`
@@ -329,10 +252,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 
 	completeNextManagedOperation(t, s)
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
 	var envResponse struct {
 		Env map[string]string `json:"env"`
 	}
@@ -344,10 +264,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 		t.Fatalf("expected DB_NAME=demo, got %q", got)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/bindings/"+bindResponse.Binding.ID, apiKey, nil)
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/bindings/"+bindResponse.Binding.ID, apiKey, nil, http.StatusAccepted)
 	var unbindResponse struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -358,10 +275,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 
 	completeNextManagedOperation(t, s)
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/env", apiKey, nil, http.StatusOK)
 	envResponse = struct {
 		Env map[string]string `json:"env"`
 	}{}
@@ -370,10 +284,7 @@ func TestBackingServiceLifecycleAndBindingsQueueDeploy(t *testing.T) {
 		t.Fatalf("expected DB_HOST to be removed after unbind, got %v", envResponse.Env)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodDelete, "/v1/backing-services/"+service.ID, apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/backing-services/"+service.ID, apiKey, nil, http.StatusOK)
 
 	if _, err := s.GetBackingService(service.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("expected deleted backing service to be gone, got %v", err)
@@ -384,39 +295,21 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Backing Service Move Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Backing Service Move Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	mustNoErr(t, err)
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: sourceRuntime.ID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "project-admin", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write"})
 	service, err := s.CreateBackingService(tenant.ID, project.ID, "main-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			RuntimeID:                        sourceRuntime.ID,
@@ -428,9 +321,7 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 			Password:                         "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatalf("bind backing service: %v", err)
 	}
@@ -440,9 +331,7 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 		"target_runtime_id": targetRuntime.ID,
 		"dry_run":           true,
 	})
-	if dryRunRecorder.Code != http.StatusOK {
-		t.Fatalf("expected dry-run status %d, got %d body=%s", http.StatusOK, dryRunRecorder.Code, dryRunRecorder.Body.String())
-	}
+	mustStatus(t, dryRunRecorder, http.StatusOK)
 	var dryRunResponse struct {
 		DryRun    bool             `json:"dry_run"`
 		Operation *model.Operation `json:"operation"`
@@ -459,9 +348,7 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/migrate", apiKey, map[string]any{
 		"target_runtime_id": targetRuntime.ID,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 	var response struct {
 		BackingService model.BackingService `json:"backing_service"`
 		Operation      model.Operation      `json:"operation"`
@@ -484,9 +371,7 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 		t.Fatalf("expected operation runtimes %s -> %s, got %s -> %s", sourceRuntime.ID, targetRuntime.ID, response.Operation.SourceRuntimeID, response.Operation.TargetRuntimeID)
 	}
 	persisted, err := s.GetBackingService(service.ID)
-	if err != nil {
-		t.Fatalf("get persisted service: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeID != sourceRuntime.ID {
 		t.Fatalf("expected persisted service to stay on source runtime until controller switchover, got %+v", persisted.Spec.Postgres)
 	}
@@ -495,9 +380,6 @@ func TestMigrateBackingServiceQueuesManagedPostgresSwitchover(t *testing.T) {
 func TestRetireBackingServiceReplicaQueuesOnlyExactDatabaseIntent(t *testing.T) {
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := s.CreateTenant("Replica retirement fixture")
 	raiseManagedTestCap(t, s, tenant.ID)
 	project, _ := s.CreateProject(tenant.ID, "fixture", "")
@@ -547,39 +429,21 @@ func TestLocalizeBackingServiceQueuesManagedPostgresLocalize(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Backing Service Localize Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Backing Service Localize Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "source-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "target-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	mustNoErr(t, err)
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: sourceRuntime.ID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "project-admin", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write"})
 	service, err := s.CreateBackingService(tenant.ID, project.ID, "main-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			RuntimeID:                        sourceRuntime.ID,
@@ -593,9 +457,7 @@ func TestLocalizeBackingServiceQueuesManagedPostgresLocalize(t *testing.T) {
 			Password:                         "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatalf("bind backing service: %v", err)
 	}
@@ -607,9 +469,7 @@ func TestLocalizeBackingServiceQueuesManagedPostgresLocalize(t *testing.T) {
 		"storage_size":       "5Gi",
 		"storage_class_name": "fugue-postgres-rwo",
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		BackingService model.BackingService `json:"backing_service"`
@@ -644,9 +504,7 @@ func TestLocalizeBackingServiceQueuesManagedPostgresLocalize(t *testing.T) {
 	}
 
 	persisted, err := s.GetBackingService(service.ID)
-	if err != nil {
-		t.Fatalf("get persisted service: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeID != sourceRuntime.ID {
 		t.Fatalf("expected persisted service to stay on source runtime until controller localize, got %+v", persisted.Spec.Postgres)
 	}
@@ -656,22 +514,10 @@ func TestCreateBackingServiceDefaultsManagedPostgresStorageClass(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Backing Service Storage Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Backing Service Storage Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "project-admin", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "project-admin", []string{"project.write"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ManagedPostgresStorageClass: "fugue-postgres-rwo"})
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services", apiKey, map[string]any{
@@ -686,9 +532,7 @@ func TestCreateBackingServiceDefaultsManagedPostgresStorageClass(t *testing.T) {
 			},
 		},
 	})
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusCreated)
 	var response struct {
 		BackingService model.BackingService `json:"backing_service"`
 	}
@@ -705,23 +549,11 @@ func TestGetAppIncludesStructuredTechStack(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Tech Stack Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Tech Stack Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"app.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"app.write"})
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
@@ -737,15 +569,10 @@ func TestGetAppIncludesStructuredTechStack(t *testing.T) {
 		DetectedProvider: model.AppBuildStrategyDockerfile,
 		DetectedStack:    "nextjs",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil, http.StatusOK)
 
 	var response struct {
 		App model.App `json:"app"`
@@ -766,18 +593,9 @@ func TestImportGitHubInlineProjectRollbackOnSynchronousFailure(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Import Rollback Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "importer", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Import Rollback Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:    "apps.example.com",
@@ -791,30 +609,22 @@ func TestImportGitHubInlineProjectRollbackOnSynchronousFailure(t *testing.T) {
 		"dockerfile_path": "Dockerfile",
 		"runtime_id":      "runtime_missing",
 	})
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusNotFound, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusNotFound)
 
 	projects, err := s.ListProjects(tenant.ID)
-	if err != nil {
-		t.Fatalf("list projects: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(projects) != 0 {
 		t.Fatalf("expected no project residue after failed import, got %+v", projects)
 	}
 
 	apps, err := s.ListApps(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list apps: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(apps) != 0 {
 		t.Fatalf("expected no app residue after failed import, got %+v", apps)
 	}
 
 	ops, err := s.ListOperations(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 0 {
 		t.Fatalf("expected no operation residue after failed import, got %+v", ops)
 	}

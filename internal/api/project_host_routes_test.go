@@ -67,18 +67,12 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 	st, srv, token, admin, owner, _ := setupAppDomainTestServer(t)
 	spec := model.AppSpec{Image: "example.test/web:v1", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	web, err := st.CreateApp(owner.TenantID, owner.ProjectID, "web", "", spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	host := "customer.example.net"
 	_, err = st.PutAppDomain(model.AppDomain{Hostname: host, AppID: owner.ID, TenantID: owner.TenantID, Status: model.AppDomainStatusVerified, DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusReady})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	claim, err := st.GetAppDomain(host)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base := "/v1/projects/" + owner.ProjectID + "/routes/"
 	edit := model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/": web.ID, "/api": owner.ID, "/rpc": owner.ID, "/health": owner.ID}}
 	preview := func(edit model.ProjectHostRouteEdit, status int) model.ProjectHostRoutePlan {
@@ -109,10 +103,7 @@ func TestProjectHostRoutePlanRejectsStaleAndKeepsOwnership(t *testing.T) {
 	}
 	status := func(plan model.ProjectHostRoutePlan, state, reason string) {
 		t.Helper()
-		rec := performJSONRequest(t, srv, http.MethodPost, base+"host-status", admin, plan)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("status %d: %s", rec.Code, rec.Body)
-		}
+		rec := mustJSONRequest(t, srv, http.MethodPost, base+"host-status", admin, plan, http.StatusOK)
 		var result model.ProjectHostRoutePublicationStatus
 		mustDecodeJSON(t, rec, &result)
 		if result.State != state || !strings.Contains(result.Reason, reason) {
@@ -174,35 +165,21 @@ func TestProjectHostRouteStatusPreflightDoesNotApplyManagedChange(t *testing.T) 
 	web, err := st.CreateApp(owner.TenantID, owner.ProjectID, "web", "", model.AppSpec{
 		Image: "example.test/web:v1", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	const host = "customer.example.net"
 	zone := putHostedDNSZoneForEdgeDNSTest(t, st, owner.TenantID, host)
-	rec := performJSONRequest(t, srv, http.MethodPost, "/v1/apps/"+owner.ID+"/domains", token, map[string]string{"hostname": host, "dns_mode": "managed"})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("managed domain: %d %s", rec.Code, rec.Body)
-	}
+	rec := mustJSONRequest(t, srv, http.MethodPost, "/v1/apps/"+owner.ID+"/domains", token, map[string]string{"hostname": host, "dns_mode": "managed"}, http.StatusOK)
 	claim, err := st.GetAppDomain(host)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	claim.TLSStatus = model.AppDomainTLSStatusReady
 	claim, err = st.PutAppDomain(claim)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	dnsBefore, err := st.GetDNSRecord(zone.ID, claim.DNSRecordID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base := "/v1/projects/" + owner.ProjectID + "/routes/"
 	var plan model.ProjectHostRoutePlan
 	edit := model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/": web.ID, "/v1": owner.ID, "/v1beta": owner.ID, "/healthz": owner.ID}}
-	rec = performJSONRequest(t, srv, http.MethodPost, base+"host-plan", token, edit)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("plan: %d %s", rec.Code, rec.Body)
-	}
+	rec = mustJSONRequest(t, srv, http.MethodPost, base+"host-plan", token, edit, http.StatusOK)
 	mustDecodeJSON(t, rec, &plan)
 	for _, tc := range []struct {
 		credential, suffix string
@@ -243,28 +220,16 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 	const fixture = "project-host-route-serialization"
 	st := newStoreTestDatabase(t, fixture)
 	ctx := context.Background()
-	tenant, err := st.CreateTenant(model.NewID("host-plan"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, model.NewID("host-plan"))
+	project := mustCreateProject(t, st, tenant.ID, "project", "")
 	spec := model.AppSpec{Image: "example.test/app:v1", Ports: []int{3000}, Replicas: 1, RuntimeID: "runtime_managed_shared"}
 	owner, err := st.CreateApp(tenant.ID, project.ID, "api", "", spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	web, err := st.CreateApp(tenant.ID, project.ID, "web", "", spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	host := strings.ReplaceAll(tenant.ID, "_", "-") + ".example.net"
 	_, err = st.PutAppDomain(model.AppDomain{Hostname: host, AppID: owner.ID, TenantID: tenant.ID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edit := model.ProjectHostRouteEdit{Hostname: host, Paths: map[string]string{"/": web.ID, "/api": owner.ID}}
 	var plan model.ProjectHostRoutePlan
 	err = st.EditProjectHostRoutes(ctx, project.ID, host, false, func(in store.ProjectHostRouteInputs) (*model.ProjectRouteTable, error) {
@@ -272,16 +237,12 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 		plan, _, _, err = projectrouteplan.Build(in, edit)
 		return nil, err
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// A status/preflight read must see the prior committed table without
 	// either waiting for an unrelated project writer or returning dirty data.
 	db := openStoreTestSQL(t, fixture)
 	busy, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer busy.Rollback()
 	if _, err = busy.Exec("UPDATE fugue_projects SET name='uncommitted-name' WHERE id=$1", project.ID); err != nil {
 		t.Fatal(err)
@@ -294,9 +255,7 @@ func TestProjectHostRoutePostgresSerializesPlans(t *testing.T) {
 		return nil, nil
 	})
 	cancel()
-	if err != nil {
-		t.Fatal("preflight failed under an ordinary writer", err)
-	}
+	mustNoErr(t, err)
 	if err = busy.Rollback(); err != nil {
 		t.Fatal(err)
 	}

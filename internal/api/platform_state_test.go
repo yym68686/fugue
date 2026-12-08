@@ -29,9 +29,7 @@ func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T
 			EdgeNodes: []model.EdgeNode{{ID: "edge-api-test", EdgeGroupID: "edge-group-api-test", Country: "US"}},
 		},
 	})
-	if err != nil {
-		t.Fatalf("build expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := storeState.CreatePlatformExpectedConsumerSet(set); err != nil {
 		t.Fatalf("persist expected consumer set: %v", err)
 	}
@@ -39,9 +37,7 @@ func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T
 	response := performJSONRequest(t, server, http.MethodGet,
 		"/v1/admin/expected-consumer-sets?release_set_id=release-set-api-test&artifact_kind=caddy_route_config&scope_key=GLOBAL&limit=1",
 		platformAdminKey, nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("expected list status %d, got %d body=%s", http.StatusOK, response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusOK)
 	var listed model.PlatformExpectedConsumerSetListResponse
 	mustDecodeJSON(t, response, &listed)
 	if len(listed.ExpectedConsumerSets) != 1 || listed.ExpectedConsumerSets[0].ID != set.ID || listed.GeneratedAt.IsZero() {
@@ -55,15 +51,9 @@ func TestPlatformExpectedConsumerSetListAPIIsReadOnlyAndAdminScoped(t *testing.T
 	if facts.Code != http.StatusOK || !strings.Contains(facts.Body.String(), `"runtime_facts"`) {
 		t.Fatalf("unexpected runtime facts response: %d %s", facts.Code, facts.Body.String())
 	}
-	invalidLimit := performJSONRequest(t, server, http.MethodGet, "/v1/admin/expected-consumer-sets?limit=0", platformAdminKey, nil)
-	if invalidLimit.Code != http.StatusBadRequest {
-		t.Fatalf("invalid limit must be rejected, got %d body=%s", invalidLimit.Code, invalidLimit.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/expected-consumer-sets?limit=0", platformAdminKey, nil, http.StatusBadRequest)
 
-	forbidden := performJSONRequest(t, server, http.MethodGet, "/v1/admin/expected-consumer-sets", tenantKey, nil)
-	if forbidden.Code != http.StatusForbidden {
-		t.Fatalf("tenant key must not list expected consumer topology, got %d body=%s", forbidden.Code, forbidden.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/expected-consumer-sets", tenantKey, nil, http.StatusForbidden)
 }
 
 func TestReleaseSetFullPromotionRequiresExpectedConsumerSets(t *testing.T) {
@@ -84,15 +74,10 @@ func TestPreparePlatformReleaseSetConsumersBindsAllTrafficArtifacts(t *testing.T
 		"intent": map[string]any{"generation": "consumer-intent", "scope": "global", "routes": []any{map[string]any{"hostname": "consumer.example", "upstream_url": "http://origin:8080", "enabled": true}}},
 		"policy": map[string]any{"generation": "consumer-policy", "scope": "global", "minimum_healthy_edges": 1, "max_stale_seconds": 86400, "dependency_order": []string{"route", "tls", "dns"}},
 	})
-	if compiled.Code != http.StatusCreated {
-		t.Fatalf("compile: %d %s", compiled.Code, compiled.Body.String())
-	}
+	mustStatus(t, compiled, http.StatusCreated)
 	var result platformConfigCompileResponse
 	mustDecodeJSON(t, compiled, &result)
-	release := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+result.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, IdempotencyKey: "consumer-shadow", Reason: "prepare consumer expectations"})
-	if release.Code != http.StatusOK {
-		t.Fatalf("shadow release: %d %s", release.Code, release.Body.String())
-	}
+	release := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+result.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, IdempotencyKey: "consumer-shadow", Reason: "prepare consumer expectations"}, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
 	prepared := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": result.ReleaseArtifact.ID, "artifact_release_id": released.Release.ID})
@@ -111,10 +96,7 @@ func TestPreparePlatformReleaseSetConsumersBindsAllTrafficArtifacts(t *testing.T
 			t.Fatalf("unbound expected set: %+v", set)
 		}
 	}
-	repeated := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": result.ReleaseArtifact.ID, "artifact_release_id": released.Release.ID})
-	if repeated.Code != http.StatusCreated {
-		t.Fatalf("idempotent prepare: %d %s", repeated.Code, repeated.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": result.ReleaseArtifact.ID, "artifact_release_id": released.Release.ID}, http.StatusCreated)
 }
 
 func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
@@ -128,19 +110,14 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		Generation:   "rank_api_gen_1",
 		Content:      map[string]any{"weights": map[string]any{"ttfb": 1, "error_rate": 2}},
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("expected create status %d, got %d body=%s", http.StatusCreated, create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
 	if created.Artifact.ContentHash == "" || created.Artifact.ScopeKey != "global" {
 		t.Fatalf("unexpected created artifact: %+v", created.Artifact)
 	}
 
-	validate := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false})
-	if validate.Code != http.StatusOK {
-		t.Fatalf("expected validate status %d, got %d body=%s", http.StatusOK, validate.Code, validate.Body.String())
-	}
+	validate := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false}, http.StatusOK)
 	var validation model.PlatformArtifactValidationResponse
 	mustDecodeJSON(t, validate, &validation)
 	if !validation.Pass || validation.Artifact.Status != model.PlatformArtifactStatusValidated {
@@ -157,10 +134,7 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		t.Fatalf("expected explicitly verified full release and LKG, seeded=%+v released=%+v", seeded, released)
 	}
 
-	pull := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/artifacts/edge_ranking_policy?scope_key=global", platformAdminKey, nil)
-	if pull.Code != http.StatusOK {
-		t.Fatalf("expected pull status %d, got %d body=%s", http.StatusOK, pull.Code, pull.Body.String())
-	}
+	pull := mustJSONRequest(t, server, http.MethodGet, "/v1/platform-state/artifacts/edge_ranking_policy?scope_key=global", platformAdminKey, nil, http.StatusOK)
 	var pulled model.PlatformStateArtifactResponse
 	mustDecodeJSON(t, pull, &pulled)
 	if strings.Contains(pull.Body.String(), "current_rollback_message") {
@@ -203,16 +177,11 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		ApplyStatus:               "applied",
 		ProbeStatus:               "passed",
 	})
-	if heartbeat.Code != http.StatusOK {
-		t.Fatalf("expected heartbeat status %d, got %d body=%s", http.StatusOK, heartbeat.Code, heartbeat.Body.String())
-	}
+	mustStatus(t, heartbeat, http.StatusOK)
 	if !strings.Contains(heartbeat.Body.String(), `"identity_verified":false`) {
 		t.Fatalf("legacy admin heartbeat must be explicitly marked unverified, body=%s", heartbeat.Body.String())
 	}
-	consumers := performJSONRequest(t, server, http.MethodGet, "/v1/admin/artifacts/"+created.Artifact.ID+"/consumers", platformAdminKey, nil)
-	if consumers.Code != http.StatusOK {
-		t.Fatalf("expected consumers status %d, got %d body=%s", http.StatusOK, consumers.Code, consumers.Body.String())
-	}
+	consumers := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/artifacts/"+created.Artifact.ID+"/consumers", platformAdminKey, nil, http.StatusOK)
 	var consumerResponse model.PlatformArtifactConsumersResponse
 	mustDecodeJSON(t, consumers, &consumerResponse)
 	if len(consumerResponse.Consumers) != 1 || consumerResponse.Consumers[0].ConsumerID != "edge-worker-api-test" {
@@ -236,14 +205,9 @@ func TestPlatformArtifactAPIReleaseConsumerAndFailureContracts(t *testing.T) {
 		ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy,
 		ScopeKey:     "global",
 	})
-	if rejectedHeartbeat.Code != http.StatusForbidden {
-		t.Fatalf("ordinary tenant key must not write platform heartbeat, got %d body=%s", rejectedHeartbeat.Code, rejectedHeartbeat.Body.String())
-	}
+	mustStatus(t, rejectedHeartbeat, http.StatusForbidden)
 
-	contracts := performJSONRequest(t, server, http.MethodGet, "/v1/admin/failure-contracts", platformAdminKey, nil)
-	if contracts.Code != http.StatusOK {
-		t.Fatalf("expected contracts status %d, got %d body=%s", http.StatusOK, contracts.Code, contracts.Body.String())
-	}
+	contracts := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/failure-contracts", platformAdminKey, nil, http.StatusOK)
 	var contractList model.SubsystemFailureContractListResponse
 	mustDecodeJSON(t, contracts, &contractList)
 	if len(contractList.Contracts) < 16 {
@@ -261,9 +225,7 @@ func TestPlatformKernelBreakGlassRequiresExplicitScopeAndDualConfirmation(t *tes
 		Generation:   "kernel-break-glass-api",
 		Content:      map[string]any{"min_healthy_edges": 1},
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("expected create status %d, got %d body=%s", http.StatusCreated, create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
 
@@ -284,17 +246,13 @@ func TestPlatformKernelBreakGlassRequiresExplicitScopeAndDualConfirmation(t *tes
 		platformAdminKey,
 		validRequest,
 	)
-	if forbidden.Code != http.StatusForbidden {
-		t.Fatalf("platform.admin without explicit break-glass scope must be rejected, got %d body=%s", forbidden.Code, forbidden.Body.String())
-	}
+	mustStatus(t, forbidden, http.StatusForbidden)
 
 	_, breakGlassKey, err := s.CreateAPIKey(app.TenantID, "kernel-break-glass", []string{
 		"platform.admin",
 		"artifact.kernel_break_glass",
 	})
-	if err != nil {
-		t.Fatalf("create explicit break-glass key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	badConfirmation := validRequest
 	badConfirmation.KernelBreakGlass = &model.PlatformKernelBreakGlassRequest{
@@ -310,9 +268,7 @@ func TestPlatformKernelBreakGlassRequiresExplicitScopeAndDualConfirmation(t *tes
 		breakGlassKey,
 		badConfirmation,
 	)
-	if rejected.Code != http.StatusBadRequest {
-		t.Fatalf("invalid safety confirmation must be rejected, got %d body=%s", rejected.Code, rejected.Body.String())
-	}
+	mustStatus(t, rejected, http.StatusBadRequest)
 
 	tooLong := validRequest
 	tooLong.KernelBreakGlass = &model.PlatformKernelBreakGlassRequest{
@@ -328,9 +284,7 @@ func TestPlatformKernelBreakGlassRequiresExplicitScopeAndDualConfirmation(t *tes
 		breakGlassKey,
 		tooLong,
 	)
-	if rejected.Code != http.StatusBadRequest {
-		t.Fatalf("overlong break-glass TTL must be rejected, got %d body=%s", rejected.Code, rejected.Body.String())
-	}
+	mustStatus(t, rejected, http.StatusBadRequest)
 
 	accepted := performJSONRequest(
 		t,
@@ -340,9 +294,7 @@ func TestPlatformKernelBreakGlassRequiresExplicitScopeAndDualConfirmation(t *tes
 		breakGlassKey,
 		validRequest,
 	)
-	if accepted.Code != http.StatusOK {
-		t.Fatalf("valid explicitly authorized break-glass release failed, got %d body=%s", accepted.Code, accepted.Body.String())
-	}
+	mustStatus(t, accepted, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, accepted, &released)
 	if released.Release.OverrideMode != model.PlatformArtifactOverrideModeKernelBreakGlass ||
@@ -360,9 +312,7 @@ func seedVerifiedPlatformArtifactAPI(t *testing.T, server *Server, platformAdmin
 		IdempotencyKey: "seed-" + artifactID,
 		Reason:         "test initial shadow seed",
 	})
-	if release.Code != http.StatusOK {
-		t.Fatalf("expected initial shadow release status %d, got %d body=%s", http.StatusOK, release.Code, release.Body.String())
-	}
+	mustStatus(t, release, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
 	return verifyPlatformArtifactReleaseAPI(t, server, platformAdminKey, released.Release, true)
@@ -375,9 +325,7 @@ func releaseAndVerifyFullPlatformArtifactAPI(t *testing.T, server *Server, platf
 		IdempotencyKey: "full-" + artifactID,
 		Reason:         "test full release",
 	})
-	if release.Code != http.StatusOK {
-		t.Fatalf("expected full release status %d, got %d body=%s", http.StatusOK, release.Code, release.Body.String())
-	}
+	mustStatus(t, release, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
 	return verifyPlatformArtifactReleaseAPI(t, server, platformAdminKey, released.Release, false)
@@ -399,9 +347,7 @@ func verifyPlatformArtifactReleaseAPI(t *testing.T, server *Server, platformAdmi
 			EvidenceRefs:               []string{"test:evidence"},
 		},
 	})
-	if verify.Code != http.StatusOK {
-		t.Fatalf("expected LKG verification status %d, got %d body=%s", http.StatusOK, verify.Code, verify.Body.String())
-	}
+	mustStatus(t, verify, http.StatusOK)
 	var verified model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, verify, &verified)
 	return verified

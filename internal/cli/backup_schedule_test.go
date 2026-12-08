@@ -9,9 +9,7 @@ func TestBackupPolicyRequestMapValidatesSchedule(t *testing.T) {
 	t.Parallel()
 
 	req, err := backupPolicyRequestMap(backupPolicyOptions{Schedule: "0 */6 * * *"}, true)
-	if err != nil {
-		t.Fatalf("expected documented six-hour schedule to be accepted: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := req["schedule"]; got != "0 */6 * * *" {
 		t.Fatalf("expected schedule to be preserved, got %v", got)
 	}

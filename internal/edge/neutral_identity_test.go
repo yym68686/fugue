@@ -39,18 +39,12 @@ func TestFencedCellWorkerNeverNeedsOrUsesLegacyCoreIdentity(t *testing.T) {
 		return s
 	}
 	s := newService()
-	if err := s.validateConfig(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.validateConfig())
 	if s.heartbeatEnabled() {
 		t.Fatal("candidate enabled the legacy heartbeat")
 	}
-	if err := s.HeartbeatOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RefreshDesiredState(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.HeartbeatOnce(context.Background()))
+	mustNoErr(t, s.RefreshDesiredState(context.Background()))
 	if coreRequests != 0 {
 		t.Fatal("candidate contacted legacy Core")
 	}

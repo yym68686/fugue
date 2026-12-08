@@ -7,9 +7,7 @@ import (
 
 func TestValidateUpstreamIntentsRejectsAmbiguousUnsafeTargets(t *testing.T) {
 	valid := UpstreamIntent{Role: "stable", Weight: 100, UpstreamURL: "https://origin.example:8443", ServicePort: 8443}
-	if err := ValidateUpstreamIntents([]UpstreamIntent{valid}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidateUpstreamIntents([]UpstreamIntent{valid}))
 	for _, raw := range []string{"", "origin.example", "file:///tmp/file", "http://user:password@origin", "https://origin:65536", "https://origin/#fragment", " https://origin"} {
 		bad := valid
 		bad.UpstreamURL = raw

@@ -19,14 +19,10 @@ func platformStatePostgresFixture(t *testing.T) *Store {
 	db, address, _ := hotInventoryTestDatabase(t)
 	// Init verifies the independent schema-owned receipt; install the real
 	// migration in this disposable schema, never fake its marker or skip it.
-	if err := schemamigrate.MigrateEdgeInstanceFencing(t.Context(), address); err != nil {
-		t.Fatal("migrate isolated edge fencing", err)
-	}
+	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(t.Context(), address))
 	s := &Store{db: db, databaseURL: address}
 	configureTestPlatformArtifactSigning(s)
-	if err := s.Init(); err != nil {
-		t.Fatal("init isolated platform state", err)
-	}
+	mustNoErr(t, s.Init())
 	return s
 }
 
@@ -53,17 +49,13 @@ func TestPlatformReleaseStateMachinePostgres(t *testing.T) {
 				"records": []any{map[string]any{"name": generation + ".example.test"}},
 			},
 		})
-		if err != nil {
-			t.Fatalf("create artifact %s: %v", generation, err)
-		}
+		mustNoErr(t, err)
 		artifact, err = s.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{
 			Name:     "schema",
 			Pass:     true,
 			Severity: model.RobustnessSeverityInfo,
 		}})
-		if err != nil {
-			t.Fatalf("validate artifact %s: %v", generation, err)
-		}
+		mustNoErr(t, err)
 		return artifact
 	}
 
@@ -121,9 +113,7 @@ func TestPlatformReleaseStateMachinePostgres(t *testing.T) {
 		scopeKey,
 		model.PlatformArtifactReleaseChannelFull,
 	)
-	if err != nil {
-		t.Fatalf("get active release: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected one active release")
 	}
@@ -167,26 +157,20 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND release_channel = $3 AND status 
 	}
 
 	beforeVerify, err := s.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey)
-	if err != nil {
-		t.Fatalf("get LKG before verification: %v", err)
-	}
+	mustNoErr(t, err)
 	if beforeVerify == nil || beforeVerify.Generation != stable.Generation {
 		t.Fatalf("serving-unverified release overwrote stable LKG: %+v", beforeVerify)
 	}
 	verifyRequest := completePlatformVerificationRequest(activeRelease.FencingToken, false)
 	_, verifiedRelease, _, verifiedLKG, err := s.VerifyPlatformArtifactReleaseLKG(activeRelease.ID, verifyRequest, testPlatformPrincipal())
-	if err != nil {
-		t.Fatalf("verify active release: %v", err)
-	}
+	mustNoErr(t, err)
 	if verifiedRelease.VerificationState != model.PlatformArtifactVerificationStateVerified ||
 		verifiedLKG == nil ||
 		verifiedLKG.Generation != activeArtifact.Generation {
 		t.Fatalf("unexpected verified release state: release=%+v lkg=%+v", verifiedRelease, verifiedLKG)
 	}
 	_, repeatedRelease, _, repeatedLKG, err := s.VerifyPlatformArtifactReleaseLKG(activeRelease.ID, verifyRequest, testPlatformPrincipal())
-	if err != nil {
-		t.Fatalf("repeat identical verification must be idempotent: %v", err)
-	}
+	mustNoErr(t, err)
 	if repeatedRelease.Version != verifiedRelease.Version ||
 		repeatedLKG == nil ||
 		repeatedLKG.ID != verifiedLKG.ID {
@@ -204,9 +188,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 		IdempotencyKey: "mixed-version-history-recovery",
 	}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatalf("release mixed-version history recovery candidate: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, _, err := s.VerifyPlatformArtifactReleaseLKG(
 		mixedVersionRelease.ID,
 		completePlatformVerificationRequest(mixedVersionRelease.FencingToken, false),
@@ -230,9 +212,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 		ToGeneration:   verifiedLKG.Generation,
 		Reason:         "postgres rollback re-verification",
 	}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatalf("create PostgreSQL rollback release: %v", err)
-	}
+	mustNoErr(t, err)
 	if rollbackLKG == nil || rollbackLKG.Generation != mixedVersionCandidate.Generation {
 		t.Fatalf("rollback must preserve current LKG until re-verification: %+v", rollbackLKG)
 	}
@@ -241,23 +221,17 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 		completePlatformVerificationRequest(rollbackRelease.FencingToken, false),
 		testPlatformPrincipal(),
 	)
-	if err != nil {
-		t.Fatalf("re-verify PostgreSQL rollback generation: %v", err)
-	}
+	mustNoErr(t, err)
 	if rollbackLKG == nil || rollbackLKG.Generation != verifiedLKG.Generation {
 		t.Fatalf("rollback generation did not become current after re-verification: %+v", rollbackLKG)
 	}
 	currentAfterRollback, err := s.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey)
-	if err != nil {
-		t.Fatalf("get PostgreSQL LKG after rollback verification: %v", err)
-	}
+	mustNoErr(t, err)
 	if currentAfterRollback == nil || currentAfterRollback.ID != rollbackLKG.ID {
 		t.Fatalf("PostgreSQL current LKG must point at re-verified rollback: current=%+v rollback=%+v", currentAfterRollback, rollbackLKG)
 	}
 	rollbackHistory, err := s.ListPlatformLKGHistory(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, 10)
-	if err != nil {
-		t.Fatalf("list PostgreSQL rollback LKG history: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(rollbackHistory) < 3 || rollbackHistory[0].ID != rollbackLKG.ID {
 		t.Fatalf("rollback verification event must lead retained history: %+v", rollbackHistory)
 	}
@@ -268,13 +242,9 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 		IdempotencyKey: "retry-same-release",
 	}
 	_, firstRetry, _, _, err := s.ReleasePlatformArtifact(retryArtifact.ID, retryRequest, testPlatformPrincipal())
-	if err != nil {
-		t.Fatalf("first idempotent release: %v", err)
-	}
+	mustNoErr(t, err)
 	_, secondRetry, _, _, err := s.ReleasePlatformArtifact(retryArtifact.ID, retryRequest, testPlatformPrincipal())
-	if err != nil {
-		t.Fatalf("second idempotent release: %v", err)
-	}
+	mustNoErr(t, err)
 	if firstRetry.ID != secondRetry.ID || firstRetry.FencingToken != secondRetry.FencingToken {
 		t.Fatalf("idempotent retry created a new release: first=%+v second=%+v", firstRetry, secondRetry)
 	}
@@ -285,9 +255,7 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 			ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 			IdempotencyKey: "verify-race-release-" + verifyCandidate.Generation,
 		}, testPlatformPrincipal())
-		if err != nil {
-			t.Fatalf("iteration %d release verification candidate: %v", iteration, err)
-		}
+		mustNoErr(t, err)
 		nextCandidate := createValidated("next-race-" + model.NewID("gen"))
 
 		startRace := make(chan struct{})
@@ -337,19 +305,13 @@ WHERE artifact_kind = $1 AND scope_key = $2 AND generation = $3`,
 			completePlatformVerificationRequest(nextResult.release.FencingToken, false),
 			testPlatformPrincipal(),
 		)
-		if err != nil {
-			t.Fatalf("iteration %d verify next active release: %v", iteration, err)
-		}
+		mustNoErr(t, err)
 	}
 
 	currentLKG, err := s.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scopeKey)
-	if err != nil {
-		t.Fatalf("get current LKG after release races: %v", err)
-	}
+	mustNoErr(t, err)
 	history, err := s.ListPlatformLKGHistory(model.PlatformArtifactKindDNSAnswerBundle, scopeKey, 100)
-	if err != nil {
-		t.Fatalf("list PostgreSQL LKG history: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(history) < platformLKGHistoryDefaultLimit {
 		t.Fatalf("expected at least %d retained PostgreSQL LKG generations, got %+v", platformLKGHistoryDefaultLimit, history)
 	}
@@ -379,17 +341,13 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 			Generation:   generation,
 			Content:      map[string]any{"revision": revision},
 		})
-		if err != nil {
-			t.Fatalf("create artifact %s: %v", generation, err)
-		}
+		mustNoErr(t, err)
 		artifact, err = s.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{
 			Name:     "schema",
 			Pass:     true,
 			Severity: model.RobustnessSeverityInfo,
 		}})
-		if err != nil {
-			t.Fatalf("validate artifact %s: %v", generation, err)
-		}
+		mustNoErr(t, err)
 		return artifact
 	}
 	stable := createValidated("pg-crash-stable-"+model.NewID("gen"), 1)
@@ -399,9 +357,7 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 		ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
 		IdempotencyKey: "pg-crash-before-verification",
 	}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatalf("release PostgreSQL serving-unverified candidate: %v", err)
-	}
+	mustNoErr(t, err)
 	if retainedLKG == nil || retainedLKG.ID != stableLKG.ID {
 		t.Fatalf("PostgreSQL candidate release did not retain stable LKG: %+v", retainedLKG)
 	}
@@ -409,26 +365,20 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 	restarted := New(databaseURL)
 	t.Cleanup(func() { _ = restarted.db.Close() })
 	configureTestPlatformArtifactSigning(restarted)
-	if err := restarted.Init(); err != nil {
-		t.Fatalf("restart PostgreSQL store while candidate is serving-unverified: %v", err)
-	}
+	mustNoErr(t, restarted.Init())
 	activeArtifact, activeRelease, found, err := restarted.GetActivePlatformArtifact(
 		model.PlatformArtifactKindNodeDesiredState,
 		scopeKey,
 		model.PlatformArtifactReleaseChannelFull,
 	)
-	if err != nil {
-		t.Fatalf("get PostgreSQL active release after restart: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found || activeArtifact.ID != candidate.ID || activeRelease.ID != candidateRelease.ID ||
 		activeRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified ||
 		activeRelease.PinnedRollbackGeneration != stable.Generation {
 		t.Fatalf("PostgreSQL serving-unverified state did not survive restart: artifact=%+v release=%+v", activeArtifact, activeRelease)
 	}
 	currentLKG, err := restarted.GetPlatformLKG(model.PlatformArtifactKindNodeDesiredState, scopeKey)
-	if err != nil {
-		t.Fatalf("get PostgreSQL retained LKG after restart: %v", err)
-	}
+	mustNoErr(t, err)
 	if currentLKG == nil || currentLKG.ID != stableLKG.ID {
 		t.Fatalf("PostgreSQL restart lost stable LKG: %+v", currentLKG)
 	}
@@ -438,9 +388,7 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 		ToGeneration:   stable.Generation,
 		Reason:         "recover PostgreSQL release after coordinator crash",
 	}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatalf("create PostgreSQL rollback after restart: %v", err)
-	}
+	mustNoErr(t, err)
 	if rollbackLKG == nil || rollbackLKG.ID != stableLKG.ID {
 		t.Fatalf("PostgreSQL rollback replaced stable LKG before verification: %+v", rollbackLKG)
 	}
@@ -448,17 +396,13 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 	restartedAgain := New(databaseURL)
 	t.Cleanup(func() { _ = restartedAgain.db.Close() })
 	configureTestPlatformArtifactSigning(restartedAgain)
-	if err := restartedAgain.Init(); err != nil {
-		t.Fatalf("restart PostgreSQL store while rollback is serving-unverified: %v", err)
-	}
+	mustNoErr(t, restartedAgain.Init())
 	_, recoveredRelease, found, err := restartedAgain.GetActivePlatformArtifact(
 		model.PlatformArtifactKindNodeDesiredState,
 		scopeKey,
 		model.PlatformArtifactReleaseChannelFull,
 	)
-	if err != nil {
-		t.Fatalf("get PostgreSQL rollback release after second restart: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found || recoveredRelease.ID != rollbackRelease.ID ||
 		recoveredRelease.VerificationState != model.PlatformArtifactVerificationStateServingUnverified {
 		t.Fatalf("PostgreSQL rollback state did not survive second restart: %+v", recoveredRelease)
@@ -468,16 +412,12 @@ func TestPlatformServingUnverifiedCrashRecoveryPostgres(t *testing.T) {
 		completePlatformVerificationRequest(recoveredRelease.FencingToken, false),
 		testPlatformPrincipal(),
 	)
-	if err != nil {
-		t.Fatalf("verify PostgreSQL rollback after second restart: %v", err)
-	}
+	mustNoErr(t, err)
 	if verifiedRollbackLKG == nil || verifiedRollbackLKG.Generation != stable.Generation {
 		t.Fatalf("PostgreSQL rollback verification did not restore stable generation: %+v", verifiedRollbackLKG)
 	}
 	history, err := restartedAgain.ListPlatformLKGHistory(model.PlatformArtifactKindNodeDesiredState, scopeKey, 10)
-	if err != nil {
-		t.Fatalf("list PostgreSQL crash recovery LKG history: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(history) != 2 || history[0].ID != verifiedRollbackLKG.ID || history[1].ID != stableLKG.ID {
 		t.Fatalf("PostgreSQL crash recovery history lost an immutable verification event: %+v", history)
 	}
@@ -503,9 +443,7 @@ func TestPlatformOverrideAuditPostgres(t *testing.T) {
 			Generation:   generation,
 			Content:      map[string]any{"min_healthy_edges": 1},
 		})
-		if err != nil {
-			t.Fatalf("create draft artifact %s: %v", generation, err)
-		}
+		mustNoErr(t, err)
 		return artifact
 	}
 
@@ -515,9 +453,7 @@ func TestPlatformOverrideAuditPostgres(t *testing.T) {
 		SoftOverride:   true,
 		Reason:         "postgres soft override transaction",
 	}, testPlatformSoftOverridePrincipal())
-	if err != nil {
-		t.Fatalf("release postgres soft override: %v", err)
-	}
+	mustNoErr(t, err)
 
 	kernelArtifact := createDraft("kernel-" + model.NewID("generation"))
 	expiresAt := time.Now().UTC().Add(5 * time.Minute)
@@ -530,9 +466,7 @@ func TestPlatformOverrideAuditPostgres(t *testing.T) {
 		},
 		Reason: "postgres kernel break-glass transaction",
 	}, testPlatformKernelBreakGlassPrincipal())
-	if err != nil {
-		t.Fatalf("release postgres kernel break-glass: %v", err)
-	}
+	mustNoErr(t, err)
 	if kernelRelease.OverrideExpiresAt == nil ||
 		!kernelRelease.OverrideExpiresAt.Equal(expiresAt) ||
 		!stringSliceContains(kernelRelease.BypassedInvariants, platformsafety.InvariantFullPinnedRollback) {
@@ -540,9 +474,7 @@ func TestPlatformOverrideAuditPostgres(t *testing.T) {
 	}
 
 	events, err := s.ListAuditEvents("", true, 0)
-	if err != nil {
-		t.Fatalf("list postgres audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	foundTargets := map[string]bool{}
 	for _, event := range events {
 		if event.ChainID == platformsafety.PlatformSafetyAuditChainID {

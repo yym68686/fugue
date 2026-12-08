@@ -27,9 +27,7 @@ func TestCompiledPlatformArtifactFeedsEdgeControl(t *testing.T) {
 		}},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy-projection", MinimumHealthyEdges: 2},
 	})
-	if response.Code != http.StatusCreated {
-		t.Fatalf("compile: %d %s", response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	seedVerifiedPlatformArtifactAPI(t, server, admin, compiled.RouteArtifact.ID)
@@ -76,9 +74,7 @@ func TestCompiledPlatformArtifactFeedsEdgeControl(t *testing.T) {
 	// semantic identities of otherwise identical routes.
 	artifact := compiled.RouteArtifact
 	first, err := projectPlatformRouteArtifact(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	artifact.UpdatedAt = artifact.UpdatedAt.Add(time.Hour)
 	second, err := projectPlatformRouteArtifact(artifact)
 	if err != nil || !reflect.DeepEqual(first, second) {
@@ -131,9 +127,7 @@ func TestInvalidRouteLKGDoesNotFallBackToBusinessProjection(t *testing.T) {
 		Intent: platformconfig.PlatformIntent{Generation: "intent-invalid-lkg", Routes: []platformconfig.RouteIntent{{Hostname: "route.example.test", Enabled: true, UpstreamURL: "http://origin"}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy-invalid-lkg"},
 	})
-	if response.Code != http.StatusCreated {
-		t.Fatal(response.Body.String())
-	}
+	mustStatus(t, response, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	seedVerifiedPlatformArtifactAPI(t, server, admin, compiled.RouteArtifact.ID)
@@ -144,13 +138,8 @@ func TestInvalidRouteLKGDoesNotFallBackToBusinessProjection(t *testing.T) {
 	}
 	server.auth.EdgeRouteIntentIdentityKeyring = edgeRouteIntentTestKeyring()
 	token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent}), time.Now().UTC(), 5*time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
-	failed := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test", token, nil)
-	if failed.Code != http.StatusServiceUnavailable {
-		t.Fatalf("invalid LKG fell back to mutable sources: %d %s", failed.Code, failed.Body.String())
-	}
+	mustNoErr(t, err)
+	mustJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test", token, nil, http.StatusServiceUnavailable)
 }
 
 func TestCompiledRoutePathsPreservePortAndExplicitStreaming(t *testing.T) {
@@ -162,9 +151,7 @@ func TestCompiledRoutePathsPreservePortAndExplicitStreaming(t *testing.T) {
 			{Hostname: "app.example.test", UpstreamURL: "http://web:8080", Enabled: true},
 		}}, Policy: platformconfig.PolicySnapshot{Generation: "route-path-policy"},
 	})
-	if response.Code != http.StatusCreated {
-		t.Fatalf("compile: %d %s", response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	projection, err := projectPlatformRouteArtifact(compiled.RouteArtifact)
@@ -210,9 +197,7 @@ func TestCompiledWeightedUpstreamsProjectWithoutRuntimeFacts(t *testing.T) {
 		}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "weighted-route-policy"},
 	})
-	if response.Code != http.StatusCreated {
-		t.Fatalf("compile: %d %s", response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	projection, err := projectPlatformRouteArtifact(compiled.RouteArtifact)
@@ -241,9 +226,7 @@ func TestCompiledOriginObservationPreservesDisabledTrafficAndIdentity(t *testing
 					Ref: "origin-test", ObservedAt: captured, Status: status, RuntimeID: "runtime-test", RuntimeType: "managed", RuntimeEdgeGroupID: "edge-group-test", RuntimeClusterNode: "node-test",
 				}}},
 			})
-			if response.Code != http.StatusCreated {
-				t.Fatalf("compile: %d %s", response.Code, response.Body.String())
-			}
+			mustStatus(t, response, http.StatusCreated)
 			var compiled platformConfigCompileResponse
 			mustDecodeJSON(t, response, &compiled)
 			projection, err := projectPlatformRouteArtifact(compiled.RouteArtifact)

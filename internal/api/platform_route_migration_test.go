@@ -27,9 +27,7 @@ func TestComparePlatformRouteSnapshotsReportsSemanticDrift(t *testing.T) {
 		},
 	}
 	result, err := comparePlatformRouteSnapshots(source, artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if result.Equivalent || result.MatchingRouteCount != 0 || len(result.Differences) != 3 {
 		t.Fatalf("unexpected comparison: %+v", result)
 	}

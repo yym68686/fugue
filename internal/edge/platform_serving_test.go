@@ -65,23 +65,17 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 				request.Intent.PublicationRole, request.Policy.PublicationRole = platformconfig.PublicationRoleCellRoutes, platformconfig.PublicationRoleCellRoutes
 				request.Intent.EdgeTopology = &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: group}}, Pools: []edgetopology.ServingPool{{ID: "pool-public"}}, Edges: []edgetopology.Edge{{ID: "edge", AuthorityCellID: group, ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "edge"}}}}
 				topology, err := platformconfig.TrafficConsumerTopologyFromIntent(request.Intent)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				request.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 			}
 			compiled, err := platformconfig.Compile(request)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			keys := bundleauth.NewKeyring("synthetic-serving-key", "key", "", "", nil)
 			sign := func(a model.PlatformArtifact, id string) model.PlatformArtifact {
 				a.ID, a.ScopeKey, a.Status, a.GenerationSequence = id, scope, model.PlatformArtifactStatusValidated, 1
 				a.ContentHash, _ = platformconfig.Digest(a.Content)
 				a, err = platformsafety.SignPlatformArtifact(a, keys)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return a
 			}
 			route := sign(compiled.RouteArtifact, "route")
@@ -100,13 +94,9 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 			}
 			ra, ta := assignment(route), assignment(tlsArtifact)
 			projection, err := routeartifact.ProjectRelease(parent, route, ra, release, keys)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			bundle, err := routeartifact.MaterializeSnapshotForGroup(projection, group)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			bundle.Version = "group-publication"
 			if mode == "valid-group-generation" {
 				bundle.Generation = "independent-group-generation"
@@ -168,9 +158,7 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]any{"artifact": parent, "assignment": ra, "release": release})
 				case "/v1/platform-state/consumers/trusted-heartbeat":
 					var h platformcontrol.PlatformConsumerHeartbeatEnvelope
-					if err := json.NewDecoder(r.Body).Decode(&h); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, json.NewDecoder(r.Body).Decode(&h))
 					if !slices.Contains(h.CompatibilityCapabilities, platformcontrol.TrafficReleaseCapabilityV1) || !slices.Contains(h.CompatibilityCapabilities, platformcontrol.CellRoutesCapabilityV1) || !slices.Contains(h.CompatibilityCapabilities, platformcontrol.StaticEdgePolicyCapabilityV1) {
 						t.Error("executor capability missing")
 					}
@@ -268,9 +256,7 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 					bundle.Version += "-renewed"
 					installCurrent()
 					raw, _ := json.Marshal(cacheFile{Version: cacheFileVersion, Bundle: bundle})
-					if err := os.WriteFile(cache, raw, 0600); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, os.WriteFile(cache, raw, 0600))
 				}
 				leaf := &x509.Certificate{Raw: []byte("certificate"), DNSNames: []string{host}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}
 				return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
@@ -353,15 +339,11 @@ func TestTrafficServingReportsOnlyDurablyAppliedAndProbedRelease(t *testing.T) {
 					t.Fatal("initial positive observation failed", err, reports)
 				}
 				positive, err := os.ReadFile(cache + ".platform-serving.json")
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				// A persisted cursor ahead of the wall clock must remain monotonic.
 				future := time.Now().Add(time.Hour).UnixNano()
 				raw, _ := json.Marshal(future)
-				if err := os.WriteFile(cache+".platform-serving-cursor.json", raw, 0600); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(cache+".platform-serving-cursor.json", raw, 0600))
 				s.recordCaddyApply("old", 1, "config", nil)
 				rejectReport = mode == "report-rejected"
 				if err := s.syncPlatformServingOnce(context.Background(), probe, tlsProbe); err == nil || len(reports) != 4 || s.platformServingEvidence != nil {
@@ -473,9 +455,7 @@ func assertTrafficServingFailure(t *testing.T, h platformcontrol.PlatformConsume
 	if h.ApplyStatus != "failed" || h.ProbeStatus != "failed" || h.ActualGeneration != "" || h.LKGGeneration != "" || h.ServingLKG || h.LastError == "" || h.ExpectedConsumerSetID == "" || h.Sequence <= 0 || h.Nonce == "" {
 		t.Fatal("failure claimed unverified serving evidence", h)
 	}
-	if err := platformcontrol.ValidatePlatformConsumerHeartbeat(h, nil, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
-		t.Fatal("negative fact violates trusted heartbeat protocol", err)
-	}
+	mustNoErr(t, platformcontrol.ValidatePlatformConsumerHeartbeat(h, nil, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}))
 	digest, err := platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
 	if err != nil || digest != h.EvidenceHash {
 		t.Fatal("failure evidence mismatch", err)
@@ -486,9 +466,7 @@ func TestTrafficServingRouteProbeUsesTLSAndNonce(t *testing.T) {
 	now := time.Now()
 	cert, key := testCaddyTLSKeyPairAt(t, "app.example.test", now.Add(-time.Hour), now.Add(time.Hour))
 	pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	roots := x509.NewCertPool()
 	roots.AppendCertsFromPEM([]byte(cert))
 	route := model.EdgeRouteBinding{Hostname: "app.example.test", PathPrefix: "/", EdgeGroupID: "edge-group-test", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://never-contacted"}

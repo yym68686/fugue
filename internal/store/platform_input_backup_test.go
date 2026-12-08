@@ -30,22 +30,16 @@ func inputBackupFixtureWithEvidence(t *testing.T, evidence []byte) ([]inputBacku
 	full = append(full, ']')
 	frameSHA, evidenceSHA := sharedHash(sha256.Sum256(frame)), sharedHash(sha256.Sum256(evidence))
 	layout, err := encodeSeparatedLayout([]separatedPart{{Size: 1}, {Evidence: true, Digest: evidenceSHA, Size: uint32(len(evidence))}, {Offset: 1, Size: 1}, {Evidence: true, Digest: evidenceSHA, Size: uint32(len(evidence))}, {Offset: 2, Size: 1}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	rawPack := append(append([]byte(nil), frame...), evidence...)
 	codec := inputChunkEncoder{}
 	pack, err := codec.encode(rawPack)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	witness := inputBackupPackWitness{ID: 7, Hash: sharedHash(sha256.Sum256(rawPack)), StoredHash: sharedHash(sha256.Sum256(pack)), Size: len(rawPack), StoredSize: len(pack)}
 	created := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	component := func(id int64, raw []byte, offset int) *inputBackupComponent {
 		recipe, err := encodeSharedRecipe([]sharedRecipeRef{{ID: id, Size: len(raw)}}, len(raw))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return &inputBackupComponent{Digest: sharedHash(sha256.Sum256(raw)), Size: int64(len(raw)), CreatedAt: created, Recipes: [][]byte{recipe}, Objects: []inputBackupObject{{ID: id, Hash: sharedHash(sha256.Sum256(raw)), PackID: 7, Size: len(raw), Offset: offset}}, Packs: []inputBackupPackWitness{witness}}
 	}
 	c := CompilerInputBackupContract{Schema: CompilerInputBackupSchema, Digest: sharedHash(sha256.Sum256(full)), ExpectedLogicalBytes: int64(len(full)), MaxEncodedBytes: inputBackupStreamLimit}
@@ -70,9 +64,7 @@ func TestCompilerInputBackupLargeLogicalInputStaysWithinEncodedBound(t *testing.
 	parts = append(parts, separatedPart{Offset: 2, Size: 1})
 	_, _ = h.Write([]byte{']'})
 	layout, err := encodeSeparatedLayout(parts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c.Digest, c.ExpectedLogicalBytes = sharedHashBytes(h.Sum(nil)), int64(occurrences*len(evidence)+occurrences+1)
 	records[0].Header.Digest, records[0].Header.LogicalBytes = c.Digest, c.ExpectedLogicalBytes
 	records[0].Header.Layout, records[0].Header.LayoutHash = layout, sharedHash(sha256.Sum256(layout))
@@ -91,13 +83,9 @@ func inputBackupWire(t *testing.T, records []inputBackupRecord) []byte {
 	var out bytes.Buffer
 	e := inputBackupEncoder{ctx: t.Context(), out: &out, max: inputBackupStreamLimit, hash: sha256.New()}
 	for _, r := range records {
-		if err := e.record(r); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, e.record(r))
 	}
-	if err := e.finish(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, e.finish())
 	return out.Bytes()
 }
 
@@ -223,16 +211,10 @@ func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 	}
 	snapshot := separatedFixture(t)
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c := CompilerInputBackupContract{Schema: CompilerInputBackupSchema, Digest: digest, ExpectedLogicalBytes: int64(len(raw)), MaxEncodedBytes: inputBackupStreamLimit}
 	roleName := model.NewID("input_backup_reader")
 	role := quotePostgresIntegrationIdentifier(t, roleName)
@@ -258,9 +240,7 @@ func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 	}
 	// Metadata and original timestamps are unchanged; this does not create a pin.
 	m, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var first inputBackupRecord
 	if err = json.Unmarshal(bytes.SplitN(encoded.Bytes(), []byte{'\n'}, 2)[0], &first); err != nil || !first.Header.CreatedAt.Equal(m.Created) {
 		t.Fatal("original creation time changed", err)
@@ -285,9 +265,7 @@ func TestCompilerInputBackupReadOnlyPostgres(t *testing.T) {
 	}
 	var acquired bool
 	conn, err := s.db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer conn.Close()
 	if err = conn.QueryRowContext(t.Context(), `SELECT pg_try_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID).Scan(&acquired); err != nil || !acquired {
 		t.Fatal("export leaked reader barrier", err)

@@ -25,9 +25,7 @@ func TestAppVersionShadowWaitIsBounded(t *testing.T) {
 	check := func(released, expires time.Time, stage string) bool {
 		binding.ValidUntil = expires
 		raw, err := binding.Encode()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		parent.Metadata = map[string]string{platformconfig.AppVersionPublicationMetadata: raw}
 		return keepAppVersionShadowForRetryableAdmission(p, parent, model.PlatformArtifactRelease{ReleasedAt: released}, stage, now)
 	}

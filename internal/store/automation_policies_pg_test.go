@@ -13,9 +13,7 @@ import (
 
 func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{db: db, databaseURL: "postgres://automation-test", dbReady: true}
 
@@ -23,9 +21,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 	input := testAutomationPolicy("tenant_a", "project_a", "API Recovery")
 	input.ID = "automation_policy_test"
 	normalized, err := normalizeAutomationPolicyForStore(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	createdRow := normalized
 	createdRow.Generation = 1
 	createdRow.CreatedAt = baseTime
@@ -48,9 +44,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 	mock.ExpectCommit()
 
 	created, err := stateStore.CreateAutomationPolicy(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if created.ID != input.ID || created.Generation != 1 {
 		t.Fatalf("created policy=%+v", created)
 	}
@@ -83,9 +77,7 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 	mock.ExpectCommit()
 
 	updated, err := stateStore.UpdateAutomationPolicy(update, created.TenantID, false, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if updated.Generation != 2 || updated.Mode != model.GatePolicyModeShadow {
 		t.Fatalf("updated policy=%+v", updated)
 	}
@@ -115,23 +107,17 @@ func TestPostgresAutomationPolicyLifecycleUsesParentLocksAndGenerationCAS(t *tes
 	mock.ExpectCommit()
 
 	removed, err := stateStore.DeleteAutomationPolicy(updated.ID, updated.TenantID, false, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if removed.ID != updated.ID || removed.Generation != updated.Generation {
 		t.Fatalf("removed policy=%+v", removed)
 	}
 
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresAutomationPolicyReadsPreserveTenantAndProjectFilters(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{db: db, databaseURL: "postgres://automation-test", dbReady: true}
 	policy := testAutomationPolicy("tenant_a", "project_a", "Recovery")
@@ -146,9 +132,7 @@ func TestPostgresAutomationPolicyReadsPreserveTenantAndProjectFilters(t *testing
 	policies, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{
 		TenantID: policy.TenantID, ProjectID: policy.ProjectID,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(policies) != 1 || policies[0].ID != policy.ID {
 		t.Fatalf("tenant/project list=%+v", policies)
 	}
@@ -159,9 +143,7 @@ func TestPostgresAutomationPolicyReadsPreserveTenantAndProjectFilters(t *testing
 	policies, err = stateStore.ListAutomationPolicies(AutomationPolicyFilter{
 		ProjectID: policy.ProjectID, PlatformAdmin: true,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(policies) != 1 || policies[0].ID != policy.ID {
 		t.Fatalf("admin project list=%+v", policies)
 	}
@@ -181,16 +163,12 @@ func TestPostgresAutomationPolicyReadsPreserveTenantAndProjectFilters(t *testing
 		t.Fatalf("tenant-scoped get error=%v, want not found", err)
 	}
 
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresAutomationPolicyCreateRejectsDeletingProject(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{db: db, databaseURL: "postgres://automation-test", dbReady: true}
 	policy := testAutomationPolicy("tenant_a", "project_a", "Recovery")
@@ -208,9 +186,7 @@ func TestPostgresAutomationPolicyCreateRejectsDeletingProject(t *testing.T) {
 	if _, err := stateStore.CreateAutomationPolicy(policy); !errors.Is(err, ErrConflict) {
 		t.Fatalf("create in deleting project error=%v, want conflict", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func automationPolicySQLRows(t *testing.T, policies ...model.AutomationPolicy) *sqlmock.Rows {
@@ -222,13 +198,9 @@ func automationPolicySQLRows(t *testing.T, policies ...model.AutomationPolicy) *
 	})
 	for _, policy := range policies {
 		rulesJSON, err := json.Marshal(policy.Rules)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		metadataJSON, err := json.Marshal(policy.Metadata)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var projectID any
 		if policy.ProjectID != "" {
 			projectID = policy.ProjectID

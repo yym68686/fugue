@@ -76,9 +76,7 @@ func TestCompilerInputWriteFenceExplicitlyUpgradesOriginTriggerAndRejectsReplica
 	// A fresh connection models an old/reconnecting SQL writer. Even replica
 	// sessions must reject each DML statement, including a zero-row mutation.
 	conn, err := s.db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer conn.Close()
 	if _, err = conn.ExecContext(t.Context(), `SET session_replication_role=replica`); err != nil {
 		t.Fatal("disposable fixture requires permission to exercise replica mode", err)

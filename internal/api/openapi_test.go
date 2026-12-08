@@ -12,9 +12,6 @@ func TestOpenAPIDocumentEndpoints(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
@@ -57,9 +54,7 @@ func TestOpenAPIDocumentEndpoints(t *testing.T) {
 
 			server.Handler().ServeHTTP(recorder, req)
 
-			if recorder.Code != http.StatusOK {
-				t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusOK)
 			if got := recorder.Header().Get("Content-Type"); got != tt.contentType {
 				t.Fatalf("expected content-type %q, got %q", tt.contentType, got)
 			}

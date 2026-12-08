@@ -39,29 +39,20 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	ctx := context.Background()
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "billing", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "billing", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 		Resources: &model.ResourceSpec{CPUMilliCores: 25, MemoryMebibytes: 64},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.SetTenantBillingBalance(tenant.ID, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	var before, after time.Time
 	query := "SELECT last_accrued_at FROM fugue_tenant_billing WHERE tenant_id=$1"
-	if err := s.db.QueryRow(query, tenant.ID).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(query, tenant.ID).Scan(&before))
 	preview, err := s.PreviewTenantBillingSnapshot(ctx, []string{tenant.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := s.db.QueryRow(query, tenant.ID).Scan(&after); err != nil || !before.Equal(after) {
 		t.Fatalf("preview changed ledger: %v, %v, %v", before, after, err)
 	}
@@ -129,9 +120,7 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 	if err != nil || len(pauses) != 1 || pauses[0].Phase != model.BillingWorkloadPaused {
 		t.Fatalf("top-up should keep verified pause: %+v %v", pauses, err)
 	}
-	if err := s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ResumeBillingWorkload(ctx, tenant.ID, app.ID, actor))
 	if held, err := s.BillingWorkloadHeld(ctx, tenant.ID, app.ID); err != nil || held {
 		t.Fatalf("resumed episode still reported held: %v %v", held, err)
 	}
@@ -153,16 +142,11 @@ func TestBillingPausePostgresManualResume(t *testing.T) {
 func TestBillingPauseSnapshotIncludesManagedPostgres(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "postgres-billing", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "postgres-billing", "")
 	service, err := s.CreateBackingService(tenant.ID, project.ID, "billing-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.SetTenantBillingBalance(tenant.ID, 0, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -172,9 +156,7 @@ func TestBillingPauseSnapshotIncludesManagedPostgres(t *testing.T) {
 		s.GetTenantBillingSnapshot,
 	} {
 		snapshot, err := snapshotter(ctx, []string{tenant.ID})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		targets := snapshot.BillingPauseTargets()
 		if len(targets) != 1 || targets[0].ID != service.ID || targets[0].Kind != model.BillingWorkloadPostgres {
 			t.Fatalf("expected a managed PostgreSQL pause candidate, got %+v", targets)

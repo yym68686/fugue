@@ -46,18 +46,14 @@ func checkReplicaBatchMatchesIndividualReads(t *testing.T, s *Store) {
 		{PlatformAdmin: true, Digest: "sha256:" + strings.Repeat("a", 64)},
 	} {
 		got, err := s.ListImageReplicasByImageIDs(filter, []string{" image-2 ", "image-0", "image-2", "", "missing"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, id := range []string{"image-0", "image-2", "missing"} {
 			individual := filter
 			var want []model.ImageReplica
 			if filter.ImageID == "" || filter.ImageID == id {
 				individual.ImageID = id
 				want, err = s.ListImageReplicas(individual)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			if len(got[id]) != len(want) || len(want) > 0 && !reflect.DeepEqual(got[id], want) {
 				t.Fatalf("scope/order/fields changed for %s filter=%+v: got %+v want %+v", id, filter, got[id], want)
@@ -71,9 +67,7 @@ func checkReplicaBatchMatchesIndividualReads(t *testing.T, s *Store) {
 
 func TestImageReplicaBatchUsesOneScopedQueryAndPropagatesFailure(t *testing.T) {
 	db, mock, err := sqlmock.New(sqlmock.QueryMatcherOption(sqlmock.QueryMatcherEqual), sqlmock.ValueConverterOption(performanceArrayConverter{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: "postgres://example", dbReady: true}
 	query := "SELECT " + imageReplicaColumns() + " FROM fugue_image_replicas WHERE tenant_id = $1 AND status = $2 AND image_id = ANY($3::text[]) ORDER BY COALESCE(last_verified_at, updated_at) DESC, updated_at DESC"
@@ -87,9 +81,7 @@ func TestImageReplicaBatchUsesOneScopedQueryAndPropagatesFailure(t *testing.T) {
 	if _, err := s.ListImageReplicasByImageIDs(model.ImageReplicaFilter{TenantID: "tenant", Status: model.ImageReplicaStatusPresent}, []string{"one", "two"}); !errors.Is(err, wantErr) {
 		t.Fatalf("query error changed: %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func replicaBatchPostgresStore(tb testing.TB) *Store {
@@ -122,9 +114,7 @@ func TestImageReplicaBatchMatchesPostgresReads(t *testing.T) {
 	s := replicaBatchPostgresStore(t)
 	for _, x := range replicaBatchRows() {
 		_, err := s.db.Exec(`INSERT INTO fugue_image_replicas VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`, x.ID, x.ImageID, nullIfEmpty(x.TenantID), x.AppID, x.Digest, x.NodeID, x.RuntimeID, x.ClusterNodeName, x.CacheEndpoint, x.FailureDomain, x.Status, x.SourceReplicaID, x.LastVerifiedAt, x.LeaseExpiresAt, x.SizeBytes, x.LastError, x.CreatedAt, x.UpdatedAt)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	checkReplicaBatchMatchesIndividualReads(t, s)
 	// A single array also works beyond the SQL bind-parameter count limit.

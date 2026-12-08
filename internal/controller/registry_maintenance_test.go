@@ -80,9 +80,7 @@ func TestManagedImageDigestInUseMatchesTagCandidateToWorkloadDigest(t *testing.T
 			"registry.push.example/fugue-apps/demo@" + digest: {},
 		},
 	)
-	if err != nil {
-		t.Fatalf("check digest use: %v", err)
-	}
+	mustNoErr(t, err)
 	if !inUse {
 		t.Fatal("expected tag candidate resolving to current workload digest to be protected")
 	}

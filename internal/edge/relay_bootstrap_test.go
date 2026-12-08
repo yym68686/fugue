@@ -20,26 +20,18 @@ import (
 func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 	now := time.Now()
 	dir := filepath.Join(t.TempDir(), "state")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(dir, 0700))
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	root, _, issue := relayFixtureCertificates(t, now)
 	endpoint := relayroute.Endpoint{Edge: "edge-a", Slot: "a", Address: "10.42.1.2:8443", TLSName: "a.example.test"}
 	cert := issue(endpoint.TLSName, 2)
 	der, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	write := func(name string, data []byte) string {
 		t.Helper()
 		path := filepath.Join(dir, name)
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(path, data, 0600))
 		return path
 	}
 	policyFile := filepath.Join(dir, "policy.json")
@@ -61,9 +53,7 @@ func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 		}
 		return net.Listen("tcp", "127.0.0.1:0") // local fixture for the unavailable Pod IP
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer listener.Close()
 	e := s.originRelay
 	if e.local != endpoint || srv.Handler != e {
@@ -77,13 +67,9 @@ func TestRelayPrivateListenerCanStartBeforePolicy(t *testing.T) {
 		t.Helper()
 		payload, err := json.Marshal(relayroute.Policy{Schema: relayroute.Schema, Generation: generation, Mode: mode, MaxConcurrent: 1,
 			NotBefore: now.Add(-time.Minute), Expires: now.Add(time.Minute), Endpoints: []relayroute.Endpoint{ep}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		raw, err := json.Marshal(relayroute.SignedPolicy{Payload: payload, Signature: ed25519.Sign(key, payload)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		write("policy.json", raw)
 	}
 	publish(1, "off", endpoint)

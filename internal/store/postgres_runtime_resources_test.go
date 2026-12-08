@@ -14,9 +14,7 @@ func TestReconcileManagedPostgresRuntimeResourcesIsServerOwned(t *testing.T) {
 		RuntimeResources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768},
 	}
 	omitted := &model.AppPostgresSpec{}
-	if err := reconcileManagedPostgresRuntimeResources(omitted, current); err != nil {
-		t.Fatalf("preserve omitted runtime target: %v", err)
-	}
+	mustNoErr(t, reconcileManagedPostgresRuntimeResources(omitted, current))
 	if omitted.RuntimeResources == nil || *omitted.RuntimeResources != *current.RuntimeResources {
 		t.Fatalf("runtime target was not preserved: %+v", omitted.RuntimeResources)
 	}
@@ -25,9 +23,7 @@ func TestReconcileManagedPostgresRuntimeResourcesIsServerOwned(t *testing.T) {
 	}
 
 	roundTrip := &model.AppPostgresSpec{RuntimeResources: model.CloneResourceSpec(current.RuntimeResources)}
-	if err := reconcileManagedPostgresRuntimeResources(roundTrip, current); err != nil {
-		t.Fatalf("accept exact read-only round trip: %v", err)
-	}
+	mustNoErr(t, reconcileManagedPostgresRuntimeResources(roundTrip, current))
 
 	changed := &model.AppPostgresSpec{RuntimeResources: &model.ResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 768}}
 	if err := reconcileManagedPostgresRuntimeResources(changed, current); !errors.Is(err, ErrInvalidInput) {
@@ -54,9 +50,7 @@ func TestNormalizePostgresSpecResourcesKeepsBootstrapAndRuntimeTargetsSeparate(t
 			MemoryLimitMebibytes: 1024,
 		},
 	}
-	if err := normalizePostgresSpecResources(spec); err != nil {
-		t.Fatalf("normalize postgres resources: %v", err)
-	}
+	mustNoErr(t, normalizePostgresSpecResources(spec))
 	if spec.Resources.CPUMilliCores != 100 || spec.Resources.MemoryMebibytes != 512 {
 		t.Fatalf("bootstrap resources drifted: %+v", spec.Resources)
 	}
@@ -117,17 +111,8 @@ func TestCreateManagedPostgresRejectsClientRuntimeResources(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("client-runtime-target")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "client-runtime-target", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "client-runtime-target")
+	project := mustCreateProject(t, s, tenant.ID, "client-runtime-target", "")
 	target := &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512}
 	if _, err := s.CreateBackingService(tenant.ID, project.ID, "runtime-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{RuntimeResources: target},

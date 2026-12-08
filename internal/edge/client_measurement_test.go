@@ -27,17 +27,13 @@ func TestClientMeasurementRequiresSignedPermitAndExactPublicSocket(t *testing.T)
 	index := service.currentRouteIndex()
 	route, _, _, version, _ := index.routeForRequest("app.example.test", "/")
 	digest, err := routeproof.Digest(route)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	seed := strings.Repeat("ab", 32)
 	permit, err := clientmeasurement.SignPermit(model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-a", ObserverID: "observer-a", Hostname: route.Hostname,
 		Path: "/", TrafficClass: "streaming", EdgeID: service.Config.EdgeID, EdgeGroupID: service.Config.EdgeGroupID, Address: "8.8.8.8", RouteDigest: digest, BundleVersion: version,
 		IssuedAt: now.Add(-time.Second), ExpiresAt: now.Add(time.Minute), BodyBytes: clientmeasurement.BodyBytes, BodySeed: seed, BodySHA256: clientmeasurement.Digest(clientmeasurement.Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var reads atomic.Int32
 	api := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		reads.Add(1)

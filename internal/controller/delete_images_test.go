@@ -16,18 +16,9 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Delete Images Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "gallery", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Delete Images Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "gallery", "")
 
 	const (
 		pushBase = "registry.push.example"
@@ -51,9 +42,7 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	oldDeployOp, err := stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
@@ -62,9 +51,7 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 		DesiredSpec:   &oldSpec,
 		DesiredSource: &oldSource,
 	})
-	if err != nil {
-		t.Fatalf("create old deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
 		t.Fatalf("complete old deploy operation: %v", err)
 	}
@@ -80,9 +67,7 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 		DesiredSpec:   &currentSpec,
 		DesiredSource: &currentSource,
 	})
-	if err != nil {
-		t.Fatalf("create current deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CompleteManagedOperationWithResult(currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource); err != nil {
 		t.Fatalf("complete current deploy operation: %v", err)
 	}
@@ -99,22 +84,16 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 	}
 
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("reload app before delete: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deleteOp, err := stateStore.CreateOperation(model.Operation{
 		TenantID: tenant.ID,
 		Type:     model.OperationTypeDelete,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected delete operation to be claimable")
 	}
@@ -135,9 +114,7 @@ func TestExecuteManagedDeleteOperationDeletesOnlyExclusiveManagedImages(t *testi
 		},
 	}
 
-	if err := svc.executeManagedOperation(context.Background(), claimed); err != nil {
-		t.Fatalf("execute managed delete operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedOperation(context.Background(), claimed))
 
 	wantDeletedRefs := []string{
 		pushBase + "/fugue-apps/example-demo:git-old",

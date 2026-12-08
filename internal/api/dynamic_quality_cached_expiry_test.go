@@ -15,17 +15,13 @@ func TestDynamicQualityCachedReceiptDoesNotOutliveRouteProof(t *testing.T) {
 	route.PathPrefix = ""
 	captured := receipt.Snapshot.CapturedAt
 	selection, deadline, err := compileBoundPhysicalQualitySelectionWithDeadline(receipt, captured)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	wantDeadline := captured.Add(time.Duration(route.Policy.EvidenceMaxAgeSeconds)*time.Second - time.Second)
 	if !deadline.Equal(wantDeadline) {
 		t.Fatalf("quality evidence deadline=%s want=%s; historical route lease must not shorten quality lifetime", deadline, wantDeadline)
 	}
 	raw, err := json.Marshal(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	entry := dynamicQualityEntry{ContextDigest: "same", Compiled: compiledPhysicalDNSSelection{Selection: selection, Evidence: raw, ProofFreshUntil: deadline}}
 	var state dynamicquality.State
 	state.Finished("query", entry, route.Policy, captured)

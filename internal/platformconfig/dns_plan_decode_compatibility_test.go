@@ -65,17 +65,13 @@ func previousDNSCellPlanValidation(artifact model.PlatformArtifact) error {
 
 func TestDNSCellPlanDecodeReusePreservesOrdinaryValidation(t *testing.T) {
 	compiled, err := Compile(dnsReadinessFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, field := range []string{"policy", "readiness_plan", "cell_dns_source", "cell_route_publications", "previous_traffic_publication", "unrelated"} {
 		for index, value := range []any{nil, false, 1, "invalid", []any{}, []any{nil}, map[string]any{}, map[string]any{"publication_role": PublicationRoleCellDNS}, map[string]any{"dns_query_policy": map[string]any{"ranking_mode": "active"}}} {
 			t.Run(fmt.Sprintf("%s/%d", field, index), func(t *testing.T) {
 				raw, _ := json.Marshal(compiled.DNSArtifact)
 				var a model.PlatformArtifact
-				if err := json.Unmarshal(raw, &a); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &a))
 				a.Content[field] = value
 				want, got := previousDNSCellPlanValidation(a), ValidateDNSCellPlan(a)
 				if fmt.Sprint(want) != fmt.Sprint(got) {
@@ -95,13 +91,9 @@ func TestDNSCellPlanDecodeReusePreservesOrdinaryValidation(t *testing.T) {
 }
 func TestDNSCellPlanDecodeReuseDoesNotCacheAcrossCalls(t *testing.T) {
 	compiled, err := Compile(dnsReadinessFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a := compiled.DNSArtifact
-	if err := ValidateDNSCellPlan(a); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidateDNSCellPlan(a))
 	plan := a.Content["readiness_plan"].(map[string]any)
 	probes := plan["probes"].([]any)
 	probes[0].(map[string]any)["cell_publication_digest"] = "foreign"

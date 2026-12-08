@@ -14,13 +14,9 @@ func TestDNSAvailabilityTransactionPreservesServingAndRejectsStaleAuthority(t *t
 		t.Run(scenario, func(t *testing.T) {
 			fixture := physicalDNSReconfigurationFixture(t, "")
 			previous, err := platformproducer.Decode(fixture.old)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			source, err := fixture.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			source.Content["generation"] = "availability-source"
 			query := source.Content["dns_query_policy"].(map[string]any)
 			routes := []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}}}

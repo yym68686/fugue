@@ -27,9 +27,7 @@ func TestWorkspaceRetirementPolicyEnableRechecksTargetInsideFence(t *testing.T) 
 	policy.Target.WorkspaceID = "retiring-dataset"
 	expectGetBackupSchedulePolicy(mock, policy)
 	raw, err := json.Marshal(model.StorageMaintenanceJob{ID: "retirement-task", Kind: "workspace-retire", ScopeID: "retiring-dataset", Execute: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	mock.ExpectQuery(`SELECT body FROM fugue_storage_maintenance_jobs`).WithArgs("retiring-dataset").
 		WillReturnRows(sqlmock.NewRows([]string{"body"}).AddRow(raw))
 	mock.ExpectQuery(`SELECT pg_advisory_unlock`).WithArgs(DataReferenceLock).
@@ -51,15 +49,11 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 	}
 	s := New(address)
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	bootstrap := &Store{db: db, databaseURL: address}
 	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = bootstrap.applyPostgresSchemaTx(context.Background(), tx); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
@@ -76,15 +70,10 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.db.Close()
-	tenant, err := s.CreateTenant(model.NewID("retirement-fixture"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, model.NewID("retirement-fixture"))
 	defer s.db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID)
 	w, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	m := model.DataManifest{Entries: []model.DataManifestEntry{{Kind: "file", SHA256: "abcd", Size: 1, AssetName: "data", RelativePath: "sample"}}}
 	if _, err = s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: m}); err != nil {
 		t.Fatal(err)
@@ -96,17 +85,11 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	tr, err := s.CreateDataTransfer(model.DataTransfer{WorkspaceID: w.ID, Direction: "prewarm", Status: "completed", Cache: &model.DataPrewarmCache{State: "ready"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy, err := s.UpsertBackupPolicy(model.BackupPolicy{TenantID: tenant.ID, Name: "dataset-policy", Target: model.BackupTarget{Type: model.BackupTargetDataWorkspace, WorkspaceID: w.ID}, Enabled: false})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	j, err := s.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{CancelPlannedTransfers: true, RevokeGrants: true, EvictCaches: true}, "api-key", "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer s.db.Exec(`DELETE FROM fugue_storage_maintenance_jobs WHERE id=$1`, j.ID)
 	if _, err = s.SetBackupPolicyEnabled(policy.ID, tenant.ID, false, true, ""); !errors.Is(err, ErrDataWorkspaceRetiring) {
 		t.Fatal("Postgres policy enable bypassed the freeze", err)
@@ -118,9 +101,7 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 		t.Fatal("snapshot freeze missing", err)
 	}
 	tx, err = s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	err = lockDataReferencesTx(context.Background(), tx, tenant.ID, &model.AppSpec{Data: &model.AppDataMaterializationSpec{Workspaces: []model.AppDataWorkspaceMaterialization{{WorkspaceID: w.ID}}}})
 	tx.Rollback()
 	if !errors.Is(err, ErrDataWorkspaceRetiring) {
@@ -130,21 +111,15 @@ func TestWorkspaceRetirementPostgresIntegration(t *testing.T) {
 		t.Fatal("unobserved cache cleanup accepted", err)
 	}
 	tr, err = s.GetDataTransfer(tr.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tr.Cache.State = "removed"
 	if _, err = s.UpdateDataTransfer(tr); err != nil {
 		t.Fatal(err)
 	}
 	j, err = releaseWorkspaceRetirementForTest(t, s, j)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	refs, err := s.ListDataGCReferences(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	found := false
 	for _, v := range refs {
 		if v.WorkspaceID == w.ID && v.SHA256 == "abcd" {

@@ -30,9 +30,7 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 	before := append([]model.PlatformConsumerInstance(nil), f.consumers...)
 	lkg := trafficLKGState(t, s, f.parent.ScopeKey)
 	_, release, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: "isolated-edge-candidate"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, oldSet := range f.sets {
 		if oldSet.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle {
 			continue
@@ -42,26 +40,18 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 			set.ID += "-isolated-shadow"
 			set.ArtifactReleaseID, set.Revision = release.ID, oldSet.Revision+10
 			set, err = s.CreatePlatformExpectedConsumerSet(set)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			member := set.Consumers[0]
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "edge-credential", TokenID: "edge-shadow-token", Component: member.Component, NodeID: member.NodeID, ScopeKey: set.ScopeKey, ArtifactKinds: []string{set.ArtifactKind}}
 			ring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "identity", Keys: map[string]string{"identity": "synthetic-shadow-identity"}}
 			token, err := platformcontrol.IssuePlatformComponentIdentity(ring, claims, time.Now().Add(-time.Second), time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			claims, err = platformcontrol.ParsePlatformComponentIdentity(ring, token, time.Now())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var child model.PlatformArtifact
 			for _, raw := range f.parent.Content["artifact_ids"].([]any) {
 				a, err := s.GetPlatformArtifact(raw.(string))
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if a.ArtifactKind == set.ArtifactKind {
 					child = a
 				}
@@ -70,9 +60,7 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 			h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}
 			seal := func(h *platformcontrol.PlatformConsumerHeartbeatEnvelope) {
 				h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(*h)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			preserve := func() {
 				t.Helper()
@@ -135,14 +123,10 @@ func testEdgeShadowObservationIsolation(t *testing.T) {
 			var state *storeProjection
 
 			tx, err := s.db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			state, err = s.pgReleaseSetSnapshot(t.Context(), tx, f.parent)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 
 			facts := trafficCapabilityObservations(state, f.parent, child, set, time.Now().UTC())
 			found := false

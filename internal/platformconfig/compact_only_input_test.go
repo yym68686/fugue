@@ -13,14 +13,10 @@ func TestCompactOnlyInputIsExplicitPreservesCommitmentAndOldContracts(t *testing
 	at := time.Now().UTC()
 	req := CompileRequest{CreatedAt: at, Intent: PlatformIntent{Generation: "intent"}, Policy: PolicySnapshot{Generation: "policy", RuntimeInputMode: RuntimeInputConfigurationV1}, RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"original": "not stored"}}}
 	old, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	req.OmitOriginalInput = true
 	c, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if c.Lineage.CompilerVersion != CompactOnlyInputCompilerVersion || c.RuntimeInput == nil || c.QualityInput == nil ||
 		c.Lineage.InputSnapshotDigest != old.Lineage.InputSnapshotDigest || c.Lineage.RuntimeInputDigest != old.Lineage.RuntimeInputDigest ||
 		c.ReleaseArtifact.Generation == old.ReleaseArtifact.Generation || c.RuntimeInput.Facts != nil {

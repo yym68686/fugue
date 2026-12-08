@@ -60,23 +60,16 @@ func TestVerifyPlatformArtifactReleaseLKGAcceptsStateOnlyEvidence(t *testing.T) 
 		Generation:   "state_only_verification_gen_1",
 		Content:      map[string]any{"weights": map[string]any{"ttfb": 1}},
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create artifact: status=%d body=%s", create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
-	validate := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false})
-	if validate.Code != http.StatusOK {
-		t.Fatalf("validate artifact: status=%d body=%s", validate.Code, validate.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false}, http.StatusOK)
 	release := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/release", platformAdminKey, model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
 		IdempotencyKey: "state-only-verification-release",
 		Reason:         "verify state-only migration",
 	})
-	if release.Code != http.StatusOK {
-		t.Fatalf("release artifact: status=%d body=%s", release.Code, release.Body.String())
-	}
+	mustStatus(t, release, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
 
@@ -98,9 +91,7 @@ func TestVerifyPlatformArtifactReleaseLKGAcceptsStateOnlyEvidence(t *testing.T) 
 		AllowInitialLKG: true,
 		Evidence:        passingPlatformVerificationEvidenceHTTPRequest(),
 	})
-	if verified.Code != http.StatusOK {
-		t.Fatalf("state-only verification must pass: status=%d body=%s", verified.Code, verified.Body.String())
-	}
+	mustStatus(t, verified, http.StatusOK)
 	var response model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, verified, &response)
 	if response.LKG == nil || response.Release.VerificationState != model.PlatformArtifactVerificationStateVerified {

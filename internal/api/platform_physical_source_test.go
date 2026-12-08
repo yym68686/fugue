@@ -8,19 +8,13 @@ import (
 
 func TestPhysicalSelectionChangeTriggersProducerWithoutEvidenceOnlyChurn(t *testing.T) {
 	projection, policy, selections, now := physicalQueryProjectionFixture(t)
-	if err := applyPhysicalDNSSelections(&projection, policy, selections, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, applyPhysicalDNSSelections(&projection, policy, selections, now))
 	before, err := platformProducerSourceDigest(projection, "authority-a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	clone := func() platformIntentProjectionResponse {
 		raw, _ := json.Marshal(projection)
 		var copied platformIntentProjectionResponse
-		if err := json.Unmarshal(raw, &copied); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &copied))
 		return copied
 	}
 	changed := clone()

@@ -33,9 +33,7 @@ func TestAppSSHConfigPrintsOpenSSHBlock(t *testing.T) {
 		"--token", "test-token",
 		"app", "ssh", "config", "agent", "--identity", "~/.ssh/id_ed25519",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app ssh config: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{
 		"Host fugue-agent",
@@ -123,9 +121,7 @@ func TestAppSSHShowJSONRedactsAppSecretsByDefault(t *testing.T) {
 		"--json",
 		"app", "ssh", "show", "agent",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app ssh show json: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	if strings.Contains(out, "super-secret-value") {
 		t.Fatalf("expected app ssh JSON output to redact app env secret, got %q", out)
@@ -164,9 +160,7 @@ func TestSSHKeyListRendersTable(t *testing.T) {
 		"--token", "test-token",
 		"ssh-key", "ls",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run ssh-key ls: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	if !strings.Contains(out, "KEY") || !strings.Contains(out, "laptop") || !strings.Contains(out, "SHA256:test") {
 		t.Fatalf("unexpected ssh-key table output: %q", out)
@@ -177,9 +171,7 @@ func TestSSHKeyAddSendsResolvedTenantID(t *testing.T) {
 	t.Parallel()
 
 	publicKeyPath := filepath.Join(t.TempDir(), "id_ed25519.pub")
-	if err := os.WriteFile(publicKeyPath, []byte("ssh-ed25519 AQIDBAUGBwg= laptop\n"), 0o644); err != nil {
-		t.Fatalf("write public key: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(publicKeyPath, []byte("ssh-ed25519 AQIDBAUGBwg= laptop\n"), 0o644))
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -191,9 +183,7 @@ func TestSSHKeyAddSendsResolvedTenantID(t *testing.T) {
 			}})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/ssh/keys":
 			var request createSSHKeyRequest
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Fatalf("decode create ssh key request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 			if request.TenantID != "tenant_123" {
 				t.Fatalf("expected tenant_123 in create ssh key request, got %q", request.TenantID)
 			}
@@ -222,9 +212,7 @@ func TestSSHKeyAddSendsResolvedTenantID(t *testing.T) {
 		"--tenant", "acme",
 		"ssh-key", "add", publicKeyPath,
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run ssh-key add: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if out := stdout.String(); !strings.Contains(out, "fingerprint=SHA256:test") {
 		t.Fatalf("unexpected ssh-key add output: %q", out)
 	}

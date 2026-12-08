@@ -29,9 +29,7 @@ func compiledQueryViews(t *testing.T, r CompileResult) []DNSQueryView {
 	t.Helper()
 	raw, _ := json.Marshal(r.DNSArtifact.Content["query_views"])
 	var views []DNSQueryView
-	if err := json.Unmarshal(raw, &views); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &views))
 	return views
 }
 
@@ -39,9 +37,7 @@ func TestDNSQueryCompilationSeparatesPolicyRankingAndReadiness(t *testing.T) {
 	r := dnsQueryFixture()
 	before, _ := json.Marshal(r)
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	views := compiledQueryViews(t, compiled)
 	if len(views) != 1 || len(views[0].Records) != 2 {
 		t.Fatal("consumer query records incomplete")
@@ -70,9 +66,7 @@ func TestDNSQueryCompilationSeparatesPolicyRankingAndReadiness(t *testing.T) {
 	}
 	r.RuntimeSnapshot.DNSSelections[0].Candidates[0].Score = 50
 	changed, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if changed.Lineage.IntentDigest != compiled.Lineage.IntentDigest || changed.Lineage.PolicyDigest != compiled.Lineage.PolicyDigest || changed.Lineage.InputSnapshotDigest == compiled.Lineage.InputSnapshotDigest {
 		t.Fatal("ranking fact changed desired policy")
 	}
@@ -114,9 +108,7 @@ func TestDNSQueryRejectsUnboundIncompleteOrFabricatedInputs(t *testing.T) {
 	}
 	r := dnsQueryFixture()
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	views := compiledQueryViews(t, compiled)
 	global := flattenedRecords(t, compiled)
 	var consumerViews []DNSConsumerView

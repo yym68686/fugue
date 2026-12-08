@@ -59,9 +59,7 @@ func TestManagedAppReconcileScaleToZeroIgnoresInjectedEnv(t *testing.T) {
 				writes := 0
 				client := managedAppLiveGuardClient(t, managed, live, true, ready, &writes)
 				_, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, prepared, "", scheduling)
-				if err != nil {
-					t.Fatalf("background scale-to-zero with generated env must pass: %v", err)
-				}
+				mustNoErr(t, err)
 				if _, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, prepared, "", runtime.SchedulingConstraints{}); err != nil {
 					t.Fatalf("stopping without a new storage node pin must pass: %v", err)
 				}

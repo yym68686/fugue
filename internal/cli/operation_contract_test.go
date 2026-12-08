@@ -45,9 +45,7 @@ func TestOperationWaitUsesTerminalStateInTextAndJSON(t *testing.T) {
 				}
 				if jsonMode {
 					var payload map[string]any
-					if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, json.Unmarshal(out.Bytes(), &payload))
 					if payload["operation"].(map[string]any)["status"] != status {
 						t.Fatal(payload)
 					}

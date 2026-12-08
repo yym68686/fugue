@@ -13,17 +13,8 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Postgres Lifecycle")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Postgres Lifecycle")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    4000,
 		MemoryMebibytes:  8192,
@@ -47,9 +38,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	serviceID := app.BackingServices[0].ID
 
 	zero := 0
@@ -59,16 +48,12 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 		AppID:           app.ID,
 		DesiredReplicas: &zero,
 	})
-	if err != nil {
-		t.Fatalf("create disable operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperation(scale.ID, "", "disabled"); err != nil {
 		t.Fatalf("complete disable operation: %v", err)
 	}
 	baseline, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get disabled app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	suspend, err := s.CreateOperation(model.Operation{
 		TenantID:  tenant.ID,
@@ -76,9 +61,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 		AppID:     app.ID,
 		ServiceID: serviceID,
 	})
-	if err != nil {
-		t.Fatalf("create suspend operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if suspend.DesiredSpec == nil || suspend.DesiredSpec.Postgres == nil || !suspend.DesiredSpec.Postgres.Suspended {
 		t.Fatalf("expected suspended desired postgres spec, got %+v", suspend.DesiredSpec)
 	}
@@ -87,9 +70,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	}
 	assertPostgresSuspended(t, s, serviceID, false)
 	queuedApp, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app with queued suspend: %v", err)
-	}
+	mustNoErr(t, err)
 	if queuedApp.Status.Phase != baseline.Status.Phase || queuedApp.Status.LastOperationID != baseline.Status.LastOperationID {
 		t.Fatalf("database lifecycle must preserve app status while pending: before=%+v after=%+v", baseline.Status, queuedApp.Status)
 	}
@@ -104,9 +85,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 		AppID:     app.ID,
 		ServiceID: serviceID,
 	})
-	if err != nil {
-		t.Fatalf("retry suspend operation: %v", err)
-	}
+	mustNoErr(t, err)
 	maliciousCompletion := baseline.Spec
 	maliciousCompletion.Image = "ghcr.io/attacker/replaced:latest"
 	maliciousCompletion.Replicas = 9
@@ -117,9 +96,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	}
 	assertPostgresSuspended(t, s, serviceID, true)
 	afterSuspend, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after suspend: %v", err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(afterSuspend.Spec, baseline.Spec) {
 		t.Fatalf("lifecycle completion changed app spec: before=%+v after=%+v", baseline.Spec, afterSuspend.Spec)
 	}
@@ -128,9 +105,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 	}
 
 	commitment, err := s.GetTenantResourceCommitment(tenant.ID)
-	if err != nil {
-		t.Fatalf("get tenant commitment: %v", err)
-	}
+	mustNoErr(t, err)
 	if commitment.CPUMilliCores != 0 || commitment.MemoryMebibytes != 0 {
 		t.Fatalf("suspended database must not reserve compute, got %+v", commitment)
 	}
@@ -160,9 +135,7 @@ func TestManagedPostgresSuspendResumePersistsOnlyAfterCompletion(t *testing.T) {
 		AppID:     app.ID,
 		ServiceID: serviceID,
 	})
-	if err != nil {
-		t.Fatalf("create resume operation: %v", err)
-	}
+	mustNoErr(t, err)
 	assertPostgresSuspended(t, s, serviceID, true)
 	if _, err := s.CompleteManagedOperation(resume.ID, "", "database resumed"); err != nil {
 		t.Fatalf("complete resume operation: %v", err)
@@ -174,17 +147,8 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Orphan Adoption")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Orphan Adoption")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    2000,
 		MemoryMebibytes:  4096,
@@ -203,9 +167,7 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 			Password: "preserved-secret",
 		},
 	}, model.AppRoute{Hostname: "orphan.example.com", PathPrefix: "/"})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	snapshot := cloneOrphanAdoptedApp(original)
 	observed := time.Now().UTC()
 	snapshot.BackingServices[0].RuntimeStatus = &model.BackingServiceRuntimeStatus{Phase: "active", ReadyInstances: 1, DesiredInstances: 1}
@@ -220,9 +182,7 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 		Type:     model.OperationTypeDelete,
 		AppID:    original.ID,
 	})
-	if err != nil {
-		t.Fatalf("create delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperation(deleteOp.ID, "", "deleted"); err != nil {
 		t.Fatalf("complete delete operation: %v", err)
 	}
@@ -248,9 +208,7 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 			RuntimeID: model.DefaultManagedRuntimeID,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create conflicting backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := s.AdoptOrphanManagedApp(snapshot); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected backing service conflict to reject takeover, got %v", err)
 	}
@@ -265,9 +223,7 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	}
 
 	adopted, already, err := s.AdoptOrphanManagedApp(snapshot)
-	if err != nil {
-		t.Fatalf("adopt orphan: %v", err)
-	}
+	mustNoErr(t, err)
 	if already {
 		t.Fatal("first adoption must not report already adopted")
 	}
@@ -295,16 +251,12 @@ func TestAdoptOrphanManagedAppRestoresExactResourceIDsDisabledAndIdempotent(t *t
 	}
 
 	repeated, already, err := s.AdoptOrphanManagedApp(snapshot)
-	if err != nil {
-		t.Fatalf("repeat orphan adoption: %v", err)
-	}
+	mustNoErr(t, err)
 	if !already || repeated.ID != adopted.ID {
 		t.Fatalf("expected exact repeat to be idempotent, already=%v app=%+v", already, repeated)
 	}
 	verified, err := s.VerifyAdoptedOrphanManagedApp(snapshot)
-	if err != nil {
-		t.Fatalf("verify adopted orphan: %v", err)
-	}
+	mustNoErr(t, err)
 	if verified.ID != adopted.ID || len(verified.BackingServices) != 1 || len(verified.Bindings) != 1 {
 		t.Fatalf("unexpected verified orphan state: %+v", verified)
 	}
@@ -382,9 +334,7 @@ func TestPrepareOrphanManagedAppAdoptionRejectsUnsafeSnapshots(t *testing.T) {
 	standalone := cloneOrphanAdoptedApp(base)
 	standalone.BackingServices[0].OwnerAppID = ""
 	prepared, err := prepareOrphanManagedAppAdoption(standalone, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("prepare exact-bound standalone orphan: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := prepared.Services[0].OwnerAppID; got != base.ID {
 		t.Fatalf("expected explicit adoption to take service ownership as %q, got %q", base.ID, got)
 	}
@@ -393,9 +343,7 @@ func TestPrepareOrphanManagedAppAdoptionRejectsUnsafeSnapshots(t *testing.T) {
 func assertPostgresSuspended(t *testing.T, s *Store, serviceID string, want bool) {
 	t.Helper()
 	service, err := s.GetBackingService(serviceID)
-	if err != nil {
-		t.Fatalf("get backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if service.Spec.Postgres == nil || service.Spec.Postgres.Suspended != want {
 		t.Fatalf("expected postgres suspended=%v, got %+v", want, service.Spec.Postgres)
 	}

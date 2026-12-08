@@ -12,14 +12,9 @@ import (
 func TestAppSummaryPostgresPreservesReadFieldsAndFullConfiguration(t *testing.T) {
 	s := billingBatchPGStore(t)
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "summary", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "summary", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "summary", "", model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	spec := app.Spec
 	spec.Env = map[string]string{"TOKEN": "private"}
 	spec.Files = []model.AppFile{{Path: "/config", Content: strings.Repeat("value", 10000), Secret: true}}
@@ -55,9 +50,7 @@ func TestAppSummaryPostgresPreservesReadFieldsAndFullConfiguration(t *testing.T)
 		t.Fatal("summary crossed tenant boundary")
 	}
 	deleted, err := s.CreateApp(tenant.ID, project.ID, "retired-worker", "", app.Spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	deletedStatus, _ := json.Marshal(model.AppStatus{Phase: "deleted"})
 	if _, err := s.db.Exec(`UPDATE fugue_apps SET status_json=$2 WHERE id=$1`, deleted.ID, deletedStatus); err != nil {
 		t.Fatal(err)

@@ -41,9 +41,7 @@ func seedCellDNSRoutePublications(t *testing.T, s *Store, req *platformconfig.Co
 	storeArtifacts := func(artifacts ...*model.PlatformArtifact) {
 		for _, a := range artifacts {
 			stored, _, err := s.EnsurePlatformArtifact(*a)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			*a = stored
 		}
 	}
@@ -75,21 +73,13 @@ func testDNSPublicationAdmissionRefusesLongContention(t *testing.T, s *Store, pa
 	// Use a neutral policy in the same scope so the delay cannot alter the DNS
 	// publication or borrow its existing LKG as a new positive checkpoint.
 	successor, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindEdgeRankingPolicy, Scope: parent.Scope, Generation: "bounded-budget-successor", Content: map[string]any{"weights": map[string]any{"latency": 1}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	successor, err = s.ValidatePlatformArtifact(successor.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	blocker, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer blocker.Rollback()
-	if err := pgLockPromotionScope(context.Background(), blocker, parent.ScopeKey, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, pgLockPromotionScope(context.Background(), blocker, parent.ScopeKey, true))
 	done := make(chan error, 1)
 	started := time.Now()
 	go func() {
@@ -110,9 +100,7 @@ func testDNSPublicationAdmissionRefusesLongContention(t *testing.T, s *Store, pa
 	if _, _, found, err := s.GetActivePlatformArtifact(successor.ArtifactKind, successor.ScopeKey, "shadow"); err != nil || found {
 		t.Fatal("refused publication changed lane", err)
 	}
-	if err := blocker.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, blocker.Rollback())
 	if _, _, _, _, err := s.ReleasePlatformArtifact(successor.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: "bounded-publication-delay"}, testPlatformPrincipal()); err != nil {
 		t.Fatal("fresh publication failed after contention cleared", err)
 	}
@@ -129,9 +117,7 @@ func testDNSPublicationAdmissionRefusesLongContention(t *testing.T, s *Store, pa
 func testDNSReferencesIndependentOfSourceHeartbeats(t *testing.T, s *Store, child model.PlatformArtifact) {
 	t.Helper()
 	blocker, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer blocker.Rollback()
 	if _, err := blocker.Exec(`LOCK TABLE fugue_platform_consumer_instances, fugue_platform_expected_consumer_sets IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
@@ -139,22 +125,16 @@ func testDNSReferencesIndependentOfSourceHeartbeats(t *testing.T, s *Store, chil
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	state := &storeProjection{PlatformArtifacts: []model.PlatformArtifact{child}}
 	parent := model.PlatformArtifact{ScopeKey: child.ScopeKey, Content: map[string]any{"publication_role": platformconfig.PublicationRoleCellDNS}}
 	started := time.Now()
-	if err := s.pgLoadCellDNSReferences(ctx, tx, parent, state); err != nil {
-		t.Fatal("DNS reference read waited on unrelated source consumers", err)
-	}
+	mustNoErr(t, s.pgLoadCellDNSReferences(ctx, tx, parent, state))
 	if len(state.ExpectedConsumerSets) != 0 || len(state.PlatformConsumerInstances) != 0 || len(state.PlatformShadowConsumers) != 0 {
 		t.Fatal("DNS routing dependency loaded unrelated source consumer state")
 	}
-	if err := validateCellDNSReferencesInState(state, child, celldns.Keys()); err != nil {
-		t.Fatal("narrow routing snapshot lost source authorization", err)
-	}
+	mustNoErr(t, validateCellDNSReferencesInState(state, child, celldns.Keys()))
 	t.Logf("DNS reference authorization completed with source consumer tables exclusively locked: %s", time.Since(started))
 }
 
@@ -162,29 +142,21 @@ func TestCellDNSAdmissionReportsBusySourceSeparately(t *testing.T) {
 	child := celldns.Compile(t, celldns.Request(t)).DNSArtifact
 	parent := model.PlatformArtifact{ScopeKey: child.ScopeKey, Content: map[string]any{"publication_role": platformconfig.PublicationRoleCellDNS}}
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT pg_try_advisory_xact_lock_shared($1)")).
 		WillReturnRows(sqlmock.NewRows([]string{"locked"}).AddRow(false))
 	mock.ExpectRollback()
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s := &Store{db: db}
 	err = s.pgLoadCellDNSReferences(t.Context(), tx, parent, &storeProjection{PlatformArtifacts: []model.PlatformArtifact{child}})
 	if !errors.Is(err, ErrConflict) || PlatformReleaseFailureStage(err) != PlatformReleaseStageDNSRoutingSourceBusy {
 		t.Fatalf("source lock failure lost its retryable rejection stage: %v", err)
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Rollback())
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestCellDNSAdmissionRejectsChangedReferencedAuthority(t *testing.T) {
@@ -198,9 +170,7 @@ func TestCellDNSAdmissionRejectsChangedReferencedAuthority(t *testing.T) {
 				state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, celldns.Publication(p))
 				state.PlatformReleaseLanes = append(state.PlatformReleaseLanes, model.PlatformReleaseLane{LaneKey: celldns.Publication(p).LaneKey, ActiveReleaseID: celldns.Publication(p).ID, FencingToken: celldns.Publication(p).FencingToken})
 			}
-			if err := validateCellDNSReferencesInState(state, c.DNSArtifact, celldns.Keys()); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, validateCellDNSReferencesInState(state, c.DNSArtifact, celldns.Keys()))
 			switch scenario {
 			case "fence":
 				state.PlatformReleaseLanes[0].FencingToken++
@@ -253,9 +223,7 @@ func seedDNSRouteRelease(t *testing.T, s *Store, r model.PlatformArtifactRelease
 
 	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err := pgNextPlatformReleaseLane(ctx, tx, r.ArtifactKind, r.ScopeKey, r.ReleaseChannel, r.ReleasedAt); err != nil {
 		t.Fatal(err)
@@ -263,12 +231,8 @@ func seedDNSRouteRelease(t *testing.T, s *Store, r model.PlatformArtifactRelease
 	if _, err := pgInsertPlatformArtifactRelease(ctx, tx, r); err != nil {
 		t.Fatal(err)
 	}
-	if err := pgSetPlatformReleaseLaneActive(ctx, tx, r.LaneKey, r.ID, r.FencingToken, r.ReleasedAt); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, pgSetPlatformReleaseLaneActive(ctx, tx, r.LaneKey, r.ID, r.FencingToken, r.ReleasedAt))
+	mustNoErr(t, tx.Commit())
 }
 
 func testCellDNSPublication(t *testing.T, address string, transition bool, sources ...bool) {
@@ -319,13 +283,9 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	}
 	seedCellDNSRoutePublications(t, s, &req)
 	compiled, err := platformconfig.Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prepareCompiledInputPin(t, s, compiled)
-	if err := s.ValidateDNSPublicationReferences(compiled.DNSArtifact); err != nil {
-		t.Fatal("coherent compilation reference snapshot rejected", err)
-	}
+	mustNoErr(t, s.ValidateDNSPublicationReferences(compiled.DNSArtifact))
 	if s.db != nil && retained {
 		testDNSReferencesIndependentOfSourceHeartbeats(t, s, compiled.DNSArtifact)
 	}
@@ -333,37 +293,25 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	save := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
 		a, err := s.CreatePlatformArtifact(a)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	_ = save(compiled.PolicyArtifact)
 	child := save(compiled.DNSArtifact)
 	parent := save(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{child.ID}, time.Now().UTC()))
 	_, shadow, _, _, err := s.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	report := func(release model.PlatformArtifactRelease, seq int64, caps []string, positive bool) {
 		t.Helper()
 		now := time.Now().UTC()
 		topology, _, err := platformcontrol.DeclaredTrafficConsumerTopology(parent)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: child.Generation, Revision: seq, PreparedAt: now, Topology: topology})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		set, err = s.CreatePlatformExpectedConsumerSet(set)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if set.RequiredCardinality != 1 || len(set.Consumers) != 1 || set.Consumers[0].Component != model.PlatformConsumerComponentDNSServer {
 			t.Fatal("DNS enrolled routing receipts")
 		}
@@ -371,13 +319,9 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:test-system:dns-account:pod-a", Component: member.Component, NodeID: member.NodeID, AuthorityID: member.AuthorityID, ScopeKey: parent.ScopeKey, ArtifactKinds: []string{child.ArtifactKind}}
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "identity", Keys: map[string]string{"identity": "synthetic-component-identity"}}
 		token, err := platformcontrol.IssuePlatformComponentIdentity(keys, claims, now.Add(-time.Second), time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		claims, err = platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: parent.ScopeKey, ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: seq, IssuedAt: now, Nonce: model.NewID("nonce"), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, CandidateGeneration: child.Generation, CompatibilityCapabilities: caps, ApplyStatus: "staged", ProbeStatus: "shadow_validated"}
 		if positive {
 			h.ApplyStatus, h.ProbeStatus, h.ActualGeneration, h.LKGGeneration = "applied", "passed", child.Generation, child.Generation
@@ -418,9 +362,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 
 	// A competing routing publication cannot deadlock this DNS transaction.
 	tx, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	scope := "global"
 	if !transition {
 		scope = req.CellRoutePublications[0].Parent.ScopeKey
@@ -445,9 +387,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 			producerScope += ":" + req.CellRoutePublications[0].Reference.AuthorityCellID
 		}
 		tx, err := s.db.BeginTx(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if err := pgLockPromotionScope(context.Background(), tx, producerScope, true); err != nil {
 			tx.Rollback()
 			t.Fatal(err)
@@ -461,9 +401,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	}
 
 	_, gray, _, _, err := s.ReleasePlatformArtifact(parent.ID, grayRequest, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	report(gray, 3, fullCaps, true)
 	if len(sources) > 2 && sources[2] {
 		renewed := celldns.PreviousPublication(*req.PreviousTrafficPublication)
@@ -490,9 +428,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 
 	}
 	if s.db != nil && len(sources) > 3 && sources[3] {
-		if err := s.ValidateDNSPublicationReferences(child); err != nil {
-			t.Fatal("current source read set was not loaded", err)
-		}
+		mustNoErr(t, s.ValidateDNSPublicationReferences(child))
 		originalID := req.PreviousTrafficPublication.Reference.ReleaseID
 		for _, id := range []string{originalID, originalID + "-next"} {
 			restore := model.PlatformArtifactVerificationStateVerified
@@ -523,9 +459,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		t.Fatal(err)
 	}
 	_, full, _, _, err := s.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, _, err = s.VerifyPlatformArtifactReleaseLKG(full.ID, completePlatformVerificationRequest(full.FencingToken, false), testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 		t.Fatal("gray facts verified full LKG", err)
 	}
@@ -535,9 +469,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	}
 	for _, kind := range trafficLKGKinds() {
 		lkg, err := s.GetPlatformLKG(kind, parent.ScopeKey)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if kind == model.PlatformArtifactKindEdgeRouteBundle || kind == model.PlatformArtifactKindCaddyRouteConfig {
 			if lkg != nil {
 				t.Fatal("DNS wrote a route/TLS LKG")
@@ -558,9 +490,7 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 		}
 
 		tx, err := s.db.BeginTx(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		parentID := req.PreviousTrafficPublication
 		lockedID := ""
 		if retained {
@@ -584,13 +514,9 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 	// Complete the winning successor through the same real capability,
 	// convergence and LKG gates. The guard must not only reject unsafe changes.
 	parent, shadow, _, err = s.GetActivePlatformArtifact(parent.ArtifactKind, parent.ScopeKey, "shadow")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	child, err = s.GetPlatformArtifact(parent.Content["artifact_ids"].([]any)[0].(string))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	report(shadow, 17, fullCaps, false)
 	guarded := func(channel string) model.PlatformArtifactReleaseRequest {
 		t.Helper()
@@ -615,23 +541,17 @@ func testCellDNSPublication(t *testing.T, address string, transition bool, sourc
 			r.CanaryRuleRef = "cohort=complete"
 		}
 		r.IdempotencyKey, err = dnsPublicationKey(parent, r)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return r
 	}
 	_, gray, _, _, err = s.ReleasePlatformArtifact(parent.ID, guarded("gray"), testPlatformPrincipal())
-	if err != nil {
-		t.Fatal("guarded gray rejected despite valid capabilities", err)
-	}
+	mustNoErr(t, err)
 	report(gray, 18, fullCaps, true)
 	if _, _, _, _, err = s.VerifyPlatformArtifactReleaseLKG(gray.ID, completePlatformVerificationRequest(gray.FencingToken, false), testPlatformPrincipal()); !errors.Is(err, ErrConflict) {
 		t.Fatal("successor gray replaced existing positive LKG", err)
 	}
 	_, full, _, _, err = s.ReleasePlatformArtifact(parent.ID, guarded("full"), testPlatformPrincipal())
-	if err != nil {
-		t.Fatal("guarded full rejected despite observed gray", err)
-	}
+	mustNoErr(t, err)
 	previousLKG, err := s.GetPlatformLKG(parent.ArtifactKind, parent.ScopeKey)
 	if err != nil || previousLKG == nil || previousLKG.ArtifactID == parent.ID {
 		t.Fatal("publishing full replaced LKG before successor verification", err)

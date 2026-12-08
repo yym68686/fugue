@@ -28,9 +28,7 @@ func TestRunAppStatusJSONIncludesActiveOperations(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "app", "status", "demo"}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app status: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	var payload struct {
 		ActiveOperations []struct {
@@ -38,9 +36,7 @@ func TestRunAppStatusJSONIncludesActiveOperations(t *testing.T) {
 			Status string `json:"status"`
 		} `json:"active_operations"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode stdout: %v\n%s", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if len(payload.ActiveOperations) != 1 || payload.ActiveOperations[0].ID != "op_running" || payload.ActiveOperations[0].Status != "running" {
 		t.Fatalf("unexpected active operations %+v", payload.ActiveOperations)
 	}

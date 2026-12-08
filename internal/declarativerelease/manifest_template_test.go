@@ -10,9 +10,7 @@ func TestManifestTemplateAddsAThirdGroupUsingOnlyRegistryData(t *testing.T) {
 	raw, err := MaterializeManifestTemplate(template, map[string]string{
 		"CONTROL_NAME": "edge-control-gamma", "GROUP": "gamma", "GROUP_ID": "edge-group-metro-gamma",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, value := range []string{"edge-control-gamma", "edge-group-metro-gamma", `"fugue.io/edge-group":"gamma"`} {
 		if !bytes.Contains(raw, []byte(value)) {
 			t.Fatalf("third group manifest lost %q: %s", value, raw)

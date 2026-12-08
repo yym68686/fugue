@@ -26,9 +26,7 @@ func archiveTestStore(t *testing.T) *Store {
 	t.Helper()
 	s := boundedContentTestStore(t)
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated, schemamigrate.MigrateCompilerInputArchive} {
-		if err := migrate(t.Context(), s.databaseURL); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, migrate(t.Context(), s.databaseURL))
 	}
 	resetCompilerInputArchiveTestLedger(t, s)
 	enforceCompilerInputHistoryTestPhase(t, s)
@@ -76,9 +74,7 @@ func resetArchiveInputFixture(t *testing.T, s *Store, digest string) {
 		_, err := s.db.ExecContext(ctx, `DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest)
 		return err
 	}
-	if err := clear(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, clear())
 	t.Cleanup(func() {
 		if err := clear(); err != nil {
 			t.Errorf("clean archive fixture %s: %v", digest, err)
@@ -115,12 +111,8 @@ func prepareVerifiedRoutedArchive(t *testing.T, s *Store) (string, *archiveTestO
 	snapshot, _ := chunkedInputFixture(t)
 	snapshot.Origins = append(snapshot.Origins, snapshot.Origins...)
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 	objects := &archiveTestObjects{}
 	backend := "sha256:" + strings.Repeat("b", 64)
 	if _, err := copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: digest, Apply: true}); err != nil {
@@ -192,9 +184,7 @@ func testCompilerInputArchiveHotCopyVerifiesThenPrefersLocalBytes(t *testing.T, 
 	// not the old external route. The source relation remains as rollback.
 	s.compilerInputArchiveObjects = &archiveTestObjects{failGet: true}
 	got, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal("hot input depended on unavailable R2", err)
-	}
+	mustNoErr(t, err)
 	if actual, hashErr := platformconfig.RuntimeSnapshotDigest(got); hashErr != nil || actual != digest {
 		t.Fatal("hot reader changed the canonical input", actual, hashErr)
 	}
@@ -299,13 +289,9 @@ func TestCompilerInputArchiveHotCopyRejectsSelfConsistentSourceCorruption(t *tes
 func TestCompilerInputArchiveCopyLeaseResumePinsAndReadback(t *testing.T) {
 	s := archiveTestStore(t)
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 	m, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	objects := &archiveTestObjects{failSecond: true}
 	backend := "sha256:" + strings.Repeat("b", 64)
 	options := CompilerInputArchiveMigrationOptions{Digest: digest, Apply: true}
@@ -358,14 +344,10 @@ func TestCompilerInputWriteFenceRoutesFallbackToHotAndBlocksMaintenanceRewrite(t
 	s := archiveTestStore(t)
 	resetArchiveFenceFixture(t, s)
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 	var original inputManifest
 	original, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.db.ExecContext(t.Context(), `UPDATE fugue_platform_input_archive_control SET writes_fenced=true WHERE singleton`); err != nil {
 		t.Fatal(err)
 	}
@@ -378,9 +360,7 @@ func TestCompilerInputWriteFenceRoutesFallbackToHotAndBlocksMaintenanceRewrite(t
 	changed := snapshot
 	changed.IntentGeneration += "-new"
 	newDigest, err := platformconfig.RuntimeSnapshotDigest(changed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.ensureLegacyCompilerInputFixture(changed, newDigest); err != nil {
 		t.Fatal("fenced writer did not use the separate hot relation", err)
 	}
@@ -418,9 +398,7 @@ func TestCompilerInputDatabaseWriteFenceBlocksOldWritersAndCanBeReversedBeforeRe
 	s := archiveTestStore(t)
 	resetArchiveFenceFixture(t, s)
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 
 	armed, err := RunCompilerInputArchiveWriteFence(t.Context(), s.databaseURL, true, false)
 	if err != nil || !armed.Applied || !armed.WritesFenced || !armed.TriggerInstalled {
@@ -430,9 +408,7 @@ func TestCompilerInputDatabaseWriteFenceBlocksOldWritersAndCanBeReversedBeforeRe
 		t.Fatal("database trigger allowed a legacy binary to mutate chunks")
 	}
 	readBack, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal("write fencing blocked existing readers", err)
-	}
+	mustNoErr(t, err)
 	if got, e := platformconfig.RuntimeSnapshotDigest(readBack); e != nil || got != digest {
 		t.Fatal("fenced read changed input identity", got, e)
 	}
@@ -444,9 +420,7 @@ func TestCompilerInputDatabaseWriteFenceBlocksOldWritersAndCanBeReversedBeforeRe
 	changed := snapshot
 	changed.IntentGeneration += "-after-unfence"
 	newDigest, err := platformconfig.RuntimeSnapshotDigest(changed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.ensureLegacyCompilerInputFixture(changed, newDigest); err != nil {
 		t.Fatal("writer did not resume after fence removal", err)
 	}
@@ -480,18 +454,14 @@ func prepareRetirableCompilerInput(t *testing.T, s *Store) (platformconfig.Runti
 		t.Fatal("clear disposable legacy chunk fixtures", err)
 	}
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 	objects := &archiveTestObjects{}
 	cfg, configured, err := inputarchive.ConfigFromEnv()
 	if err != nil || !configured {
 		t.Fatal("test archive config invalid", err)
 	}
 	backend, err := cfg.Fingerprint()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: digest, Apply: true}); err != nil {
 		t.Fatal("archive source was not verified", err)
 	}
@@ -511,9 +481,7 @@ func TestCompilerInputArchiveStartupRequiresMatchingBackendAfterRetirement(t *te
 	_, _, _, backend := prepareRetirableCompilerInput(t, s)
 	resetArchiveFenceFixture(t, s)
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if err = installCompilerInputArchiveRetirementGuards(t.Context(), tx); err != nil {
 		t.Fatal("install disposable retirement guards", err)
@@ -551,9 +519,7 @@ func TestCompilerInputArchiveStartupRequiresMatchingBackendAfterRetirement(t *te
 	} {
 		t.Setenv(name, value)
 	}
-	if err := s.ConfigureCompilerInputArchiveFromEnv(); err != nil {
-		t.Fatal("retired relation rejected its matching archive backend", err)
-	}
+	mustNoErr(t, s.ConfigureCompilerInputArchiveFromEnv())
 	if !s.compilerInputArchiveReadLeaseEnabled || s.compilerInputArchiveObjects == nil {
 		t.Fatal("matching archive backend did not enable routed reads and leases")
 	}
@@ -598,9 +564,7 @@ func resetArchiveFenceFixture(t *testing.T, s *Store) {
 func TestCompilerInputArchiveRoutedReadRequiresVerifiedBytes(t *testing.T) {
 	s := archiveTestStore(t)
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 	objects := &archiveTestObjects{}
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT", "https://archive.example.invalid")
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_REGION", "auto")
@@ -613,9 +577,7 @@ func TestCompilerInputArchiveRoutedReadRequiresVerifiedBytes(t *testing.T) {
 		t.Fatal("test archive config invalid", err)
 	}
 	backend, err := cfg.Fingerprint()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = copyCompilerInputArchive(t.Context(), s.db, objects, backend, CompilerInputArchiveMigrationOptions{Digest: digest, Apply: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -637,9 +599,7 @@ func TestCompilerInputArchiveRoutedReadRequiresVerifiedBytes(t *testing.T) {
 		t.Fatal("failed route changed the archive state", state, err)
 	}
 	got, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal("unrouted input did not retain its legacy reader", err)
-	}
+	mustNoErr(t, err)
 	gotDigest, err := platformconfig.RuntimeSnapshotDigest(got)
 	if err != nil || gotDigest != digest {
 		t.Fatal("legacy reader changed input identity", err)
@@ -652,9 +612,7 @@ func TestCompilerInputArchiveRoutedReadRequiresVerifiedBytes(t *testing.T) {
 		t.Fatal("verified archive was not routed", route, err)
 	}
 	got, err = s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal("verified archive route was unreadable", err)
-	}
+	mustNoErr(t, err)
 	gotDigest, err = platformconfig.RuntimeSnapshotDigest(got)
 	if err != nil || gotDigest != digest {
 		t.Fatal("archive route changed input identity", err)
@@ -690,9 +648,7 @@ func TestCompilerInputArchiveRoutedReadRequiresVerifiedBytes(t *testing.T) {
 		t.Fatal("verified legacy source was not restored", rolledBack, err)
 	}
 	got, err = s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal("legacy fallback failed after unroute", err)
-	}
+	mustNoErr(t, err)
 	gotDigest, err = platformconfig.RuntimeSnapshotDigest(got)
 	if err != nil || gotDigest != digest {
 		t.Fatal("legacy fallback changed input identity", err)
@@ -701,9 +657,7 @@ func TestCompilerInputArchiveRoutedReadRequiresVerifiedBytes(t *testing.T) {
 
 func TestCompilerInputArchiveSourceStreamsMultipleBoundedPages(t *testing.T) {
 	s := boundedContentTestStore(t)
-	if err := schemamigrate.MigrateCompilerInputArchive(t.Context(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputArchive(t.Context(), s.databaseURL))
 	raw := bytes.Repeat([]byte("stable-source-data-"), 17)
 	h := sha256.Sum256(raw)
 	digest := "sha256:" + hex.EncodeToString(h[:])
@@ -723,14 +677,10 @@ func TestCompilerInputArchiveSourceStreamsMultipleBoundedPages(t *testing.T) {
 		offset = end
 	}
 	manifest, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stream := &archiveInputStream{ctx: t.Context(), db: s.db, m: manifest, hash: sha256.New(), sourceEpoch: 0}
 	got, err := io.ReadAll(stream)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !bytes.Equal(got, raw) || stream.count != count || stream.size != int64(len(raw)) {
 		t.Fatalf("archive source reconstruction differs: bytes=%d chunks=%d", len(got), stream.count)
 	}
@@ -743,9 +693,7 @@ func TestCompilerInputArchiveSourceStreamsMultipleBoundedPages(t *testing.T) {
 	if n, err := stream.Read(extra[:]); n != 0 || err != io.EOF {
 		t.Fatalf("expected verified EOF, n=%d err=%v", n, err)
 	}
-	if err := stream.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, stream.Close())
 }
 
 func TestCompilerInputArchiveMigrationStreamsBeyondLegacyLimit(t *testing.T) {
@@ -782,9 +730,7 @@ func TestCompilerInputArchiveMigrationStreamsBeyondLegacyLimit(t *testing.T) {
 		offset += int64(n)
 	}
 	m, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	objects := &archiveTestObjects{}
 	backend := "sha256:" + strings.Repeat("e", 64)
 	// Exercise the isolated copy's one-chunk paging above the legacy 128MiB
@@ -822,13 +768,9 @@ func TestCompilerInputArchiveMigrationStreamsBeyondLegacyLimit(t *testing.T) {
 func TestCompilerInputArchiveDryRunIsReadOnlyAndNeedsNoObjectStore(t *testing.T) {
 	s := archiveTestStore(t)
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 	var before int
-	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_archives`).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_archives`).Scan(&before))
 	got, err := copyCompilerInputArchive(t.Context(), s.db, nil, "", CompilerInputArchiveMigrationOptions{Digest: digest, Apply: false})
 	if err != nil || got.Applied || got.State != "source-manifest-observed" || got.RawBytes <= 0 || got.SourceChunks < 1 {
 		t.Fatal("archive dry-run attempted writes or required object storage", got, err)
@@ -841,9 +783,7 @@ func TestCompilerInputArchiveDryRunIsReadOnlyAndNeedsNoObjectStore(t *testing.T)
 
 func TestCompilerInputArchiveSourceRejectsChangedChunkBytes(t *testing.T) {
 	s := boundedContentTestStore(t)
-	if err := schemamigrate.MigrateCompilerInputArchive(t.Context(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputArchive(t.Context(), s.databaseURL))
 	raw := []byte("a canonical compiler input")
 	h := sha256.Sum256(raw)
 	digest := "sha256:" + hex.EncodeToString(h[:])
@@ -856,9 +796,7 @@ func TestCompilerInputArchiveSourceRejectsChangedChunkBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest, err := readInputManifest(t.Context(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stream := &archiveInputStream{ctx: t.Context(), db: s.db, m: manifest, hash: sha256.New()}
 	if _, err := io.ReadAll(stream); err == nil {
 		t.Fatal("mutated input was accepted")
@@ -868,14 +806,10 @@ func TestCompilerInputArchiveSourceRejectsChangedChunkBytes(t *testing.T) {
 func TestCompilerInputArchiveReaderFallsBackBeforeLedgerMigration(t *testing.T) {
 	s := boundedContentTestStore(t)
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 	s.compilerInputArchiveReadLeaseEnabled = true
 	got, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal("configured-but-not-migrated reader broke legacy bytes", err)
-	}
+	mustNoErr(t, err)
 	actual, err := platformconfig.RuntimeSnapshotDigest(got)
 	if err != nil || actual != digest {
 		t.Fatal("legacy input changed before archive DDL", err)
@@ -885,9 +819,7 @@ func TestCompilerInputArchiveReaderFallsBackBeforeLedgerMigration(t *testing.T) 
 func TestCompilerInputArchiveWriterBarrierRetriesOnlyAfterRollback(t *testing.T) {
 	s := boundedContentTestStore(t)
 	holder, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer holder.Rollback()
 	if _, err = holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 		t.Fatal("could not establish disposable writer contention", err)
@@ -910,9 +842,7 @@ func TestCompilerInputArchiveWriterBarrierRetriesOnlyAfterRollback(t *testing.T)
 	defer cancel()
 	started := time.Now()
 	tx, err := beginInputArchiveTx(ctx, s.db)
-	if err != nil {
-		t.Fatal("bounded barrier retry did not resume after the writer released", err)
-	}
+	mustNoErr(t, err)
 	if elapsed := time.Since(started); elapsed < 350*time.Millisecond || elapsed > 2*time.Second {
 		t.Fatalf("barrier retry did not respect bounded wait: %s", elapsed)
 	}
@@ -936,9 +866,7 @@ func TestCompilerInputArchiveWriterBarrierRetriesOnlyAfterRollback(t *testing.T)
 func TestCompilerInputInspectWaitsBehindArchiveReaderFence(t *testing.T) {
 	s := archiveTestStore(t)
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.ensureLegacyCompilerInputFixture(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureLegacyCompilerInputFixture(snapshot, digest))
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_ENDPOINT", "https://archive.example.invalid")
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_REGION", "auto")
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_BUCKET", "compiler-input-test")
@@ -947,9 +875,7 @@ func TestCompilerInputInspectWaitsBehindArchiveReaderFence(t *testing.T) {
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_SECRET_ACCESS_KEY", "test-secret")
 
 	conn, err := s.db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer conn.Close()
 	var acquired bool
 	if err = conn.QueryRowContext(t.Context(), `SELECT pg_try_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID).Scan(&acquired); err != nil || !acquired {
@@ -1004,9 +930,7 @@ func TestCompilerInputInspectWaitsBehindArchiveReaderFence(t *testing.T) {
 	}
 	select {
 	case err = <-done:
-		if err != nil {
-			t.Fatal("maintenance inspect did not resume after the reader fence", err)
-		}
+		mustNoErr(t, err)
 	case <-ctx.Done():
 		t.Fatal("maintenance inspect remained blocked after the reader fence", ctx.Err())
 	}

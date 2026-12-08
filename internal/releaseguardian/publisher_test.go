@@ -53,15 +53,11 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 	}
 	client := kubernetesfake.NewSimpleClientset(state, recordMap, deployment, pod, slice)
 	store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "fugue-fugue"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	store.now = func() time.Time { return now }
 	healthRaw, _ := declarativerelease.CanonicalJSON(stableDataHealth(t, stableData))
 	stableGuardian, err := NewReleaseRecord(key, stableTarget.ConfigSHA, stableArtifact.TopDigest, stableRecord.ForwardManifestDigest, stableRecord.RecordDigest, digest(healthRaw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	canonicalStable, canonicalMonitor, err := canonicalStableReleaseRecord(key, stableData)
 	if err != nil || canonicalStable != stableGuardian || canonicalMonitor != stableRecord {
 		t.Fatalf("canonical stable record=%+v monitor=%+v err=%v", canonicalStable, canonicalMonitor, err)
@@ -71,18 +67,14 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 		t.Fatalf("equivalent historical alias was not distinct: alias=%+v err=%v", equivalentAlias, err)
 	}
 	canary, err := NewCanaryResult(stableGuardian, HealthHealthy, testDigest, now, now.Add(time.Minute))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	canaryRaw, _ := declarativerelease.CanonicalJSON(canary)
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Create(context.Background(), &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: canaryName(key), Namespace: "fugue-system"}, Data: map[string]string{"result.json": string(canaryRaw)}}, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	candidate := guardianCandidateFixture(t, key, stableTarget, stableArtifact.TopDigest, []byte(stableData["forward.json"]), now)
 	candidatePlan, err := declarativerelease.DecodePlan(bytes.NewReader(candidate["release-plan.json"]))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	exactLKG, err := store.LoadStableLKG(context.Background(), key, candidatePlan.Releases[0])
 	if err != nil || !bytes.Equal(exactLKG, bytes.TrimSpace([]byte(stableData["forward.json"]))) {
 		t.Fatalf("exact stable LKG=%s err=%v", exactLKG, err)
@@ -93,9 +85,7 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 		t.Fatalf("drifted predecessor was accepted: %v", err)
 	}
 	record, desired, err := store.PublishDesired(context.Background(), key, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if desired.RecordDigest != record.RecordDigest || desired.Generation != 2 || record.LKGRecordDigest != stableGuardian.RecordDigest {
 		t.Fatalf("record=%+v desired=%+v", record, desired)
 	}
@@ -111,44 +101,32 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 		t.Fatalf("unsettled successor was accepted: %v", err)
 	}
 	desiredMap, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), desiredName(key), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	desiredMap.ResourceVersion = "20"
 	if _, err := client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), desiredMap, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	snapshot, err := store.Load(context.Background(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if snapshot.Record.RecordDigest != record.RecordDigest || snapshot.LKGMonitorRecordDigest != stableRecord.RecordDigest {
 		t.Fatalf("candidate snapshot=%+v", snapshot)
 	}
-	if err := store.SetDesiredToLKG(context.Background(), snapshot); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.SetDesiredToLKG(context.Background(), snapshot))
 	rolledBack, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), desiredName(key), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var restored DesiredRelease
 	if decodeStrict([]byte(rolledBack.Data["desired.json"]), &restored) != nil || restored.RecordDigest != stableGuardian.RecordDigest || restored.Generation != 3 {
 		t.Fatalf("restored DesiredRelease=%+v", restored)
 	}
 	restoredSnapshot, err := store.Load(context.Background(), key)
-	if err != nil {
-		t.Fatalf("load restored LKG: %v", err)
-	}
+	mustNoErr(t, err)
 	if restoredSnapshot.Record != stableGuardian || restoredSnapshot.CurrentRecordDigest != stableGuardian.RecordDigest ||
 		restoredSnapshot.LKGMonitorRecordDigest != stableRecord.RecordDigest {
 		t.Fatalf("restored snapshot=%+v", restoredSnapshot)
 	}
 	freshCandidate := guardianCandidateWithResourceVersion(t, candidate, "11")
 	retriedRecord, retriedDesired, err := store.PublishDesired(context.Background(), key, freshCandidate)
-	if err != nil {
-		t.Fatalf("publish same immutable target with a fresh prewrite snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	if retriedRecord != record || retriedDesired.RecordDigest != record.RecordDigest || retriedDesired.Generation != 4 {
 		t.Fatalf("retried record=%+v desired=%+v", retriedRecord, retriedDesired)
 	}
@@ -157,16 +135,12 @@ func TestPublishDesiredCreatesImmutableRecordAndRejectsUnsettledSuccessor(t *tes
 		t.Fatalf("fresh execution snapshot=%+v err=%v", executionMap, err)
 	}
 	retriedSnapshot, err := store.Load(context.Background(), key)
-	if err != nil {
-		t.Fatalf("load retried target: %v", err)
-	}
+	mustNoErr(t, err)
 	if retriedSnapshot.Bundle.Prepared.Prewrite.ResourceVersion != "11" || retriedSnapshot.Bundle.Prepared.PlanDigest == snapshot.Bundle.Prepared.PlanDigest {
 		t.Fatalf("fresh execution snapshot was not selected: %+v", retriedSnapshot.Bundle.Prepared)
 	}
 	immutableTarget, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), releaseRecordName(key, record.RecordDigest), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var embedded declarativerelease.ExecutionPlan
 	if err := decodeStrict([]byte(immutableTarget.Data["execution-plan.json"]), &embedded); err != nil || embedded.Prewrite.ResourceVersion != "10" {
 		t.Fatalf("immutable target execution plan changed: %+v err=%v", embedded, err)
@@ -417,13 +391,9 @@ func TestHistoricalLKGRecordAliasRequiresImmutableCanonicalTarget(t *testing.T) 
 	stableData, _, stableArtifact, stableTarget := guardianStableFixture(t, key, now)
 	candidate := guardianCandidateFixture(t, key, stableTarget, stableArtifact.TopDigest, []byte(stableData["forward.json"]), now)
 	bundle, err := DecodeExecutionBundle(candidate, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	historical, err := bundle.ReleaseRecord(key, testDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stableAlias, err := bundle.ReleaseRecord(key, otherDigest)
 	if err != nil || stableAlias.RecordDigest == historical.RecordDigest {
 		t.Fatalf("stable alias=%+v historical=%+v err=%v", stableAlias, historical, err)
@@ -442,9 +412,7 @@ func TestHistoricalLKGRecordAliasRequiresImmutableCanonicalTarget(t *testing.T) 
 	}
 	client := kubernetesfake.NewSimpleClientset(value)
 	store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "fugue-fugue"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	target := store.targets[key]
 	if equivalent, err := store.immutableHistoricalLKGRecordAliasesStable(context.Background(), target, historical.RecordDigest, stableAlias); err != nil || !equivalent {
 		t.Fatalf("canonical immutable historical alias equivalent=%t err=%v", equivalent, err)
@@ -455,9 +423,7 @@ func TestHistoricalLKGRecordAliasRequiresImmutableCanonicalTarget(t *testing.T) 
 		t.Fatalf("target drift equivalent=%t err=%v", equivalent, err)
 	}
 	stored, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), value.Name, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stored = stored.DeepCopy()
 	stored.Data["execution-plan.json"] = `{}`
 	if stored, err = client.CoreV1().ConfigMaps("fugue-system").Update(context.Background(), stored, metav1.UpdateOptions{}); err != nil {
@@ -481,9 +447,7 @@ func TestAdoptCurrentStableUsesMonitorAndDesiredResourceVersionCAS(t *testing.T)
 	key := Key{Component: "edge-control-de", Group: "de"}
 	stableData, _, _, _ := guardianStableFixture(t, key, now)
 	stable, monitor, err := canonicalStableReleaseRecord(key, stableData)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	immutable := true
 	state := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "fugue-release-monitor-edge-control-de", Namespace: "fugue-system", UID: types.UID("state-uid"), ResourceVersion: "10"},
@@ -501,18 +465,14 @@ func TestAdoptCurrentStableUsesMonitorAndDesiredResourceVersionCAS(t *testing.T)
 	}
 	client := kubernetesfake.NewSimpleClientset(state, recordMap, desiredMap)
 	store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "fugue-fugue"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	next, err := store.AdoptCurrentStable(context.Background(), key, expected, "20", stable, monitor.RecordDigest)
 	if err != nil || next.RecordDigest != stable.RecordDigest || next.Generation != 8 {
 		t.Fatalf("adopted=%+v err=%v", next, err)
 	}
 	stored, err := client.CoreV1().ConfigMaps("fugue-system").Get(context.Background(), desiredName(key), metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var observed DesiredRelease
 	if err := decodeStrict([]byte(stored.Data["desired.json"]), &observed); err != nil || observed != next {
 		t.Fatalf("stored desired=%+v err=%v", observed, err)
@@ -608,23 +568,17 @@ func guardianCandidateWithResourceVersion(t *testing.T, candidate map[string][]b
 		result[name] = append([]byte(nil), value...)
 	}
 	var prepared declarativerelease.ExecutionPlan
-	if err := decodeStrict(result["execution-plan.json"], &prepared); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, decodeStrict(result["execution-plan.json"], &prepared))
 	prepared.Prewrite.ResourceVersion = resourceVersion
 	for index := range prepared.Prewrite.Resources {
 		prepared.Prewrite.Resources[index].ResourceVersion = resourceVersion
 	}
 	prepared.PlanDigest = ""
 	raw, err := declarativerelease.CanonicalJSON(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prepared.PlanDigest = digest(raw)
 	result["execution-plan.json"], err = declarativerelease.CanonicalJSON(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return result
 }
 
@@ -670,9 +624,7 @@ func TestWaitForTerminalRecognizesSuccessAndExactLKGCompensation(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			sealed, err := test.status.Seal()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			statusRaw, _ := declarativerelease.CanonicalJSON(sealed)
 			desiredRaw, _ := declarativerelease.CanonicalJSON(test.desired)
 			client := kubernetesfake.NewSimpleClientset(
@@ -680,9 +632,7 @@ func TestWaitForTerminalRecognizesSuccessAndExactLKGCompensation(t *testing.T) {
 				&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: desiredName(key), Namespace: "fugue-system"}, Data: map[string]string{"desired.json": string(desiredRaw)}},
 			)
 			store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "fugue-fugue"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			store.now = func() time.Time { return now }
 			got, waitErr := store.WaitForTerminal(context.Background(), key, candidate, time.Second)
 			if test.wantErr {
@@ -701,22 +651,16 @@ func TestWaitForTerminalDoesNotTreatInterruptedDeploymentAsSuccess(t *testing.T)
 	s := interruptedDeploymentSnapshot(t, now)
 	s.PreviousStatus.ObservedAt = now.Format(time.RFC3339Nano)
 	interrupted, err := s.PreviousStatus.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := declarativerelease.CanonicalJSON(interrupted)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	const namespace = "fugue-system"
 	client := kubernetesfake.NewSimpleClientset(&corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: statusName(s.Key), Namespace: namespace},
 		Data:       map[string]string{"status.json": string(raw)},
 	})
 	store, err := NewKubeStore(client, []TargetConfig{{Key: s.Key, Namespace: namespace, MonitorComponent: s.Key.Component, DependencyService: "test-service"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	store.now = func() time.Time { return now }
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
@@ -768,9 +712,7 @@ func guardianStableFixture(t *testing.T, key Key, now time.Time) (map[string]str
 	terminalRaw, _ := declarativerelease.CanonicalJSON(terminal)
 	terminal.ReceiptDigest = digest(terminalRaw)
 	monitor, err := declarativerelease.NewMonitorRecord(plan, artifact, prepared, terminal, forward, lkg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	data := map[string]string{}
 	for name, value := range map[string]any{"release-plan.json": plan, "artifact-receipt.json": artifact, "execution-plan.json": prepared, "record.json": monitor, "terminal-result.json": terminal} {
 		raw, _ := declarativerelease.CanonicalJSON(value)
@@ -794,9 +736,7 @@ func guardianCandidateFixture(t *testing.T, key Key, stable declarativerelease.T
 	}
 	target := declarativerelease.TargetIdentity{Present: true, ImageRef: artifact.ImmutableRef, ConfigSHA: targetSHA, ManifestSHA: targetSHA, OCIRevision: targetSHA, ManifestDigest: digest(forward)}
 	prepared := guardianPrepared(t, plan, release, artifact, target, stable, now)
-	if err := prepared.Validate(plan, forward, lkg); err != nil {
-		t.Fatalf("candidate execution fixture is invalid: %v (forward=%s/%s lkg=%s/%s)", err, prepared.Forward.ManifestDigest, digest(forward), prepared.LKG.ManifestDigest, digest(lkg))
-	}
+	mustNoErr(t, prepared.Validate(plan, forward, lkg))
 	files := map[string][]byte{"forward.json": forward, "lkg.json": lkg}
 	for name, value := range map[string]any{"release-plan.json": plan, "artifact-receipt.json": artifact, "execution-plan.json": prepared} {
 		raw, _ := declarativerelease.CanonicalJSON(value)
@@ -834,9 +774,7 @@ func guardianArtifact(t *testing.T, plan declarativerelease.Plan, topDigest stri
 		OCIRevision: plan.HeadSHA, Platform: "linux/amd64", Verification: "registry_manifest_config_and_layer_get",
 		BlobCount: 2, LayerProbeCount: 1, RequestCount: 4, TotalLayerBytes: 10,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return receipt
 }
 
@@ -844,9 +782,7 @@ func guardianManifests(t *testing.T, plan declarativerelease.Plan, artifact decl
 	t.Helper()
 	manifest := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"edge-control-de","namespace":"fugue-system"},"spec":{"replicas":1,"strategy":{"type":"Recreate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/edge-control:old","name":"edge-control"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered, err := declarativerelease.RenderManifests(plan, plan.Releases[0].ComponentID, artifact, bytes.NewReader(manifest), bytes.NewReader(manifest))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return rendered.Forward, rendered.LKG
 }
 
@@ -877,22 +813,16 @@ func guardianObservation(target declarativerelease.TargetIdentity) declarativere
 func stableDataHealth(t *testing.T, data map[string]string) []declarativerelease.HealthProbe {
 	t.Helper()
 	plan, err := declarativerelease.DecodePlan(strings.NewReader(data["release-plan.json"]))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return plan.Releases[0].Health
 }
 
 func TestCommittedReleaseTargetAliasRetainsEveryServingIdentity(t *testing.T) {
 	key := Key{Component: "edge-worker", Group: "group-a"}
 	canonical, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, testDigest, testDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	alias, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !SameCommittedReleaseTarget(alias, canonical) {
 		t.Fatal("verified target with predecessor alias rejected")
 	}

@@ -41,9 +41,7 @@ func TestDNSRuntimeInputCutoverPreservesColdCheckpointRead(t *testing.T) {
 		t.Run("mode="+mode, func(t *testing.T) {
 			s, parent, candidate := dnsPayloadFixtureWithRuntimeMode(t, 0, mode)
 			want, _, err := s.verifyDNSServingRelease(parent, candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if mode == platformconfig.RuntimeInputConfigurationV1 {
 				if want.Lineage.CompilerVersion != platformconfig.ConfigurationInputCompilerVersion || want.Lineage.RuntimeInputDigest == "" || want.Lineage.RuntimeInputDigest == want.Lineage.InputSnapshotDigest {
 					t.Fatal("configuration input lineage was lost or merged with audit provenance")
@@ -52,13 +50,9 @@ func TestDNSRuntimeInputCutoverPreservesColdCheckpointRead(t *testing.T) {
 				t.Fatal("legacy checkpoint was silently opted in")
 			}
 			record := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: s.Config.DNSNodeID, GroupID: s.Config.EdgeGroupID, Parent: parent, Candidate: candidate, AppliedAt: time.Now().UTC(), Positive: true}
-			if err := s.signDNSCheckpoint(&record); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.signDNSCheckpoint(&record))
 			raw, err := json.Marshal(record)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// Restore serialized state without inheriting this service's serving
 			// state; current signature trust must still be checked on every read.
 			cold := NewService(s.Config, nil)
@@ -121,13 +115,9 @@ func TestSameCallDNSReleaseValidationPreservesBinding(t *testing.T) {
 	s, parent, candidate := sharedDNSPayloadFixture(t, 0)
 	candidate.Assignment.ReleaseChannel, candidate.Release.ReleaseChannel = "shadow", "shadow"
 	_, payload, err := s.decodePlatformDNSCandidate(candidate, candidate.Assignment)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want, wantRoute, err := s.verifyDNSRelease(parent, candidate, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, route, err := s.verifyDecodedDNSRelease(parent, candidate, false, payload)
 	if err != nil || route != wantRoute || !reflect.DeepEqual(got, want) {
 		t.Fatal("same-call validation changed release semantics", err)
@@ -155,17 +145,11 @@ func BenchmarkDNSVerifiedPayloadDecode(b *testing.B) {
 func TestDNSCheckpointReturnsExactVerifiedPayload(t *testing.T) {
 	s, parent, candidate := sharedDNSPayloadFixture(t, 0)
 	record := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: s.Config.DNSNodeID, GroupID: s.Config.EdgeGroupID, Parent: parent, Candidate: candidate, AppliedAt: time.Now().UTC(), Positive: true}
-	if err := s.signDNSCheckpoint(&record); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.signDNSCheckpoint(&record))
 	raw, err := json.Marshal(record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	decoded, got, route, err := s.decodeDNSCheckpointPayload(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want, wantRoute, err := s.verifiedDNSCheckpointPayload(decoded)
 	if err != nil || route != wantRoute || !reflect.DeepEqual(got, want) {
 		t.Fatal("checkpoint payload differs after content compaction", err)
@@ -181,9 +165,7 @@ func TestDNSQueryReusesOnlyTransientBoundPayload(t *testing.T) {
 	s := &Service{Config: config.DNSConfig{DNSNodeID: view.NodeID, EdgeGroupID: view.EdgeGroupID}}
 	payload := dnsServingPayload{Queries: []platformconfig.DNSQueryView{view}, Plan: &plan, Policy: platformconfig.PolicySnapshot{DNSReadiness: &policy}}
 	raw, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var content map[string]any
 	if err = json.Unmarshal(raw, &content); err != nil {
 		t.Fatal(err)
@@ -192,9 +174,7 @@ func TestDNSQueryReusesOnlyTransientBoundPayload(t *testing.T) {
 	a := model.PlatformConsumerAssignment{ReleaseSetID: "release", ExpectedConsumerSetID: "expected", FencingToken: 7}
 	r := dnsReadinessReceipt{ArtifactID: "artifact", ArtifactDigest: "digest", ReleaseSetID: a.ReleaseSetID, ExpectedConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, NodeID: view.NodeID, Facts: facts}
 	want, err := s.evaluatePlatformDNSQueries(candidate, a, &r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r.payload = &payload
 	got, err := s.evaluatePlatformDNSQueries(candidate, a, &r)
 	if err != nil || got.Status.ViewDigest != want.Status.ViewDigest || got.Status.Questions != want.Status.Questions || got.Status.Answers != want.Status.Answers || !reflect.DeepEqual(got.Zones, want.Zones) {

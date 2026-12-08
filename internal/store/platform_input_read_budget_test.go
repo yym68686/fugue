@@ -31,9 +31,7 @@ func TestCompilerInputFullReadHonorsCallerBudget(t *testing.T) {
 func checkCompilerInputReadBudget(t *testing.T, callerBudget time.Duration, wantDeadline bool) {
 	t.Helper()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "slow-input", PolicyGeneration: "policy"}
 	raw, _ := platformconfig.EncodeRuntimeSnapshot(snapshot)
@@ -66,7 +64,5 @@ func checkCompilerInputReadBudget(t *testing.T, callerBudget time.Duration, want
 	}
 	// database/sql may finish rollback asynchronously after cancellation.
 	synctest.Wait()
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

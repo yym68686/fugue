@@ -9,21 +9,10 @@ import (
 
 func TestPaymentReferenceCreditsExactlyOnce(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("settlement fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	another, err := s.CreateTenant("other settlement fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "settlement fixture")
+	another := mustCreateTenant(t, s, "other settlement fixture")
 	before, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for i := 0; i < 2; i++ {
 		summary, err := s.SettleTenantBilling(tenant.ID, 200, "fixture", "provider:order-1")
 		if err != nil || summary.BalanceMicroCents != before.BalanceMicroCents+200*microCentsPerCent {

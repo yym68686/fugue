@@ -24,9 +24,7 @@ func TestLogCheckpointCohortSeedPreservesUndiscoveredAndCompactedPositions(t *te
 	now := time.Now().UTC().Truncate(time.Second)
 	lease, owner, state, binding := cohortSeedFixture(t, now)
 	seed, err := owner.makeCohortSeed(t.Context(), binding)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if lease.lease.ResourceVersion != binding.ResourceVersion {
 		t.Fatal("inert seed mutated the predecessor")
 	}
@@ -87,9 +85,7 @@ func TestLogCheckpointCohortSeedRejectsLiveExpiredAndRacingPredecessor(t *testin
 		t.Fatal("staged a seed after cancellation")
 	}
 	unlock, err := owner.lockCheckpointDirectory()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer unlock()
 	if _, err := owner.makeCohortSeed(t.Context(), binding); err == nil {
 		t.Fatal("staged a seed while the predecessor held the checkpoint lock")
@@ -108,34 +104,26 @@ func TestLogCheckpointCohortSeedPublishesOnePrivateSlot(t *testing.T) {
 	}
 	owner.client = lease
 	for range 2 {
-		if err := owner.stageCohortSeed(t.Context(), binding); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, owner.stageCohortSeed(t.Context(), binding))
 	}
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("seed not private: %v", err)
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := decodeCohortSeed(raw, binding)
 	if err != nil || !reflect.DeepEqual(state, got) {
 		t.Fatalf("seed changed checkpoint: %v", err)
 	}
 	other := binding
 	other.NodeUID = "different-node-uid"
-	if err := owner.stageCohortSeed(t.Context(), other); err != nil {
-		t.Fatalf("could not stage another exact binding: %v", err)
-	}
+	mustNoErr(t, owner.stageCohortSeed(t.Context(), other))
 	existing, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(raw, existing) {
 		t.Fatalf("previously staged seed was changed: %v", err)
 	}
 	newRaw, err := owner.readStagedCohortSeed(other)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := decodeCohortSeed(newRaw, binding); err == nil {
 		t.Fatal("read another node incarnation's progress as the original binding")
 	}
@@ -162,38 +150,26 @@ func TestLogCheckpointSeedRequiresDrainedRetainedJournal(t *testing.T) {
 	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("staging fabricated an empty journal: %v", err)
 	}
-	if err := os.Mkdir(journal, 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(journal, 0700))
 	spool, err := openLogSpool(journal, budget)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	assertNoSeed(journal, "verify predecessor journal drain")
-	if err := errors.Join(spool.append([]byte("[]")), spool.close()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, errors.Join(spool.append([]byte("[]")), spool.close()))
 	assertNoSeed(journal, "unconfirmed predecessor journal batches")
 	spool, err = openLogSpool(journal, budget)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, _, err := spool.head()
 	if err != nil || receipt == "" {
 		_ = spool.close()
 		t.Fatalf("missing pending batch: %v", err)
 	}
-	if err := errors.Join(spool.ack(receipt), spool.close()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, errors.Join(spool.ack(receipt), spool.close()))
 	holder := "replacement"
 	lease.lease.Spec.HolderIdentity = &holder
 	assertNoSeed(journal, "released")
 	holder = ""
 	for range 2 {
-		if err := owner.stageDrainedCohortSeed(ctx, binding, journal, budget); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, owner.stageDrainedCohortSeed(ctx, binding, journal, budget))
 	}
 	if lease.lease.ResourceVersion != binding.ResourceVersion {
 		t.Fatal("staging rewrote the predecessor Lease")
@@ -204,15 +180,11 @@ func TestLogCheckpointStagesOtherNodesWithAnExplicitStorageBound(t *testing.T) {
 	_, owner, _, binding := cohortSeedFixture(t, time.Now().UTC())
 	ctx := t.Context()
 	first := binding
-	if err := owner.stageCohortSeed(ctx, first); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, owner.stageCohortSeed(ctx, first))
 	for i := 1; i < logCheckpointMaxCohorts; i++ {
 		binding.NodeName = fmt.Sprintf("cohort-%d", i)
 		binding.NodeUID = types.UID(fmt.Sprintf("node-uid-%d", i))
-		if err := owner.stageCohortSeed(ctx, binding); err != nil {
-			t.Fatalf("node %d could not stage independently: %v", i, err)
-		}
+		mustNoErr(t, owner.stageCohortSeed(ctx, binding))
 		raw, err := owner.readStagedCohortSeed(binding)
 		if _, decodeErr := decodeCohortSeed(raw, binding); err != nil || decodeErr != nil {
 			t.Fatalf("independent slot was not bound to node %d: read=%v decode=%v", i, err, decodeErr)
@@ -222,9 +194,7 @@ func TestLogCheckpointStagesOtherNodesWithAnExplicitStorageBound(t *testing.T) {
 	if err := owner.stageCohortSeed(ctx, binding); err == nil {
 		t.Fatal("unbounded seed storage")
 	}
-	if err := owner.stageCohortSeed(ctx, first); err != nil {
-		t.Fatalf("full storage stopped readback of an exact committed seed: %v", err)
-	}
+	mustNoErr(t, owner.stageCohortSeed(ctx, first))
 }
 
 type seedNodeLookup func() *corev1.Node
@@ -236,9 +206,7 @@ func (get seedNodeLookup) Get(context.Context, string, metav1.GetOptions) (*core
 func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 	now := time.Now().UTC()
 	lease, owner, state, binding := cohortSeedFixture(t, now)
-	if err := owner.stageCohortSeed(t.Context(), binding); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, owner.stageCohortSeed(t.Context(), binding))
 	empty := ""
 	const receiverUID types.UID = "reserved-receiver"
 	reservation := &coordinationv1.Lease{ObjectMeta: metav1.ObjectMeta{
@@ -249,9 +217,7 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 		t.Run(test, func(t *testing.T) {
 			api := &checkpointLeaseAPI{lease: reservation.DeepCopy(), revision: 1}
 			receiver, err := newLogCheckpoint(api, "system", reservation.Name)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			receiver.directory = t.TempDir()
 			ownerBackup := *owner
 			uid, calls := receiverUID, 0
@@ -264,16 +230,12 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 				api.updateErr = errors.New("disconnected before commit")
 			case "aliased volume":
 				receiver.directory = filepath.Join(owner.directory, "alias")
-				if err := os.Symlink(owner.directory, receiver.directory); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.Symlink(owner.directory, receiver.directory))
 			case "already owned":
 				holder := "different-collector"
 				api.lease.Spec.HolderIdentity = &holder
 			case "occupied disk":
-				if err := os.WriteFile(filepath.Join(receiver.directory, "positions-a.json"), []byte("different existing progress"), 0600); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(filepath.Join(receiver.directory, "positions-a.json"), []byte("different existing progress"), 0600))
 			}
 			nodes := seedNodeLookup(func() *corev1.Node {
 				calls++
@@ -290,15 +252,11 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 				}
 				if test == "CAS failure" {
 					api.updateErr = nil
-					if err := receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding); err != nil {
-						t.Fatalf("same seed cannot resume after failed CAS: %v", err)
-					}
+					mustNoErr(t, receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding))
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			rv := api.lease.ResourceVersion
 			if err := receiver.prepareCohortReceiver(t.Context(), &ownerBackup, nodes, uid, binding); err != nil || api.lease.ResourceVersion != rv {
 				t.Fatalf("idempotent preparation changed the reservation: %v", err)
@@ -307,9 +265,7 @@ func TestLogCheckpointCohortPreparationIsInertAndCASFenced(t *testing.T) {
 				t.Fatal("old binary's normal checkpoint decoder authorized the prepared pointer")
 			}
 			raw, err := receiver.readDiskCheckpoint(api.lease.Annotations[logCheckpointSeedPointerAnnotation])
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			decoded, err := decodeLogCheckpoint(string(raw))
 			if err != nil || !reflect.DeepEqual(decoded, state) {
 				t.Fatalf("wrong receiver positions: %v", err)
@@ -328,9 +284,7 @@ func TestLogCheckpointReceiverImportsExactBytesWithoutPredecessorVolume(t *testi
 	now := time.Now().UTC()
 	parentAPI, owner, original, binding := cohortSeedFixture(t, now)
 	seed, err := owner.makeCohortSeed(t.Context(), binding)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// Model a receiver on another node: only the live predecessor Lease
 	// and the transferred bytes are available here, not its volume.
 	owner.directory = ""
@@ -342,9 +296,7 @@ func TestLogCheckpointReceiverImportsExactBytesWithoutPredecessorVolume(t *testi
 	}
 	api := &checkpointLeaseAPI{lease: reservation, revision: 1}
 	receiver, err := newLogCheckpoint(api, "system", reservation.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receiver.directory = t.TempDir()
 	nodes := seedNodeLookup(func() *corev1.Node {
 		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
@@ -360,13 +312,9 @@ func TestLogCheckpointReceiverImportsExactBytesWithoutPredecessorVolume(t *testi
 		t.Fatal("racing predecessor authorized an import")
 	}
 	owner.client = parentAPI
-	if err := importSeed(seed); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, importSeed(seed))
 	raw, err := receiver.readDiskCheckpoint(api.lease.Annotations[logCheckpointSeedPointerAnnotation])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := decodeLogCheckpoint(string(raw))
 	if err != nil || !reflect.DeepEqual(original, got) {
 		t.Fatalf("cross-volume prepare did not preserve the checkpoint: %v", err)
@@ -390,9 +338,7 @@ func cohortSeedFixture(t *testing.T, now time.Time) (*checkpointLeaseAPI, *logCh
 	}
 	lease.lease.UID = "lease-identity"
 	legacy.lease.UID = lease.lease.UID
-	if err := legacy.save(t.Context(), state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, legacy.save(t.Context(), state, now, true))
 	owner := checkpointStore(t, lease)
 	owner.directory = t.TempDir()
 	if _, acquired, err = owner.acquire(t.Context(), now); err != nil || !acquired {
@@ -405,9 +351,7 @@ func cohortSeedFixture(t *testing.T, now time.Time) (*checkpointLeaseAPI, *logCh
 	state.ReplayFloor = now.Add(-15 * time.Minute).UnixNano()
 	state.ReplayFilter = make([]byte, logCheckpointFilterBytes)
 	logCheckpointMembership(state.ReplayFilter, logCheckpointKey("compacted-container"), true)
-	if err := owner.save(t.Context(), state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, owner.save(t.Context(), state, now, true))
 	binding := logCheckpointSeedBinding{
 		LeaseUID: lease.lease.UID, ResourceVersion: lease.lease.ResourceVersion,
 		Pointer: lease.lease.Annotations[logCheckpointPointerAnnotation], NodeName: "cohort-a", NodeUID: "node-identity",

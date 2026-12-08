@@ -49,17 +49,11 @@ func TestRejectedDNSCandidatePreservesServingLKG(t *testing.T) {
 			s := newService()
 			for index, version := range []string{"previous", "current"} {
 				address := []string{"192.0.2.1", "192.0.2.2"}[index]
-				if err := s.writeCache(cacheFile{Version: cacheFileVersion, CachedAt: now, ETag: version, Bundle: makeBundle(version, address, now)}); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.writeCache(cacheFile{Version: cacheFileVersion, CachedAt: now, ETag: version, Bundle: makeBundle(version, address, now)}))
 			}
-			if err := s.LoadCache(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.LoadCache())
 			before, err := os.ReadFile(cfg.CachePath)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if err := s.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "verify dns bundle") {
 				t.Fatalf("want candidate verification rejection, got %v", err)
 			}

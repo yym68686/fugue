@@ -64,9 +64,7 @@ func TestBuildKanikoJobObjectPushesToBuilderRegistryWhenConfigured(t *testing.T)
 			"fugue-fugue-registry.fugue-system.svc.cluster.local:5000",
 		),
 	})
-	if err != nil {
-		t.Fatalf("build kaniko job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	if got := podSpec["hostNetwork"]; got != true {
@@ -96,9 +94,7 @@ func TestBuilderJobsMapLogicalRegistryToConfiguredEndpoint(t *testing.T) {
 				} else {
 					job, err = buildNixpacksJobObject("platform", "build-demo", nixpacksBuildRequest{ImageRef: logical, DestinationImageRef: destination, RepoURL: "https://github.com/example/demo"})
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				pod := job["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 				var args []string
 				for _, c := range pod["containers"].([]map[string]any) {

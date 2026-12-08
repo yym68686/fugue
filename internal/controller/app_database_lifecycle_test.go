@@ -67,9 +67,7 @@ func TestManagedPostgresLifecycleDesiredAppDoesNotMutatePersistedSnapshot(t *tes
 	desired.Suspended = true
 
 	next, err := managedPostgresLifecycleDesiredApp(app, target, desired)
-	if err != nil {
-		t.Fatalf("prepare lifecycle desired app: %v", err)
-	}
+	mustNoErr(t, err)
 	if next.BackingServices[0].Spec.Postgres == nil || !next.BackingServices[0].Spec.Postgres.Suspended {
 		t.Fatalf("expected cloned service to be suspended, got %+v", next.BackingServices[0].Spec.Postgres)
 	}
@@ -120,9 +118,7 @@ func TestManagedPostgresLifecycleDesiredAppSupportsStandaloneBoundService(t *tes
 	desired.Suspended = true
 
 	next, err := managedPostgresLifecycleDesiredApp(app, target, desired)
-	if err != nil {
-		t.Fatalf("prepare standalone lifecycle app: %v", err)
-	}
+	mustNoErr(t, err)
 	if !next.BackingServices[0].Spec.Postgres.Suspended {
 		t.Fatal("expected exclusively bound standalone service to receive lifecycle intent")
 	}
@@ -521,9 +517,7 @@ func TestManagedPostgresLifecycleApplyUpdatesExistingClusterHibernationAnnotatio
 			if got := req.Header.Get("Content-Type"); got != "application/apply-patch+yaml" {
 				t.Fatalf("expected server-side apply content type, got %q", got)
 			}
-			if err := json.NewDecoder(req.Body).Decode(&applied); err != nil {
-				t.Fatalf("decode applied cluster: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&applied))
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(strings.NewReader(`{}`)),
@@ -553,9 +547,7 @@ func TestManagedPostgresLifecycleApplyUpdatesExistingClusterHibernationAnnotatio
 	}
 
 	backgroundCtx := withSkipExistingCloudNativePGWrites(context.Background())
-	if err := client.applyObject(managedPostgresLifecycleApplyContext(backgroundCtx), desired, nil); err != nil {
-		t.Fatalf("apply lifecycle cluster intent: %v", err)
-	}
+	mustNoErr(t, client.applyObject(managedPostgresLifecycleApplyContext(backgroundCtx), desired, nil))
 	if got, want := strings.Join(requests, "\n"), "GET "+path+"\nPATCH "+path; got != want {
 		t.Fatalf("expected existing cluster read and update, got %q", got)
 	}
@@ -647,9 +639,7 @@ func TestVerifyManagedPostgresLifecycleObservedStatusReadsTerminalManagedAppStat
 		"readyInstances":   0,
 		"desiredInstances": 1,
 	}}
-	if err := svc.verifyManagedPostgresLifecycleObservedStatus(context.Background(), app, "service_pg", true); err != nil {
-		t.Fatalf("expected terminal ManagedApp status to pass immediate verification: %v", err)
-	}
+	mustNoErr(t, svc.verifyManagedPostgresLifecycleObservedStatus(context.Background(), app, "service_pg", true))
 }
 
 func lifecycleControllerTestApp(suspended bool) model.App {

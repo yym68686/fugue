@@ -29,15 +29,11 @@ func TestHotInventoryPostgresReleasePolicyScopeSurvivesAllReadPaths(t *testing.T
 		a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
 			Scope: model.PlatformArtifactScope{Key: scope}, Generation: id, Content: map[string]any{"artifact_ids": []string{"child-" + scope}},
 			Metadata: map[string]string{"policy_generation": "shared-policy-generation"}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		refs = append(refs, inputarchive.HotReference{Kind: "artifact", ID: a.ID})
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	for _, indexed := range []bool{false, true} {
 		batch, err := resolveCompilerInputHotBatchWithIndex(t.Context(), tx, refs, nil, indexed)
@@ -96,9 +92,7 @@ func TestHotInventoryPostgresLedgerBatchPreservesScopesRollbackAndSnapshot(t *te
 			inputarchive.HotReference{Kind: "release", ID: fmt.Sprintf("release-ledger-%d", i)})
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	batchQueries := &hotInventoryQueryCounter{inputQueryer: tx}
 	start := time.Now()

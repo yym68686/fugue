@@ -10,9 +10,7 @@ import (
 func TestObjectStorageEnvSecretsArePrivateAndNeverOverwrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "connection.env")
 	env := map[string]string{"AWS_SECRET_ACCESS_KEY": "synthetic-secret", "S3_BUCKET": "private-bucket"}
-	if err := writePrivateObjectStorageEnv(path, env); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, writePrivateObjectStorageEnv(path, env))
 	stat, err := os.Stat(path)
 	if err != nil || stat.Mode().Perm() != 0600 {
 		t.Fatal("connection permissions must be 0600")

@@ -13,9 +13,7 @@ import (
 func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {
 	db, address, _ := hotInventoryTestDatabase(t)
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
-		if err := migrate(t.Context(), address); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, migrate(t.Context(), address))
 	}
 	s := &Store{db: db, databaseURL: address, dbReady: true}
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
@@ -27,19 +25,13 @@ func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {
 	digest, _ := platformconfig.RuntimeSnapshotDigest(original)
 	runtimeDigest, _ := platformconfig.RuntimeSnapshotDigest(runtime)
 	for range 2 {
-		if err := s.EnsurePlatformCompilerInputPairContext(t.Context(), original, digest, &runtime, runtimeDigest); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.EnsurePlatformCompilerInputPairContext(t.Context(), original, digest, &runtime, runtimeDigest))
 	}
 	assertSeparatedEquivalent(t, s, original, digest)
 	assertSeparatedEquivalent(t, s, runtime, runtimeDigest)
 	var first time.Time
-	if err := db.QueryRow(`SELECT registered_at FROM fugue_platform_input_audit_bindings WHERE original_digest=$1 AND runtime_digest=$2`, digest, runtimeDigest).Scan(&first); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnsurePlatformCompilerInputPairContext(t.Context(), original, digest, &runtime, runtimeDigest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT registered_at FROM fugue_platform_input_audit_bindings WHERE original_digest=$1 AND runtime_digest=$2`, digest, runtimeDigest).Scan(&first))
+	mustNoErr(t, s.EnsurePlatformCompilerInputPairContext(t.Context(), original, digest, &runtime, runtimeDigest))
 	var again time.Time
 	if err := db.QueryRow(`SELECT registered_at FROM fugue_platform_input_audit_bindings WHERE original_digest=$1`, digest).Scan(&again); err != nil || !again.Equal(first) {
 		t.Fatal("replay extended lifetime", err)
@@ -51,9 +43,7 @@ func TestCompilerInputPairPreservesAuditAndImmutableRegistration(t *testing.T) {
 	}
 	for _, days := range []int{0, 1, 30} {
 		plan, err := s.PlanCompilerInputAuditRetention(t.Context(), days)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if plan.ExecutionAuthorized || len(plan.Entries) != 1 {
 			t.Fatal("preview granted deletion", plan)
 		}

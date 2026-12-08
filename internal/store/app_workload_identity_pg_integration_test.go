@@ -10,18 +10,11 @@ import (
 
 func TestAppWorkloadIdentityPostgresPreservesAttributionAndTombstones(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "workloads", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "workloads", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "registry.example/worker:v1", Replicas: 1, Ports: []int{8080}, RuntimeID: model.DefaultManagedRuntimeID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, test := range []struct {
 		name, phase, currentRuntime string
 		desired, current            int
@@ -42,13 +35,9 @@ func TestAppWorkloadIdentityPostgresPreservesAttributionAndTombstones(t *testing
 			t.Fatal(err)
 		}
 		full, err := s.ListApps(tenant.ID, false)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		identities, _, err := s.ListAppWorkloadIdentitiesWithTiming(tenant.ID, false)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		type identity struct{ ID, TenantID, ProjectID, Name, DesiredRuntime, CurrentRuntime string }
 		project := func(apps []model.App) []identity {
 			result := []identity{}

@@ -11,9 +11,7 @@ import (
 
 func TestFirstDeployExecutionStartsPostgres(t *testing.T) {
 	db, err := sql.Open("pgx", testpostgres.Database(t, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	st := &Store{db: db, dbReady: true}
@@ -29,9 +27,7 @@ INSERT INTO fugue_release_steps VALUES
   ('visible-retried', 'image_import', 'running', '2026-11-19T09:10:00Z'),
   ('visible-next', 'deploy_apply', 'running', '2026-11-19T11:10:00Z'),
   ('hidden', 'deploy_apply', 'running', '2026-11-19T09:00:00Z');`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := st.FirstDeployExecutionStarts(context.Background(), []string{"visible-retried", "visible-next", "visible-no-evidence"})
 	if err != nil || len(got) != 2 ||
 		!got["visible-retried"].Equal(time.Date(2026, 11, 19, 10, 10, 5, 0, time.UTC)) ||

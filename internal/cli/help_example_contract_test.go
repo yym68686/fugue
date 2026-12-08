@@ -26,9 +26,7 @@ func TestDocumentedCommandExamplesParseWithoutExecution(t *testing.T) {
 				}
 				commandRoot := newCLI(&bytes.Buffer{}, &bytes.Buffer{}).newRootCommand()
 				cmd, remaining, err := commandRoot.Find(words)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if err = cmd.ParseFlags(remaining); err != nil {
 					t.Fatal(err)
 				}

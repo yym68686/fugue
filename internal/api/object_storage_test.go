@@ -18,9 +18,6 @@ import (
 
 func TestObjectStorageBusyIsRetryableWithoutExecutingMutation(t *testing.T) {
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	srv := NewServer(db, auth.New(db, ""), nil, ServerConfig{})
 	acquired, err := db.WithAdvisoryLock(context.Background(), objectStorageLock, func() error {
 		rec := httptest.NewRecorder()
@@ -28,9 +25,7 @@ func TestObjectStorageBusyIsRetryableWithoutExecutingMutation(t *testing.T) {
 		called := false
 		srv.objectStorageRun(rec, req, func() error { called = true; return nil })
 		var result httpx.ErrorResponse
-		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &result))
 		if called || rec.Code != http.StatusConflict || result.Code != "object_storage_busy" || !result.Retryable || rec.Header().Get("Retry-After") != "1" {
 			t.Fatalf("unexpected busy response: called=%t status=%d body=%s headers=%v", called, rec.Code, rec.Body.String(), rec.Header())
 		}
@@ -59,18 +54,13 @@ func TestObjectStorageIsolationAndRetryableCredentialLifecycle(t *testing.T) {
 	t.Setenv("FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY", "synthetic-object-storage-test-encryption-key")
 	statePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	db := newStoreTestDatabase(t, statePath)
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := db.CreateTenant("Storage owner")
 	other, _ := db.CreateTenant("Other owner")
 	project, _ := db.CreateProject(tenant.ID, "analysis", "")
 	otherProject, _ := db.CreateProject(other.ID, "other", "")
 	runtime, _, _ := db.CreateRuntime(tenant.ID, "runtime", model.RuntimeTypeManagedOwned, "", nil)
 	app, err := db.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "example/worker:latest", RuntimeID: runtime.ID, Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, admin, _ := db.CreateAPIKey(tenant.ID, "admin", []string{"platform.admin"})
 	_, owner, _ := db.CreateAPIKey(tenant.ID, "storage", []string{"storage.admin"})
 	_, reader, _ := db.CreateAPIKey(tenant.ID, "reader", []string{"storage.read"})

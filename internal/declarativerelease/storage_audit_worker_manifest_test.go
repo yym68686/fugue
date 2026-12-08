@@ -10,13 +10,9 @@ import (
 
 func TestStorageAuditWorkerManifestDoesNotInheritAPIPrivileges(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/storage-audit-worker/resources.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(set.Items) != 1 || set.Items[0]["kind"] != "Deployment" {
 		t.Fatal("storage audit deploy must not install additional resources or privileges")
 	}
@@ -45,9 +41,7 @@ func TestStorageAuditWorkerManifestDoesNotInheritAPIPrivileges(t *testing.T) {
 	}
 
 	raw, err = os.ReadFile("../../deploy/environments/production/observability/scrape-policy.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var policy struct {
 		Jobs []struct {
 			Job    string `json:"job_name"`

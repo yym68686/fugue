@@ -20,14 +20,10 @@ func compileInputFixture(t *testing.T, retain bool) (*PersistentGroupStore, stri
 	group := "edge-group-neutral"
 	now := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
 	s, err := OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{RetainCompileInputs: retain, CompileInputKeyringDir: compileInputTestKeys(t, group)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(group, "a", "epoch-a", "inventory-original", false)
 	inventory.ObservedAt = now
-	if err := s.StoreGroupInventoryCAS(t.Context(), group, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.StoreGroupInventoryCAS(t.Context(), group, 0, inventory))
 	return s, group, now, routeIntentFixture()
 }
 
@@ -39,9 +35,7 @@ func compileInputTestKeys(t *testing.T, group string) string {
 func compileInputRun(t *testing.T, s *PersistentGroupStore, group string, now time.Time, intent model.EdgeRouteIntentSnapshot) GroupShadowBatch {
 	t.Helper()
 	batch, err := (GroupShadowCompiler{Inventory: s, Ledger: s, Now: func() time.Time { return now }, InventoryMaxAge: time.Minute}).Reconcile(t.Context(), intent, []string{group})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return batch
 }
 
@@ -64,9 +58,7 @@ func TestGroupCompileInputOriginalCASRestartAndCompaction(t *testing.T) {
 	inventory.Sequence++
 	inventory.Generation = "inventory-next"
 	inventory.ObservedAt = now.Add(time.Hour)
-	if err := s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory))
 	intent.Generation = "intent-next"
 	intent.Routes[0].Generation = "route-next"
 	if b := compileInputRun(t, s, group, now.Add(time.Hour), intent); b.Succeeded != 1 {
@@ -81,13 +73,9 @@ func TestGroupCompileInputOriginalCASRestartAndCompaction(t *testing.T) {
 	state.Ledger[0].Bundle = nil
 	state.Ledger[0].BundleArchived = true
 	state.Revision++
-	if err := s.writeGroupState(path, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeGroupState(path, state))
 	restarted, err := OpenPersistentGroupStore(s.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state, err = restarted.readGroupState(path, group)
 	if err != nil || !sameGroupCompileValue(state.RetentionInputs[0], original) || validateGroupCompileInputs(state) != nil {
 		t.Fatal("restart lost source or replay used current clock", err)
@@ -120,9 +108,7 @@ func TestGroupCompileInputNoLegacyBackfillOrJSONWitness(t *testing.T) {
 		t.Fatal("default writer changed durable format")
 	}
 	upgraded, err := OpenPersistentGroupStoreWithOptions(s.root, PersistentGroupStoreOptions{RetainCompileInputs: true, CompileInputKeyringDir: s.compileInputKeyringDir})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// An unchanged successful head is returned without inventing old input.
 	compileInputRun(t, upgraded, group, now, intent)
 	state, _ = upgraded.readGroupState(s.groupStatePath(group), group)
@@ -252,9 +238,7 @@ func TestGroupCompileInputCASBindsOriginalHeartbeatNotOnlySemanticHash(t *testin
 	digest := groupInventorySemanticDigest(inventory)
 	inventory.Sequence++
 	inventory.ObservedAt = now.Add(time.Second)
-	if err := s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory))
 	if groupInventorySemanticDigest(inventory) != digest {
 		t.Fatal("fixture must change only nonsemantic heartbeat fields")
 	}
@@ -271,9 +255,7 @@ func TestGroupCompileInputReplaysAuthenticatedBootstrapProducer(t *testing.T) {
 	group := "cell-original-test"
 	now := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
 	s, err := OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{RetainCompileInputs: true, CompileInputKeyringDir: compileInputTestKeys(t, group)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	h := authorityInventoryHeartbeatFixture(group, "node-neutral", 0, 1, now, "compile-original-bootstrap-01")
 	serving := false
 	instance := &h.Inventory.Instances[0]

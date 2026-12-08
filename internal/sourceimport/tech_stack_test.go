@@ -29,12 +29,8 @@ func TestDetectPrimaryTechStackWalksUpFromStaticOutputDir(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "dist"), 0o755); err != nil {
-		t.Fatalf("mkdir dist: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "dist", "index.html"), []byte("<html></html>"), 0o644); err != nil {
-		t.Fatalf("write index.html: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "dist"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "dist", "index.html"), []byte("<html></html>"), 0o644))
 	if err := os.WriteFile(filepath.Join(repoDir, "package.json"), []byte(`{
   "dependencies": {
     "next": "15.0.0",
@@ -53,9 +49,7 @@ func TestDetectPrimaryTechStackRecognizesPythonSourceWithoutManifest(t *testing.
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("print('hello')\n"), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("print('hello')\n"), 0o644))
 
 	if got := detectPrimaryTechStack(repoDir, "."); got != "python" {
 		t.Fatalf("expected python stack, got %q", got)

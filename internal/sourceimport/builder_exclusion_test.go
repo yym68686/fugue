@@ -11,9 +11,7 @@ func TestBuilderExplicitExclusionOverridesSharedFallback(t *testing.T) {
 	t.Parallel()
 	policy := defaultBuilderPodPolicy()
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, key := range []string{runtime.BuildNodeLabelKey, runtime.BuilderRoleLabelKey, "example.test/build-permission"} {
 		t.Run(key, func(t *testing.T) {
 			current := policy

@@ -17,9 +17,7 @@ func cellRouteCompileFixture(t *testing.T) CompileRequest {
 	r.Policy.TLSReadiness = &ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxProbes: 4096, MaxConcurrency: 8}
 	r.Policy.RouteConstraints = []RoutePolicyConstraint{{ID: "dns-constraint", Hostname: "app.example.test", EdgeGroupID: "cell-other", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: 2}}
 	topology, err := TrafficConsumerTopologyFromIntent(r.Intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r.Policy.ConsumerTopologyDigest, _ = Digest(topology)
 	return r
 }
@@ -28,9 +26,7 @@ func TestCellRoutePublicationOwnsOnlyRouteTLSAndPreservesDNSConstraints(t *testi
 	r := cellRouteCompileFixture(t)
 	before, _ := json.Marshal(r)
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent := BuildReleaseSetArtifact(compiled.ReleaseSet, []string{"route", "tls"}, time.Now())
 	parent.ScopeKey = parent.Scope.Key
 	kinds, err := ValidateReleaseComposition(parent)
@@ -83,9 +79,7 @@ func TestCellRoutePublicationRejectsImplicitRolesAndDNSOwnership(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			parent := BuildReleaseSetArtifact(compiled.ReleaseSet, []string{"route", "tls"}, time.Now())
 			parent.ScopeKey = parent.Scope.Key
 			switch scenario {

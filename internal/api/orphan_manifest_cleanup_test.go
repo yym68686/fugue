@@ -110,13 +110,8 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 			}))
 			defer fake.Close()
 			db := newStoreTestDatabase(t, "")
-			if err := db.Init(); err != nil {
-				t.Fatal(err)
-			}
 			backend, err := db.CreateBackupBackend(model.BackupBackend{Name: "cleanup-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: fake.URL, Prefix: "backup-root", Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "test-secret"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			finished := time.Now().Add(-48 * time.Hour).UTC()
 			if mode == "recent" {
 				finished = time.Now().UTC()
@@ -144,9 +139,7 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 			s := NewServer(db, auth.New(db, "bootstrap-test"), nil, ServerConfig{})
 			request := orphanManifestCleanupRequest{RunID: run.ID, ObjectKey: physicalKey}
 			preview, err := s.inspectOrphanManifest(context.Background(), request)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			wantDelete := mode == "safe" || mode == "changed-etag" || mode == "changed-before-delete"
 			if preview.CanDelete != wantDelete || deleted != 0 {
 				t.Fatalf("preview=%+v deletions=%d", preview, deleted)
@@ -173,9 +166,6 @@ func TestOrphanManifestCleanupSafetyFlow(t *testing.T) {
 
 func TestOrphanManifestCleanupRequiresPlatformAdmin(t *testing.T) {
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := db.CreateTenant("test")
 	_, token, _ := db.CreateAPIKey(tenant.ID, "storage-admin", []string{"storage.admin"})
 	s := NewServer(db, auth.New(db, ""), nil, ServerConfig{})
@@ -183,9 +173,7 @@ func TestOrphanManifestCleanupRequiresPlatformAdmin(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body)
-	}
+	mustStatus(t, rec, http.StatusForbidden)
 }
 
 func TestInspectOrphanLonghornRemoteBlocksCompletedBackup(t *testing.T) {
@@ -258,9 +246,7 @@ func TestOrphanLonghornRepositoryRequiresVerifiedAbsence(t *testing.T) {
 			}))
 			defer fake.Close()
 			backend, err := newDataObjectBackend(model.DataBackend{Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: fake.URL, Prefix: "backup-root", Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "test-secret"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			manifest := model.BackupManifest{Kind: model.BackupArtifactKindLonghornSnapshot, Metadata: map[string]string{
 				"volume_name": "volume-test", "longhorn_backup_name": "backup-test",
 				"backup_target_url":   "s3://bucket@auto/backup-root/longhorn",

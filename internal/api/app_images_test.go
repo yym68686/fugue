@@ -43,10 +43,7 @@ func TestHandleGetAppImagesReturnsCurrentAndHistoricalVersions(t *testing.T) {
 
 	_, server, apiKey, _, project, app, _, oldImageRef, newImageRef, _ := setupAppImagesTestServer(t)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -149,10 +146,7 @@ func TestHandleGetAppImagesUsesRuntimeImageLocationEvidence(t *testing.T) {
 		t.Fatalf("upsert image location: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -190,10 +184,7 @@ func TestHandleListProjectImageUsageReturnsProjectSummary(t *testing.T) {
 
 	_, server, apiKey, _, project, app, _, _, _, _ := setupAppImagesTestServer(t)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
 
 	var response projectImageUsageResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -353,15 +344,9 @@ func TestHandleListProjectImageUsageCachesRegistryFanout(t *testing.T) {
 
 	_, server, apiKey, _, _, _, fakeRegistry, _, _, _ := setupAppImagesTestServer(t)
 
-	first := performJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil)
-	if first.Code != http.StatusOK {
-		t.Fatalf("expected first status %d, got %d body=%s", http.StatusOK, first.Code, first.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
 
-	second := performJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil)
-	if second.Code != http.StatusOK {
-		t.Fatalf("expected second status %d, got %d body=%s", http.StatusOK, second.Code, second.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
 
 	if got := fakeRegistry.inspectCalls.Load(); got != 2 {
 		t.Fatalf("expected cached project image usage to inspect two images once, got %d calls", got)
@@ -431,10 +416,7 @@ func TestHandleListProjectImageUsageUsesDistributedCacheInventory(t *testing.T) 
 		t.Fatalf("upsert distributed image location: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
 	var response projectImageUsageResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.ImageStoreMode != projectImageUsageModeDistributed {
@@ -487,10 +469,7 @@ func TestHandleGetAppImagesUsesDistributedCacheInventory(t *testing.T) {
 		t.Fatalf("upsert distributed image location: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 || response.Versions[0].ImageRef != newImageRef {
@@ -571,10 +550,7 @@ func TestHandleGetAppImagesUsesKnownDigestEvidenceAcrossCacheNodes(t *testing.T)
 		t.Fatalf("upsert complete cache inventory: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 || response.Versions[0].Digest != digest {
@@ -641,13 +617,9 @@ func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingInc
 			"last_seen_at":         now,
 			"present":              true,
 		})
-		if err != nil {
-			t.Fatalf("encode incomplete manifest: %v", err)
-		}
+		mustNoErr(t, err)
 		var manifest model.ImageCacheManifest
-		if err := json.Unmarshal(raw, &manifest); err != nil {
-			t.Fatalf("decode incomplete manifest: %v", err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &manifest))
 		nodeID := "node-incomplete-" + string(rune('a'+index))
 		if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
 			NodeID:          nodeID,
@@ -658,10 +630,7 @@ func TestHandleGetAppImagesMapsSortedUniqueGraphFailureReasonsWithoutCountingInc
 		}
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 {
@@ -719,10 +688,7 @@ func TestHandleGetAppImagesReportsDigestConflictAgainstKnownCanonicalDigest(t *t
 		}
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 {
@@ -756,10 +722,7 @@ func TestHandleGetAppImagesDoesNotCountModelMetadataWithoutFreshPhysicalEvidence
 		t.Fatalf("upsert distributed image metadata: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 || !response.Versions[0].Current {
@@ -798,10 +761,7 @@ func TestHandleGetAppImagesReportsMissingBlobSizeEvidence(t *testing.T) {
 		t.Fatalf("upsert manifest-only cache inventory: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 {
@@ -842,10 +802,7 @@ func TestHandleGetAppImagesRejectsConflictingCompleteSizesForSameDigest(t *testi
 		}
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 {
@@ -898,10 +855,7 @@ func TestHandleGetAppImagesRejectsConflictingUnpinnedTagSizes(t *testing.T) {
 		}
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 {
@@ -937,10 +891,7 @@ func TestHandleGetAppImagesIgnoresStaleDistributedLocationEvidence(t *testing.T)
 		t.Fatalf("upsert stale image location: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/images", apiKey, nil, http.StatusOK)
 	var response appImageInventoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Versions) != 1 || !response.Versions[0].Current {
@@ -959,10 +910,7 @@ func TestHandleListProjectImageUsageDoesNotSerializeNullProjectsWhenDistributedE
 
 	_, server, apiKey, _, _, _, _, _, _, _ := setupAppImagesTestServer(t)
 	server.imageStoreMode = "distributed"
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/projects/image-usage", apiKey, nil, http.StatusOK)
 	var raw map[string]any
 	mustDecodeJSON(t, recorder, &raw)
 	projects, ok := raw["projects"].([]any)
@@ -992,17 +940,12 @@ func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
 		server.billingImageStorageRefresh.Wait()
 	})
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil, http.StatusOK)
 
 	deadline := time.Now().Add(time.Second)
 	for {
 		summary, err := stateStore.GetTenantBillingSummary(tenant.ID)
-		if err != nil {
-			t.Fatalf("reload billing summary: %v", err)
-		}
+		mustNoErr(t, err)
 		if summary.ManagedCommitted.StorageGibibytes == 1 {
 			break
 		}
@@ -1012,10 +955,7 @@ func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected refreshed status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Billing model.TenantBillingSummary `json:"billing"`
@@ -1038,9 +978,7 @@ func TestHandleGetBillingCountsManagedImageInventoryStorage(t *testing.T) {
 	}
 
 	summary, err := stateStore.GetTenantBillingSummary(tenant.ID)
-	if err != nil {
-		t.Fatalf("reload billing summary: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := summary.ManagedCommitted.StorageGibibytes; got != 1 {
 		t.Fatalf("expected synced store billing summary to retain 1 GiB image storage, got %d", got)
 	}
@@ -1054,17 +992,13 @@ func TestHandleRedeployAppImageQueuesHistoricalDeploy(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/redeploy", apiKey, map[string]any{
 		"image_ref": oldImageRef,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response appImageRedeployResponse
 	mustDecodeJSON(t, recorder, &response)
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.Type != model.OperationTypeDeploy {
 		t.Fatalf("expected deploy operation, got %#v", op)
 	}
@@ -1090,24 +1024,18 @@ func TestHandleRedeployAppImageRejectsUnsafePlans(t *testing.T) {
 		{model.AppSpecSHA256(model.AppSpec{}), digest},
 	} {
 		body, err := json.Marshal(map[string]string{"image_ref": oldImageRef, "expected_digest": tc.digest})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		recorder := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, target, bytes.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 		req.Header.Set("If-Match", `"`+tc.hash+`"`)
 		server.Handler().ServeHTTP(recorder, req)
-		if recorder.Code != http.StatusPreconditionFailed {
-			t.Fatalf("stale plan returned %d: %s", recorder.Code, recorder.Body)
-		}
+		mustStatus(t, recorder, http.StatusPreconditionFailed)
 	}
 	zero := 0
 	scale, err := s.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeScale, DesiredReplicas: &zero})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stopped := cloneAppSpec(app.Spec)
 	stopped.Replicas = 0
 	if _, err := s.CompleteManagedOperationWithResult(scale.ID, "", "stopped", &stopped, nil); err != nil {
@@ -1143,9 +1071,7 @@ func TestHandleDeleteAppImageBlocksWhenLiveReferenceScanIncomplete(t *testing.T)
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/delete", apiKey, map[string]any{
 		"image_ref": oldImageRef,
 	})
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusConflict)
 
 	if len(fakeRegistry.deleted) != 0 {
 		t.Fatalf("deleted image despite incomplete live reference scan: %#v", fakeRegistry.deleted)
@@ -1164,9 +1090,7 @@ func TestHandleDeleteAppImageBlocksBeforeRegistryGCWhenLiveReferenceScanIncomple
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/images/delete", apiKey, map[string]any{
 		"image_ref": oldImageRef,
 	})
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadGateway, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusConflict)
 
 	var response struct {
 		Error string `json:"error"`
@@ -1233,22 +1157,10 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Images Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "gallery", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.deploy", "app.write", "app.delete"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Images Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "gallery", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.deploy", "app.write", "app.delete"})
 
 	const (
 		pushBase       = "registry.push.example"
@@ -1286,9 +1198,7 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	oldDeployOp, err := s.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
@@ -1299,9 +1209,7 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 		DesiredSpec:     &oldSpec,
 		DesiredSource:   &oldSource,
 	})
-	if err != nil {
-		t.Fatalf("create old deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
 		t.Fatalf("complete old deploy operation: %v", err)
 	}
@@ -1321,17 +1229,13 @@ func setupAppImagesTestServer(t *testing.T) (*store.Store, *Server, string, mode
 		DesiredSpec:     &newSpec,
 		DesiredSource:   &newSource,
 	})
-	if err != nil {
-		t.Fatalf("create new deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperationWithResult(newDeployOp.ID, "/tmp/new.yaml", "new deployed", &newSpec, &newSource); err != nil {
 		t.Fatalf("complete new deploy operation: %v", err)
 	}
 
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("reload app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ControlPlaneNamespace:       "fugue-system",

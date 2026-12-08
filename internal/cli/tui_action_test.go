@@ -43,9 +43,7 @@ func TestTUIUnknownSubmissionRecoversReadOnly(t *testing.T) {
 	plan := tui.Plan{ID: "plan-a", Request: tui.ActionRequest{Target: tui.Target{Kind: "app", ID: "app-a", Name: "Sample"}, Action: "restart"}, Precondition: strings.Repeat("a", 64), ExpiresAt: time.Now().Add(time.Minute)}
 	p := &tuiProvider{client: &Client{baseURL: server.URL, httpClient: server.Client()}, plans: map[string]tui.Plan{plan.ID: plan}}
 	journal := t.TempDir()
-	if err := p.loadReceipts(journal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, p.loadReceipts(journal))
 	if _, err := p.Execute(context.Background(), plan); err == nil {
 		t.Fatal("disconnected response treated as success")
 	}
@@ -53,16 +51,12 @@ func TestTUIUnknownSubmissionRecoversReadOnly(t *testing.T) {
 		t.Fatal("new mutation allowed while previous result unknown")
 	}
 	reopened := &tuiProvider{client: p.client}
-	if err := reopened.loadReceipts(journal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, reopened.loadReceipts(journal))
 	p = reopened
 	recovery := plan.Request
 	recovery.Action = "recover"
 	saved, err := p.Plan(context.Background(), recovery)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, err := p.Execute(context.Background(), saved)
 	if err != nil || receipt.Operation.ID != "op-a" || writes.Load() != 1 {
 		t.Fatalf("recovery = %+v err=%v writes=%d", receipt, err, writes.Load())

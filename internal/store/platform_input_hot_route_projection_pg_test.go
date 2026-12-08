@@ -19,9 +19,7 @@ const hotRouteTestTextSource = ` CROSS JOIN LATERAL (SELECT content_json::text A
 func TestHotRouteReadProjectionPostgresMatchesFullSource(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit='0'`); err != nil {
 		t.Fatal(err)
@@ -108,9 +106,7 @@ func TestHotRouteReadProjectionPostgresMeasuresTransport(t *testing.T) {
 			var want inputarchive.HotNode
 			for _, projected := range []bool{false, true} {
 				tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err = tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit='0'; SET LOCAL jit=off`); err != nil {
 					t.Fatal(err)
 				}

@@ -42,9 +42,7 @@ func TestCompilerInputAnchoredBlocksPostgresOldReader(t *testing.T) {
 	})
 	snapshot := separatedFixture(t)
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
 		t.Fatal(err)
 	}

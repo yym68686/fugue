@@ -33,13 +33,9 @@ func TestSingleReleaseIgnoresUnusedStickyConsumerRequirement(t *testing.T) {
 func compiledReleaseRoutes(t *testing.T, result CompileResult) []CompiledRoute {
 	t.Helper()
 	raw, err := json.Marshal(result.RouteArtifact.Content["routes"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var routes []CompiledRoute
-	if err := json.Unmarshal(raw, &routes); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &routes))
 	return routes
 }
 
@@ -47,9 +43,7 @@ func TestReleaseCompilerSeparatesPolicyFromAvailability(t *testing.T) {
 	request := releaseCompileFixture()
 	before, _ := json.Marshal(request)
 	ready, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	routes := compiledReleaseRoutes(t, ready)
 	if len(routes[0].Upstreams) != 2 || routes[0].Upstreams[0].Weight != 80 || routes[0].Upstreams[1].Weight != 20 || routes[0].Upstreams[1].RuntimeID != "runtime-candidate" {
 		t.Fatalf("unexpected targets: %+v", routes)
@@ -61,17 +55,13 @@ func TestReleaseCompilerSeparatesPolicyFromAvailability(t *testing.T) {
 	request.RuntimeSnapshot.Releases[0], request.RuntimeSnapshot.Releases[1] = request.RuntimeSnapshot.Releases[1], request.RuntimeSnapshot.Releases[0]
 	request.CreatedAt = time.Now().Add(24 * time.Hour)
 	replay, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(ready.RouteArtifact.Content, replay.RouteArtifact.Content) {
 		t.Fatal("wall clock or observation order changed artifact")
 	}
 	request.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	fallback, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	routes = compiledReleaseRoutes(t, fallback)
 	if len(routes[0].Upstreams) != 1 || routes[0].Upstreams[0].ReleaseID != "stable" || routes[0].Upstreams[0].Weight != 100 {
 		t.Fatalf("bad fallback: %+v", routes)
@@ -142,9 +132,7 @@ func TestReleaseCompilerHonorsDisableAndMode(t *testing.T) {
 		r := releaseCompileFixture()
 		r.Policy.TrafficConstraints[0].Mode = mode
 		compiled, err := Compile(r)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		upstreams := compiledReleaseRoutes(t, compiled)[0].Upstreams
 		if len(upstreams) != 1 || upstreams[0].Weight != 100 {
 			t.Fatalf("mode %s: %+v", mode, upstreams)
@@ -160,9 +148,7 @@ func TestReleaseCompilerHonorsDisableAndMode(t *testing.T) {
 		r := releaseCompileFixture()
 		mutate(&r)
 		compiled, err := Compile(r)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if len(compiledReleaseRoutes(t, compiled)[0].Upstreams) != 0 {
 			t.Fatal("release revived disabled or unavailable route")
 		}

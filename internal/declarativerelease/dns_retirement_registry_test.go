@@ -12,24 +12,16 @@ func TestRetiredDNSExecutorsCannotBeSelectedByActiveCodeReleases(t *testing.T) {
 	read := func(path string) []byte {
 		t.Helper()
 		raw, err := os.ReadFile("../../" + path)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return raw
 	}
 	active, err := DecodeRegistry(bytes.NewReader(read("deploy/releases/components.json")))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	retired, err := DecodeRegistry(bytes.NewReader(read("deploy/releases/retired-dns-components.json")))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	const retirement = "deploy/environments/production/dns-slot-retirement/"
 	history, err := filepath.Glob("../../" + retirement + "history/*.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	declarations := []string{retirement + "intent.json"}
 	for _, path := range history {
 		declarations = append(declarations, retirement+"history/"+filepath.Base(path))
@@ -44,9 +36,7 @@ func TestRetiredDNSExecutorsCannotBeSelectedByActiveCodeReleases(t *testing.T) {
 				Name string `json:"name"`
 			} `json:"workloads"`
 		}
-		if err := json.Unmarshal(read(path), &declaration); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(read(path), &declaration))
 		if declaration.Schema != "fugue.dns-slot-retirement/v1" || declaration.Generation <= 0 ||
 			generations[declaration.Generation] || len(declaration.Workloads) == 0 {
 			t.Fatal("invalid or repeated DNS retirement declaration", path)

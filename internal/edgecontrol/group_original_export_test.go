@@ -18,9 +18,7 @@ import (
 func TestGroupOriginalExportScansLargeStateWithoutExportingUnselectedBodies(t *testing.T) {
 	s, signer, group, _ := originalExportFixture(t)
 	state, err := s.readGroupState(s.groupStatePath(group), group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	keys := originalExportKeys(t, group, state.Published.Bundle.KeyID, signer.keys[group])
 	generation := state.Published.Bundle.Generation
 	entry := state.Ledger[0]
@@ -35,21 +33,15 @@ func TestGroupOriginalExportScansLargeStateWithoutExportingUnselectedBodies(t *t
 	}
 	state.Digest = persistentGroupStateDigest(state)
 	raw, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(raw) <= groupOriginalRecordBytes || len(raw) > groupOriginalBatchBytes {
 		t.Fatal("fixture did not cross the whole-file bound", len(raw))
 	}
 	path := filepath.Join(s.root, "large-original.json")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 	beforeFiles, _ := os.ReadDir(s.root)
 	out, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{generation, "not-present"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if out.StateDigest != state.Digest || out.EncodedBytes != int64(len(raw)) || out.DecodedBytes != int64(len(raw)) || out.ShadowEntries != 9000 || !out.ChecksumVerified ||
 		out.StateContentsValidated || out.AdmissionAuthenticated || out.DependencyClosure || len(out.Generations[0].Shadow) != 1 || len(out.Generations[0].Publications) != 1 ||
 		len(out.Generations[0].SignedBodies) != 2 || !out.Generations[0].SignedBodies[0].SignatureVerified || !reflect.DeepEqual(out.Generations[0].SignedBodies[0].PublicationSequences, []uint64{1}) || len(out.Generations[0].SignedBodies[1].PublicationSequences) != 0 || len(out.Generations[1].Shadow) != 0 {
@@ -71,9 +63,7 @@ func TestGroupOriginalExportScansLargeStateWithoutExportingUnselectedBodies(t *t
 	z := gzip.NewWriter(&zipped)
 	_, _ = z.Write(raw)
 	_ = z.Close()
-	if err := os.WriteFile(path, zipped.Bytes(), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, zipped.Bytes(), 0o600))
 	compressed, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{generation, "not-present"})
 	if err != nil || compressed.StateDigest != out.StateDigest || compressed.DecodedBytes != out.DecodedBytes || compressed.EncodedBytes != int64(zipped.Len()) || !reflect.DeepEqual(compressed.Generations, out.Generations) {
 		t.Fatal("compressed scan changed original evidence", err)
@@ -94,13 +84,9 @@ func TestGroupOriginalExportRetainsMissingHistoricalWitnessAndCurrentRevocation(
 	state.Ledger[0].Bundle = nil
 	state.Ledger[0].BundleArchived = true
 	state.Revision++
-	if err := s.writeGroupState(path, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeGroupState(path, state))
 	out, err := ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{old.Published.Bundle.Generation})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	g := out.Generations[0]
 	if len(g.Publications) != 2 || len(g.SignedBodies) != 1 || !reflect.DeepEqual(g.SignedBodies[0].PublicationSequences, []uint64{state.Published.PublicationSequence}) || g.Shadow[0].Bundle != nil || !g.Shadow[0].BundleArchived || len(g.CompileInputs) != 0 {
 		t.Fatal("refresh invented original publication or compile source")
@@ -114,18 +100,14 @@ func TestGroupOriginalExportRetainsMissingHistoricalWitnessAndCurrentRevocation(
 	f.Generation++
 	f.Group.RevokedKeyIDs = []string{f.Group.PrimaryKeyID}
 	raw, _ = json.Marshal(f)
-	if err := os.WriteFile(keyPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(keyPath, raw, 0o600))
 	// Keep a non-revoked primary while revoking the original issuance key.
 	f.Group.PreviousKeyID = f.Group.PrimaryKeyID
 	f.Group.PreviousKey = f.Group.PrimaryKey
 	f.Group.PrimaryKeyID = "new-key"
 	f.Group.PrimaryKey = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x44}, 32))
 	raw, _ = json.Marshal(f)
-	if err := os.WriteFile(keyPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(keyPath, raw, 0o600))
 	out, err = ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{old.Published.Bundle.Generation})
 	if err != nil || out.Generations[0].SignedBodies[0].SignatureVerified {
 		t.Fatal("current revocation bypassed", err)
@@ -181,26 +163,18 @@ func TestGroupOriginalExportRefusesCorruptionAndNoPartialReport(t *testing.T) {
 				cancel()
 			case "symlink":
 				p := filepath.Join(s.root, "link")
-				if err := os.Symlink(path, p); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.Symlink(path, p))
 				path = p
 			case "fifo":
 				path = filepath.Join(s.root, "fifo")
-				if err := syscall.Mkfifo(path, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, syscall.Mkfifo(path, 0o600))
 			case "public-file":
-				if err := os.Chmod(path, 0o644); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.Chmod(path, 0o644))
 			case "repeated-selection":
 				generations = append(generations, generations[0])
 			}
 			if mode != "symlink" && mode != "fifo" && mode != "public-file" {
-				if err := os.WriteFile(path, raw, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(path, raw, 0o600))
 			}
 			out, err := ExportGroupOriginalEvidence(ctx, path, group, keys, generations)
 			if err == nil || !reflect.DeepEqual(out, GroupOriginalExport{}) {
@@ -216,9 +190,7 @@ func TestGroupOriginalExportRejectsReboundPublicationAndInvalidSignature(t *test
 			s, signer, group, _ := originalExportFixture(t)
 			path := s.groupStatePath(group)
 			state, err := s.readGroupState(path, group)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			keys := originalExportKeys(t, group, state.Published.Bundle.KeyID, signer.keys[group])
 			generation := state.Published.Bundle.Generation
 			state.Candidate, state.CandidateHistory = nil, nil
@@ -262,8 +234,6 @@ func originalExportKeys(t *testing.T, group, keyID string, key []byte) string {
 	keys := groupBundleSigningKeyringFile{Schema: GroupBundleSigningKeyringSchemaV1, Generation: 7,
 		Group: groupBundleSigningKey{GroupID: group, PrimaryKeyID: keyID, PrimaryKey: base64.RawURLEncoding.EncodeToString(key)}}
 	raw, _ := json.Marshal(keys)
-	if err := os.WriteFile(filepath.Join(dir, group+".json"), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, group+".json"), raw, 0o600))
 	return dir
 }

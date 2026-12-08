@@ -101,9 +101,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 			cfg := config.DNSConfig{APIURL: api.URL, DNSNodeID: "dns-a", EdgeGroupID: group, Zone: "example.test",
 				CachePath: filepath.Join(t.TempDir(), "cache"), BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}
 			tokenFile := cfg.CachePath + ".token"
-			if err := os.WriteFile(tokenFile, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(tokenFile, []byte("pod-token"), 0600))
 			s := NewService(cfg, nil)
 			s.PlatformTokenFile = tokenFile
 			p, routeID, err := s.verifyDNSServingRelease(parent, candidate)
@@ -191,14 +189,10 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 				return
 			}
 			udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer udp.Close()
 			tcp, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tcp.Close()
 			s.Config.UDPAddr, s.Config.TCPAddr = udp.LocalAddr().String(), tcp.Addr().String()
 			udpServer, tcpServer := &dns.Server{PacketConn: udp, Handler: s}, &dns.Server{Listener: tcp, Handler: s}
@@ -223,9 +217,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 			if renewal {
 				aged := *st
 				aged.record.AppliedAt = time.Now().Add(-time.Duration(p.Policy.MaxStaleSeconds+10) * time.Second)
-				if err := s.signDNSCheckpoint(&aged.record); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.signDNSCheckpoint(&aged.record))
 				s.platformServing.publish(&aged, dnsServingWriterCheckpoint)
 				round.Store(2)
 				if err := s.syncPlatformDNSServingOnce(ctx, probe, prohibitedWire); err == nil || !strings.Contains(err.Error(), "checkpoint_expired") ||
@@ -239,9 +231,7 @@ func TestDNSCompletesAcrossProbeWindowsOnlyForExactAssignment(t *testing.T) {
 					t.Fatal("two real partial sweeps did not recover via signed apply and wire validation", err)
 				}
 				disk, err := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				saved, err := s.decodeDNSCheckpoint(disk)
 				if err != nil || !saved.AppliedAt.Equal(anchor) {
 					t.Fatal("verified checkpoint not durable", err)
@@ -348,9 +338,7 @@ func TestFreshUnrecoveredAvailabilityProofDoesNotDeferNextObservation(t *testing
 			evaluatedAt := time.Now().UTC()
 			facts := retainValidDNSReadinessFacts(p.Plan, p.Policy.DNSReadiness, st.facts, collected, evaluatedAt)
 			after, err := buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", facts, evaluatedAt)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if passed := checkDNSServingSnapshot(after, evaluatedAt, false) == nil; passed != (scenario != "failed") {
 				t.Fatalf("snapshot result disagrees with the new recovery observation: passed=%t history=%v", passed, facts[0].ProbeHistory)
 			}

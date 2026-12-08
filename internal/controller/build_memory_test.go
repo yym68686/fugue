@@ -17,9 +17,7 @@ import (
 func TestBuildMemoryHistorySurvivesRestartAndConcurrentWrites(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := &Service{Store: newStoreTestDatabase(t, path)}
-	if err := s.Store.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Store.Init())
 	app := model.App{TenantID: "tenant-fixture", ID: "app-fixture"}
 	source := model.AppSource{Type: "github_public", RepoURL: "https://github.com/example/service", CommitSHA: "old"}
 	key := "builder-memory/v1/" + app.TenantID + "/" + app.ID
@@ -43,13 +41,9 @@ func TestBuildMemoryHistorySurvivesRestartAndConcurrentWrites(t *testing.T) {
 	if err != nil || target != 139<<20 {
 		t.Fatal(target, err)
 	}
-	if err := s.buildAdmission().RecordMemoryPeak(t.Context(), app, profile, "7", 1<<20); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.buildAdmission().RecordMemoryPeak(t.Context(), app, profile, "7", 1<<20))
 	raw, err := s.Store.ReadObservationCheckpoint(t.Context(), key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var ledger struct {
 		Profiles map[string][]json.RawMessage
 	}

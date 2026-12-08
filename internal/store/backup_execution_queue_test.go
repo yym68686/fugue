@@ -65,9 +65,7 @@ func TestPGUnclaimedBackupExecutionDiscoveryDoesNotMutateOrReplay(t *testing.T) 
 		t.Fatal("only a disposable loopback PostgreSQL database may be used")
 	}
 	db, err := openPostgresDatabase(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	db.SetMaxOpenConns(1)
 	// A connection-local shadow table traps writes and does not require (or

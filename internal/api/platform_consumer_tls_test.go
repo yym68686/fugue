@@ -38,17 +38,13 @@ func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent 
 		t.Fatal("TLS expectation", err)
 	}
 	child, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindCaddyRouteConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base := "/v1/platform-state/consumers/artifacts/" + child.ID + "/tls/"
 	path := base + "private.example.net?expected_consumer_set_id=" + sets[0].ID
 	issue := func(component, node, cell string) string {
 		t.Helper()
 		token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), platformcontrol.PlatformComponentIdentityClaims{CredentialID: "cell-certificate-worker", Component: component, NodeID: node, AuthorityID: cell, ScopeKey: "authority-cell:" + cell, ArtifactKinds: []string{model.PlatformArtifactKindCaddyRouteConfig}}, time.Now().UTC(), time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return token
 	}
 	token := issue(model.PlatformConsumerComponentEdgeWorker, "edge-a", "cell-a")
@@ -76,9 +72,7 @@ func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent 
 	read(issue(model.PlatformConsumerComponentEdgeWorker, "edge-other", "cell-a"), path, http.StatusNotFound)
 	read(issue(model.PlatformConsumerComponentEdgeWorker, "edge-a", "cell-other"), path, http.StatusNotFound)
 	domain, err := s.store.GetAppDomain("private.example.net")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	changed := domain
 	changed.Status = model.AppDomainStatusPending
 	if _, err := s.store.PutAppDomain(changed); err != nil {
@@ -89,9 +83,7 @@ func assertCellCertificateAccess(t *testing.T, s *Server, app model.App, parent 
 		t.Fatal(err)
 	}
 	cert, err := s.store.GetEdgeTLSCertificate(domain.Hostname)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	changedCert := cert
 	changedCert.TenantID = "foreign-tenant"
 	if _, err := s.store.PutEdgeTLSCertificate(changedCert); err != nil {

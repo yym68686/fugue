@@ -11,37 +11,22 @@ import (
 
 func TestDataBackendMigrationProgressRemainsServerOwned(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := stateStore.CreateTenant("migration owner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "migration owner")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write"})
 	newBackend := func(name string) model.DataBackend {
 		t.Helper()
 		backend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: name, Bucket: name, Provider: model.DataBackendProviderS3})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return backend
 	}
 	source, target := newBackend("migration-source"), newBackend("migration-target")
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: source.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	transfer, err := stateStore.StartDataBackendMigration(model.DataTransfer{
 		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning,
 		Source: source.ID, Target: target.ID,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	path := "/v1/data/transfers/" + transfer.ID
 	for _, action := range []string{"refresh", "checkpoint", "complete"} {
@@ -54,10 +39,7 @@ func TestDataBackendMigrationProgressRemainsServerOwned(t *testing.T) {
 	if err != nil || stored.Status != model.DataTransferStatusRunning || !stored.UpdatedAt.Equal(transfer.UpdatedAt) {
 		t.Fatalf("client request changed migration state: status=%q error=%v", stored.Status, err)
 	}
-	response := performJSONRequest(t, server, http.MethodPost, path+"/cancel", secret, map[string]any{})
-	if response.Code != http.StatusOK {
-		t.Fatalf("cancel returned %d: %s", response.Code, response.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, path+"/cancel", secret, map[string]any{}, http.StatusOK)
 	stored, err = stateStore.GetDataTransfer(transfer.ID)
 	if err != nil || stored.Status != model.DataTransferStatusCanceled || stored.FinishedAt == nil || stored.Source != source.ID || stored.Target != target.ID {
 		t.Fatalf("cancel did not preserve the migration record: status=%q error=%v", stored.Status, err)
@@ -66,21 +48,9 @@ func TestDataBackendMigrationProgressRemainsServerOwned(t *testing.T) {
 
 func TestDataGrantScopeAndCredentialBoundary(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, readOnlyKey, err := stateStore.CreateAPIKey(tenant.ID, "reader", []string{"data.read"})
-	if err != nil {
-		t.Fatalf("create reader key: %v", err)
-	}
-	_, grantKey, err := stateStore.CreateAPIKey(tenant.ID, "grant", []string{"data.read", "data.grant"})
-	if err != nil {
-		t.Fatalf("create grant key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, readOnlyKey := mustCreateAPIKey(t, stateStore, tenant.ID, "reader", []string{"data.read"})
+	_, grantKey := mustCreateAPIKey(t, stateStore, tenant.ID, "grant", []string{"data.read", "data.grant"})
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID:    tenant.ID,
 		Name:        "r2",
@@ -89,23 +59,13 @@ func TestDataGrantScopeAndCredentialBoundary(t *testing.T) {
 		Endpoint:    "https://example.r2.cloudflarestorage.com",
 		Credentials: model.DataBackendCredentials{AccessKeyID: "provider-access", SecretAccessKey: "provider-secret"},
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: backend.ID})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 
-	forbidden := performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/grants", readOnlyKey, map[string]any{"mode": "read-write"})
-	if forbidden.Code != http.StatusForbidden {
-		t.Fatalf("expected grant creation without data.grant to be forbidden, got %d body=%s", forbidden.Code, forbidden.Body.String())
-	}
-	created := performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/grants", grantKey, map[string]any{"mode": "read-write"})
-	if created.Code != http.StatusCreated {
-		t.Fatalf("expected grant creation, got %d body=%s", created.Code, created.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/grants", readOnlyKey, map[string]any{"mode": "read-write"}, http.StatusForbidden)
+	created := mustJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/grants", grantKey, map[string]any{"mode": "read-write"}, http.StatusCreated)
 	body := created.Body.String()
 	if strings.Contains(body, "provider-secret") || strings.Contains(body, "secret_access_key") || strings.Contains(body, "provider-access") {
 		t.Fatalf("grant response exposed provider credential: %s", body)
@@ -117,21 +77,10 @@ func TestDataGrantScopeAndCredentialBoundary(t *testing.T) {
 
 func TestDataTransferCheckpointPersistsServerSideState(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write"})
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace"})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	transfer, err := stateStore.CreateDataTransfer(model.DataTransfer{
 		WorkspaceID: workspace.ID,
 		Direction:   model.DataTransferDirectionUpload,
@@ -152,9 +101,7 @@ func TestDataTransferCheckpointPersistsServerSideState(t *testing.T) {
 			}},
 		}},
 	})
-	if err != nil {
-		t.Fatalf("create transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", secret, map[string]any{
 		"bytes_done": 10,
@@ -174,13 +121,9 @@ func TestDataTransferCheckpointPersistsServerSideState(t *testing.T) {
 			}},
 		}},
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("checkpoint status %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	updated, err := stateStore.GetDataTransfer(transfer.ID)
-	if err != nil {
-		t.Fatalf("get transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.Status != model.DataTransferStatusRunning || updated.BytesDone != 10 || updated.FilesDone != 1 {
 		t.Fatalf("unexpected checkpointed transfer: %+v", updated)
 	}

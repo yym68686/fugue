@@ -23,15 +23,11 @@ import (
 func TestPostgresPeriodicQualityEvidenceFencePreservesForegroundAdmission(t *testing.T) {
 	address := testpostgres.Database(t, "")
 	db, err := openPostgresDatabase(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{db: db, databaseURL: address}
 	ctx := t.Context()
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
 	for _, statement := range []string{schemamigrate.CompilerInputLifecycleSQL, schemamigrate.CompilerInputZeroTempSQL, schemamigrate.PlatformQualityEvidenceRetentionSQL} {
 		if _, err := s.db.ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
@@ -58,12 +54,8 @@ func TestPostgresPeriodicQualityEvidenceFencePreservesForegroundAdmission(t *tes
 	seedExpired(digest("a"))
 	empty := platformconfig.RuntimeSnapshot{}
 	emptyDigest, err := platformconfig.RuntimeSnapshotDigest(empty)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.qualityEvidence.Admit(ctx, db, empty, emptyDigest, now); err != nil {
-		t.Fatalf("empty foreground evidence should be skipped: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.qualityEvidence.Admit(ctx, db, empty, emptyDigest, now))
 	assertPresent(digest("a"), true)
 	createRole := func(prefix string) string {
 		t.Helper()
@@ -88,9 +80,7 @@ GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v
 		t.Fatal(err)
 	}
 	worker, err := s.db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer worker.Close()
 	if _, err := worker.ExecContext(ctx, `SET ROLE `+workerRole); err != nil {
 		t.Fatal(err)
@@ -130,9 +120,7 @@ GRANT EXECUTE ON FUNCTION fugue_observation_maintenance.prune_quality_evidence_v
 	}
 	seedExpired(digest("b"))
 	legacy, err := s.db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer legacy.Close()
 	legacyRole := createRole("quality_api_test")
 	if _, err := legacy.ExecContext(ctx, fmt.Sprintf(`
@@ -146,35 +134,25 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 		t.Fatalf("rollback binary's old DELETE must be fenced: %v", err)
 	}
 	admission, err := legacy.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer admission.Rollback()
 	if _, err := admission.ExecContext(ctx, `SET LOCAL fugue.quality_evidence_admission='v1'`); err != nil {
 		t.Fatal(err)
 	}
 	result, err := admission.ExecContext(ctx, `DELETE FROM fugue_platform_quality_evidence WHERE content_hash=$1`, digest("b"))
-	if err != nil {
-		t.Fatalf("current foreground admission must preserve the old deletion behavior: %v", err)
-	}
+	mustNoErr(t, err)
 	if touched, err := result.RowsAffected(); err != nil || touched != 1 {
 		t.Fatalf("foreground admission deleted %d rows: %v", touched, err)
 	}
-	if err := admission.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, admission.Rollback())
 	if _, err := legacy.ExecContext(ctx, `DELETE FROM fugue_platform_quality_evidence WHERE content_hash=$1`, digest("b")); err == nil {
 		t.Fatal("foreground admission authorization leaked past the transaction")
 	}
 	assertPresent(digest("b"), true)
 	newEvidence := platformconfig.RuntimeSnapshot{DNSSelections: []platformconfig.DNSSelectionObservation{{PhysicalEvidence: json.RawMessage(`{}`)}}}
 	newDigest, err := platformconfig.RuntimeSnapshotDigest(newEvidence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.qualityEvidence.Admit(ctx, db, newEvidence, newDigest, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.qualityEvidence.Admit(ctx, db, newEvidence, newDigest, now))
 	assertPresent(digest("a"), false)
 	assertPresent(digest("b"), false)
 	assertPresent(newDigest, true)
@@ -186,27 +164,19 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 		t.Fatal(err)
 	}
 	inFlight, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer inFlight.Rollback()
 	// The worker must respect the database lock used by foreground admission.
 	if _, err = inFlight.ExecContext(ctx, `SELECT pg_advisory_xact_lock(315609238744329)`); err != nil {
 		t.Fatal(err)
 	}
 	queryPass(worker, "busy", 0)
-	if err := inFlight.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, inFlight.Rollback())
 	interrupted, err := worker.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer interrupted.Rollback()
 	queryPass(interrupted, "completed", 256)
-	if err := interrupted.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, interrupted.Rollback())
 	queryPass(worker, "completed", 256)
 	queryPass(worker, "completed", 1)
 	assertPresent(newDigest, true)
@@ -216,13 +186,9 @@ SET ROLE %[1]s;`, legacyRole)); err != nil {
 	if _, err := worker.ExecContext(ctx, `RESET ROLE`); err != nil {
 		t.Fatal(err)
 	}
-	if err := worker.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, worker.Close())
 	reopened, err := s.db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer reopened.Close()
 	if _, err := reopened.ExecContext(ctx, `SET ROLE `+workerRole); err != nil {
 		t.Fatal(err)
@@ -241,18 +207,12 @@ func compactOnlyStoreFixture(t *testing.T, s *Store) (platformconfig.CompileResu
 	c, err := platformconfig.Compile(platformconfig.CompileRequest{OmitOriginalInput: true,
 		Intent: platformconfig.PlatformIntent{Generation: "intent"}, Policy: platformconfig.PolicySnapshot{Generation: "policy"},
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("audit", 1000)}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnsurePlatformCompilationInputsContext(t.Context(), c); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.EnsurePlatformCompilationInputsContext(t.Context(), c))
 	var ids []string
 	for _, a := range []model.PlatformArtifact{c.IntentArtifact, c.PolicyArtifact, c.RouteArtifact, c.DNSArtifact, c.TLSArtifact} {
 		stored, _, err := s.EnsurePlatformArtifact(a)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if a.ArtifactKind != model.PlatformArtifactKindPlatformIntent && a.ArtifactKind != model.PlatformArtifactKindPolicySnapshot {
 			ids = append(ids, stored.ID)
 		}
@@ -260,18 +220,13 @@ func compactOnlyStoreFixture(t *testing.T, s *Store) (platformconfig.CompileResu
 	parentDraft := platformconfig.BuildReleaseSetArtifact(c.ReleaseSet, ids, time.Now().UTC())
 	parentDraft.Metadata[platformconfig.QualityEvidenceDigestMetadata] = c.ReleaseArtifact.Metadata[platformconfig.QualityEvidenceDigestMetadata]
 	parent, _, err := s.EnsurePlatformArtifact(parentDraft)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return c, parent
 }
 
 func TestCompactOnlyColdFileReadsAndRetentionNeedNoOriginal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	c, parent := compactOnlyStoreFixture(t, s)
 	s = newStoreTestDatabase(t, path)
 	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring("synthetic-compact-key", "compact", "", "", nil))
@@ -286,9 +241,7 @@ func TestCompactOnlyColdFileReadsAndRetentionNeedNoOriginal(t *testing.T) {
 		t.Fatal("operational dependency closure required original", err, node.References)
 	}
 	node, err := compilerInputArtifactHotNode(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, ref := range node.References {
 		if ref.Kind == "input" && ref.ID == c.Lineage.InputSnapshotDigest {
 			t.Fatal("new retention closure promised full original")
@@ -302,9 +255,7 @@ func TestCompactOnlyColdFileReadsAndRetentionNeedNoOriginal(t *testing.T) {
 func TestCompactOnlyPostgresNeverPersistsOriginalAndPoolSurvivesColdStore(t *testing.T) {
 	db, address, _ := hotInventoryTestDatabase(t)
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
-		if err := migrate(t.Context(), address); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, migrate(t.Context(), address))
 	}
 	s := &Store{db: db, databaseURL: address, dbReady: true}
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
@@ -328,22 +279,16 @@ func TestCompactOnlyPostgresNeverPersistsOriginalAndPoolSurvivesColdStore(t *tes
 	quality := platformconfig.RuntimeSnapshot{IntentGeneration: "intent", PolicyGeneration: "policy", CapturedAt: &at,
 		DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: "app.example.test", ObservedAt: at, PhysicalEvidence: json.RawMessage(`{"original":true}`)}}}
 	digest, _ := platformconfig.RuntimeSnapshotDigest(quality)
-	if err := s.qualityEvidence.Admit(t.Context(), db, quality, digest, time.Now()); err != nil {
-		t.Fatal("PG independent pool insert", err)
-	}
+	mustNoErr(t, s.qualityEvidence.Admit(t.Context(), db, quality, digest, time.Now()))
 	parent.Metadata[platformconfig.QualityEvidenceDigestMetadata] = digest
 	parent, err := platformsafety.SignPlatformArtifact(parent, s.platformArtifactSigningKeyring())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got, err := fresh.GetPlatformArtifactQualityInputContext(t.Context(), parent, nil); err != nil || len(got.DNSSelections) != 1 || string(got.DNSSelections[0].PhysicalEvidence) != `{"original":true}` {
 		t.Fatal("PG cold comparison history unavailable", err)
 	}
 	result, err := db.Exec(`UPDATE fugue_platform_quality_evidence
 SET created_at=NOW()-interval '15 days', expires_at=NOW()-interval '1 day' WHERE content_hash=$1`, digest)
-	if err != nil {
-		t.Fatal("make evidence eligible for expiry", err)
-	}
+	mustNoErr(t, err)
 	if changed, err := result.RowsAffected(); err != nil || changed != 1 {
 		t.Fatalf("expiry fixture matched %d rows: %v", changed, err)
 	}
@@ -362,9 +307,7 @@ SET created_at=NOW()-interval '15 days', expires_at=NOW()-interval '1 day' WHERE
 	projected := platformconfig.QualityEvidenceInput(c.InputSnapshot)
 	c.QualityInput = &projected
 	c.ReleaseArtifact.Metadata[platformconfig.QualityEvidenceDigestMetadata], _ = platformconfig.RuntimeSnapshotDigest(projected)
-	if err := s.EnsurePlatformCompilationInputsContext(t.Context(), c); err != nil {
-		t.Fatal("optional pool failure blocked operational input", err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilationInputsContext(t.Context(), c))
 	var metrics strings.Builder
 	s.WritePlatformQualityEvidenceMetrics(&metrics)
 	if !strings.Contains(metrics.String(), "\nfugue_platform_quality_evidence_last_run_failed 1.000000\n") {

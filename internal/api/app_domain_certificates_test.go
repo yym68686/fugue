@@ -21,14 +21,8 @@ func TestAppDomainCertificateImportScopeCASAndExpiry(t *testing.T) {
 	state, server, ordinaryKey, _, app, resolver := setupAppDomainTestServerWithDomains(t, "example.test")
 	host := "customer.external.test"
 	resolver.cname[host] = server.primaryCustomDomainTarget(app) + "."
-	created := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", ordinaryKey, map[string]any{"hostname": host})
-	if created.Code != http.StatusOK {
-		t.Fatal(created.Body.String())
-	}
-	_, tlsKey, err := state.CreateAPIKey(app.TenantID, "certificate-writer", []string{"app.tls.read", "app.tls.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", ordinaryKey, map[string]any{"hostname": host}, http.StatusOK)
+	_, tlsKey := mustCreateAPIKey(t, state, app.TenantID, "certificate-writer", []string{"app.tls.read", "app.tls.write"})
 	path := "/v1/apps/" + app.ID + "/domains/" + host + "/certificate"
 	certPEM, privatePEM, _ := generateTestTLSCertificateBundleAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(30*24*time.Hour))
 	block, _ := pem.Decode([]byte(certPEM))
@@ -104,10 +98,7 @@ func TestAppDomainCertificateImportRejectsUntrustedAndWrongName(t *testing.T) {
 	if r := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", ordinaryKey, map[string]any{"hostname": host}); r.Code != http.StatusOK {
 		t.Fatal(r.Body.String())
 	}
-	_, tlsKey, err := state.CreateAPIKey(app.TenantID, "certificate-writer", []string{"app.tls.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, tlsKey := mustCreateAPIKey(t, state, app.TenantID, "certificate-writer", []string{"app.tls.write"})
 	path := "/v1/apps/" + app.ID + "/domains/" + host + "/certificate"
 	otherCert, otherKey, _ := generateTestTLSCertificateBundleAt(t, "other.external.test", time.Now().Add(-time.Hour), time.Now().Add(30*24*time.Hour))
 	request := map[string]any{"certificate_pem": otherCert, "private_key_pem": otherKey, "expected_certificate_sha256": ""}
@@ -138,21 +129,15 @@ func TestAppDomainCertificateImportRejectsUntrustedAndWrongName(t *testing.T) {
 func testCertificateWithNames(t *testing.T, names []string) (string, string, *x509.Certificate) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	template := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()),
 		Subject: pkix.Name{CommonName: names[0]}, DNSNames: names, NotBefore: time.Now().Add(-time.Hour),
 		NotAfter: time.Now().Add(30 * 24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	privateDER, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 		string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privateDER})), mustParseCertificate(t, der)
 }
@@ -160,8 +145,6 @@ func testCertificateWithNames(t *testing.T, names []string) (string, string, *x5
 func mustParseCertificate(t *testing.T, der []byte) *x509.Certificate {
 	t.Helper()
 	cert, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return cert
 }

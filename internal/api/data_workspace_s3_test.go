@@ -44,17 +44,9 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	const fixture = "workspace-s3-multipart-origin"
 	stateStore := newStoreTestDatabase(t, fixture)
 	db := openStoreTestSQL(t, fixture)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID: tenant.ID,
 		Name:     "fake-s3",
@@ -68,18 +60,14 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 			SecretAccessKey: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID:         tenant.ID,
 		Name:             "workspace",
 		StorageBackendID: backend.ID,
 		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
 	})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	apiServer := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	httpServer := httptest.NewServer(apiServer.Handler())
 	defer httpServer.Close()
@@ -96,25 +84,19 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("plan upload: %v", err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("plan upload status %d", resp.StatusCode)
 	}
 	planRaw, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatalf("read plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if bytes.Contains(planRaw, []byte(`"manifest"`)) || bytes.Contains(planRaw, []byte(`"plan_blobs"`)) ||
 		bytes.Contains(planRaw, []byte("placement_sha256")) {
 		t.Fatalf("upload plan response should not echo manifest or plan blobs, got %s", string(planRaw))
 	}
 	var plan dataUploadPlanResponse
-	if err := json.Unmarshal(planRaw, &plan); err != nil {
-		t.Fatalf("decode plan: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(planRaw, &plan))
 	if createMultipartCalls != 1 || len(plan.Blobs) != 1 || plan.Blobs[0].UploadMode != model.DataBlobUploadModeMultipart || len(plan.Blobs[0].Parts) != 2 {
 		t.Fatalf("unexpected multipart plan calls=%d blobs=%+v", createMultipartCalls, plan.Blobs)
 	}
@@ -122,16 +104,12 @@ func TestDataWorkspaceS3MultipartPlanRefreshAndComplete(t *testing.T) {
 		t.Fatalf("upload plan should not issue object HEAD requests, got %d", headCalls)
 	}
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
-	if err != nil {
-		t.Fatalf("get stored transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].UploadID != "upload-1" || storedTransfer.PlanBlobs[0].Parts[0].UploadURL != "" {
 		t.Fatalf("expected stored transfer to keep only sanitized multipart state, got %+v", storedTransfer.PlanBlobs)
 	}
 	expected, err := objectstorage.MultipartPlacementCommitment(backend, manifest.Entries[0].ObjectKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	readOrigin := func() (string, string) {
 		t.Helper()
 		var placement, version string
@@ -153,17 +131,13 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	refreshReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/refresh", nil)
 	refreshReq.Header.Set("Authorization", "Bearer "+secret)
 	refreshResp, err := http.DefaultClient.Do(refreshReq)
-	if err != nil {
-		t.Fatalf("refresh transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	defer refreshResp.Body.Close()
 	if refreshResp.StatusCode != http.StatusOK {
 		t.Fatalf("refresh status %d", refreshResp.StatusCode)
 	}
 	refreshRaw, err := io.ReadAll(refreshResp.Body)
-	if err != nil {
-		t.Fatalf("read refresh: %v", err)
-	}
+	mustNoErr(t, err)
 	if bytes.Contains(refreshRaw, []byte(`"manifest"`)) || bytes.Contains(refreshRaw, []byte(`"plan_blobs"`)) ||
 		bytes.Contains(refreshRaw, []byte("placement_sha256")) {
 		t.Fatalf("upload refresh response should not echo manifest or plan blobs, got %s", string(refreshRaw))
@@ -173,9 +147,7 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 		Transfer  model.DataTransfer     `json:"transfer"`
 		Blobs     []dataTransferPlanBlob `json:"blobs"`
 	}
-	if err := json.Unmarshal(refreshRaw, &refresh); err != nil {
-		t.Fatalf("decode refresh: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(refreshRaw, &refresh))
 	if listPartsCalls != 2 || !refresh.Blobs[0].Parts[0].Completed || refresh.Blobs[0].Parts[0].ETag != "etag-1" {
 		t.Fatalf("unexpected refreshed parts calls=%d blobs=%+v", listPartsCalls, refresh.Blobs)
 	}
@@ -188,9 +160,7 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	completeReq.Header.Set("Authorization", "Bearer "+secret)
 	completeReq.Header.Set("Content-Type", "application/json")
 	completeResp, err := http.DefaultClient.Do(completeReq)
-	if err != nil {
-		t.Fatalf("complete multipart: %v", err)
-	}
+	mustNoErr(t, err)
 	defer completeResp.Body.Close()
 	if completeResp.StatusCode != http.StatusOK {
 		t.Fatalf("complete status %d", completeResp.StatusCode)
@@ -210,15 +180,11 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload,
 		Status: model.DataTransferStatusPlanned, Source: "cli", Target: backend.ID, Manifest: recoverManifest,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recoverReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+recoverTransfer.ID+"/refresh", nil)
 	recoverReq.Header.Set("Authorization", "Bearer "+secret)
 	recoverResp, err := http.DefaultClient.Do(recoverReq)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer recoverResp.Body.Close()
 	if recoverResp.StatusCode != http.StatusOK || createMultipartCalls != 2 {
 		t.Fatalf("refresh did not resume the interrupted plan: status=%d, creates=%d", recoverResp.StatusCode, createMultipartCalls)
@@ -226,9 +192,7 @@ WHERE transfer_id=$1 AND object_key=$2 AND upload_id=$3`, storedTransfer.ID, man
 	var recovered string
 	recoverKey := recoverManifest.Entries[0].ObjectKey
 	expectRecovered, err := objectstorage.MultipartPlacementCommitment(backend, recoverKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := db.QueryRowContext(t.Context(), `
 SELECT placement_sha256 FROM fugue_workspace_upload_origin.uploads
 WHERE transfer_id=$1 AND object_key=$2 AND upload_id='upload-1'`, recoverTransfer.ID, recoverKey).Scan(&recovered); err != nil || recovered != expectRecovered {
@@ -245,17 +209,8 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 	defer s3Server.Close()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read"})
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID: tenant.ID,
 		Name:     "fake-s3",
@@ -268,18 +223,14 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 			SecretAccessKey: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID:         tenant.ID,
 		Name:             "workspace",
 		StorageBackendID: backend.ID,
 		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
 	})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	entries := []model.DataManifestEntry{}
 	for _, digest := range []string{strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64)} {
 		entries = append(entries, model.DataManifestEntry{
@@ -295,9 +246,7 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 		Version:     "v1",
 		Manifest:    model.NormalizeDataManifest(model.DataManifest{Entries: entries}),
 	})
-	if err != nil {
-		t.Fatalf("create snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	apiServer := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	httpServer := httptest.NewServer(apiServer.Handler())
 	defer httpServer.Close()
@@ -307,17 +256,13 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("plan download: %v", err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("plan download status %d", resp.StatusCode)
 	}
 	var plan dataDownloadPlanResponse
-	if err := json.NewDecoder(resp.Body).Decode(&plan); err != nil {
-		t.Fatalf("decode plan: %v", err)
-	}
+	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
 	if plan.Snapshot.ID != snapshot.ID || len(plan.Blobs) != 2 || plan.BlobsTotal != 3 || plan.BlobsLimit != 2 || plan.BlobsNextOffset == nil || *plan.BlobsNextOffset != 2 {
 		t.Fatalf("unexpected first page: %+v", plan)
 	}
@@ -327,9 +272,7 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 		}
 	}
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
-	if err != nil {
-		t.Fatalf("get stored transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(storedTransfer.PlanBlobs) != 0 {
 		t.Fatalf("expected direct download plan state to stay compact, got %+v", storedTransfer.PlanBlobs)
 	}
@@ -337,9 +280,7 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 	refreshReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/refresh?blob_offset=2&blob_limit=2", nil)
 	refreshReq.Header.Set("Authorization", "Bearer "+secret)
 	refreshResp, err := http.DefaultClient.Do(refreshReq)
-	if err != nil {
-		t.Fatalf("refresh page: %v", err)
-	}
+	mustNoErr(t, err)
 	defer refreshResp.Body.Close()
 	if refreshResp.StatusCode != http.StatusOK {
 		t.Fatalf("refresh status %d", refreshResp.StatusCode)
@@ -350,9 +291,7 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 		BlobsOffset     int                    `json:"blobs_offset"`
 		BlobsNextOffset *int                   `json:"blobs_next_offset"`
 	}
-	if err := json.NewDecoder(refreshResp.Body).Decode(&refresh); err != nil {
-		t.Fatalf("decode refresh: %v", err)
-	}
+	mustNoErr(t, json.NewDecoder(refreshResp.Body).Decode(&refresh))
 	if len(refresh.Blobs) != 1 || refresh.BlobsTotal != 3 || refresh.BlobsOffset != 2 || refresh.BlobsNextOffset != nil {
 		t.Fatalf("unexpected second page: %+v", refresh)
 	}
@@ -366,33 +305,20 @@ func TestDataWorkspaceS3DownloadPlanPaginatesAuthorization(t *testing.T) {
 
 func TestDataWorkspaceIncompleteDirectBackendDoesNotFallbackToManagedBlobAPI(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.write"})
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID: tenant.ID,
 		Name:     "incomplete-r2",
 		Provider: model.DataBackendProviderCloudflareR2,
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID:         tenant.ID,
 		Name:             "workspace",
 		StorageBackendID: backend.ID,
 	})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
 		AssetName:    "data",
@@ -401,10 +327,7 @@ func TestDataWorkspaceIncompleteDirectBackendDoesNotFallbackToManagedBlobAPI(t *
 		Size:         objectstorage.MultipartPartSize + 1,
 		SHA256:       strings.Repeat("b", 64),
 	}}})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/transfers/plan-upload", secret, map[string]any{"manifest": manifest})
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expected incomplete backend to fail with conflict, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/transfers/plan-upload", secret, map[string]any{"manifest": manifest}, http.StatusConflict)
 	body := recorder.Body.String()
 	if !strings.Contains(body, "data backend configuration error") || !strings.Contains(body, "no bucket configured") {
 		t.Fatalf("expected precise backend configuration error, got %s", body)
@@ -416,21 +339,10 @@ func TestDataWorkspaceIncompleteDirectBackendDoesNotFallbackToManagedBlobAPI(t *
 
 func TestRefreshDataTransferAuthorizationRejectsFinishedTransfers(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.write"})
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace"})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	transfer, err := stateStore.CreateDataTransfer(model.DataTransfer{
 		WorkspaceID: workspace.ID,
 		Direction:   model.DataTransferDirectionUpload,
@@ -443,18 +355,11 @@ func TestRefreshDataTransferAuthorizationRejectsFinishedTransfers(t *testing.T) 
 			ObjectKey: "blobs/sha256/cc/cc/blob",
 		}},
 	})
-	if err != nil {
-		t.Fatalf("create transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/refresh", secret, nil)
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expected finished transfer refresh to fail with conflict, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/refresh", secret, nil, http.StatusConflict)
 	stored, err := stateStore.GetDataTransfer(transfer.ID)
-	if err != nil {
-		t.Fatalf("get transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if stored.Status != model.DataTransferStatusFailed {
 		t.Fatalf("refresh should not revive failed transfer, got %s", stored.Status)
 	}
@@ -478,17 +383,8 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 	defer s3Server.Close()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID: tenant.ID,
 		Name:     "fake-s3",
@@ -501,18 +397,14 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 			SecretAccessKey: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID:         tenant.ID,
 		Name:             "workspace",
 		StorageBackendID: backend.ID,
 		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
 	})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	digest := strings.Repeat("c", 64)
 	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{{
 		AssetName:    "data",
@@ -533,17 +425,13 @@ func TestDataWorkspaceS3UploadPlanUsesSnapshotIndexWithoutHEAD(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("plan upload: %v", err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("plan upload status %d", resp.StatusCode)
 	}
 	var plan dataUploadPlanResponse
-	if err := json.NewDecoder(resp.Body).Decode(&plan); err != nil {
-		t.Fatalf("decode plan: %v", err)
-	}
+	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
 	if len(plan.Blobs) != 1 || !plan.Blobs[0].Exists || plan.Blobs[0].UploadURL != "" || plan.Blobs[0].UploadID != "" {
 		t.Fatalf("expected snapshot-backed blob to be skipped, got %+v", plan.Blobs)
 	}
@@ -561,17 +449,8 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 	defer s3Server.Close()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID: tenant.ID,
 		Name:     "fake-s3",
@@ -584,18 +463,14 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 			SecretAccessKey: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID:         tenant.ID,
 		Name:             "workspace",
 		StorageBackendID: backend.ID,
 		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
 	})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	manifest := model.NormalizeDataManifest(model.DataManifest{Entries: []model.DataManifestEntry{
 		{AssetName: "data", RelativePath: "a.bin", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: strings.Repeat("1", 64)},
 		{AssetName: "data", RelativePath: "b.bin", Kind: model.DataManifestEntryKindFile, Size: 1, SHA256: strings.Repeat("2", 64)},
@@ -610,33 +485,25 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("plan upload: %v", err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("plan upload status %d", resp.StatusCode)
 	}
 	var plan dataUploadPlanResponse
-	if err := json.NewDecoder(resp.Body).Decode(&plan); err != nil {
-		t.Fatalf("decode plan: %v", err)
-	}
+	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
 	if len(plan.Blobs) != 2 || plan.BlobsTotal != 3 || plan.BlobsLimit != 2 || plan.BlobsNextOffset == nil || *plan.BlobsNextOffset != 2 {
 		t.Fatalf("unexpected first page: %+v", plan)
 	}
 	storedTransfer, err := stateStore.GetDataTransfer(plan.Transfer.ID)
-	if err != nil {
-		t.Fatalf("get stored transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(storedTransfer.PlanBlobs) != 0 {
 		t.Fatalf("expected single-part direct upload plan state to stay compact, got %+v", storedTransfer.PlanBlobs)
 	}
 	refreshReq, _ := http.NewRequest(http.MethodPost, httpServer.URL+"/v1/data/transfers/"+plan.Transfer.ID+"/refresh?blob_offset=2&blob_limit=2", nil)
 	refreshReq.Header.Set("Authorization", "Bearer "+secret)
 	refreshResp, err := http.DefaultClient.Do(refreshReq)
-	if err != nil {
-		t.Fatalf("refresh page: %v", err)
-	}
+	mustNoErr(t, err)
 	defer refreshResp.Body.Close()
 	if refreshResp.StatusCode != http.StatusOK {
 		t.Fatalf("refresh status %d", refreshResp.StatusCode)
@@ -647,16 +514,12 @@ func TestDataWorkspaceS3UploadPlanPagesBlobs(t *testing.T) {
 		BlobsOffset     int                    `json:"blobs_offset"`
 		BlobsNextOffset *int                   `json:"blobs_next_offset"`
 	}
-	if err := json.NewDecoder(refreshResp.Body).Decode(&refresh); err != nil {
-		t.Fatalf("decode refresh: %v", err)
-	}
+	mustNoErr(t, json.NewDecoder(refreshResp.Body).Decode(&refresh))
 	if len(refresh.Blobs) != 1 || refresh.BlobsTotal != 3 || refresh.BlobsOffset != 2 || refresh.BlobsNextOffset != nil {
 		t.Fatalf("unexpected second page: %+v", refresh)
 	}
 	storedTransfer, err = stateStore.GetDataTransfer(plan.Transfer.ID)
-	if err != nil {
-		t.Fatalf("get refreshed transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(storedTransfer.PlanBlobs) != 0 {
 		t.Fatalf("expected refreshed single-part direct upload state to stay compact, got %+v", storedTransfer.PlanBlobs)
 	}
@@ -690,17 +553,8 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 	defer s3Server.Close()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := stateStore.CreateAPIKey(tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
+	_, secret := mustCreateAPIKey(t, stateStore, tenant.ID, "data", []string{"data.read", "data.write", "data.admin"})
 	backend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID: tenant.ID,
 		Name:     "fake-s3",
@@ -713,18 +567,14 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 			SecretAccessKey: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID:         tenant.ID,
 		Name:             "workspace",
 		StorageBackendID: backend.ID,
 		Assets:           []model.DataAsset{{Name: "data", Path: "./data"}},
 	})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	apiServer := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	httpServer := httptest.NewServer(apiServer.Handler())
 	defer httpServer.Close()
@@ -741,17 +591,13 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+secret)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatalf("plan upload: %v", err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("plan upload status %d", resp.StatusCode)
 	}
 	var plan dataUploadPlanResponse
-	if err := json.NewDecoder(resp.Body).Decode(&plan); err != nil {
-		t.Fatalf("decode plan: %v", err)
-	}
+	mustNoErr(t, json.NewDecoder(resp.Body).Decode(&plan))
 	if createMultipartCalls != 1 || len(plan.Blobs) != 1 || plan.Blobs[0].UploadID != "upload-1" {
 		t.Fatalf("unexpected multipart plan calls=%d blobs=%+v", createMultipartCalls, plan.Blobs)
 	}
@@ -766,9 +612,7 @@ func TestDataWorkspaceS3MultipartAbort(t *testing.T) {
 	abortReq.Header.Set("Authorization", "Bearer "+secret)
 	abortReq.Header.Set("Content-Type", "application/json")
 	abortResp, err := http.DefaultClient.Do(abortReq)
-	if err != nil {
-		t.Fatalf("abort multipart: %v", err)
-	}
+	mustNoErr(t, err)
 	defer abortResp.Body.Close()
 	if abortResp.StatusCode != http.StatusOK {
 		t.Fatalf("abort status %d", abortResp.StatusCode)
@@ -814,25 +658,13 @@ func TestMigrateDataWorkspaceBackendCopiesAndCutsOver(t *testing.T) {
 	defer targetServer.Close()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
 	sourceBackend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "source-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: sourceServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}})
-	if err != nil {
-		t.Fatalf("create source backend: %v", err)
-	}
+	mustNoErr(t, err)
 	targetBackend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "target-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: targetServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}})
-	if err != nil {
-		t.Fatalf("create target backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: sourceBackend.ID})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
@@ -844,14 +676,10 @@ func TestMigrateDataWorkspaceBackendCopiesAndCutsOver(t *testing.T) {
 			SHA256:       digest,
 		}}}),
 	})
-	if err != nil {
-		t.Fatalf("create snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	transfer, err := server.migrateDataWorkspaceBackend(nil, workspace, targetBackend.ID, false, true)
-	if err != nil {
-		t.Fatalf("migrate backend: %v", err)
-	}
+	mustNoErr(t, err)
 	if transfer.Status != model.DataTransferStatusCompleted || transfer.FilesDone != 1 || transfer.BytesDone != int64(len(content)) {
 		t.Fatalf("unexpected migration transfer: %+v", transfer)
 	}
@@ -859,16 +687,12 @@ func TestMigrateDataWorkspaceBackendCopiesAndCutsOver(t *testing.T) {
 		t.Fatalf("expected one target put, got %d", putObjectCalls)
 	}
 	updated, err := stateStore.GetDataWorkspace(workspace.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("get updated workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.StorageBackendID != targetBackend.ID {
 		t.Fatalf("expected cutover to target backend, got %s", updated.StorageBackendID)
 	}
 	rolledBack, rollbackTransfer, err := server.rollbackDataWorkspaceBackendMigration(nil, updated, transfer.ID)
-	if err != nil {
-		t.Fatalf("rollback backend migration: %v", err)
-	}
+	mustNoErr(t, err)
 	if rolledBack.StorageBackendID != sourceBackend.ID {
 		t.Fatalf("expected rollback to source backend, got %s", rolledBack.StorageBackendID)
 	}

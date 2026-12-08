@@ -50,13 +50,9 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	// A later fresh observation authorizes the new target normally. No evidence
 	// or LKG lifetime is renewed by the failed capture.
 	projection.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusActive
-	if err := s.guardPendingStableHandoffs(context.Background(), projection, business); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.guardPendingStableHandoffs(context.Background(), projection, business))
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content)
 	if !strings.Contains(string(raw), "release-a-next") || !strings.Contains(string(raw), "app-a_deploy-next") || strings.Contains(string(raw), "stable release is not ready") {
 		t.Fatal("ready handoff did not compile", string(raw))
@@ -106,9 +102,7 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 				b.Apps = []model.App{app}
 				b.Apps[0].Spec.RuntimeID = "external"
 			}
-			if err := s.guardPendingStableHandoffs(context.Background(), p, b); err != nil {
-				t.Fatal("explicit authority or normal isolation blocked", err)
-			}
+			mustNoErr(t, s.guardPendingStableHandoffs(context.Background(), p, b))
 		})
 	}
 	projection.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
@@ -120,15 +114,11 @@ func TestAutomaticStableHandoffPreservesPositiveArtifactUntilIndependentReady(t 
 	// Revoked sources must not become an indefinite publication lock. The
 	// compiler's ordinary strict handling remains responsible for admission.
 	source, err := s.readRetainedTrafficSource(context.Background(), "global")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.store.ValidatePlatformArtifact(source.route.ID, []model.PlatformArtifactValidationResult{{Name: "revoked", Pass: false}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.guardPendingStableHandoffs(context.Background(), projection, business); err != nil {
-		t.Fatal("revoked evidence blocked strict configuration recovery", err)
-	}
+	mustNoErr(t, s.guardPendingStableHandoffs(context.Background(), projection, business))
 }
 
 func TestInPlaceDeployPreservesPositiveArtifactBeforeStableSync(t *testing.T) {
@@ -203,9 +193,7 @@ func TestInPlaceDeployPreservesPositiveArtifactBeforeStableSync(t *testing.T) {
 			case "no old binding":
 				p.Intent.Scope = "another-scope"
 			}
-			if err := s.guardPendingStableHandoffs(context.Background(), p, b); err != nil {
-				t.Fatal("non-handoff drift or explicit recovery blocked", err)
-			}
+			mustNoErr(t, s.guardPendingStableHandoffs(context.Background(), p, b))
 		})
 	}
 }

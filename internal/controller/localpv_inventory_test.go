@@ -38,17 +38,11 @@ func TestScheduleLocalPVInventoryReportsRequiresCapabilityAndDeduplicates(t *tes
 		Store:  stateStore,
 		Config: config.ControllerConfig{LocalPVInventoryEnabled: true},
 	}
-	if err := svc.scheduleLocalPVInventoryReports(context.Background()); err != nil {
-		t.Fatalf("schedule inventory: %v", err)
-	}
-	if err := svc.scheduleLocalPVInventoryReports(context.Background()); err != nil {
-		t.Fatalf("reschedule inventory: %v", err)
-	}
+	mustNoErr(t, svc.scheduleLocalPVInventoryReports(context.Background()))
+	mustNoErr(t, svc.scheduleLocalPVInventoryReports(context.Background()))
 
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if len(tasks) != 2 {
 		t.Fatalf("expected inventory and protocol upgrade, got %+v", tasks)

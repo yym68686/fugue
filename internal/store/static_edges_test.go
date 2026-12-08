@@ -10,25 +10,10 @@ import (
 func TestStaticEdgeRegistrationTenantAndProjectBoundaries(t *testing.T) {
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	owner, err := s.CreateTenant("owner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := s.CreateTenant("other")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(owner.ID, "project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherProject, err := s.CreateProject(other.ID, "project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	owner := mustCreateTenant(t, s, "owner")
+	other := mustCreateTenant(t, s, "other")
+	project := mustCreateProject(t, s, owner.ID, "project", "")
+	otherProject := mustCreateProject(t, s, other.ID, "project", "")
 	registration := model.StaticEdgeRegistration{
 		TenantID: owner.ID, ProjectID: project.ID, Name: "edge", EdgeID: "edge-one",
 		Transport: model.StaticEdgeTransportMTLS, SigningKeyID: "key-one",
@@ -48,9 +33,7 @@ func TestStaticEdgeRegistrationTenantAndProjectBoundaries(t *testing.T) {
 		t.Fatal("missing observation digest was accepted")
 	}
 	created, err := s.CreateStaticEdgeRegistration(registration)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CreateStaticEdgeRegistration(registration); err != ErrConflict {
 		t.Fatalf("duplicate edge identity must conflict, got %v", err)
 	}

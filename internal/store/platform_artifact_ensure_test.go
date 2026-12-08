@@ -20,9 +20,7 @@ func TestEnsurePlatformArtifactJSONIsIdempotentAcrossLifecycle(t *testing.T) {
 	s := newPlatformArtifactEnsureTestStore(t)
 	input := platformArtifactEnsureFixture("routegen_one", 100)
 	first, created, err := s.EnsurePlatformArtifact(input)
-	if err != nil {
-		t.Fatalf("ensure first artifact: %v", err)
-	}
+	mustNoErr(t, err)
 	if !created || first.GenerationSequence != 1 || first.ID == "" {
 		t.Fatalf("expected first ensure to create sequence 1: created=%t artifact=%+v", created, first)
 	}
@@ -31,9 +29,7 @@ func TestEnsurePlatformArtifactJSONIsIdempotentAcrossLifecycle(t *testing.T) {
 		Pass:     true,
 		Severity: model.RobustnessSeverityInfo,
 	}})
-	if err != nil {
-		t.Fatalf("validate first artifact: %v", err)
-	}
+	mustNoErr(t, err)
 	if validated.Status != model.PlatformArtifactStatusValidated {
 		t.Fatalf("expected validated artifact, got %+v", validated)
 	}
@@ -41,17 +37,13 @@ func TestEnsurePlatformArtifactJSONIsIdempotentAcrossLifecycle(t *testing.T) {
 	repeatedInput := platformArtifactEnsureFixture("routegen_one", 100)
 	repeatedInput.ID = "caller-generated-different-id"
 	repeated, created, err := s.EnsurePlatformArtifact(repeatedInput)
-	if err != nil {
-		t.Fatalf("repeat equivalent ensure: %v", err)
-	}
+	mustNoErr(t, err)
 	if created || repeated.ID != first.ID || repeated.GenerationSequence != first.GenerationSequence || repeated.Status != model.PlatformArtifactStatusValidated {
 		t.Fatalf("equivalent ensure did not return existing lifecycle state: created=%t first=%+v repeated=%+v", created, first, repeated)
 	}
 
 	second, created, err := s.EnsurePlatformArtifact(platformArtifactEnsureFixture("routegen_two", 80))
-	if err != nil {
-		t.Fatalf("ensure second generation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !created || second.GenerationSequence != 2 || second.ID == first.ID {
 		t.Fatalf("expected second generation sequence 2: created=%t artifact=%+v", created, second)
 	}
@@ -60,9 +52,7 @@ func TestEnsurePlatformArtifactJSONIsIdempotentAcrossLifecycle(t *testing.T) {
 		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
 		ScopeKey:     first.ScopeKey,
 	})
-	if err != nil {
-		t.Fatalf("list ensured artifacts: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(artifacts) != 2 {
 		t.Fatalf("expected exactly two generations, got %+v", artifacts)
 	}
@@ -164,9 +154,7 @@ func TestEnsurePlatformArtifactJSONSerializesConcurrentWriters(t *testing.T) {
 		ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle,
 		ScopeKey:     "edge:edge_group=edge-group-a,edge=edge-a",
 	})
-	if err != nil {
-		t.Fatalf("list concurrent artifacts: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(artifacts) != 1 || artifacts[0].ID != artifactID {
 		t.Fatalf("concurrent ensure persisted unexpected artifacts: %+v", artifacts)
 	}
@@ -176,59 +164,43 @@ func TestEnsurePlatformArtifactPostgresUsesExactIdentity(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	configureTestPlatformArtifactSigning(s)
 	input := platformArtifactEnsureFixture("routegen_pg_existing", 100)
 	normalized, err := normalizePlatformArtifactForStore(input)
-	if err != nil {
-		t.Fatalf("normalize existing fixture: %v", err)
-	}
+	mustNoErr(t, err)
 	normalized.GenerationSequence = 7
 	normalized.Status = model.PlatformArtifactStatusValidated
 	normalized, err = platformsafety.SignPlatformArtifact(normalized, s.platformArtifactSigningKeyring())
-	if err != nil {
-		t.Fatalf("sign existing fixture: %v", err)
-	}
+	mustNoErr(t, err)
 
 	mock.ExpectQuery(`(?s)FROM fugue_platform_artifacts\s+WHERE artifact_kind = \$1 AND scope_key = \$2 AND generation = \$3`).
 		WithArgs(normalized.ArtifactKind, normalized.ScopeKey, normalized.Generation).
 		WillReturnRows(platformArtifactEnsureRows(t, normalized))
 	ensured, created, err := s.EnsurePlatformArtifact(input)
-	if err != nil {
-		t.Fatalf("ensure existing Postgres artifact: %v", err)
-	}
+	mustNoErr(t, err)
 	if created || ensured.ID != normalized.ID || ensured.GenerationSequence != 7 || ensured.Status != model.PlatformArtifactStatusValidated {
 		t.Fatalf("unexpected Postgres ensure result: created=%t artifact=%+v", created, ensured)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestEnsurePlatformArtifactPostgresRecoversEquivalentConcurrentInsert(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	configureTestPlatformArtifactSigning(s)
 	input := platformArtifactEnsureFixture("routegen_pg_race", 100)
 	existing, err := normalizePlatformArtifactForStore(input)
-	if err != nil {
-		t.Fatalf("normalize concurrent fixture: %v", err)
-	}
+	mustNoErr(t, err)
 	existing.GenerationSequence = 1
 	existing, err = platformsafety.SignPlatformArtifact(existing, s.platformArtifactSigningKeyring())
-	if err != nil {
-		t.Fatalf("sign concurrent fixture: %v", err)
-	}
+	mustNoErr(t, err)
 
 	exactIdentityQuery := `(?s)FROM fugue_platform_artifacts\s+WHERE artifact_kind = \$1 AND scope_key = \$2 AND generation = \$3`
 	mock.ExpectQuery(exactIdentityQuery).
@@ -252,24 +224,18 @@ func TestEnsurePlatformArtifactPostgresRecoversEquivalentConcurrentInsert(t *tes
 		WillReturnRows(platformArtifactEnsureRows(t, existing))
 
 	ensured, created, err := s.EnsurePlatformArtifact(input)
-	if err != nil {
-		t.Fatalf("recover concurrent Postgres ensure: %v", err)
-	}
+	mustNoErr(t, err)
 	if created || ensured.ID != existing.ID || ensured.GenerationSequence != existing.GenerationSequence {
 		t.Fatalf("concurrent Postgres ensure did not return winner: created=%t artifact=%+v", created, ensured)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func newPlatformArtifactEnsureTestStore(t *testing.T) *Store {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init artifact ensure store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 	return s
 }
 
@@ -295,9 +261,7 @@ func platformArtifactEnsureRows(t *testing.T, artifact model.PlatformArtifact) *
 	t.Helper()
 	marshal := func(value any) []byte {
 		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatalf("marshal platform artifact row: %v", err)
-		}
+		mustNoErr(t, err)
 		return raw
 	}
 	return sqlmock.NewRows([]string{
@@ -314,9 +278,7 @@ func platformArtifactEnsureRows(t *testing.T, artifact model.PlatformArtifact) *
 func platformArtifactEnsureContentRows(t *testing.T, artifact model.PlatformArtifact) *sqlmock.Rows {
 	t.Helper()
 	raw, err := json.Marshal(artifact.Content)
-	if err != nil {
-		t.Fatalf("marshal platform artifact content row: %v", err)
-	}
+	mustNoErr(t, err)
 	return sqlmock.NewRows([]string{"content_hash", "content_json", "size_bytes", "created_at", "updated_at"}).
 		AddRow(artifact.ContentHash, raw, int64(len(raw)), artifact.CreatedAt, artifact.UpdatedAt)
 }

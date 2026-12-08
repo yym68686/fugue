@@ -24,9 +24,7 @@ func TestInventoryEpochReaderPreservesPositivePublicationAcrossRestart(t *testin
 	ctx, now, group := context.Background(), time.Now().UTC().Truncate(time.Second), "cell-reader-test"
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	h := authorityInventoryHeartbeatFixture(group, "node-a", 0, 1, now, "reader-compatibility-heartbeat")
 	id := GroupInventoryProducerIdentity{CredentialID: "credential", TokenID: "token", NodeID: "node-a", GroupID: group}
 	if _, err := store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now); err != nil {
@@ -57,9 +55,7 @@ func TestInventoryEpochReaderPreservesPositivePublicationAcrossRestart(t *testin
 		t.Fatal(err)
 	}
 	restarted, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	after, err := restarted.ReadGroupAuthority(ctx, group)
 	if err != nil || !reflect.DeepEqual(before.Published, after.Published) {
 		t.Fatal("extended inventory prevented positive publication recovery", err)

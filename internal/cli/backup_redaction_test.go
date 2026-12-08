@@ -38,9 +38,7 @@ func TestAppBackupStatusJSONRedactsAppSecretsFromOlderServers(t *testing.T) {
 		"--json",
 		"app", "backup", "status", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app backup status: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	output := stdout.String()
 	for _, leaked := range []string{envSecret, postgresSecret} {
 		if strings.Contains(output, leaked) {
@@ -179,9 +177,7 @@ func TestAppBackupStatusJSONRedactsDiagnosticAndReceiptSecrets(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_public_123","tenant_id":"tenant_public_123","project_id":"project_public_123","name":"demo","spec":{"replicas":1},"status":{"phase":"ready"},"created_at":"2026-07-31T00:00:00Z","updated_at":"2026-07-31T00:00:00Z"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_public_123/backups/status":
-			if err := json.NewEncoder(w).Encode(status); err != nil {
-				t.Fatalf("encode status: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(status))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
 		}

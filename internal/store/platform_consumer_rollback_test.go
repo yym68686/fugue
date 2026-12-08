@@ -46,38 +46,26 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			old := preparePromotionFixture(t, s, scope)
 			now := time.Now().UTC()
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "new-intent", Scope: scope, Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://new-origin:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: scope, TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "test", EdgeGroupIDs: []string{"edge-group-a"}}}}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			prepareCompiledInputPin(t, s, compiled)
 			children := []model.PlatformArtifact{}
 			for _, a := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 				a, err = s.CreatePlatformArtifact(a)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				children = append(children, a)
 			}
 			parent, err := s.CreatePlatformArtifact(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{children[0].ID, children[1].ID, children[2].ID}, now))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			parent, err = s.ValidatePlatformArtifact(parent.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			candidateChannel := "gray"
 			if fromShadow {
 				candidateChannel = "shadow"
 			}
 			_, release, _, _, err := s.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: candidateChannel, CanaryRuleRef: "cohort=test"}, testPlatformPrincipal())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			newer := promotionFixture{parent: parent, release: release}
 			for i, child := range children {
 				set := clonePlatformExpectedConsumerSet(old.sets[i])
@@ -99,9 +87,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 
 				_, err = s.db.Exec(`DELETE FROM fugue_platform_consumer_instances WHERE scope_key=$1`, scope)
 
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			reportTrafficLKGFixture(t, s, newer)
 			channel := "gray"
@@ -135,9 +121,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 				}
 			}
 			set, err = s.CreatePlatformExpectedConsumerSet(set)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			facts, err := s.ListPlatformConsumers(set.ArtifactKind, scope)
 			if err != nil || len(facts) != 1 {
 				t.Fatal("consumer fixture", err)
@@ -147,13 +131,9 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential", TokenID: "token", Component: previous.Component, NodeID: previous.NodeID, ScopeKey: scope, ArtifactKinds: []string{previous.ArtifactKind}}
 			now = time.Now().UTC()
 			token, err := platformcontrol.IssuePlatformComponentIdentity(keys, claims, now, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			claims, err = platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: previous.ConsumerID, Component: previous.Component, NodeID: previous.NodeID, ArtifactKind: previous.ArtifactKind, ScopeKey: scope, ReleaseSetID: old.parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: rollback.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: previous.Sequence + 1, IssuedAt: now, Nonce: fmt.Sprintf("%032d", now.UnixNano()), GenerationSequence: old.consumers[memberIndex].GenerationSequence, DesiredGeneration: set.ExpectedGeneration, ActualGeneration: set.ExpectedGeneration, LKGGeneration: set.ExpectedGeneration, ApplyStatus: "applied", ProbeStatus: "passed"}
 			switch scenario {
 			case "replayed sequence":
@@ -168,9 +148,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 				h.GenerationSequence = 0
 			}
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "new topology" {
 				changed := clonePlatformExpectedConsumerSet(set)
 				changed.ID += "-new"
@@ -199,9 +177,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			case "frozen":
 				_, err = s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, rollback.LaneKey)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 
 			accept := func() error {
 				_, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})
@@ -213,17 +189,13 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 					t.Fatal(txerr)
 				}
 				defer tx.Rollback()
-				if err := pgLockPromotionScope(context.Background(), tx, scope, false); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, pgLockPromotionScope(context.Background(), tx, scope, false))
 				done := make(chan error, 1)
 				go func() { done <- accept() }()
 				deadline := time.Now().Add(5 * time.Second)
 				for {
 					var count int
-					if err := s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&count); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&count))
 					if count > 0 {
 						break
 					}
@@ -235,9 +207,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 				if _, err := tx.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, rollback.LaneKey); err != nil {
 					t.Fatal(err)
 				}
-				if err := tx.Commit(); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, tx.Commit())
 				select {
 				case err = <-done:
 				case <-time.After(10 * time.Second):
@@ -271,9 +241,7 @@ func testTrafficConsumerRollback(t *testing.T, address string) {
 			h.IssuedAt = time.Now().UTC()
 			h.Nonce = fmt.Sprintf("%032d", h.IssuedAt.UnixNano())
 			h.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if err := accept(); err != nil {
-				t.Fatal("rollback could not renew its heartbeat", err)
-			}
+			mustNoErr(t, accept())
 		})
 	}
 }

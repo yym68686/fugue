@@ -119,9 +119,7 @@ func TestEdgeInstanceConcurrentReplicasCannotOverwriteActiveEpoch(t *testing.T) 
 	wg.Wait()
 	assertOnlyActiveEdge(t, s, "edge-group-country-us", "release-b", true)
 	instances, _, err := s.ListEdgeNodeInstances("edge-group-country-us")
-	if err != nil {
-		t.Fatalf("list concurrent instance: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, instance := range instances {
 		if instance.Slot == model.EdgeSlotB && instance.InstanceUID == "pod-b" && instance.ConsecutiveHealthy != 64 {
 			t.Fatalf("concurrent replica writes lost observations: %+v", instance)
@@ -133,9 +131,6 @@ func TestEdgeInstanceCrashReopenAndFenceRollover(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	createEdgeInstanceControl(t, s, "edge-us-1", "edge-group-country-us")
 	putEdgeTestEpoch(t, s, "edge-group-country-us", model.EdgeSlotA, "release-a", 7, 1)
 	a := healthyEdgeTestInstance("edge-us-1", "edge-group-country-us", model.EdgeSlotA, "pod-a", "release-a")
@@ -147,9 +142,6 @@ func TestEdgeInstanceCrashReopenAndFenceRollover(t *testing.T) {
 	}
 
 	reopened := newStoreTestDatabase(t, path)
-	if err := reopened.Init(); err != nil {
-		t.Fatalf("reopen store: %v", err)
-	}
 	assertOnlyActiveEdge(t, reopened, "edge-group-country-us", "release-a", true)
 	if _, err := reopened.UpdateEdgeInstanceHeartbeat(a); err != nil {
 		t.Fatalf("second transient failure after restart: %v", err)
@@ -181,9 +173,7 @@ func TestEdgeInstanceMinimumHealthyIsExactActiveEpochNOfM(t *testing.T) {
 	two.Node.Status = model.EdgeHealthUnhealthy
 	heartbeatEdgeInstanceTwice(t, s, two)
 	nodes, _, err := s.ListActiveEdgeNodes("edge-group-country-us")
-	if err != nil {
-		t.Fatalf("list active N-of-M inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, node := range nodes {
 		if node.Healthy {
 			t.Fatalf("1-of-2 must fail closed for every route candidate: %+v", nodes)
@@ -193,9 +183,7 @@ func TestEdgeInstanceMinimumHealthyIsExactActiveEpochNOfM(t *testing.T) {
 	two.Node.Status = model.EdgeHealthHealthy
 	heartbeatEdgeInstanceTwice(t, s, two)
 	nodes, _, err = s.ListActiveEdgeNodes("edge-group-country-us")
-	if err != nil {
-		t.Fatalf("list recovered N-of-M inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 2 || !nodes[0].Healthy || !nodes[1].Healthy {
 		t.Fatalf("2-of-2 stable active instances must recover: %+v", nodes)
 	}
@@ -219,14 +207,10 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 			t.Fatalf("write legacy heartbeat %s: %v", legacy.edgeID, err)
 		}
 	}
-	if err := s.Init(); err != nil {
-		t.Fatalf("migrate legacy store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 
 	state, err := s.GetEdgeActivationState()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	activeInstances := []model.EdgeNodeInstance{
 		healthyEdgeTestInstance("edge-us-active", "edge-group-country-us", model.EdgeSlotA, "pod-us", "release-current"),
@@ -244,9 +228,7 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 	_ = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-mixed-inventory")
 
 	nodes, _, err := s.ListActiveEdgeNodes("")
-	if err != nil {
-		t.Fatalf("legacy migration rows must not require active epochs: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != len(activeInstances) {
 		t.Fatalf("expected only active epoch nodes, got %+v", nodes)
 	}
@@ -260,9 +242,6 @@ func TestActiveEdgeInventoryIgnoresUnactivatedLegacyGroups(t *testing.T) {
 func newEdgeInstanceTestStore(t *testing.T) *Store {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	return s
 }
 
@@ -296,16 +275,12 @@ func heartbeatEdgeInstanceTwice(t *testing.T, s *Store, instance model.EdgeNodeI
 func assertOnlyActiveEdge(t *testing.T, s *Store, groupID, expectedEpoch string, healthy bool) {
 	t.Helper()
 	nodes, _, err := s.ListActiveEdgeNodes(groupID)
-	if err != nil {
-		t.Fatalf("list active edge nodes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 1 || nodes[0].Healthy != healthy {
 		t.Fatalf("expected one active edge healthy=%v, got %+v", healthy, nodes)
 	}
 	instances, epochs, err := s.ListEdgeNodeInstances(groupID)
-	if err != nil {
-		t.Fatalf("list edge instance material: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(epochs) != 1 || epochs[0].ReleaseEpoch != expectedEpoch {
 		t.Fatalf("active epoch drifted: epochs=%+v instances=%+v", epochs, instances)
 	}
@@ -319,9 +294,7 @@ func TestEdgeInstanceServerTimeIgnoresCallerClock(t *testing.T) {
 	callerTime := time.Date(2001, 8, 1, 0, 0, 0, 0, time.UTC)
 	before := time.Now().Add(-time.Second)
 	stored, err := s.updateEdgeInstanceHeartbeatAt(instance, callerTime)
-	if err != nil {
-		t.Fatalf("heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	if stored.LastHeartbeatAt.Before(before) || stored.LastHeartbeatAt.After(time.Now().Add(time.Second)) ||
 		stored.Node.LastHeartbeatAt == nil || !stored.Node.LastHeartbeatAt.Equal(stored.LastHeartbeatAt) {
 		t.Fatalf("heartbeat must bind the store clock: %+v", stored)

@@ -20,17 +20,10 @@ func TestSweepDataWorkspaceGCPreservesLiveBlobsAndDeletesOrphans(t *testing.T) {
 	blobDir := t.TempDir()
 	stateStore := newStoreTestDatabase(t, "")
 	stateStore.ConfigureDataBlobDir(blobDir)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace"})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	liveDigest := testDataDigest("live")
 	orphanDigest := testDataDigest("orphan")
 	if _, err := stateStore.WriteDataBlob(liveDigest, strings.NewReader("live")); err != nil {
@@ -40,12 +33,8 @@ func TestSweepDataWorkspaceGCPreservesLiveBlobsAndDeletesOrphans(t *testing.T) {
 		t.Fatalf("write orphan blob: %v", err)
 	}
 	old := time.Now().Add(-10 * 24 * time.Hour)
-	if err := touchDataBlob(blobDir, liveDigest, old); err != nil {
-		t.Fatalf("touch live blob: %v", err)
-	}
-	if err := touchDataBlob(blobDir, orphanDigest, old); err != nil {
-		t.Fatalf("touch orphan blob: %v", err)
-	}
+	mustNoErr(t, touchDataBlob(blobDir, liveDigest, old))
+	mustNoErr(t, touchDataBlob(blobDir, orphanDigest, old))
 	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
@@ -57,21 +46,15 @@ func TestSweepDataWorkspaceGCPreservesLiveBlobsAndDeletesOrphans(t *testing.T) {
 			SHA256:       liveDigest,
 		}}}),
 	})
-	if err != nil {
-		t.Fatalf("create snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	dryRun, err := server.sweepDataWorkspaceGC(nil, workspace, 7, true)
-	if err != nil {
-		t.Fatalf("dry-run gc: %v", err)
-	}
+	mustNoErr(t, err)
 	if dryRun.Deleted != 0 || len(dryRun.Candidates) != 1 || dryRun.Candidates[0].Key != orphanDigest {
 		t.Fatalf("unexpected dry-run result: %+v", dryRun)
 	}
 	result, err := server.sweepDataWorkspaceGC(nil, workspace, 7, false)
-	if err != nil {
-		t.Fatalf("gc sweep: %v", err)
-	}
+	mustNoErr(t, err)
 	if result.Deleted != 1 {
 		t.Fatalf("expected one deleted blob, got %+v", result)
 	}
@@ -121,25 +104,13 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 	}))
 	defer targetServer.Close()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Data Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Data Tenant")
 	sourceBackend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "old-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Endpoint: sourceServer.URL, Region: "auto", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}})
-	if err != nil {
-		t.Fatalf("create source backend: %v", err)
-	}
+	mustNoErr(t, err)
 	targetBackend, err := stateStore.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: "new-s3", Provider: model.DataBackendProviderS3, Bucket: "bucket", Endpoint: targetServer.URL, Region: "us-east-1", Credentials: model.DataBackendCredentials{AccessKeyID: "access", SecretAccessKey: "secret"}})
-	if err != nil {
-		t.Fatalf("create target backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace", StorageBackendID: sourceBackend.ID})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	transfer, err := stateStore.StartDataBackendMigration(model.DataTransfer{
 		WorkspaceID: workspace.ID,
 		Direction:   model.DataTransferDirectionMigrate,
@@ -147,17 +118,13 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 		Source:      sourceBackend.ID,
 		Target:      targetBackend.ID,
 	})
-	if err != nil {
-		t.Fatalf("create migration transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	transfer.Status = model.DataTransferStatusCompleted
 	if _, err := stateStore.CompleteDataBackendMigration(workspace, transfer, true, nil); err != nil {
 		t.Fatalf("complete migration transfer: %v", err)
 	}
 	workspace, err = stateStore.GetDataWorkspace(workspace.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("load workspace after cutover: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
@@ -169,14 +136,10 @@ func TestSweepDataWorkspaceGCCleansOldMigrationBackendObjects(t *testing.T) {
 			SHA256:       liveDigest,
 		}}}),
 	})
-	if err != nil {
-		t.Fatalf("create snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, nil, nil, ServerConfig{})
 	result, err := server.sweepDataWorkspaceGC(nil, workspace, 7, false)
-	if err != nil {
-		t.Fatalf("gc sweep: %v", err)
-	}
+	mustNoErr(t, err)
 	if !deletedOldBackend || result.Deleted != 1 || len(result.Candidates) != 1 || result.Candidates[0].Reason != "old-backend-unreferenced" {
 		t.Fatalf("expected old backend orphan deletion, deleted=%t result=%+v", deletedOldBackend, result)
 	}

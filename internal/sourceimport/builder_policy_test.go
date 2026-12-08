@@ -127,9 +127,7 @@ func TestBuildKanikoJobObjectAppliesLightBuilderPolicyForArchive(t *testing.T) {
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		WorkloadProfile:    builderWorkloadProfileLight,
 	})
-	if err != nil {
-		t.Fatalf("build archive kaniko job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	if _, ok := podSpec["affinity"]; ok {
@@ -162,9 +160,7 @@ func TestBuildBuildpacksJobObjectAppliesHeavyBuilderPolicy(t *testing.T) {
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		WorkloadProfile:    builderWorkloadProfileHeavy,
 	})
-	if err != nil {
-		t.Fatalf("build buildpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	if _, ok := podSpec["affinity"]; ok {
@@ -211,9 +207,7 @@ func TestBuildBuildpacksJobObjectInjectsSourceOverlayBeforeBuild(t *testing.T) {
 		},
 		WorkloadProfile: builderWorkloadProfileHeavy,
 	})
-	if err != nil {
-		t.Fatalf("build buildpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	initContainers := podSpec["initContainers"].([]map[string]any)
@@ -238,9 +232,7 @@ func TestBuildBuildpacksJobObjectUsesHostNetworkForPackBuild(t *testing.T) {
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		WorkloadProfile:    builderWorkloadProfileHeavy,
 	})
-	if err != nil {
-		t.Fatalf("build buildpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	container := podSpec["containers"].([]map[string]any)[0]
@@ -259,9 +251,7 @@ func TestBuildBuildpacksJobPinsBuilderAndProbesNodeRuntime(t *testing.T) {
 		IncludeAptBuildpack: true,
 		WorkloadProfile:     builderWorkloadProfileLight,
 	})
-	if err != nil {
-		t.Fatalf("build buildpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	command := podSpec["containers"].([]map[string]any)[0]["command"].([]string)[2]
 	for _, expected := range []string{
@@ -290,9 +280,7 @@ func TestBuildBuildpacksJobDoesNotRelaxDockerDaemonForSecureRegistry(t *testing.
 		ImageRef:         "registry.example/tenant/app:v1",
 		DetectedProvider: "nodejs",
 	})
-	if err != nil {
-		t.Fatalf("build buildpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	command := podSpec["containers"].([]map[string]any)[0]["command"].([]string)[2]
 	dockerdLine := strings.SplitN(strings.SplitN(command, "dockerd ", 2)[1], "\n", 2)[0]
@@ -336,9 +324,7 @@ func TestBuildBuildpacksJobObjectAddsAptAndLanguageBuildpacksWhenRequested(t *te
 		IncludeAptBuildpack: true,
 		WorkloadProfile:     builderWorkloadProfileHeavy,
 	})
-	if err != nil {
-		t.Fatalf("build buildpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	container := podSpec["containers"].([]map[string]any)[0]
@@ -360,9 +346,7 @@ func TestBuildNixpacksJobObjectUsesCompatibleShellOptions(t *testing.T) {
 		ImageRef:           "10.128.0.2:30500/fugue-apps/demo:git-abc123",
 		WorkloadProfile:    builderWorkloadProfileLight,
 	})
-	if err != nil {
-		t.Fatalf("build nixpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	initContainers := podSpec["initContainers"].([]map[string]any)
@@ -382,9 +366,7 @@ func TestBuildNixpacksJobObjectPassesInferredSystemPackages(t *testing.T) {
 		SystemPackages:     []string{"ffmpeg", "git"},
 		WorkloadProfile:    builderWorkloadProfileLight,
 	})
-	if err != nil {
-		t.Fatalf("build nixpacks job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	initContainers := podSpec["initContainers"].([]map[string]any)
@@ -414,9 +396,7 @@ func TestBuildKanikoJobObjectAppliesBuilderTolerationsForArchive(t *testing.T) {
 		},
 		WorkloadProfile: builderWorkloadProfileLight,
 	})
-	if err != nil {
-		t.Fatalf("build archive kaniko job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 	tolerations, ok := podSpec["tolerations"].([]map[string]any)
@@ -450,9 +430,7 @@ func TestGeneratedBuilderJobsPushToNodeLocalRegistryWhenConfigured(t *testing.T)
 			DestinationImageRef: destinationRef,
 			WorkloadProfile:     builderWorkloadProfileHeavy,
 		})
-		if err != nil {
-			t.Fatalf("build buildpacks job object: %v", err)
-		}
+		mustNoErr(t, err)
 
 		podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 		if got := podSpec["hostNetwork"]; got != true {
@@ -476,9 +454,7 @@ func TestGeneratedBuilderJobsPushToNodeLocalRegistryWhenConfigured(t *testing.T)
 			DestinationImageRef: destinationRef,
 			WorkloadProfile:     builderWorkloadProfileLight,
 		})
-		if err != nil {
-			t.Fatalf("build nixpacks job object: %v", err)
-		}
+		mustNoErr(t, err)
 
 		podSpec := jobObject["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
 		if got := podSpec["hostNetwork"]; got != true {

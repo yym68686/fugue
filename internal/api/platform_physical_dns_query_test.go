@@ -18,9 +18,7 @@ func physicalQueryProjectionFixture(t *testing.T) (platformIntentProjectionRespo
 	policy.ECSEnabled, policy.ExplorationPercent = false, 0
 	policy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
 	policy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}}
-	if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	digest := "sha256:" + strings.Repeat("a", 64)
 	selection := &model.DNSPhysicalSelection{Version: model.DNSPhysicalSelectionVersion, PrimaryEdgeID: "edge-b", OrderedEdgeIDs: []string{"edge-b", "edge-a"},
 		EvidenceDigest: digest, DNSReceiptID: "actual-answer-a", LoadedDigest: digest, PolicyDigest: digest, Scope: "global", CapturedAt: now, PrimarySince: &now}
@@ -37,9 +35,7 @@ func TestPhysicalDNSPublicationReplacesOnlyExplicitDynamicQueries(t *testing.T) 
 	projection.Policy.DNSAnswerRules = append(projection.Policy.DNSAnswerRules, otherRule)
 	static := platformconfig.DNSIntent{Hostname: "static.example.test", Type: "A", Values: []string{"8.8.4.4"}, TTL: 300}
 	projection.Intent.DNS = append(projection.Intent.DNS, static)
-	if err := applyPhysicalDNSSelections(&projection, policy, selections, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, applyPhysicalDNSSelections(&projection, policy, selections, now))
 	rule, fact := projection.Policy.DNSAnswerRules[0], projection.RuntimeSnapshot.DNSSelections[0]
 	if rule.SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality || rule.ECSEnabled || rule.ExplorationPercent != 0 || rule.ScopedSelectionMode != "" || len(rule.PreferredEdgeGroups) != 0 ||
 		fact.PhysicalSelection == nil || fact.PhysicalSelection.PrimaryEdgeID != "edge-b" || fact.SelectedEdgeGroupID != "" || len(fact.ScopedCandidates) != 0 || len(fact.PhysicalEvidence) == 0 {
@@ -66,13 +62,9 @@ func TestPhysicalDNSOptInDoesNotAuthorizeAnUnboundManagedAlias(t *testing.T) {
 	alias.Hostname, alias.RecordKind = "alias.example.test", model.EdgeDNSRecordKindCustomDomainTarget
 	projection.Intent.DNS = append(projection.Intent.DNS, alias)
 	baseline := projection
-	if err := projectDirectDNSQueries(&baseline, policy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&baseline, policy, nodes, now))
 	policy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}}
-	if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	for index, rule := range projection.Policy.DNSAnswerRules {
 		if rule.Hostname == alias.Hostname {
 			if !reflect.DeepEqual(rule, baseline.Policy.DNSAnswerRules[index]) {
@@ -95,9 +87,7 @@ func TestPhysicalDNSSelectionPreservesStaticNonAddressRecordsAtDynamicOwner(t *t
 			projection, policy, selections, now := physicalQueryProjectionFixture(t)
 			static := platformconfig.DNSIntent{Hostname: "app.example.test", Type: recordType, Values: []string{"synthetic-static-value"}, TTL: 300}
 			projection.Intent.DNS = append(projection.Intent.DNS, static)
-			if err := applyPhysicalDNSSelections(&projection, policy, selections, now); err != nil {
-				t.Fatal("independent static record blocked dynamic address quality", err)
-			}
+			mustNoErr(t, applyPhysicalDNSSelections(&projection, policy, selections, now))
 			if !reflect.DeepEqual(static, projection.Intent.DNS[1]) || projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality {
 				t.Fatal("dynamic selection modified static content")
 			}
@@ -168,35 +158,25 @@ func TestPhysicalDNSPublicationCompilesSignedOrderWithoutInventingReadiness(t *t
 	projection, policy, selections, now := physicalQueryProjectionFixture(t)
 	projection.Policy.DNSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}
 	projection.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"1.1.1.1"}}}
-	if err := applyPhysicalDNSSelections(&projection, policy, selections, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, applyPhysicalDNSSelections(&projection, policy, selections, now))
 	request := platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot}
 	if _, err := platformconfig.Compile(request); err == nil {
 		t.Fatal("physical order substituted for independent readiness topology")
 	}
 	owners, _, err := placementRecordRoutes(projection, projection.Intent.DNS[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, err := platformconfig.DNSPlacementInputDigest(projection.Intent.DNS[0], owners, projection.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	planned := platformconfig.DNSPlacementObservation{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 60}
 	for _, endpoint := range projection.RuntimeSnapshot.DNSEdgeEndpoints {
 		planned.Candidates = append(planned.Candidates, platformconfig.DNSPlacementCandidate{EdgeID: endpoint.EdgeID, EdgeGroupID: endpoint.EdgeGroupID, ServingGeneration: "verified-route", ObservedAt: now, ValidUntil: now.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: endpoint.A})
 	}
 	request.RuntimeSnapshot.DNSPlacements = []platformconfig.DNSPlacementObservation{planned}
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var views []platformconfig.DNSQueryView
 	raw, _ := json.Marshal(compiled.DNSArtifact.Content["query_views"])
-	if err := json.Unmarshal(raw, &views); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &views))
 	found := false
 	for _, view := range views {
 		for _, record := range view.Records {

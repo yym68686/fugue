@@ -44,9 +44,7 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 		switch {
 		case req.Method == http.MethodPatch && len(patchedObjects) == 0:
 			var body map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode first patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patchedObjects = append(patchedObjects, body)
 			return &http.Response{
 				StatusCode: http.StatusUnprocessableEntity,
@@ -62,9 +60,7 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 			}, nil
 		case req.Method == http.MethodPatch && len(patchedObjects) == 1:
 			var body map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode retry patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patchedObjects = append(patchedObjects, body)
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -128,9 +124,7 @@ func TestApplyObjectPreservesMovedProjectDeploymentSelectorUnderZeroDowntime(t *
 		},
 	}
 
-	if err := client.applyObject(context.Background(), desired, nil); err != nil {
-		t.Fatalf("expected moved-project selector preservation to succeed without delete/recreate: %v", err)
-	}
+	mustNoErr(t, client.applyObject(context.Background(), desired, nil))
 	if len(patchedObjects) != 2 {
 		t.Fatalf("expected initial patch and preserved retry patch, got %d (%v)", len(patchedObjects), requests)
 	}
@@ -211,21 +205,9 @@ func TestRolloutIntentClassifiesProjectMoveOnlyAsOnlineEnvironmentUpdate(t *test
 
 func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("Moved project recovery tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sourceProject, err := state.CreateProject(tenant.ID, "source-proj", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	targetProject, err := state.CreateProject(tenant.ID, "target-proj", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "Moved project recovery tenant")
+	sourceProject := mustCreateProject(t, state, tenant.ID, "source-proj", "")
+	targetProject := mustCreateProject(t, state, tenant.ID, "target-proj", "")
 	app, err := state.CreateImportedAppWithoutRoute(
 		tenant.ID,
 		sourceProject.ID,
@@ -234,9 +216,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 		managedAppLiveGuardTestApp(nil).Spec,
 		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	// Live Deployment was deployed under sourceProject before move-project.
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
@@ -250,9 +230,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 		t.Fatal(err)
 	}
 	movedApp, err := state.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	// Simulate ManagedApp.spec having advanced during a failed deploy attempt
 	// before Deployment apply succeeded.
@@ -277,9 +255,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 		model.OperationTypeDeploy,
 		managed.Spec.Scheduling,
 	)
-	if err != nil {
-		t.Fatalf("expected moved-project serving baseline to recover from live project label: %v", err)
-	}
+	mustNoErr(t, err)
 	if prepared.Spec.Image != desired.Spec.Image {
 		t.Fatalf("expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
 	}
@@ -290,25 +266,10 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineAfterFailedDeploy
 
 func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecondMove(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("Multi-move recovery tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	projectA, err := state.CreateProject(tenant.ID, "proj-a", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	projectB, err := state.CreateProject(tenant.ID, "proj-b", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	projectC, err := state.CreateProject(tenant.ID, "proj-c", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "Multi-move recovery tenant")
+	projectA := mustCreateProject(t, state, tenant.ID, "proj-a", "")
+	projectB := mustCreateProject(t, state, tenant.ID, "proj-b", "")
+	projectC := mustCreateProject(t, state, tenant.ID, "proj-c", "")
 	app, err := state.CreateImportedAppWithoutRoute(
 		tenant.ID,
 		projectB.ID,
@@ -317,9 +278,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 		managedAppLiveGuardTestApp(nil).Spec,
 		model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"},
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	// Simulate an app originally created in projectA, moved and deployed in projectB
 	// (so Deployment preserves projectA selector/template label while running projectB release),
@@ -335,9 +294,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 		t.Fatal(err)
 	}
 	movedApp, err := state.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	failed := movedApp
 	failed.Spec.Image = "registry.example/live-guard:failed-attempt"
@@ -360,9 +317,7 @@ func TestManagedAppLiveGuardRecoversMovedProjectServingBaselineFromEnvAfterSecon
 		model.OperationTypeDeploy,
 		managed.Spec.Scheduling,
 	)
-	if err != nil {
-		t.Fatalf("expected second-move serving baseline to recover from live FUGUE_PROJECT_ID env: %v", err)
-	}
+	mustNoErr(t, err)
 	if prepared.Spec.Image != desired.Spec.Image {
 		t.Fatalf("expected desired image %q, got %q", desired.Spec.Image, prepared.Spec.Image)
 	}

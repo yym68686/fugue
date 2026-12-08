@@ -53,9 +53,7 @@ func TestOperationPersistsExactStoragePlacementMemoryDecision(t *testing.T) {
 	var payload struct {
 		Decision model.SchedulingDecision `json:"scheduling_decision"`
 	}
-	if err := json.Unmarshal(b, &payload); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(b, &payload))
 	d := payload.Decision
 	if d.Outcome != "rejected" || d.MemoryRequestRatio != .9 || d.CPUCapacityEnforced || d.Demand.MemoryBytes != 1600*1024*1024 || len(d.Nodes) != 2 || !d.Volumes[0].NodeAffinityRequired {
 		t.Fatalf("wrong snapshot: %+v", d)

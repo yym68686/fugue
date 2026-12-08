@@ -34,13 +34,9 @@ func TestDrainAgentImageActivationPreservesCurrentServingTemplate(t *testing.T) 
 			live["status"] = map[string]any{"replicas": 1, "updatedReplicas": 1, "readyReplicas": 1, "availableReplicas": 1, "observedGeneration": 1}
 			objectMapField(live, "metadata")["generation"] = 1
 			liveData, err := json.Marshal(live)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var liveDeployment kubeDeployment
-			if err := json.Unmarshal(liveData, &liveDeployment); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(liveData, &liveDeployment))
 			managed := managedAppLiveGuardObject(t, app, runtime.SchedulingConstraints{})
 			managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1}
 			guardClient := managedAppLiveGuardClient(t, managed, liveDeployment, true, true, nil)

@@ -46,16 +46,10 @@ func TestDNSValueExpirationSurvivesSignedLKGReloadAndEmitsFact(t *testing.T) {
 	s := NewService(cfg, log.New(io.Discard, "", 0))
 	r := model.EdgeDNSRecord{Name: "_acme-challenge.example.test", Type: "TXT", Values: []string{"expired-token"}, TTL: 60, Status: "active", RecordGeneration: "record-1", ValueExpirations: map[string]time.Time{"expired-token": now.Add(-time.Second)}}
 	b := bundleauth.SignEdgeDNSBundle(model.EdgeDNSBundle{Version: "signed-expiry", Generation: "signed-expiry", Zone: cfg.Zone, GeneratedAt: now.Add(-2 * time.Minute), Records: []model.EdgeDNSRecord{r}}, key, "key", time.Minute)
-	if err := s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: b, CachedAt: now.Add(-2 * time.Minute)}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: b, CachedAt: now.Add(-2 * time.Minute)}))
 	before, err := os.ReadFile(cfg.CachePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.LoadCache(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.LoadCache())
 	answer := dnsQuery(t, s, r.Name, dns.TypeTXT)
 	if len(answer.Answer) != 0 || answer.Rcode != dns.RcodeSuccess {
 		t.Fatalf("expired token served or authority lost: %+v", answer)
@@ -114,13 +108,9 @@ func TestAddressLeasesExpireAfterSignedLKGReload(t *testing.T) {
 		}
 	}
 	bundle := bundleauth.SignEdgeDNSBundle(model.EdgeDNSBundle{Version: "leased-lkg", Generation: "leased-lkg", Zone: cfg.Zone, GeneratedAt: now.Add(-2 * time.Minute), Records: records}, key, "key", time.Minute)
-	if err := s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: bundle, CachedAt: now.Add(-2 * time.Minute)}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: bundle, CachedAt: now.Add(-2 * time.Minute)}))
 	before, _ := os.ReadFile(cfg.CachePath)
-	if err := s.LoadCache(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.LoadCache())
 	for _, kind := range []uint16{dns.TypeA, dns.TypeAAAA} {
 		msg := dnsQuery(t, s, records[0].Name, kind)
 		if len(msg.Answer) != 0 || msg.Rcode != dns.RcodeSuccess || !msg.Authoritative || len(msg.Ns) != 1 {

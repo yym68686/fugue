@@ -24,9 +24,7 @@ const routeHandoffFixturePassword = "disposable-route-handoff-test-only"
 func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 	address := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
@@ -46,21 +44,15 @@ func TestPlatformProducerWriterEpochFencesOldSessionAndRollback(t *testing.T) {
 			}
 		})
 	}
-	if err := schemamigrate.MigratePlatformRecoveryStandby(ctx, address); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigratePlatformRecoveryStandby(ctx, address))
 	exec(`INSERT INTO fugue_platform_ownership.writer VALUES ('publication','api',1,$1,$2),('offline-recovery','api',1,$1,$2)`, apiName, guardianName)
 	connect := func(name string) *Store {
 		t.Helper()
 		parsed, err := url.Parse(address)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		parsed.User = url.UserPassword(name, routeHandoffFixturePassword)
 		db, err := sql.Open("pgx", parsed.String())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		t.Cleanup(func() { _ = db.Close() })
 		role := quotePostgresIntegrationIdentifier(t, name)
 		exec(`GRANT USAGE ON SCHEMA fugue_platform_ownership TO ` + role)

@@ -38,10 +38,7 @@ func TestAdminListEdgeAuthoritiesUsesRealEdgeControlProjection(t *testing.T) {
 		body := `{"edge_group_id":"edge-group-country-us","status":"ready","ready":true,"serving_healthy":true,"bootstrap_eligible":true,"inventory_sequence":7,"inventory_generation":"inventory-7","inventory_producer_generation":8,"inventory_producer_nodes":2,"inventory_heartbeat_at":"` + now.Add(-time.Second).Format(time.RFC3339) + `","authority_sequence":9,"publication_sequence":9,"current_publication_sequence":9,"publication_decision":"published","bundle_generation":"edgegroupbundle_test","published_bundle_digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bundle_valid_until":"` + now.Add(time.Minute).Format(time.RFC3339) + `","lkg_state":"current"}`
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
 	})}
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/authorities", adminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("authority status = %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/authorities", adminKey, nil, http.StatusOK)
 	var response struct {
 		Configured  bool   `json:"configured"`
 		AnswerModel string `json:"answer_model"`
@@ -83,9 +80,7 @@ func TestAdminEdgeAuthoritiesReadsCompleteControlHandlerResponse(t *testing.T) {
 	server.controlPlaneNamespace = "fugue-system"
 	server.edgeAuthorityServices = map[string]string{"edge-group-region-test": "edge-control-test"}
 	handler, err := edgecontrol.NewAuthorityStatusHandler(emptyAuthorityStatusStore{}, []string{"edge-group-region-test"}, edgecontrol.NewAuthorityRuntimeState(time.Now), time.Now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server.edgeDNSAuthorityHTTPClient = &http.Client{Transport: edgeDNSAuthorityRoundTripper(func(request *http.Request) (*http.Response, error) {
 		recorder := httptest.NewRecorder()
 		handler.ServeHTTP(recorder, request)
@@ -130,10 +125,7 @@ func TestAdminEdgeAuthoritiesRejectsMissingHealthFacts(t *testing.T) {
 
 func TestAdminListEdgeAuthoritiesReportsUnconfiguredWithoutSyntheticNodes(t *testing.T) {
 	_, server, _, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/authorities", adminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("authority status = %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/authorities", adminKey, nil, http.StatusOK)
 	var response edgeAuthorityReadResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.Configured || response.AllReady || len(response.Authorities) != 0 || response.AnswerModel != "edge-control-authority" || response.Error == "" {

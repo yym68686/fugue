@@ -38,9 +38,7 @@ func TestRecoverySeparatesWorkloadAndStorageWithoutRenamingManagedApp(t *testing
 				}
 			}
 		}
-		if err := json.Unmarshal(raw, &d); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &d))
 		found := false
 		for _, v := range d.Spec.Template.Spec.Volumes {
 			if v.Name == "ephemeral-0" && v.EmptyDir != nil {

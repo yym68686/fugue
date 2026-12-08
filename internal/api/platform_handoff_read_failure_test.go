@@ -15,9 +15,7 @@ func TestManagedHandoffReadFailureBoundariesAndRetry(t *testing.T) {
 	s, base, b, _ := handoffPartitionFixture(t)
 	ctx := context.Background()
 	source, err := s.readRetainedTrafficSource(ctx, base.Intent.Scope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(base)
 	for _, scenario := range []string{"timeout", "no signed source", "negative source", "disabled", "explicit upstream", "other origin failure", "ready", "completed operation"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -78,16 +76,12 @@ func TestRetainedSourceMemoizationDoesNotBypassPublicationAdmission(t *testing.T
 	ctx := context.Background()
 	readSource := s.newRetainedTrafficSourceReader(ctx, p.Intent.Scope)
 	source, err := readSource()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.captureManagedHandoffPartitionsWithSource(ctx, &p, b, readSource); err != nil {
 		t.Fatal(err)
 	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.store.ValidatePlatformArtifact(source.route.ID, []model.PlatformArtifactValidationResult{{Name: "revoked", Pass: false}}); err != nil {
 		t.Fatal(err)
 	}

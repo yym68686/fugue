@@ -225,9 +225,7 @@ func TestVolumeRetirementPlanTamperRejected(t *testing.T) {
 	p := f.plan()
 	filename := filepath.Join(t.TempDir(), "plan.json")
 	raw, _ := json.Marshal(p)
-	if err := os.WriteFile(filename, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filename, raw, 0600))
 	if _, err := loadRetirementPlan(filename, p.SHA256); err != nil {
 		t.Fatal(err)
 	}
@@ -284,9 +282,7 @@ func TestVolumeRetirementReceiptPreservesLargeInode(t *testing.T) {
 		t.Fatal(err)
 	}
 	receipt, err := executeVolumeRetirement(context.Background(), f.kube, f.host, p, "read existing receipt")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(receipt)
 	if err != nil || !strings.Contains(string(raw), `"inode":9007199254740993`) {
 		t.Fatalf("receipt rounded a pinned inode identity: %s %v", raw, err)

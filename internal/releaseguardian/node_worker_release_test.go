@@ -86,9 +86,7 @@ func TestFixedNodeWorkerRevisionAcceptsNumericHashWithExactOwnership(t *testing.
 	}}
 	client := fake.NewSimpleClientset(revision)
 	store, err := NewAuthorityStore(client, revision.Namespace)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx := context.Background()
 	got, err := store.readFixedNodeWorkerRevision(ctx, hash, &owner)
 	if err != nil || got.UID != revision.UID {

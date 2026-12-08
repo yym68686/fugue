@@ -26,9 +26,7 @@ func TestRunVersionCheckLatestShowsAvailableRelease(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{"version", "--check-latest"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run version --check-latest: %v", err)
-	}
+	mustNoErr(t, runWithStreams([]string{"version", "--check-latest"}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -50,9 +48,7 @@ func TestRunRootVersionFlagShowsBuildInfo(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{"--version"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run --version: %v", err)
-	}
+	mustNoErr(t, runWithStreams([]string{"--version"}, &stdout, &stderr))
 
 	if got := stderr.String(); got != "" {
 		t.Fatalf("expected --version to keep stderr quiet, got %q", got)
@@ -81,9 +77,7 @@ func TestRunUpgradeCheckShowsFromAndToVersions(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{"upgrade", "--check"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run upgrade --check: %v", err)
-	}
+	mustNoErr(t, runWithStreams([]string{"upgrade", "--check"}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -109,9 +103,7 @@ func TestRunUpgradeCheckTreatsDevBuildAsUpgradeable(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{"upgrade", "--check"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run upgrade --check for dev build: %v", err)
-	}
+	mustNoErr(t, runWithStreams([]string{"upgrade", "--check"}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -138,26 +130,18 @@ func TestRunUpgradeReplacesCurrentBinary(t *testing.T) {
 	overrideCLIUserCacheDir(t, t.TempDir())
 
 	executablePath := filepath.Join(t.TempDir(), "fugue")
-	if err := os.WriteFile(executablePath, []byte("old-binary"), 0o755); err != nil {
-		t.Fatalf("write fake executable: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(executablePath, []byte("old-binary"), 0o755))
 	restoreExecutable := overrideCLIExecutablePath(t, executablePath)
 	defer restoreExecutable()
 	resolvedExecutablePath, err := resolveCLIExecutableDestination()
-	if err != nil {
-		t.Fatalf("resolve executable destination: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{"upgrade"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run upgrade: %v", err)
-	}
+	mustNoErr(t, runWithStreams([]string{"upgrade"}, &stdout, &stderr))
 
 	installed, err := os.ReadFile(executablePath)
-	if err != nil {
-		t.Fatalf("read upgraded executable: %v", err)
-	}
+	mustNoErr(t, err)
 	if string(installed) != "new-binary" {
 		t.Fatalf("expected upgraded executable contents, got %q", string(installed))
 	}
@@ -190,9 +174,7 @@ func TestMaybeWarnAboutCLIUpdatePrintsOncePerCacheWindow(t *testing.T) {
 	cli := newCLI(&stdout, &stderr)
 	root := cli.newRootCommand()
 	projectCmd, _, err := root.Find([]string{"project"})
-	if err != nil {
-		t.Fatalf("find project command: %v", err)
-	}
+	mustNoErr(t, err)
 
 	cli.maybeWarnAboutCLIUpdate(projectCmd)
 	if got := stderr.String(); !strings.Contains(got, "A new fugue CLI is available: v1.2.3 -> v1.2.4. Run 'fugue upgrade' to update.") {
@@ -225,9 +207,7 @@ func newCLIReleaseTestServer(t *testing.T, latestVersion string, binaryPayload [
 			},
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(payload); err != nil {
-			t.Fatalf("encode release payload: %v", err)
-		}
+		mustNoErr(t, json.NewEncoder(w).Encode(payload))
 	})
 	mux.HandleFunc("/downloads/"+archiveName, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -254,18 +234,12 @@ func buildCLITarGz(t *testing.T, fileName string, payload []byte) []byte {
 		Mode: 0o755,
 		Size: int64(len(payload)),
 	}
-	if err := tarWriter.WriteHeader(header); err != nil {
-		t.Fatalf("write tar header: %v", err)
-	}
+	mustNoErr(t, tarWriter.WriteHeader(header))
 	if _, err := tarWriter.Write(payload); err != nil {
 		t.Fatalf("write tar payload: %v", err)
 	}
-	if err := tarWriter.Close(); err != nil {
-		t.Fatalf("close tar writer: %v", err)
-	}
-	if err := gzipWriter.Close(); err != nil {
-		t.Fatalf("close gzip writer: %v", err)
-	}
+	mustNoErr(t, tarWriter.Close())
+	mustNoErr(t, gzipWriter.Close())
 	return compressed.Bytes()
 }
 
@@ -273,13 +247,9 @@ func sha256Hex(t *testing.T, payload []byte) string {
 	t.Helper()
 
 	filePath := filepath.Join(t.TempDir(), "payload.bin")
-	if err := os.WriteFile(filePath, payload, 0o644); err != nil {
-		t.Fatalf("write payload file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filePath, payload, 0o644))
 	checksum, err := sha256File(filePath)
-	if err != nil {
-		t.Fatalf("sha256 file: %v", err)
-	}
+	mustNoErr(t, err)
 	return checksum
 }
 

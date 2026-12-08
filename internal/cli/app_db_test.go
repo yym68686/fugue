@@ -27,9 +27,7 @@ func TestBuildDeployManagedPostgresGeneratesPasswordWhenOmitted(t *testing.T) {
 		PostgresDatabase: "app",
 		PostgresUser:     "app",
 	})
-	if err != nil {
-		t.Fatalf("build managed postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec == nil {
 		t.Fatal("expected managed postgres spec")
 	}
@@ -57,9 +55,7 @@ func TestRunAppDatabaseConfigureGeneratesPasswordAndRedactsJSONByDefault(t *test
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/deploy":
-			if err := json.NewDecoder(r.Body).Decode(&gotDeploy); err != nil {
-				t.Fatalf("decode deploy body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotDeploy))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123","type":"deploy","status":"pending"}}`))
 		default:
@@ -79,9 +75,7 @@ func TestRunAppDatabaseConfigureGeneratesPasswordAndRedactsJSONByDefault(t *test
 		"--user", "app",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db configure: %v", err)
-	}
+	mustNoErr(t, err)
 
 	password := strings.TrimSpace(gotDeploy.Spec.Postgres.Password)
 	if password == "" {
@@ -116,9 +110,7 @@ func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1,"postgres":{"database":"app","user":"app","password":"existing-password","service_name":"demo-postgres","resources":{"cpu_millicores":250,"memory_mebibytes":512}}},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/deploy":
-			if err := json.NewDecoder(r.Body).Decode(&gotDeploy); err != nil {
-				t.Fatalf("decode deploy body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotDeploy))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123","type":"deploy","status":"pending"}}`))
 		default:
@@ -138,9 +130,7 @@ func TestRunAppDatabaseConfigureAppliesPostgresResourceLimits(t *testing.T) {
 		"--cpu-limit-millicores", "500",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db configure: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotDeploy.Spec.Postgres == nil || gotDeploy.Spec.Postgres.Resources == nil {
 		t.Fatalf("expected deploy postgres resources, got %+v", gotDeploy.Spec.Postgres)
@@ -164,9 +154,7 @@ func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/database/import":
 			reader, err := r.MultipartReader()
-			if err != nil {
-				t.Fatalf("multipart reader: %v", err)
-			}
+			mustNoErr(t, err)
 			var gotRequest model.AppDatabaseImportRequest
 			var gotDump string
 			for {
@@ -174,19 +162,13 @@ func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 				if err == io.EOF {
 					break
 				}
-				if err != nil {
-					t.Fatalf("next multipart part: %v", err)
-				}
+				mustNoErr(t, err)
 				switch part.FormName() {
 				case "request":
-					if err := json.NewDecoder(part).Decode(&gotRequest); err != nil {
-						t.Fatalf("decode request part: %v", err)
-					}
+					mustNoErr(t, json.NewDecoder(part).Decode(&gotRequest))
 				case "dump":
 					raw, err := io.ReadAll(part)
-					if err != nil {
-						t.Fatalf("read dump part: %v", err)
-					}
+					mustNoErr(t, err)
 					gotDump = string(raw)
 				}
 			}
@@ -213,9 +195,7 @@ func TestRunAppDatabaseImportUploadsDumpField(t *testing.T) {
 		"--clean",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db import: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stdout.String(), "dbimport_123") {
 		t.Fatalf("expected import job in output, got %q", stdout.String())
 	}
@@ -269,9 +249,7 @@ func TestRunAppDatabaseAccessJSONRedactsAppSecrets(t *testing.T) {
 		var stdout bytes.Buffer
 		var stderr bytes.Buffer
 		commandArgs := append([]string{"--base-url", server.URL, "--token", "token", "-o", "json"}, args...)
-		if err := runWithStreams(commandArgs, &stdout, &stderr); err != nil {
-			t.Fatalf("run %v: %v", args, err)
-		}
+		mustNoErr(t, runWithStreams(commandArgs, &stdout, &stderr))
 		out := stdout.String()
 		for _, want := range []string{`"DB_PASSWORD": "[redacted]"`, `"password": "[redacted]"`} {
 			if !strings.Contains(out, want) {
@@ -311,9 +289,7 @@ func TestRunAppDatabaseShowShowSecretsOptIn(t *testing.T) {
 		"-o", "json",
 		"app", "db", "show", "demo",
 	}, &redactedStdout, &redactedStderr)
-	if err != nil {
-		t.Fatalf("run app db show: %v", err)
-	}
+	mustNoErr(t, err)
 	redactedOut := redactedStdout.String()
 	if !strings.Contains(redactedOut, `"password": "[redacted]"`) {
 		t.Fatalf("expected redacted password in default output, got %q", redactedOut)
@@ -331,9 +307,7 @@ func TestRunAppDatabaseShowShowSecretsOptIn(t *testing.T) {
 		"app", "db", "show", "demo",
 		"--show-secrets",
 	}, &showSecretsStdout, &showSecretsStderr)
-	if err != nil {
-		t.Fatalf("run app db show --show-secrets: %v", err)
-	}
+	mustNoErr(t, err)
 	showSecretsOut := showSecretsStdout.String()
 	if !strings.Contains(showSecretsOut, `"password": "service-password-123"`) {
 		t.Fatalf("expected show-secrets output to contain password, got %q", showSecretsOut)
@@ -365,9 +339,7 @@ func TestRunAppDatabaseShowUsesOwnedBackingService(t *testing.T) {
 		"-o", "json",
 		"app", "db", "show", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db show: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -416,9 +388,7 @@ func TestRunAppDatabaseRestorePlanOutputsGuardedPlan(t *testing.T) {
 		"--expected-system-id", "7624486791372800022",
 		"--table-min-rows", "users=1",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db restore plan: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -449,9 +419,7 @@ func TestRunAppDatabaseRestoreVerifyRunsReadOnlyChecks(t *testing.T) {
 			var body struct {
 				SQL string `json:"sql"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode query body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			switch {
 			case strings.Contains(body.SQL, "current_database()"):
 				_, _ = w.Write([]byte(`{"database":"app","host":"demo-postgres-rw","user":"app","columns":[{"name":"database","database_type":"text"}],"rows":[{"database":"app"}],"row_count":1,"max_rows":1,"read_only":true,"duration_ms":3}`))
@@ -476,9 +444,7 @@ func TestRunAppDatabaseRestoreVerifyRunsReadOnlyChecks(t *testing.T) {
 		"--expected-database", "app",
 		"--table-min-rows", "users=1",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db restore verify: %v", err)
-	}
+	mustNoErr(t, err)
 	if !tableQuerySeen {
 		t.Fatal("expected restore verify to query table row count")
 	}
@@ -504,9 +470,7 @@ func TestRunAppDatabaseRestoreVerifyUsesBoundManagedPostgresWithoutOwner(t *test
 			var body struct {
 				SQL string `json:"sql"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode query body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			switch {
 			case strings.Contains(body.SQL, "current_database()"):
 				_, _ = w.Write([]byte(`{"database":"app","host":"demo-postgres-rw","user":"app","columns":[{"name":"database","database_type":"text"}],"rows":[{"database":"app"}],"row_count":1,"max_rows":1,"read_only":true,"duration_ms":3}`))
@@ -531,9 +495,7 @@ func TestRunAppDatabaseRestoreVerifyUsesBoundManagedPostgresWithoutOwner(t *test
 		"--expected-database", "app",
 		"--table-min-rows", "users=1",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db restore verify: %v", err)
-	}
+	mustNoErr(t, err)
 	if !tableQuerySeen {
 		t.Fatal("expected restore verify to query table row count")
 	}
@@ -552,9 +514,7 @@ func TestRunAppDatabaseConfigureUsesOwnedBackingServiceAsBaseline(t *testing.T) 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_a","replicas":1},"status":{"phase":"ready","current_replicas":1},"backing_services":[{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","owner_app_id":"app_123","name":"demo","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"app","user":"app","password":"service-password-123","service_name":"demo-postgres","failover_target_runtime_id":"runtime_b","instances":2,"synchronous_replicas":1}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/deploy":
-			if err := json.NewDecoder(r.Body).Decode(&gotDeploy); err != nil {
-				t.Fatalf("decode deploy body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotDeploy))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123","type":"deploy","status":"pending"}}`))
 		default:
@@ -574,9 +534,7 @@ func TestRunAppDatabaseConfigureUsesOwnedBackingServiceAsBaseline(t *testing.T) 
 		"--sync-replicas", "0",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db configure: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotDeploy.Spec.Postgres == nil {
 		t.Fatalf("expected deploy postgres spec")
@@ -604,9 +562,7 @@ func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_app","replicas":1},"status":{"phase":"ready","current_runtime_id":"runtime_app","current_replicas":1},"backing_services":[{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","owner_app_id":"app_123","name":"demo","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_db","database":"app","user":"app","password":"service-password-123","service_name":"demo-postgres","storage_size":"5Gi","storage_class_name":"fugue-postgres-rwo","primary_node_name":"node-a"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/database/localize":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode localize body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123","type":"database-localize","status":"pending","target_runtime_id":"runtime_db"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/deploy":
@@ -626,9 +582,7 @@ func TestRunAppDatabaseConfigureStorageOnlyUsesLocalizeEndpoint(t *testing.T) {
 		"--storage-size", "20Gi",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db configure: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	if gotBody["target_runtime_id"] != "runtime_db" {
 		t.Fatalf("expected current database runtime target, got %+v", gotBody)
@@ -655,9 +609,7 @@ func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_a","replicas":1},"status":{"phase":"ready","current_runtime_id":"runtime_a","current_replicas":1},"backing_services":[{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","owner_app_id":"app_123","name":"demo","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"app","user":"app","service_name":"demo-postgres","failover_target_runtime_id":"runtime_b"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/database/switchover":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode switchover body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123","type":"database-switchover","status":"pending"}}`))
 		default:
@@ -674,9 +626,7 @@ func TestRunAppDatabaseSwitchoverUsesOwnedBackingService(t *testing.T) {
 		"app", "db", "switchover", "demo",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db switchover: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody["target_runtime_id"] != "runtime_b" {
 		t.Fatalf("expected target_runtime_id runtime_b, got %+v", gotBody)
@@ -700,9 +650,7 @@ func TestRunAppDatabaseLocalizeUsesDatabaseEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_app","replicas":1},"status":{"phase":"ready","current_runtime_id":"runtime_app","current_replicas":1},"backing_services":[{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","owner_app_id":"app_123","name":"demo","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_db","database":"app","user":"app","service_name":"demo-postgres","failover_target_runtime_id":"runtime_b"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/database/localize":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode localize body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123","type":"database-localize","status":"pending","target_runtime_id":"runtime_app"}}`))
 		default:
@@ -722,9 +670,7 @@ func TestRunAppDatabaseLocalizeUsesDatabaseEndpoint(t *testing.T) {
 		"--storage-class", "fugue-postgres-rwo",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db localize: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody["target_node_name"] != "instance-us-1" {
 		t.Fatalf("expected target_node_name instance-us-1, got %+v", gotBody)

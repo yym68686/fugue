@@ -14,9 +14,7 @@ func TestTrafficCohortsAreCanonicalPolicyProjection(t *testing.T) {
 	rebindPlacement(&r)
 	before, _ := json.Marshal(r)
 	out, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	replay, err := Compile(r)
 	if err != nil || !reflect.DeepEqual(out.ReleaseArtifact.Content, replay.ReleaseArtifact.Content) {
 		t.Fatal("cohort compilation not deterministic", err)
@@ -30,16 +28,12 @@ func TestTrafficCohortsAreCanonicalPolicyProjection(t *testing.T) {
 		t.Fatal(groups, err)
 	}
 	for _, child := range []model.PlatformArtifact{out.RouteArtifact, out.DNSArtifact, out.TLSArtifact} {
-		if err := ValidateTrafficCohortProjection(out.ReleaseArtifact, child); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, ValidateTrafficCohortProjection(out.ReleaseArtifact, child))
 	}
 	r.Policy.TrafficRolloutCohorts[1].EdgeGroupIDs = []string{"edge-group-b"}
 	rebindPlacement(&r)
 	changed, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if out.Lineage.PolicyDigest == changed.Lineage.PolicyDigest || out.ReleaseArtifact.Generation == changed.ReleaseArtifact.Generation || out.Lineage.IntentDigest != changed.Lineage.IntentDigest {
 		t.Fatal("target change did not change policy and ReleaseSet")
 	}
@@ -62,9 +56,7 @@ func TestTrafficCohortSchemaAndReferenceFailClosed(t *testing.T) {
 	r.Policy.TrafficRolloutCohorts = []TrafficRolloutCohort{{ID: "selected", EdgeGroupIDs: []string{"edge-group-a"}}}
 	rebindPlacement(&r)
 	out, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, ref := range []string{"edge=edge-a", "edge_group=edge-group-a", "cohort=missing", "cohort=SELECTED", " cohort=selected", "cohort:selected", "cohort=selected,other", "cohort=*"} {
 		if _, err := ResolveTrafficCanary(out.ReleaseArtifact, ref); err == nil {
 			t.Fatal("unbound reference accepted", ref)

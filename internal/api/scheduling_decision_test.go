@@ -25,17 +25,12 @@ func TestSchedulingDecisionTenantAPIExplainsRejectionWithoutPlatformDetails(t *t
 		"scheduling_decision_id": "decision-fixture", "scheduling_decision_part": 1, "scheduling_decision_parts": 1, "scheduling_decision": d,
 		"scheduling_diagnostics": map[string]any{"node_name": "private-physical-node", "pv_name": "private-pv-identity", "required_selector": map[string]string{"private-label": "private-label-value"}, "node_affinity": "private-affinity-value"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := state.FailOperation(op.ID, "no eligible storage attachment node matches runtime/capacity constraints: "+d.Summary()); err != nil {
 		t.Fatal(err)
 	}
 	for _, suffix := range []string{"", "/diagnosis", "/evidence?include_payload=true", "/timeline?include_payload=true", "/debug-bundle"} {
-		rec := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+suffix, key, nil)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("%s: %d %s", suffix, rec.Code, rec.Body.String())
-		}
+		rec := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+suffix, key, nil, http.StatusOK)
 		body := rec.Body.String()
 		for _, private := range []string{"private-physical-node", "private-pv-identity", "private-label", "private-affinity-value", "scheduling_diagnostics"} {
 			if strings.Contains(body, private) {
@@ -49,9 +44,7 @@ func TestSchedulingDecisionTenantAPIExplainsRejectionWithoutPlatformDetails(t *t
 			var out struct {
 				Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &out))
 			if out.Diagnosis.Confidence != "confirmed" || out.Diagnosis.ConfirmedCause == nil || out.Diagnosis.SchedulingDecision == nil || len(out.Diagnosis.MissingEvidence) != 0 {
 				t.Fatalf("incorrect diagnosis: %+v", out.Diagnosis)
 			}

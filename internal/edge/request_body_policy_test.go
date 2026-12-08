@@ -156,9 +156,7 @@ func TestEdgeRequestBodyPolicyStreamsToOriginWithoutPrereadingBody(t *testing.T)
 	if _, err := writer.Write([]byte("remaining")); err != nil {
 		t.Fatalf("write remaining request body: %v", err)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close request body writer: %v", err)
-	}
+	mustNoErr(t, writer.Close())
 	recorder := <-result
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("expected streamed request to succeed, got %d body=%q", recorder.Code, recorder.Body.String())
@@ -266,9 +264,7 @@ func TestEdgeRequestBodyPolicyInterruptsBlockedClientBodyRead(t *testing.T) {
 
 	edgeAddress := strings.TrimPrefix(edgeServer.URL, "http://")
 	connection, err := net.DialTimeout("tcp", edgeAddress, time.Second)
-	if err != nil {
-		t.Fatalf("dial edge server: %v", err)
-	}
+	mustNoErr(t, err)
 	defer connection.Close()
 	if _, err := io.WriteString(connection, "POST /upload HTTP/1.1\r\nHost: demo.fugue.pro\r\nTransfer-Encoding: chunked\r\nContent-Type: multipart/form-data; boundary=test\r\nConnection: close\r\n\r\n1\r\nx\r\n"); err != nil {
 		t.Fatalf("write partial request body: %v", err)
@@ -276,9 +272,7 @@ func TestEdgeRequestBodyPolicyInterruptsBlockedClientBodyRead(t *testing.T) {
 
 	started := time.Now()
 	response, err := http.ReadResponse(bufio.NewReader(connection), &http.Request{Method: http.MethodPost})
-	if err != nil {
-		t.Fatalf("read edge response: %v", err)
-	}
+	mustNoErr(t, err)
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusRequestTimeout {
 		body, _ := io.ReadAll(response.Body)

@@ -19,19 +19,11 @@ func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T
 	server.projectImageUsageCache = appimages.NewUsageSnapshots(time.Minute, func() time.Time {
 		return time.Unix(0, clock.Load())
 	})
-	foreign, err := s.CreateTenant("another tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(foreign.ID, "other images", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	foreign := mustCreateTenant(t, s, "another tenant")
+	project := mustCreateProject(t, s, foreign.ID, "other images", "")
 	foreignRef := "registry.push.example/fugue-apps/other:current"
 	other, err := s.CreateImportedApp(foreign.ID, project.ID, "other", "", model.AppSpec{Image: foreignRef, Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: foreignRef}, model.AppRoute{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC().Add(-10 * time.Second)
 	for i, entry := range []struct {
 		app model.App
@@ -50,14 +42,10 @@ func TestSharedImageWarmPreservesTenantSnapshotsAndObservationTimes(t *testing.T
 	baseline := make(map[appimages.UsageScope]projectImageUsageResponse)
 	for _, principal := range principals {
 		response, err := server.loadProjectImageUsageResponse(context.Background(), principal)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		baseline[projectImageUsageCacheKey(principal)] = response
 	}
-	if err := server.refreshDistributedProjectImageUsageSnapshots(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.refreshDistributedProjectImageUsageSnapshots(context.Background()))
 	for key, want := range baseline {
 		got, ok := server.projectImageUsageCache.Fresh(key)
 		if !ok || !reflect.DeepEqual(got, want) {

@@ -126,9 +126,7 @@ func TestRuntimeLogFollowNeverSharesDifferentIdentityOrCursor(t *testing.T) {
 			second.Close()
 			first.Close()
 			for range 2 {
-				if err := awaitLogFollowValue(t, end); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, awaitLogFollowValue(t, end))
 			}
 		})
 	}
@@ -213,8 +211,6 @@ func TestRuntimeLogFollowDoesNotJoinWithIncompletePrefix(t *testing.T) {
 	second.Close()
 	first.Close()
 	for range 2 {
-		if err := awaitLogFollowValue(t, end); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, awaitLogFollowValue(t, end))
 	}
 }

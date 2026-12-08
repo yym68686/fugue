@@ -11,13 +11,9 @@ import (
 func TestExpiredPredecessorCannotAuthorizeTraffic(t *testing.T) {
 	s, st, now := runtimeFactsFixture(t)
 	st.record.AppliedAt = now.Add(-time.Duration(st.payload.Policy.MaxStaleSeconds)*time.Second - time.Second)
-	if err := s.signDNSCheckpoint(&st.record); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.signDNSCheckpoint(&st.record))
 	raw, err := json.Marshal(st.record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err := dnsRuntimeFacts(st, now)
 	if err != nil || base.Ready || len(base.Facts) == 0 {
 		t.Fatal("invalid negative fixture", err)
@@ -60,20 +56,12 @@ func TestExpiredPredecessorCannotAuthorizeTraffic(t *testing.T) {
 
 func TestServingObservationAuthenticatesCheckpointAndEveryPositiveProof(t *testing.T) {
 	service, state, now := runtimeFactsFixture(t)
-	if err := service.signDNSCheckpoint(&state.record); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.signDNSCheckpoint(&state.record))
 	checkpoint, err := json.Marshal(state.record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot, err := dnsRuntimeFacts(state, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyServingObservation(service.Config, checkpoint, snapshot, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, VerifyServingObservation(service.Config, checkpoint, snapshot, now))
 	for _, scenario := range []string{"signature", "assignment", "quorum", "omitted", "duplicate", "expiry", "future", "binding", "route", "checkpoint lease", "proof lease", "revoked", "not ready", "expired observation", "future observation", "foreign unready observation"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, _ := json.Marshal(snapshot)
@@ -137,13 +125,9 @@ func TestServingObservationAuthenticatesCheckpointAndEveryPositiveProof(t *testi
 
 func TestUnreadyPredecessorObservationIsNotServingAuthorization(t *testing.T) {
 	service, state, now := runtimeFactsFixture(t)
-	if err := service.signDNSCheckpoint(&state.record); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.signDNSCheckpoint(&state.record))
 	checkpoint, err := json.Marshal(state.record)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	healthy, err := dnsRuntimeFacts(state, now)
 	if err != nil || !healthy.Ready {
 		t.Fatal("expected ready observation", err)
@@ -159,13 +143,9 @@ func TestUnreadyPredecessorObservationIsNotServingAuthorization(t *testing.T) {
 	for _, scenario := range []string{"exact", "assignment", "plan", "foreign proof", "foreign member", "omitted", "expired"} {
 		t.Run(scenario, func(t *testing.T) {
 			raw, err := json.Marshal(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var unready dnsfacts.Snapshot
-			if err := json.Unmarshal(raw, &unready); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &unready))
 			for i := range unready.Facts {
 				unready.Facts[i].Ready = false
 			}

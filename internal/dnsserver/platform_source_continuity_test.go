@@ -24,9 +24,7 @@ func TestDNSRouteRecoveryDoesNotRequireRoomForPublicationAliases(t *testing.T) {
 	artifact := celldns.Compile(t, req).DNSArtifact
 	now := time.Now().UTC()
 	plans, err := dnsroutesource.Build(artifact, celldns.SourceSnapshot(t, req, artifact, policies, activations, now), celldns.Keys(), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	keys, err := dnsRouteRecoveryKeys(artifact, plans)
 	if err != nil || len(keys) == 0 {
 		t.Fatalf("test source recovery keys unavailable: %v", err)
@@ -43,9 +41,7 @@ func TestDNSRouteRecoveryDoesNotRequireRoomForPublicationAliases(t *testing.T) {
 	}
 	history.values[key] = dnsProbeHistory{observedAt: now, successes: []time.Time{now.Add(-time.Second)}}
 	facts := []dnsReadinessFact{{ProbeID: probeID, Reason: "probe_unavailable"}}
-	if err := s.observeDNSRouteRecovery(artifact, plans, facts, &platformconfig.DNSReadinessPolicy{FactFreshnessSeconds: 60}, now); err != nil {
-		t.Fatal("a new publication alias prevented processing existing history", err)
-	}
+	mustNoErr(t, s.observeDNSRouteRecovery(artifact, plans, facts, &platformconfig.DNSReadinessPolicy{FactFreshnessSeconds: 60}, now))
 	if entry := history.values[key]; len(entry.successes) != 0 || !entry.failedAt.Equal(now) {
 		t.Fatalf("real failure did not reset exact continuity: %+v", entry)
 	}
@@ -72,9 +68,7 @@ func TestShadowRecoveryCarriesOnlyExactSourcesIntoServing(t *testing.T) {
 	now := time.Now().UTC()
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var probe platformconfig.DNSReadinessProbe
 	for _, requirement := range plans.Probes {
 		probe = requirement
@@ -105,9 +99,7 @@ func TestShadowRecoveryCarriesOnlyExactSourcesIntoServing(t *testing.T) {
 	observe := func(worker *Service, artifact model.PlatformArtifact, f dnsReadinessFact) dnsReadinessFact {
 		t.Helper()
 		facts := []dnsReadinessFact{f}
-		if err := worker.observeDNSRouteRecovery(artifact, plans, facts, policy, at); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, worker.observeDNSRouteRecovery(artifact, plans, facts, policy, at))
 		return facts[0]
 	}
 	for i := 0; i < 2; i++ {
@@ -149,13 +141,9 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 	assignment := model.PlatformConsumerAssignment{ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ArtifactReleaseID: release.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: "dns-expected", Revision: 1, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: 1, ReleaseChannel: "full"}
 	candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
 	payload, _, err := s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// Exercise authenticated observations with distinct earlier probe times,
 	// then advance only the approved publication identity.
 	checkedAt := now
@@ -185,9 +173,7 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 		// runs each sweep; authenticated recovery state is never seeded by the test.
 		s.servingDNSProbes.digest = ""
 		_, facts, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if delta == -time.Second {
 			for _, f := range facts {
 				if !dnsAvailabilityRecovered(availability, f, time.Minute, time.Now()) {
@@ -215,14 +201,10 @@ func testApprovedSourceAdvance(t *testing.T, changePolicy bool, retained ...bool
 	}
 	snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
 	plans, err = dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checkedAt = time.Now().UTC()
 	_, facts, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(facts) == 0 {
 		t.Fatal("no current authorized facts")
 	}
@@ -237,9 +219,7 @@ func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T
 	request, policies, activations := celldns.SourceAuthorizedRequest(t, false)
 	artifact := celldns.Compile(t, request).DNSArtifact
 	decoded, err := platformconfig.DecodeDNSArtifact(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	makePlans := func(advance bool) (*dnsroutesource.Plans, dnsServingPayload) {
 		t.Helper()
@@ -257,18 +237,12 @@ func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T
 			snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
 		}
 		plans, err := dnsroutesource.Build(artifact, snapshot, celldns.Keys(), now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		sources := plans.Choose(func(string) bool { return true })
 		plan, err := plans.Replay(sources)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		keys, err := dnsRouteRecoveryKeys(artifact, plans)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		p := dnsServingPayload{Plan: plan, Queries: decoded.QueryViews, routeSources: sources, sourceBindings: plans.Bindings, sourceRecoveryKeys: keys, Policy: decoded.Policy}
 		p.indexSourceRequirements()
 		return plans, p
@@ -299,9 +273,7 @@ func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T
 			observe := func() []dnsReadinessFact {
 				t.Helper()
 				facts := []dnsReadinessFact{fact()}
-				if err := s.observeDNSRouteRecovery(artifact, plans, facts, next.Policy.DNSReadiness, at); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.observeDNSRouteRecovery(artifact, plans, facts, next.Policy.DNSReadiness, at))
 				return facts
 			}
 			observe()
@@ -335,9 +307,7 @@ func TestRetainedSourceCannotResetRecoveryForAuthenticatedSuccessor(t *testing.T
 					}
 					return routeprobe.Proof{}, routeprobe.ErrUnavailable
 				}, "readiness_incomplete", bridge, observations)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				for _, f := range refreshed.facts {
 					if f.ProbeID == oldProbe.ID {
 						fallback = f
@@ -375,9 +345,7 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 			now := time.Now().UTC()
 			snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 			plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, celldns.Keys(), now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var requirement platformconfig.DNSReadinessProbe
 			for _, p := range plans.Probes {
 				requirement = p
@@ -393,9 +361,7 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 			s := NewService(config.DNSConfig{}, nil)
 			observe := func(facts []dnsReadinessFact) {
 				t.Helper()
-				if err := s.observeDNSRouteRecovery(compiled.DNSArtifact, plans, facts, policy, at); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.observeDNSRouteRecovery(compiled.DNSArtifact, plans, facts, policy, at))
 			}
 			for i := 0; i < 3; i++ {
 				facts := []dnsReadinessFact{makeFact()}
@@ -420,16 +386,12 @@ func TestDNSRouteRecoverySemanticBoundaries(t *testing.T) {
 				f.Ready = false
 				f.Reason = "probe_unavailable"
 				keys, err := dnsRouteRecoveryKeys(compiled.DNSArtifact, plans)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				// A retained failure resolves through the original authenticated
 				// plan, even if a shadow artifact observed this same probe ID.
 				other := compiled.DNSArtifact
 				other.ID += "-shadow"
-				if err := s.observeDNSRouteRecovery(other, plans, []dnsReadinessFact{makeFact()}, policy, at); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.observeDNSRouteRecovery(other, plans, []dnsReadinessFact{makeFact()}, policy, at))
 				old := &dnsServingState{payload: dnsServingPayload{
 					routeSources: &dnsroutesource.Context{Snapshot: snapshot}, sourceRecoveryKeys: keys,
 					Policy: platformconfig.PolicySnapshot{DNSReadiness: policy},

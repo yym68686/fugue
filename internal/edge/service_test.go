@@ -62,9 +62,7 @@ func newTestEdgeControlRouteSource(t *testing.T, serverURL, groupID string) Rout
 	root := t.TempDir()
 	tokenFile := filepath.Join(root, "reader-token")
 	const token = "test-edge-control-reader-token-0123456789"
-	if err := os.WriteFile(tokenFile, []byte(token+"\n"), 0o600); err != nil {
-		t.Fatalf("write route reader token: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte(token+"\n"), 0o600))
 	keyringFile := filepath.Join(root, "verifier-keyring.json")
 	writeEdgeVerifierKeyring(t, keyringFile, groupID, "test-edge-control-key-v1", []byte("0123456789abcdef0123456789abcdef"))
 	return RouteBundleSourceConfig{
@@ -229,9 +227,7 @@ func TestEdgeProxyObservationBackfillsRequestIDFromOriginResponse(t *testing.T) 
 	t.Parallel()
 
 	target, err := url.Parse("http://origin.internal")
-	if err != nil {
-		t.Fatalf("parse target: %v", err)
-	}
+	mustNoErr(t, err)
 	service := NewService(config.EdgeConfig{}, log.New(ioDiscard{}, "", 0))
 	service.proxyBase = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -258,9 +254,7 @@ func TestEdgeProxyObservationKeepsInboundRequestID(t *testing.T) {
 	t.Parallel()
 
 	target, err := url.Parse("http://origin.internal")
-	if err != nil {
-		t.Fatalf("parse target: %v", err)
-	}
+	mustNoErr(t, err)
 	service := NewService(config.EdgeConfig{}, log.New(ioDiscard{}, "", 0))
 	service.proxyBase = roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		return &http.Response{
@@ -774,13 +768,9 @@ func TestEdgeProxyTransportRecordsOriginRequestPhases(t *testing.T) {
 		observation: &observed,
 	}
 	req, err := http.NewRequest(http.MethodPost, backend.URL, strings.NewReader("payload"))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
+	mustNoErr(t, err)
 	resp, err := proxyTransport.RoundTrip(req)
-	if err != nil {
-		t.Fatalf("round trip: %v", err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	if body, err := io.ReadAll(resp.Body); err != nil || string(body) != "ok" {
 		t.Fatalf("unexpected response body=%q err=%v", string(body), err)
@@ -889,9 +879,7 @@ func TestRootedKubernetesServiceDialKeepsUpstreamHostUnchanged(t *testing.T) {
 
 	const upstreamHost = "app-demo.fg-tenant-demo.svc.cluster.local:8080"
 	target, err := url.Parse("http://" + upstreamHost)
-	if err != nil {
-		t.Fatalf("parse target: %v", err)
-	}
+	mustNoErr(t, err)
 	service := NewService(config.EdgeConfig{}, log.New(ioDiscard{}, "", 0))
 	var gotHost string
 	service.proxyBase = roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -948,9 +936,7 @@ func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
 	}, log.New(&logs, "", 0))
 	service = NewServiceWithRouteBundleSource(service.Config, newTestEdgeControlRouteSource(t, server.URL, groupID), service.Logger)
 
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("sync once: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	if gotAuthorization != "Bearer test-edge-control-reader-token-0123456789" {
 		t.Fatalf("expected Edge Control bearer credential, got %q", gotAuthorization)
 	}
@@ -959,13 +945,9 @@ func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
 	}
 
 	data, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatalf("read cache: %v", err)
-	}
+	mustNoErr(t, err)
 	var cached cacheFile
-	if err := json.Unmarshal(data, &cached); err != nil {
-		t.Fatalf("decode cache: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(data, &cached))
 	if cached.Bundle.Version != bundle.Version || cached.ETag != strconv.Quote(bundle.Version) {
 		t.Fatalf("unexpected cached bundle: %+v", cached)
 	}
@@ -992,9 +974,7 @@ func TestSyncOnceWritesRouteBundleCache(t *testing.T) {
 		t.Fatalf("expected sync success log, got %s", logs.String())
 	}
 	records, err := localwal.ReadAll(walPath)
-	if err != nil {
-		t.Fatalf("read edge autonomy wal: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(records) != 1 {
 		t.Fatalf("expected one edge LKG write WAL record, got %+v", records)
 	}
@@ -1060,9 +1040,7 @@ func TestSyncOnceActivatesBundleBeforeAsynchronousWarmupCompletes(t *testing.T) 
 	}
 
 	started := time.Now()
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("sync once: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
 		t.Fatalf("route sync blocked on warmup for %s", elapsed)
 	}
@@ -1136,17 +1114,13 @@ func TestSyncOnceDoesNotCancelEquivalentWarmupOnNotModified(t *testing.T) {
 		}
 	}
 
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("initial sync: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	select {
 	case <-warmupStarted:
 	case <-time.After(2 * time.Second):
 		t.Fatal("initial warmup did not start")
 	}
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("not-modified sync: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	if got := warmupStarts.Load(); got != 1 {
 		t.Fatalf("equivalent bundle started %d warmups while the first was active", got)
 	}
@@ -1160,9 +1134,7 @@ func TestSyncOnceDoesNotCancelEquivalentWarmupOnNotModified(t *testing.T) {
 		t.Fatal("warmup did not finish after release")
 	}
 	configSignature, err := service.caddyConfigSignature(bundle)
-	if err != nil {
-		t.Fatalf("caddy signature: %v", err)
-	}
+	mustNoErr(t, err)
 	tlsWarmupSignature := service.caddyTLSWarmupSignature(bundle, configSignature)
 	deadline := time.Now().Add(2 * time.Second)
 	for service.needsCaddyWarmup(tlsWarmupSignature) && time.Now().Before(deadline) {
@@ -1171,9 +1143,7 @@ func TestSyncOnceDoesNotCancelEquivalentWarmupOnNotModified(t *testing.T) {
 	if service.needsCaddyWarmup(tlsWarmupSignature) {
 		t.Fatal("completed warmup was not recorded")
 	}
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("post-warmup not-modified sync: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	if got := warmupStarts.Load(); got != 1 {
 		t.Fatalf("completed equivalent warmup was redundantly scheduled; starts=%d", got)
 	}
@@ -1215,20 +1185,14 @@ func TestSyncOnceDoesNotPromoteBundleToLKGWhenCaddyApplyFails(t *testing.T) {
 		CacheWarmupEnabled:    false,
 	}, newTestEdgeControlRouteSource(t, server.URL, testCacheEdgeGroupID), log.New(&logs, "", 0))
 	service.HTTPClient = server.Client()
-	if err := service.LoadCache(); err != nil {
-		t.Fatalf("load old cache: %v", err)
-	}
+	mustNoErr(t, service.LoadCache())
 	if err := service.SyncOnce(context.Background()); err == nil {
 		t.Fatal("expected caddy apply failure")
 	}
 	data, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatalf("read cache: %v", err)
-	}
+	mustNoErr(t, err)
 	var cached cacheFile
-	if err := json.Unmarshal(data, &cached); err != nil {
-		t.Fatalf("decode cache: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(data, &cached))
 	if cached.Bundle.Version != oldCached.Bundle.Version {
 		t.Fatalf("failed Caddy apply must not promote new LKG, got %+v", cached.Bundle.Version)
 	}
@@ -1237,9 +1201,7 @@ func TestSyncOnceDoesNotPromoteBundleToLKGWhenCaddyApplyFails(t *testing.T) {
 		t.Fatalf("expected old LKG to remain stale with Caddy error, got %+v", status)
 	}
 	records, err := localwal.ReadAll(walPath)
-	if err != nil {
-		t.Fatalf("read edge autonomy wal: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, record := range records {
 		if record.Action == "lkg_write" && record.Generation == newCached.Bundle.Generation {
 			t.Fatalf("new bundle should not be written as LKG after failed Caddy apply: %+v", records)
@@ -1298,9 +1260,7 @@ func TestSyncOnceRefreshesDynamicDesiredStateBeforeRoutes(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 	service = NewServiceWithRouteBundleSource(service.Config, newTestEdgeControlRouteSource(t, server.URL, groupID), service.Logger)
 
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("sync once: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	if gotDesiredToken != "edge-secret" {
 		t.Fatalf("expected desired-state token, got %q", gotDesiredToken)
 	}
@@ -1322,20 +1282,12 @@ func TestLoadCacheFallsBackToPreviousVerifiedGeneration(t *testing.T) {
 		MaxStale:          time.Hour,
 	}, log.New(ioDiscard{}, "", 0))
 	oldCached := testEdgeControlCacheFile("generation-old", 1, 0, time.Now().UTC(), 30*time.Minute)
-	if err := service.writeCache(oldCached); err != nil {
-		t.Fatalf("write old cache: %v", err)
-	}
+	mustNoErr(t, service.writeCache(oldCached))
 	newCached := testEdgeControlCacheFile("generation-new", 2, 0, time.Now().UTC(), 30*time.Minute)
-	if err := service.writeCache(newCached); err != nil {
-		t.Fatalf("write new cache: %v", err)
-	}
-	if err := os.WriteFile(cachePath, []byte("{corrupt"), 0o600); err != nil {
-		t.Fatalf("corrupt current cache: %v", err)
-	}
+	mustNoErr(t, service.writeCache(newCached))
+	mustNoErr(t, os.WriteFile(cachePath, []byte("{corrupt"), 0o600))
 
-	if err := service.LoadCache(); err != nil {
-		t.Fatalf("load cache with fallback: %v", err)
-	}
+	mustNoErr(t, service.LoadCache())
 	status := service.Status()
 	if status.ServingGeneration != oldCached.Bundle.Generation || status.CacheCorruptGeneration != "unknown" {
 		t.Fatalf("expected previous LKG after corrupt current cache, got %+v", status)
@@ -1368,9 +1320,7 @@ func TestHeartbeatOnceReportsEdgeInventory(t *testing.T) {
 		}
 		gotToken = r.URL.Query().Get("token")
 		gotServingActive = r.Header.Get(edgeServingActiveHeader)
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Fatalf("decode heartbeat: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "node": gotBody})
 	}))
 	defer server.Close()
@@ -1395,9 +1345,7 @@ func TestHeartbeatOnceReportsEdgeInventory(t *testing.T) {
 	service.recordSyncSuccess(bundle, `"routegen_heartbeat"`, time.Now().UTC(), false)
 	service.recordCaddyApply("routegen_heartbeat", 1, "routegen_heartbeat", nil)
 
-	if err := service.HeartbeatOnce(context.Background()); err != nil {
-		t.Fatalf("heartbeat once: %v", err)
-	}
+	mustNoErr(t, service.HeartbeatOnce(context.Background()))
 	if gotToken != "edge-secret" {
 		t.Fatalf("expected edge token, got %q", gotToken)
 	}
@@ -1445,13 +1393,9 @@ func TestHeartbeatClassifiesBundleSignatureFailure(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 	service.recordSyncError(fmt.Errorf("verify edge route bundle: %w", bundleauth.ErrInvalidSignature))
 	req, _, err := service.newHeartbeatRequest(context.Background())
-	if err != nil {
-		t.Fatalf("build heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	var body map[string]any
-	if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-		t.Fatalf("decode heartbeat: %v", err)
-	}
+	mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 	if body["failure_class"] != model.EdgeInstanceFailureSignatureInvalid {
 		t.Fatalf("signature failure must be a hard-failure heartbeat class: %#v", body)
 	}
@@ -1478,9 +1422,7 @@ func TestHeartbeatOnceReportsPerformanceSamples(t *testing.T) {
 		if r.URL.Path != "/v1/edge/heartbeat" {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Fatalf("decode heartbeat: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true})
 	}))
 	defer server.Close()
@@ -1548,9 +1490,7 @@ func TestHeartbeatOnceReportsPerformanceSamples(t *testing.T) {
 		ClientASN:     "as123",
 	})
 
-	if err := service.HeartbeatOnce(context.Background()); err != nil {
-		t.Fatalf("heartbeat once: %v", err)
-	}
+	mustNoErr(t, service.HeartbeatOnce(context.Background()))
 	if len(gotBody.PerformanceSamples) != 1 {
 		t.Fatalf("expected one performance sample, got %+v", gotBody.PerformanceSamples)
 	}
@@ -1631,20 +1571,12 @@ func TestSyncOnceNotModifiedKeepsExistingCacheFile(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 	service = NewServiceWithRouteBundleSource(service.Config, newTestEdgeControlRouteSource(t, server.URL, groupID), service.Logger)
 
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("first sync: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	before, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatalf("read first cache: %v", err)
-	}
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("second sync: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	after, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatalf("read second cache: %v", err)
-	}
+	mustNoErr(t, err)
 	if !bytes.Equal(before, after) {
 		t.Fatalf("expected 304 sync to leave cache unchanged")
 	}
@@ -1683,9 +1615,7 @@ func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
 		return nil, errors.New("control plane unavailable")
 	})}
 
-	if err := service.LoadCache(); err != nil {
-		t.Fatalf("load cache: %v", err)
-	}
+	mustNoErr(t, service.LoadCache())
 	if err := service.SyncOnce(context.Background()); err == nil {
 		t.Fatal("expected sync error")
 	}
@@ -1719,9 +1649,7 @@ func TestSyncOnceUsesStaleCacheWhenAPIUnavailable(t *testing.T) {
 		t.Fatalf("expected cache loaded and stale fallback logs, got %s", logOutput)
 	}
 	records, err := localwal.ReadAll(walPath)
-	if err != nil {
-		t.Fatalf("read edge autonomy wal: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(records) != 2 {
 		t.Fatalf("expected load_cache and control_plane_sync_failed serve_lkg WAL records, got %+v", records)
 	}
@@ -1820,9 +1748,7 @@ func TestLoadCacheServesSignedLKGAfterMaxStaleWhileUnhealthy(t *testing.T) {
 	cached := testEdgeControlCacheFile("generation-expired-lkg", 1, 0, now.Add(-72*time.Hour), 24*time.Hour)
 	writeTestCache(t, cachePath, cached)
 	service := newTestEdgeControlCacheService(t, config.EdgeConfig{APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", CachePath: cachePath, MaxStale: time.Hour}, log.New(ioDiscard{}, "", 0))
-	if err := service.LoadCache(); err != nil {
-		t.Fatalf("expired signed LKG was rejected: %v", err)
-	}
+	mustNoErr(t, service.LoadCache())
 	status := service.Status()
 	if status.BundleVersion != cached.Bundle.Version || status.Healthy || !status.MaxStaleExceeded || status.Status != "unhealthy" {
 		t.Fatalf("expired LKG must remain available but unhealthy: %+v", status)
@@ -1835,9 +1761,7 @@ func TestExpiredLKGServingRequiresValidSignatureAndBoundedAge(t *testing.T) {
 	now := time.Now().UTC()
 	cached := testEdgeControlCacheFile("generation-emergency-lkg", 1, 0, now.Add(-72*time.Hour), 24*time.Hour)
 	service := newTestEdgeControlCacheService(t, config.EdgeConfig{}, log.New(ioDiscard{}, "", 0))
-	if err := service.verifyCachedBundleForServing(cached, now); err != nil {
-		t.Fatalf("bounded signed LKG was rejected: %v", err)
-	}
+	mustNoErr(t, service.verifyCachedBundleForServing(cached, now))
 	tampered := cached
 	tampered.Bundle.Routes[0].UpstreamURL = "http://tampered.invalid"
 	if err := service.verifyCachedBundleForServing(tampered, now); err == nil {
@@ -1859,9 +1783,7 @@ func TestLoadCacheKeepsRouteAvailableDuringProlongedControlPlaneOutage(t *testin
 		APIURL: "https://api.example.invalid", EdgeToken: "edge-secret", CachePath: cachePath,
 		MaxStale: time.Hour,
 	}, log.New(ioDiscard{}, "", 0))
-	if err := service.LoadCache(); err != nil {
-		t.Fatalf("signed LKG should survive a prolonged outage: %v", err)
-	}
+	mustNoErr(t, service.LoadCache())
 	got, ok := service.Bundle()
 	if !ok || got.Version != cached.Bundle.Version {
 		t.Fatalf("expected the signed LKG to remain routable, ok=%v bundle=%+v", ok, got)
@@ -1917,17 +1839,13 @@ func TestLoadCacheMissAndErrorMetrics(t *testing.T) {
 		CachePath: cachePath,
 	}, log.New(ioDiscard{}, "", 0))
 
-	if err := service.LoadCache(); err != nil {
-		t.Fatalf("missing cache should not fail: %v", err)
-	}
+	mustNoErr(t, service.LoadCache())
 	metrics := renderMetrics(t, service)
 	if !strings.Contains(metrics, `fugue_edge_cache_load_total{result="miss"} 1`) {
 		t.Fatalf("expected cache miss metric, got %s", metrics)
 	}
 
-	if err := os.WriteFile(cachePath, []byte("{"), 0o600); err != nil {
-		t.Fatalf("write invalid cache: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(cachePath, []byte("{"), 0o600))
 	if err := service.LoadCache(); err == nil {
 		t.Fatal("expected invalid cache to fail")
 	}
@@ -1946,9 +1864,7 @@ func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
 			t.Fatalf("unexpected caddy admin request %s %s", r.Method, r.URL.Path)
 		}
 		body, err := io.ReadAll(r.Body)
-		if err != nil {
-			t.Fatalf("read caddy config body: %v", err)
-		}
+		mustNoErr(t, err)
 		loads = append(loads, string(body))
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -1972,25 +1888,17 @@ func TestApplyCaddyConfigBuildsHostRoutesForBundle(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 	isolateParallelTestHTTPClient(t, service, admin)
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply unchanged caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	equivalentBundle := bundle
 	equivalentBundle.Version = "routegen_caddy_equivalent"
 	equivalentBundle.Generation = "routegen_caddy_equivalent"
-	if err := service.applyCaddyConfig(context.Background(), equivalentBundle); err != nil {
-		t.Fatalf("apply semantically equivalent caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), equivalentBundle))
 	if len(loads) != 1 {
 		t.Fatalf("expected route-only bundle generation change not to reload caddy, got %d loads", len(loads))
 	}
 	adminURL, err := url.Parse(admin.URL)
-	if err != nil {
-		t.Fatalf("parse admin url: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{
 		`"listen":"` + adminURL.Host + `"`,
 		`"listen":["127.0.0.1:18080"]`,
@@ -2030,16 +1938,12 @@ func TestCaddyConfigSignatureTracksHostsNotRouteGeneration(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 	bundle := testBundle("routegen_signature_one")
 	first, err := service.caddyConfigSignature(bundle)
-	if err != nil {
-		t.Fatalf("first signature: %v", err)
-	}
+	mustNoErr(t, err)
 	bundle.Version = "routegen_signature_two"
 	bundle.Generation = "routegen_signature_two"
 	bundle.Routes[0].RouteGeneration = "routegen_route_two"
 	second, err := service.caddyConfigSignature(bundle)
-	if err != nil {
-		t.Fatalf("equivalent signature: %v", err)
-	}
+	mustNoErr(t, err)
 	if first != second {
 		t.Fatalf("route-only generation change altered caddy signature: first=%s second=%s", first, second)
 	}
@@ -2048,9 +1952,7 @@ func TestCaddyConfigSignatureTracksHostsNotRouteGeneration(t *testing.T) {
 	additional.Hostname = "second.example.com"
 	bundle.Routes = append(bundle.Routes, additional)
 	third, err := service.caddyConfigSignature(bundle)
-	if err != nil {
-		t.Fatalf("host-changing signature: %v", err)
-	}
+	mustNoErr(t, err)
 	if third == second {
 		t.Fatal("host set change did not alter caddy signature")
 	}
@@ -2070,13 +1972,9 @@ func TestBuildCaddyConfigRedactsSensitiveAccessLogHeaders(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	configBody, _, err := service.buildCaddyConfig(testBundle("routegen_caddy_redact"))
-	if err != nil {
-		t.Fatalf("build caddy config: %v", err)
-	}
+	mustNoErr(t, err)
 	var parsed map[string]any
-	if err := json.Unmarshal(configBody, &parsed); err != nil {
-		t.Fatalf("decode caddy config: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(configBody, &parsed))
 	logging := parsed["logging"].(map[string]any)
 	logs := logging["logs"].(map[string]any)
 	access := logs["fugue_edge_access"].(map[string]any)
@@ -2141,18 +2039,14 @@ func TestApplyCaddyConfigWarmsPlatformHost(t *testing.T) {
 		return nil
 	}
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if loads != 1 {
 		t.Fatalf("expected one caddy config load, got %d", loads)
 	}
 	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|demo.fugue.pro 127.0.0.1:18443|www.customer.com 127.0.0.1:18443|www.fugue.pro]"; got != want {
 		t.Fatalf("unexpected warmups: got %s want %s", got, want)
 	}
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply unchanged caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if loads != 1 || len(warmups) != 3 {
 		t.Fatalf("expected unchanged config not to reload or rewarm, got loads=%d warmups=%v", loads, warmups)
 	}
@@ -2260,9 +2154,7 @@ func TestApplyCaddyConfigMaintainsVerifiedDisabledCustomDomainTLS(t *testing.T) 
 		return nil
 	}
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if warmups != 1 || apiCalls != 2 {
 		t.Fatalf("verified stopped domain must renew/report TLS, got warmups=%d api_calls=%d", warmups, apiCalls)
 	}
@@ -2309,12 +2201,8 @@ func TestApplyCaddyConfigDoesNotRepeatSharedTLSSyncForUnchangedBundle(t *testing
 	isolateParallelTestHTTPClient(t, service, admin)
 	service.caddyWarmup = func(context.Context, string, string) error { return nil }
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply unchanged caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if bundleFetches != 1 {
 		t.Fatalf("expected one shared TLS fetch for unchanged bundle, got %d", bundleFetches)
 	}
@@ -2349,9 +2237,7 @@ func TestApplyCaddyConfigWarmsPendingCustomDomainAndReportsReady(t *testing.T) {
 			t.Fatalf("unexpected edge token %q", got)
 		}
 		var report map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
-			t.Fatalf("decode TLS report: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&report))
 		reports = append(reports, report)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2397,9 +2283,7 @@ func TestApplyCaddyConfigWarmsPendingCustomDomainAndReportsReady(t *testing.T) {
 		return nil
 	}
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]"; got != want {
 		t.Fatalf("unexpected warmups: got %s want %s", got, want)
 	}
@@ -2446,9 +2330,7 @@ func TestApplyCaddyConfigBackfillsSharedCertificateForReadyCustomDomain(t *testi
 			t.Fatalf("unexpected edge token %q", got)
 		}
 		var report map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
-			t.Fatalf("decode TLS report: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&report))
 		reports = append(reports, report)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2491,9 +2373,7 @@ func TestApplyCaddyConfigBackfillsSharedCertificateForReadyCustomDomain(t *testi
 		return nil
 	}
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]"; got != want {
 		t.Fatalf("unexpected warmups: got %s want %s", got, want)
 	}
@@ -2525,9 +2405,7 @@ func TestApplyCaddyConfigDoesNotDowngradeReadyCustomDomainOnWarmupFailure(t *tes
 			t.Fatalf("unexpected API request %s %s", r.Method, r.URL.Path)
 		}
 		var report map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&report); err != nil {
-			t.Fatalf("decode TLS report: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&report))
 		reports = append(reports, report)
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -2566,9 +2444,7 @@ func TestApplyCaddyConfigDoesNotDowngradeReadyCustomDomainOnWarmupFailure(t *tes
 		return errors.New("warmup failed")
 	}
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if len(reports) != 0 {
 		t.Fatalf("expected ready custom domain not to be downgraded on warmup failure, got reports=%v", reports)
 	}
@@ -2636,9 +2512,7 @@ func TestApplyCaddyConfigInstallsSharedCustomDomainCertificate(t *testing.T) {
 		return nil
 	}
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if got, want := fmt.Sprint(warmups), "[127.0.0.1:18443|www.customer.com]"; got != want {
 		t.Fatalf("unexpected warmups: got %s want %s", got, want)
 	}
@@ -2652,9 +2526,7 @@ func TestApplyCaddyConfigInstallsSharedCustomDomainCertificate(t *testing.T) {
 		{Path: filepath.Join(hostDir, "www.customer.com.json"), Want: `{"issuer":"shared"}` + "\n"},
 	} {
 		data, err := os.ReadFile(item.Path)
-		if err != nil {
-			t.Fatalf("read installed cert file %s: %v", item.Path, err)
-		}
+		mustNoErr(t, err)
 		if string(data) != item.Want {
 			t.Fatalf("unexpected installed file %s content %q", item.Path, string(data))
 		}
@@ -2693,9 +2565,7 @@ func TestSyncSharedCaddyTLSCertificatesSkipsUnchangedInstall(t *testing.T) {
 	}, log.New(&logs, "", 0))
 
 	for range 2 {
-		if err := service.syncSharedCaddyTLSCertificates(context.Background(), []string{"www.customer.com"}); err != nil {
-			t.Fatalf("sync shared TLS certificate: %v", err)
-		}
+		mustNoErr(t, service.syncSharedCaddyTLSCertificates(context.Background(), []string{"www.customer.com"}))
 	}
 	if apiCalls != 2 {
 		t.Fatalf("expected shared TLS certificate to be fetched twice, got %d", apiCalls)
@@ -2722,9 +2592,7 @@ func TestInstallSharedCaddyTLSCertificateAtomicallyReplacesDirectory(t *testing.
 		t.Fatalf("atomic shared TLS install: installed=%t err=%v", installed, err)
 	}
 	got, err := service.readLocalCaddyTLSCertificate("www.customer.com")
-	if err != nil {
-		t.Fatalf("read atomically installed shared TLS certificate: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.CertificatePEM != certPEM || got.PrivateKeyPEM != keyPEM || got.MetadataJSON != `{"issuer":"new"}` {
 		t.Fatalf("atomic shared TLS install exposed mixed content: %+v", got)
 	}
@@ -2850,9 +2718,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 		}
 	}
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	wantRequests := []string{
 		"/|identity|1",
 		"/_next/static/chunks/app.css|identity|1",
@@ -2868,9 +2734,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 		}
 	}
 
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply unchanged caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if count := countString(requests, "/|identity|1"); count != 1 {
 		t.Fatalf("expected unchanged config not to rerun cache warmup, root discovery count=%d requests=%v", count, requests)
 	}
@@ -2879,9 +2743,7 @@ func TestApplyCaddyConfigWarmsHTTPAssetCache(t *testing.T) {
 	newDeployment.Generation = "routegen_cache_warmup_new_deployment"
 	newDeployment.Routes[0].DeploymentGeneration = "deploygen_cache_warmup_new"
 	newDeployment.Routes[0].CacheNamespace = "app_demo_deploy_2"
-	if err := service.applyCaddyConfig(context.Background(), newDeployment); err != nil {
-		t.Fatalf("apply new cache deployment: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), newDeployment))
 	if count := countString(requests, "/|identity|1"); count != 2 {
 		t.Fatalf("expected new deployment to rerun cache warmup without requiring caddy route reload, root discovery count=%d requests=%v", count, requests)
 	}
@@ -2967,12 +2829,8 @@ func TestApplyCaddyConfigReappliesWhenStaticTLSFilesChange(t *testing.T) {
 	tmpdir := t.TempDir()
 	certFile := filepath.Join(tmpdir, "tls.crt")
 	keyFile := filepath.Join(tmpdir, "tls.key")
-	if err := os.WriteFile(certFile, []byte("cert-one"), 0o600); err != nil {
-		t.Fatalf("write cert: %v", err)
-	}
-	if err := os.WriteFile(keyFile, []byte("key-one"), 0o600); err != nil {
-		t.Fatalf("write key: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(certFile, []byte("cert-one"), 0o600))
+	mustNoErr(t, os.WriteFile(keyFile, []byte("key-one"), 0o600))
 
 	var warmups int
 	service := NewService(config.EdgeConfig{
@@ -2995,21 +2853,13 @@ func TestApplyCaddyConfigReappliesWhenStaticTLSFilesChange(t *testing.T) {
 	}
 
 	bundle := testBundle("routegen_caddy_static_tls_reload")
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config: %v", err)
-	}
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply unchanged caddy config: %v", err)
-	}
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if loads != 1 || warmups != 1 {
 		t.Fatalf("expected unchanged static TLS files not to reload or rewarm, got loads=%d warmups=%d", loads, warmups)
 	}
-	if err := os.WriteFile(certFile, []byte("cert-two"), 0o600); err != nil {
-		t.Fatalf("rewrite cert: %v", err)
-	}
-	if err := service.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatalf("apply caddy config after cert update: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(certFile, []byte("cert-two"), 0o600))
+	mustNoErr(t, service.applyCaddyConfig(context.Background(), bundle))
 	if loads != 2 || warmups != 2 {
 		t.Fatalf("expected static TLS file change to reload and rewarm, got loads=%d warmups=%d", loads, warmups)
 	}
@@ -3081,9 +2931,7 @@ func TestBuildCaddyConfigSupportsInternalTLSCanary(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatalf("build caddy config: %v", err)
-	}
+	mustNoErr(t, err)
 	if routeCount != 2 {
 		t.Fatalf("expected 2 caddy routes, got %d", routeCount)
 	}
@@ -3092,9 +2940,7 @@ func TestBuildCaddyConfigSupportsInternalTLSCanary(t *testing.T) {
 	}
 
 	var parsed map[string]any
-	if err := json.Unmarshal(configBody, &parsed); err != nil {
-		t.Fatalf("decode caddy config: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(configBody, &parsed))
 	apps := parsed["apps"].(map[string]any)
 	httpApp := apps["http"].(map[string]any)
 	servers := httpApp["servers"].(map[string]any)
@@ -3139,13 +2985,9 @@ func TestBuildCaddyConfigEnablesProxyProtocolBeforeTLS(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	configBody, _, err := service.buildCaddyConfig(testBundle("routegen_caddy_proxy_protocol"))
-	if err != nil {
-		t.Fatalf("build caddy config: %v", err)
-	}
+	mustNoErr(t, err)
 	var parsed map[string]any
-	if err := json.Unmarshal(configBody, &parsed); err != nil {
-		t.Fatalf("decode caddy config: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(configBody, &parsed))
 	apps := parsed["apps"].(map[string]any)
 	httpApp := apps["http"].(map[string]any)
 	servers := httpApp["servers"].(map[string]any)
@@ -3188,9 +3030,7 @@ func TestBuildCaddyConfigSkipsRouteAOnlyHosts(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatalf("build caddy config: %v", err)
-	}
+	mustNoErr(t, err)
 	if routeCount != 1 {
 		t.Fatalf("expected only the opt-in route to be emitted, got %d", routeCount)
 	}
@@ -3234,9 +3074,7 @@ func TestBuildCaddyConfigIncludesDifferentEdgeGroupRoutes(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatalf("build caddy config: %v", err)
-	}
+	mustNoErr(t, err)
 	if routeCount != 3 {
 		t.Fatalf("expected all active host routes to be emitted, got %d", routeCount)
 	}
@@ -3267,9 +3105,7 @@ func TestBuildCaddyConfigAddsNotFoundFallbackForUnmatchedHosts(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatalf("build caddy config: %v", err)
-	}
+	mustNoErr(t, err)
 	if routeCount != 1 {
 		t.Fatalf("expected one emitted host route, got %d", routeCount)
 	}
@@ -3333,9 +3169,7 @@ func TestBuildCaddyConfigSupportsPublicOnDemandTLSCanary(t *testing.T) {
 	}, log.New(ioDiscard{}, "", 0))
 
 	configBody, routeCount, err := service.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatalf("build caddy config: %v", err)
-	}
+	mustNoErr(t, err)
 	if routeCount != 1 {
 		t.Fatalf("expected 1 caddy route, got %d", routeCount)
 	}
@@ -3344,9 +3178,7 @@ func TestBuildCaddyConfigSupportsPublicOnDemandTLSCanary(t *testing.T) {
 	}
 
 	var parsed map[string]any
-	if err := json.Unmarshal(configBody, &parsed); err != nil {
-		t.Fatalf("decode caddy config: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(configBody, &parsed))
 	apps := parsed["apps"].(map[string]any)
 	httpApp := apps["http"].(map[string]any)
 	servers := httpApp["servers"].(map[string]any)
@@ -3523,9 +3355,7 @@ func TestProxyHandlerRoutesPlatformAndCustomDomainsWithStreamingMetrics(t *testi
 		switch r.URL.Path {
 		case "/upload":
 			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Fatalf("read upload body: %v", err)
-			}
+			mustNoErr(t, err)
 			uploadRemoteAddr = r.RemoteAddr
 			w.WriteHeader(http.StatusCreated)
 			_, _ = fmt.Fprintf(w, "uploaded:%s:%s", r.Header.Get("X-Forwarded-Host"), body)
@@ -3665,9 +3495,7 @@ func TestProxyHandlerCachesStaticAssets(t *testing.T) {
 		AssetCachePath:     filepath.Join(t.TempDir(), "http-cache"),
 		AssetCacheMaxBytes: 1024 * 1024,
 	}, log.New(ioDiscard{}, "", 0))
-	if err := service.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.collectHTTPCache(context.Background(), time.Now()))
 	service.recordSyncSuccess(bundle, `"routegen_cache"`, time.Now().UTC(), false)
 
 	first := httptest.NewRecorder()
@@ -3852,9 +3680,7 @@ func TestObservationWriterStopsCapturingWhenOriginDisallowsCache(t *testing.T) {
 				}, nil
 			})
 			target, err := url.Parse("http://origin.example")
-			if err != nil {
-				t.Fatalf("parse target: %v", err)
-			}
+			mustNoErr(t, err)
 			decision := edgeHTTPCacheDecision{
 				Enabled:   true,
 				Cacheable: true,
@@ -4014,9 +3840,7 @@ func TestProxyHandlerCachesHTMLDocumentsWithShortTTL(t *testing.T) {
 		AssetCachePath:     filepath.Join(t.TempDir(), "http-cache"),
 		AssetCacheMaxBytes: 1024 * 1024,
 	}, log.New(ioDiscard{}, "", 0))
-	if err := service.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.collectHTTPCache(context.Background(), time.Now()))
 	service.recordSyncSuccess(bundle, `"routegen_html_cache"`, time.Now().UTC(), false)
 
 	first := httptest.NewRecorder()
@@ -4045,9 +3869,7 @@ func TestProxyHandlerCachesHTMLDocumentsWithShortTTL(t *testing.T) {
 		t.Fatal("expected cached HTML entry")
 	}
 	entry.ExpiresAt = time.Now().Add(-time.Second)
-	if err := service.edgeCacheStore(decision, entry); err != nil {
-		t.Fatalf("mark cached HTML stale: %v", err)
-	}
+	mustNoErr(t, service.edgeCacheStore(decision, entry))
 	stale := httptest.NewRecorder()
 	staleReq := httptest.NewRequest(http.MethodGet, "http://demo.fugue.pro/", nil)
 	service.ProxyHandler().ServeHTTP(stale, staleReq)
@@ -4193,9 +4015,7 @@ func TestProxyHandlerDoesNotCacheNoStoreHTMLDocuments(t *testing.T) {
 		AssetCachePath:     filepath.Join(t.TempDir(), "http-cache"),
 		AssetCacheMaxBytes: 1024 * 1024,
 	}, log.New(ioDiscard{}, "", 0))
-	if err := service.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.collectHTTPCache(context.Background(), time.Now()))
 	service.recordSyncSuccess(bundle, `"routegen_html_no_store"`, time.Now().UTC(), false)
 
 	first := httptest.NewRecorder()
@@ -4470,9 +4290,7 @@ func TestProxyHandlerSupportsWebSocket(t *testing.T) {
 	proxy := httptest.NewServer(service.ProxyHandler())
 	defer proxy.Close()
 	proxyURL, err := url.Parse(proxy.URL)
-	if err != nil {
-		t.Fatalf("parse proxy url: %v", err)
-	}
+	mustNoErr(t, err)
 	dialer := websocket.Dialer{
 		NetDialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, proxyURL.Host)
@@ -4491,27 +4309,17 @@ func TestProxyHandlerSupportsWebSocket(t *testing.T) {
 	}
 	defer conn.Close()
 
-	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-		t.Fatalf("set websocket read deadline: %v", err)
-	}
-	if err := conn.WriteMessage(websocket.TextMessage, []byte("ping")); err != nil {
-		t.Fatalf("write websocket message: %v", err)
-	}
+	mustNoErr(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	mustNoErr(t, conn.WriteMessage(websocket.TextMessage, []byte("ping")))
 	_, payload, err := conn.ReadMessage()
-	if err != nil {
-		t.Fatalf("read websocket response: %v", err)
-	}
+	mustNoErr(t, err)
 	if string(payload) != "pong" {
 		t.Fatalf("expected websocket payload pong, got %q", string(payload))
 	}
-	if err := conn.Close(); err != nil {
-		t.Fatalf("close websocket: %v", err)
-	}
+	mustNoErr(t, conn.Close())
 	select {
 	case err := <-backendErrors:
-		if err != nil {
-			t.Fatalf("backend websocket validation failed: %v", err)
-		}
+		mustNoErr(t, err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for backend websocket validation")
 	}
@@ -4569,18 +4377,10 @@ func testBundle(version string) model.EdgeRouteBundle {
 func writeLocalCaddyTLSBundle(t *testing.T, dataDir, hostname, certPEM, keyPEM, metadataJSON string) {
 	t.Helper()
 	hostDir := filepath.Join(dataDir, "certificates", defaultCaddyIssuerStorage, hostname)
-	if err := os.MkdirAll(hostDir, 0o700); err != nil {
-		t.Fatalf("create local caddy cert dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hostDir, hostname+".crt"), []byte(certPEM+"\n"), 0o644); err != nil {
-		t.Fatalf("write local caddy cert: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hostDir, hostname+".key"), []byte(keyPEM+"\n"), 0o600); err != nil {
-		t.Fatalf("write local caddy key: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(hostDir, hostname+".json"), []byte(metadataJSON+"\n"), 0o644); err != nil {
-		t.Fatalf("write local caddy metadata: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(hostDir, 0o700))
+	mustNoErr(t, os.WriteFile(filepath.Join(hostDir, hostname+".crt"), []byte(certPEM+"\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(hostDir, hostname+".key"), []byte(keyPEM+"\n"), 0o600))
+	mustNoErr(t, os.WriteFile(filepath.Join(hostDir, hostname+".json"), []byte(metadataJSON+"\n"), 0o644))
 }
 
 func testCaddyTLSKeyPair(t *testing.T, hostname string) (string, string) {
@@ -4589,13 +4389,9 @@ func testCaddyTLSKeyPair(t *testing.T, hostname string) (string, string) {
 func testCaddyTLSKeyPairAt(t *testing.T, hostname string, notBefore, notAfter time.Time) (string, string) {
 	t.Helper()
 	privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate test Caddy TLS key: %v", err)
-	}
+	mustNoErr(t, err)
 	serialNumber, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
-	if err != nil {
-		t.Fatalf("generate test Caddy TLS serial: %v", err)
-	}
+	mustNoErr(t, err)
 	template := x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject:      pkix.Name{CommonName: hostname},
@@ -4606,13 +4402,9 @@ func testCaddyTLSKeyPairAt(t *testing.T, hostname string, notBefore, notAfter ti
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &privateKey.PublicKey, privateKey)
-	if err != nil {
-		t.Fatalf("create test Caddy TLS certificate: %v", err)
-	}
+	mustNoErr(t, err)
 	keyBytes, err := x509.MarshalECPrivateKey(privateKey)
-	if err != nil {
-		t.Fatalf("marshal test Caddy TLS key: %v", err)
-	}
+	mustNoErr(t, err)
 	certificate := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	key := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes})
 	return strings.TrimSpace(string(certificate)), strings.TrimSpace(string(key))
@@ -4622,9 +4414,7 @@ func newTestEdgeControlCacheService(t *testing.T, cfg config.EdgeConfig, logger 
 	t.Helper()
 	root := t.TempDir()
 	tokenPath := filepath.Join(root, "reader-token")
-	if err := os.WriteFile(tokenPath, []byte("test-reader-token\n"), 0o600); err != nil {
-		t.Fatalf("write test reader token: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(tokenPath, []byte("test-reader-token\n"), 0o600))
 	keyringPath := filepath.Join(root, "verifier-keyring.json")
 	writeEdgeVerifierKeyring(t, keyringPath, testCacheEdgeGroupID, testCacheKeyID, []byte(testCacheKey))
 	if strings.TrimSpace(cfg.EdgeGroupID) == "" {
@@ -4660,15 +4450,9 @@ func testEdgeControlCacheFile(generation string, sequence, recoveryEpoch uint64,
 func writeTestCache(t *testing.T, path string, cached cacheFile) {
 	t.Helper()
 	data, err := json.MarshalIndent(cached, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal cache: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("create cache dir: %v", err)
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		t.Fatalf("write cache: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	mustNoErr(t, os.WriteFile(path, data, 0o600))
 }
 
 func renderMetrics(t *testing.T, service *Service) string {
@@ -4709,9 +4493,7 @@ func (ioDiscard) Write(p []byte) (int, error) {
 
 func TestPreferNodeScopedEdgeToken(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge-node.env")
-	if err := os.WriteFile(path, []byte("FUGUE_EDGE_WORKLOAD_MODE=dynamic\nFUGUE_EDGE_TOKEN='node-scoped'\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte("FUGUE_EDGE_WORKLOAD_MODE=dynamic\nFUGUE_EDGE_TOKEN='node-scoped'\n"), 0600))
 	if got := preferNodeScopedEdgeToken(path, "static-fallback"); got != "node-scoped" {
 		t.Fatalf("expected node-scoped token, got %q", got)
 	}
@@ -4724,9 +4506,7 @@ func TestPreferNodeScopedEdgeTokenKeepsStaticCredential(t *testing.T) {
 	for _, mode := range []string{"static", "", "unknown"} {
 		t.Run(mode, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "edge-node.env")
-			if err := os.WriteFile(path, []byte("FUGUE_EDGE_TOKEN='stale-node-token'\nFUGUE_EDGE_WORKLOAD_MODE="+mode+"\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(path, []byte("FUGUE_EDGE_TOKEN='stale-node-token'\nFUGUE_EDGE_WORKLOAD_MODE="+mode+"\n"), 0600))
 			service := NewService(config.EdgeConfig{EdgeNodeEnvFile: path, EdgeToken: "declarative-secret"}, log.New(io.Discard, "", 0))
 			if service.Config.EdgeToken != "declarative-secret" {
 				t.Fatal("non-dynamic workload replaced its declarative credential")

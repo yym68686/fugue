@@ -15,9 +15,7 @@ func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testin
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -33,9 +31,7 @@ func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testin
 		RuntimeID: "runtime_a", Resources: &model.ResourceSpec{CPUMilliCores: 150, MemoryMebibytes: 1024, MemoryLimitMebibytes: 1536},
 	}}
 	currentRaw, err := json.Marshal(currentSpec)
-	if err != nil {
-		t.Fatalf("marshal current service spec: %v", err)
-	}
+	mustNoErr(t, err)
 	app := model.App{
 		ID: appID, Name: "demo", TenantID: tenantID, ProjectID: projectID,
 		Spec: model.AppSpec{RuntimeID: "runtime_a"},
@@ -79,20 +75,12 @@ func TestPGApplyDesiredSpecUpdatesBoundManagedPostgresWhenOwnerMissing(t *testin
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatalf("begin transaction: %v", err)
-	}
-	if err := s.pgApplyDesiredSpecBackingServicesTx(context.Background(), tx, &app, desired); err != nil {
-		t.Fatalf("apply desired spec: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.pgApplyDesiredSpecBackingServicesTx(context.Background(), tx, &app, desired))
 	mock.ExpectRollback()
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback transaction: %v", err)
-	}
+	mustNoErr(t, tx.Rollback())
 	if desired.Postgres != nil {
 		t.Fatalf("expected desired postgres spec to be consumed, got %+v", desired.Postgres)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

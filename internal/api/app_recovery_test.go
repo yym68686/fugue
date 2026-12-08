@@ -27,9 +27,7 @@ func TestRecoverAppDeployBaselineNormalizesLegacyManagedRuntimeImage(t *testing.
 	}
 
 	spec, source, err := server.recoverAppDeployBaseline(app)
-	if err != nil {
-		t.Fatalf("recover deploy baseline: %v", err)
-	}
+	mustNoErr(t, err)
 	want := "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc123"
 	if spec.Image != want {
 		t.Fatalf("expected normalized image %q, got %q", want, spec.Image)

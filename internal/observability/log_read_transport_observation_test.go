@@ -43,9 +43,7 @@ func TestLogHTTPResponseUsesFinalClientGoExchange(t *testing.T) {
 	cfg := &rest.Config{Host: server.URL, QPS: -1}
 	cfg.Wrap(observeLogHTTPResponse)
 	client, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	trace := &logReadTransportTrace{}
@@ -129,9 +127,7 @@ func TestLogReadTransportMilestonesPreserveStreamAndExistingTrace(t *testing.T) 
 		}
 		return response.Body, nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := io.ReadAll(body)
 	if err != nil || string(raw) != "private-body" {
 		t.Fatal("stream changed", err)
@@ -157,15 +153,11 @@ func TestLogReadTransportSelectsFailingOlderBodyNotLaterInventory(t *testing.T) 
 	body, err := observedLogStream(ctx, "rotation_current", func(context.Context) (io.ReadCloser, error) {
 		return io.NopCloser(io.MultiReader(strings.NewReader("first"), logStreamReader(func([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }))), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	listing, err := observedLogStream(ctx, "rotation_inventory_after", func(context.Context) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader("directory")), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	io.ReadAll(listing)
 	listing.Close()
 	_, err = io.ReadAll(body)
@@ -199,9 +191,7 @@ func TestLogReadTransportTimingsSeparateChainBudgetFromFailingStream(t *testing.
 			return copy(p, "abc"), io.EOF
 		})), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := io.ReadAll(body)
 	body.Close()
 	if err != nil || string(raw) != "abc" {
@@ -255,9 +245,7 @@ func TestLogReadTransportRetryResetsMilestonesAndPreservesSubmillisecondReads(t 
 			return copy(p, "x"), nil
 		})), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := io.ReadAll(body)
 	body.Close()
 	fact := timing.snapshot()
@@ -311,9 +299,7 @@ func TestLogReadTransportRecoveryDoesNotKeepEarlierOpenFailure(t *testing.T) {
 	body, err := observedLogStream(ctx, "rotation_retained", func(context.Context) (io.ReadCloser, error) {
 		return io.NopCloser(strings.NewReader("recovered")), nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	io.ReadAll(body)
 	body.Close()
 	if fact := timing.snapshot(); !fact.StreamOpened || fact.BodyBytes != 9 || fact.BodyReadError {
@@ -365,9 +351,7 @@ func TestLogReadTransportTimingsFitSourceSnapshotResponseBudget(t *testing.T) {
 	collector.clock = func() time.Time { return now }
 	collector.observeSelectedLogInventory(nil)
 	value, err := p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(value)
 	if err != nil || len(raw) > 1<<20 {
 		t.Fatal("fixed-size timings exceeded the owner snapshot response budget", len(raw), err)

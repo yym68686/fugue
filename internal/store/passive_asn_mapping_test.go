@@ -32,9 +32,7 @@ func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T)
 		a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
 			Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation,
 			Status: model.PlatformArtifactStatusValidated, Content: content})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	want := []platformconfig.DNSClientPolicy{{NodeID: "dns-a", Rules: []platformconfig.DNSClientRule{{CIDR: "198.51.100.0/24", ASN: "64496"}}}}
@@ -46,13 +44,9 @@ func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T)
 			StaticIntentArtifactID: "fixture-static", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64),
 			DNSPolicyArtifactID: source.ID, DNSPolicyDigest: source.ContentHash, IntervalSeconds: 60, RefreshSeconds: 300}
 		body, err := json.Marshal(policy)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var content map[string]any
-		if err := json.Unmarshal(body, &content); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(body, &content))
 		gate := create(platformproducer.Scope, generation, content)
 		exec(`UPDATE fugue_platform_artifact_releases SET status='superseded' WHERE status='active'`)
 		now := time.Now().UTC()
@@ -83,16 +77,12 @@ func TestPostgresPassiveASNProjectsOnlyCurrentSignedClientMappings(t *testing.T)
 	}
 	refresh := func(expected []platformconfig.DNSClientPolicy) {
 		t.Helper()
-		if err := s.RefreshPassiveASNClientMapping(ctx); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.RefreshPassiveASNClientMapping(ctx))
 		if actual, err := read(); err != nil || !reflect.DeepEqual(actual, expected) {
 			t.Fatalf("projected mappings %v, want %v: %v", actual, expected, err)
 		}
 	}
-	if err := s.RefreshPassiveASNClientMapping(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RefreshPassiveASNClientMapping(ctx))
 	assertUnavailable("no gate")
 	activate("mapped", "shadow")
 	refresh(want)

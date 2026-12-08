@@ -37,18 +37,14 @@ func TestRunOperationEvidenceTimelineAndDebugBundle(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "evidence", "op_123", "--include-payload"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run operation evidence: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "evidence", "op_123", "--include-payload"}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, "rollout_previous_logs") || !strings.Contains(out, "confirmed") || !strings.Contains(out, "evid_1") {
 		t.Fatalf("expected evidence table, got %q", out)
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "operation", "timeline", "op_123"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run operation timeline: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "operation", "timeline", "op_123"}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, `"timeline"`) || !strings.Contains(out, "operation_created") || !strings.Contains(out, "evid_1") {
 		t.Fatalf("expected timeline JSON, got %q", out)
 	}
@@ -56,13 +52,9 @@ func TestRunOperationEvidenceTimelineAndDebugBundle(t *testing.T) {
 	outputPath := filepath.Join(t.TempDir(), "bundle.json")
 	stdout.Reset()
 	stderr.Reset()
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "debug-bundle", "op_123", "--output", outputPath}, &stdout, &stderr); err != nil {
-		t.Fatalf("run operation debug-bundle: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "debug-bundle", "op_123", "--output", outputPath}, &stdout, &stderr))
 	data, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatalf("read debug bundle: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(data), "operation_debug_bundle") || !strings.Contains(stdout.String(), "wrote debug bundle") {
 		t.Fatalf("expected debug bundle file/output, stdout=%q data=%s", stdout.String(), string(data))
 	}
@@ -70,13 +62,9 @@ func TestRunOperationEvidenceTimelineAndDebugBundle(t *testing.T) {
 	zipPath := filepath.Join(t.TempDir(), "bundle.zip")
 	stdout.Reset()
 	stderr.Reset()
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "debug-bundle", "op_123", "--output", zipPath}, &stdout, &stderr); err != nil {
-		t.Fatalf("run operation debug-bundle zip: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "operation", "debug-bundle", "op_123", "--output", zipPath}, &stdout, &stderr))
 	zipData, err := os.ReadFile(zipPath)
-	if err != nil {
-		t.Fatalf("read debug bundle zip: %v", err)
-	}
+	mustNoErr(t, err)
 	if string(zipData) != "operation-zip-bytes" {
 		t.Fatalf("expected zip payload, got %q", string(zipData))
 	}
@@ -112,18 +100,14 @@ func TestRunAppReleaseAttemptsStatusExplainAndDebugBundle(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "ls", "demo"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run release attempts: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "ls", "demo"}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, "rel_1") || !strings.Contains(out, "image_tracking_manual_sync") {
 		t.Fatalf("expected attempts table, got %q", out)
 	}
 
 	stdout.Reset()
 	stderr.Reset()
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "explain", "demo"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run release explain: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "explain", "demo"}, &stdout, &stderr))
 	if out := stdout.String(); !strings.Contains(out, "release_attempt_id=rel_1") || !strings.Contains(out, "[timeline]") || !strings.Contains(out, "[evidence]") || !strings.Contains(out, "evid_1") {
 		t.Fatalf("expected release explanation, got %q", out)
 	}
@@ -131,13 +115,9 @@ func TestRunAppReleaseAttemptsStatusExplainAndDebugBundle(t *testing.T) {
 	outputPath := filepath.Join(t.TempDir(), "release-bundle.json")
 	stdout.Reset()
 	stderr.Reset()
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "bundle", "demo", "--output", outputPath}, &stdout, &stderr); err != nil {
-		t.Fatalf("run release debug-bundle: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "bundle", "demo", "--output", outputPath}, &stdout, &stderr))
 	data, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatalf("read release debug bundle: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(data), "release_debug_bundle") {
 		t.Fatalf("expected release debug bundle data, got %s", string(data))
 	}
@@ -145,13 +125,9 @@ func TestRunAppReleaseAttemptsStatusExplainAndDebugBundle(t *testing.T) {
 	zipPath := filepath.Join(t.TempDir(), "release-bundle.zip")
 	stdout.Reset()
 	stderr.Reset()
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "bundle", "demo", "--output", zipPath}, &stdout, &stderr); err != nil {
-		t.Fatalf("run release debug-bundle zip: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "app", "release", "attempt", "bundle", "demo", "--output", zipPath}, &stdout, &stderr))
 	zipData, err := os.ReadFile(zipPath)
-	if err != nil {
-		t.Fatalf("read release debug bundle zip: %v", err)
-	}
+	mustNoErr(t, err)
 	if string(zipData) != "release-zip-bytes" {
 		t.Fatalf("expected release zip payload, got %q", string(zipData))
 	}

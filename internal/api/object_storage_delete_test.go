@@ -36,9 +36,6 @@ func newObjectDeleteFixture(t *testing.T) *objectDeleteFixture {
 	t.Setenv("FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY", "synthetic-object-storage-delete-key")
 	statePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	db := newStoreTestDatabase(t, statePath)
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := db.CreateTenant("owner")
 	other, _ := db.CreateTenant("other")
 	project, _ := db.CreateProject(tenant.ID, "events", "")
@@ -47,9 +44,7 @@ func newObjectDeleteFixture(t *testing.T) *objectDeleteFixture {
 	_, attacker, _ := db.CreateAPIKey(other.ID, "storage", []string{"storage.admin"})
 	account := strings.Repeat("a", 32)
 	secret, err := db.SealObjectStorageSecret(model.DataBackendCredentials{Token: strings.Repeat("b", 40), AccessKeyID: "management-id", SecretAccessKey: "synthetic-management-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = db.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: account, Secret: secret}); err != nil {
 		t.Fatal(err)
 	}
@@ -202,9 +197,7 @@ func TestObjectStoreDeletePreviewConfirmationIsolationAndResume(t *testing.T) {
 	}
 	// Reload durable state to model an API process restart between batches.
 	f.srv.store = newStoreTestDatabase(t, f.statePath)
-	if err := f.srv.store.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, f.srv.store.Init())
 	f.failBucket = true
 	f.request(t, "DELETE", "", f.key, req, 502)
 	if _, err := f.db.GetObjectStore(f.v.ID); err != nil {
@@ -234,9 +227,7 @@ func TestObjectStoreDeleteAbsentBucketAndTargetGuard(t *testing.T) {
 	}
 	f = newObjectDeleteFixture(t)
 	f.v.Bucket = "shared-backups"
-	if err := f.db.SaveObjectStore(f.v); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, f.db.SaveObjectStore(f.v))
 	f.request(t, "POST", "/deletion-plan", f.key, nil, 409)
 	if f.providerCalls != 0 {
 		t.Fatal("unsafe bucket contacted provider")

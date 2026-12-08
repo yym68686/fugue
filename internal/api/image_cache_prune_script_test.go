@@ -35,13 +35,9 @@ prune_image_cache() {
 	cmd.Env = append(os.Environ(), "REQUEST_FILE="+requestFile,
 		`FUGUE_NODE_UPDATE_TASK_UNREFERENCED_BLOB_DIGESTS=["sha256:admitted"]`)
 	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("run prune script: %v\n%s", err, out)
-	}
+	mustNoErr(t, err)
 	raw, err := os.ReadFile(requestFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var request struct {
 		Digests []string `json:"unreferenced_blob_digests"`
 	}

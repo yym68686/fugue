@@ -16,9 +16,7 @@ type edgeRouteHeartbeatStore interface {
 func activateExactEpochForAPITest(t *testing.T, storeState *store.Store, instances ...model.EdgeNodeInstance) {
 	t.Helper()
 	state, err := storeState.GetEdgeActivationState()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	advance := func(phase string, expected []model.EdgeExpectedInstance, epochs []model.EdgeActiveEpoch, apiGeneration string) {
 		state, err = storeState.AdvanceEdgeActivation(model.EdgeActivationAdvance{
 			ExpectedGeneration: state.Generation, ToPhase: phase,
@@ -30,9 +28,7 @@ func activateExactEpochForAPITest(t *testing.T, storeState *store.Store, instanc
 			PhaseNonce:   fmt.Sprintf("sha256:%064x", state.Generation), AuthorizationDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
 			AuthorizationKeyID: "test-key", AuthorizationKeyGeneration: "generation-test", AuthorizationRunnerObservedSecretUID: "secret-uid", AuthorizationRunnerObservedSecretVersion: "1",
 		})
-		if err != nil {
-			t.Fatalf("advance edge activation to %s: %v", phase, err)
-		}
+		mustNoErr(t, err)
 	}
 	advance(model.EdgeActivationPhaseShadow, nil, nil, "")
 	expected := make([]model.EdgeExpectedInstance, 0, len(instances))

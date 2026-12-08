@@ -106,9 +106,7 @@ func TestDNSRouteSourceStorageReusePreservesFreshAuthorityAndProofs(t *testing.T
 	previous := celldns.SourceSnapshot(t, req, c.DNSArtifact, policies, activations, now)
 	raw, _ := json.Marshal(previous)
 	var next model.PlatformDNSRouteSourceSnapshot
-	if err := json.Unmarshal(raw, &next); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &next))
 	next.ObservedAt = now.Add(time.Second)
 	next.Scopes[0].Publications[0].Release.FencingToken++
 	next.Scopes[0].Publications[0].Route.Provenance.Signature = "forged"

@@ -18,9 +18,7 @@ func TestAppReleaseTrafficPolicyRoundTrip(t *testing.T) {
 		UpstreamURL: "http://stable.internal",
 		Status:      model.AppReleaseStatusReady,
 	})
-	if err != nil {
-		t.Fatalf("create stable release: %v", err)
-	}
+	mustNoErr(t, err)
 	candidate, err := s.CreateAppRelease(model.AppRelease{
 		TenantID:    tenant.ID,
 		AppID:       app.ID,
@@ -28,9 +26,7 @@ func TestAppReleaseTrafficPolicyRoundTrip(t *testing.T) {
 		UpstreamURL: "http://candidate.internal",
 		Status:      model.AppReleaseStatusReady,
 	})
-	if err != nil {
-		t.Fatalf("create candidate release: %v", err)
-	}
+	mustNoErr(t, err)
 
 	policy, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:           tenant.ID,
@@ -41,24 +37,18 @@ func TestAppReleaseTrafficPolicyRoundTrip(t *testing.T) {
 		StableWeight:       90,
 		CandidateWeight:    10,
 	})
-	if err != nil {
-		t.Fatalf("upsert traffic policy: %v", err)
-	}
+	mustNoErr(t, err)
 	if policy.StableWeight != 90 || policy.CandidateWeight != 10 {
 		t.Fatalf("unexpected policy weights: %+v", policy)
 	}
 
 	listed, err := s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID})
-	if err != nil {
-		t.Fatalf("list releases: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 2 {
 		t.Fatalf("expected two releases, got %+v", listed)
 	}
 	got, err := s.GetAppTrafficPolicy(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("get traffic policy: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.ID != policy.ID || got.CandidateReleaseID != candidate.ID {
 		t.Fatalf("unexpected traffic policy: %+v", got)
 	}
@@ -88,9 +78,7 @@ func TestListAppReleasesActiveOnlyFiltersRoutingReleases(t *testing.T) {
 		}
 	}
 	listed, err := s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, ActiveOnly: true})
-	if err != nil {
-		t.Fatalf("list active releases: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != len(active) {
 		t.Fatalf("expected %d active releases, got %+v", len(active), listed)
 	}
@@ -132,9 +120,7 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 		RuntimeID:        app.Spec.RuntimeID,
 		Status:           model.AppReleaseStatusServing,
 	})
-	if err != nil {
-		t.Fatalf("create old stable release: %v", err)
-	}
+	mustNoErr(t, err)
 	candidate, err := s.CreateAppRelease(model.AppRelease{
 		TenantID:    tenant.ID,
 		AppID:       app.ID,
@@ -143,9 +129,7 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 		RuntimeID:   app.Spec.RuntimeID,
 		Status:      model.AppReleaseStatusCreating,
 	})
-	if err != nil {
-		t.Fatalf("create candidate release: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:           tenant.ID,
 		AppID:              app.ID,
@@ -168,21 +152,15 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 		DesiredSpec:   &nextSpec,
 		ExecutionMode: model.ExecutionModeManaged,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
 
 	updatedApp, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get updated app: %v", err)
-	}
+	mustNoErr(t, err)
 	policy, err := s.GetAppTrafficPolicy(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("get synced traffic policy: %v", err)
-	}
+	mustNoErr(t, err)
 	if policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0 || policy.CandidateReleaseID != "" {
 		t.Fatalf("expected single stable traffic after sync, got %+v", policy)
 	}
@@ -194,9 +172,7 @@ func TestCompletedDeploySyncsInactiveTrafficStableRelease(t *testing.T) {
 	}
 
 	releases, err := s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, IncludeRetired: true})
-	if err != nil {
-		t.Fatalf("list releases: %v", err)
-	}
+	mustNoErr(t, err)
 	var syncedStable model.AppRelease
 	var oldStableRole string
 	for _, release := range releases {
@@ -236,9 +212,7 @@ func TestCompletedDeployDoesNotOverrideActiveCanaryTraffic(t *testing.T) {
 		RuntimeID:   app.Spec.RuntimeID,
 		Status:      model.AppReleaseStatusServing,
 	})
-	if err != nil {
-		t.Fatalf("create stable release: %v", err)
-	}
+	mustNoErr(t, err)
 	candidate, err := s.CreateAppRelease(model.AppRelease{
 		TenantID:    tenant.ID,
 		AppID:       app.ID,
@@ -247,9 +221,7 @@ func TestCompletedDeployDoesNotOverrideActiveCanaryTraffic(t *testing.T) {
 		RuntimeID:   app.Spec.RuntimeID,
 		Status:      model.AppReleaseStatusReady,
 	})
-	if err != nil {
-		t.Fatalf("create candidate release: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:           tenant.ID,
 		AppID:              app.ID,
@@ -271,17 +243,13 @@ func TestCompletedDeployDoesNotOverrideActiveCanaryTraffic(t *testing.T) {
 		DesiredSpec:   &nextSpec,
 		ExecutionMode: model.ExecutionModeManaged,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
 
 	policy, err := s.GetAppTrafficPolicy(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("get traffic policy: %v", err)
-	}
+	mustNoErr(t, err)
 	if policy.Mode != model.AppTrafficModeCanary ||
 		policy.StableReleaseID != stable.ID ||
 		policy.CandidateReleaseID != candidate.ID ||
@@ -303,9 +271,7 @@ func TestCompletedDeployDoesNotAutoSyncStableReleaseForSafeZeroDowntimeApp(t *te
 		RuntimeID:   app.Spec.RuntimeID,
 		Status:      model.AppReleaseStatusServing,
 	})
-	if err != nil {
-		t.Fatalf("create stable release: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:        tenant.ID,
 		AppID:           app.ID,
@@ -331,24 +297,18 @@ func TestCompletedDeployDoesNotAutoSyncStableReleaseForSafeZeroDowntimeApp(t *te
 		DesiredSpec:   &nextSpec,
 		ExecutionMode: model.ExecutionModeManaged,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperationWithResult(deployOp.ID, "/tmp/app.yaml", "deployed", &nextSpec, nil); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
 
 	policy, err := s.GetAppTrafficPolicy(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("get traffic policy: %v", err)
-	}
+	mustNoErr(t, err)
 	if policy.StableReleaseID != oldStable.ID || policy.Mode != model.AppTrafficModeSingle || policy.StableWeight != 100 || policy.CandidateWeight != 0 {
 		t.Fatalf("expected safe mode to preserve existing stable traffic policy, got %+v", policy)
 	}
 	releases, err := s.ListAppReleases(model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, IncludeRetired: true})
-	if err != nil {
-		t.Fatalf("list releases: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(releases) != 1 {
 		t.Fatalf("expected no implicit stable sync release for safe mode, got %+v", releases)
 	}

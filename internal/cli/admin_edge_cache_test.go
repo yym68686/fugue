@@ -31,9 +31,7 @@ func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 	}))
 	defer server.Close()
 	parsedServerURL, err := url.Parse(server.URL)
-	if err != nil {
-		t.Fatalf("parse server URL: %v", err)
-	}
+	mustNoErr(t, err)
 	targetURL := "http://asset.example.com:" + parsedServerURL.Port() + "/_next/static/chunks/app.js"
 
 	var stdout bytes.Buffer
@@ -46,14 +44,10 @@ func TestAdminEdgeCacheCheckCommandReportsSecondHit(t *testing.T) {
 		targetURL,
 		"--edge-ip", "127.0.0.1",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run cache-check: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var report edgeCacheCheckReport
-	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
-		t.Fatalf("decode report: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &report))
 	if !report.Pass {
 		t.Fatalf("expected cache check to pass, got %+v", report)
 	}

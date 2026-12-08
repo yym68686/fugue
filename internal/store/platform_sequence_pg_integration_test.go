@@ -27,9 +27,7 @@ func platformSequenceTestDB(t *testing.T) *sql.DB {
 		}
 	})
 	db, err := sql.Open("pgx", postgresIntegrationURLWithSearchPath(t, base.databaseURL, schema))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	db.SetMaxOpenConns(8)
 	t.Cleanup(func() { _ = db.Close() })
 	for _, ddl := range []string{
@@ -76,9 +74,7 @@ func TestPlatformSequencePostgresPreservesRecoveryAndRollback(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			tx, err := db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			got, err := pgNextPlatformArtifactGenerationSequence(ctx, tx, "route", tc.name, time.Now())
 			_ = tx.Rollback()
 			if err != nil || got != tc.want {
@@ -126,19 +122,13 @@ func TestPlatformSequencePostgresBoundsHistoryAndSerializesWriters(t *testing.T)
 	}
 	// Explain the actual allocator UPDATE, then roll back its reservation.
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var raw []byte
 	err = tx.QueryRowContext(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+capture.query, capture.args...).Scan(&raw)
 	_ = tx.Rollback()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var plans []map[string]any
-	if err := json.Unmarshal(raw, &plans); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &plans))
 	indexed, examined := false, float64(0)
 	var inspect func(map[string]any)
 	inspect = func(plan map[string]any) {

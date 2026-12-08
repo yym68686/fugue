@@ -52,13 +52,7 @@ func TestQueueOOMRightSizingDeployHonorsTenantEnvelopeOnOwnedRuntime(t *testing.
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Owned OOM Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Owned OOM Tenant")
 	if _, err := stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    2_000,
 		MemoryMebibytes:  1_200,
@@ -67,13 +61,8 @@ func TestQueueOOMRightSizingDeployHonorsTenantEnvelopeOnOwnedRuntime(t *testing.
 		t.Fatalf("update tenant envelope: %v", err)
 	}
 	runtimeObj, _, err := stateStore.CreateRuntime(tenant.ID, "owned", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "", runtimeObj.ID)
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	mustNoErr(t, err)
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "", runtimeObj.ID)
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Replicas:  1,
@@ -87,9 +76,7 @@ func TestQueueOOMRightSizingDeployHonorsTenantEnvelopeOnOwnedRuntime(t *testing.
 			Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	err = server.queueOOMRightSizingDeploy(app, []oomrightsizing.Target{{
@@ -108,17 +95,8 @@ func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("OOM Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "OOM Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -141,9 +119,7 @@ func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected postgres backing service, got %+v", app.BackingServices)
 	}
@@ -165,14 +141,10 @@ func TestQueueOOMRightSizingDeployGrowsOnlyPostgres(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("queue OOM right-sizing deploy: %v", err)
-	}
+	mustNoErr(t, err)
 
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(operations) != 1 || operations[0].DesiredSpec == nil {
 		t.Fatalf("expected one deploy operation, got %+v", operations)
 	}
@@ -194,17 +166,8 @@ func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("OOM Dedupe Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "OOM Dedupe Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -217,16 +180,10 @@ func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T
 			MemoryLimitMebibytes: 512,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
-	if err := stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	finished := now.Add(-time.Minute)
 	targets := []oomrightsizing.Termination{{
@@ -244,9 +201,7 @@ func TestQueueOOMAppMemoryLimitResizeDeduplicatesEventAcrossServers(t *testing.T
 	}
 
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(operations) != 1 {
 		t.Fatalf("expected one operation for the shared event, got %+v", operations)
 	}

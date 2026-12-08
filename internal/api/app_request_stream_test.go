@@ -45,9 +45,7 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 	defer backend.Close()
 
 	backendURL, err := url.Parse(backend.URL)
-	if err != nil {
-		t.Fatalf("parse backend url: %v", err)
-	}
+	mustNoErr(t, err)
 	backendTransport := backend.Client().Transport
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -67,9 +65,7 @@ func TestRequestAppInternalHTTPStreamCapturesSSEFrames(t *testing.T) {
 		"max_chunks":      3,
 		"max_chunk_bytes": 256,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Probes []model.HTTPStreamProbe `json:"probes"`
@@ -127,9 +123,7 @@ func TestRequestAppInternalHTTPStreamMarksHeadersOnlyStall(t *testing.T) {
 	defer backend.Close()
 
 	backendURL, err := url.Parse(backend.URL)
-	if err != nil {
-		t.Fatalf("parse backend url: %v", err)
-	}
+	mustNoErr(t, err)
 	backendTransport := backend.Client().Transport
 	server.appRequestHTTPClient = &http.Client{
 		Transport: diagnosticRoundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -147,9 +141,7 @@ func TestRequestAppInternalHTTPStreamMarksHeadersOnlyStall(t *testing.T) {
 		"accepts":    []string{"text/event-stream"},
 		"timeout_ms": 100,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Probes []model.HTTPStreamProbe `json:"probes"`

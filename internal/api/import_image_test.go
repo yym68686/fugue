@@ -12,18 +12,9 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Import Image Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "importer", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Import Image Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:    "apps.example.com",
@@ -53,9 +44,7 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 			"APP_ENV":        "production",
 		},
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
@@ -77,9 +66,7 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 	}
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := app.Spec.Env["OPENAI_API_KEY"]; got != "sk-demo" {
 		t.Fatalf("expected app env OPENAI_API_KEY=sk-demo, got %q", got)
 	}
@@ -112,9 +99,7 @@ func TestImportImageStoresRequestedEnvStartupCommandAndPersistentStorageOnCreate
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSource == nil {
 		t.Fatal("expected desired source on queued operation")
 	}
@@ -151,18 +136,9 @@ func TestImportImageBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Import Image Background Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "importer", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Import Image Background Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:    "apps.example.com",
@@ -174,9 +150,7 @@ func TestImportImageBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 		"network_mode": model.AppNetworkModeBackground,
 		"service_port": 9090,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
@@ -185,9 +159,7 @@ func TestImportImageBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.NetworkMode != model.AppNetworkModeBackground {
 		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
 	}
@@ -199,9 +171,7 @@ func TestImportImageBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec on queued operation")
 	}
@@ -217,18 +187,9 @@ func TestImportImageInternalModeSkipsRouteButExposesInternalService(t *testing.T
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Import Image Internal Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "importer", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Import Image Internal Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		RegistryPushBase: "registry.internal.example",
@@ -239,9 +200,7 @@ func TestImportImageInternalModeSkipsRouteButExposesInternalService(t *testing.T
 		"network_mode": model.AppNetworkModeInternal,
 		"service_port": 7777,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
@@ -260,9 +219,7 @@ func TestImportImageInternalModeSkipsRouteButExposesInternalService(t *testing.T
 	}
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.NetworkMode != model.AppNetworkModeInternal {
 		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
 	}
@@ -274,9 +231,7 @@ func TestImportImageInternalModeSkipsRouteButExposesInternalService(t *testing.T
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec on queued operation")
 	}

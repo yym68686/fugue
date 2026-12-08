@@ -21,18 +21,14 @@ import (
 func bootstrapJSON(t *testing.T, obj any) string {
 	t.Helper()
 	raw, err := json.Marshal(obj)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return string(raw)
 }
 
 func bootstrapObject(t *testing.T, raw string) map[string]any {
 	t.Helper()
 	var obj map[string]any
-	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(raw), &obj))
 	return obj
 }
 
@@ -58,17 +54,13 @@ func newBootstrapJobFixture(t *testing.T, namespace, cluster, uid string, serial
 func patchBootstrapFixture(t *testing.T, req *http.Request, obj map[string]any) (map[string]any, error) {
 	t.Helper()
 	raw, err := io.ReadAll(req.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var ops []map[string]any
 	if err := json.Unmarshal(raw, &ops); err != nil || len(ops) < 3 || ops[0]["path"] != "/metadata/uid" || ops[1]["path"] != "/metadata/resourceVersion" {
 		t.Fatalf("unguarded mutation: %s (%v)", raw, err)
 	}
 	p, err := jsonpatch.DecodePatch(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	changed, err := p.Apply([]byte(bootstrapJSON(t, obj)))
 	if err != nil {
 		return nil, err
@@ -132,9 +124,7 @@ func TestOrphanPostgresNeverInitializedPausesOnlyExactUnscheduledInitDB(t *testi
 			c := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 				if req.Method == http.MethodPatch && req.URL.Path == postgresJobPath(ns, f.name) {
 					next, err := patchBootstrapFixture(t, req, f.job)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					f.job = next
 					writes++
 					return okJSONResponse("{}"), nil
@@ -316,9 +306,7 @@ func TestPostgresPlacementRollbackSettlesJoinBeforeReportingSuccess(t *testing.T
 				return nil, nil
 			})}}
 			patch, err := managedPostgresPlacementOperationPatch(cluster, desired)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			err = s.applyGuardedPostgresPlacement(ctx, c, op, ns, f.cluster, cloneKubeMap(cluster), desired, patch)
 			want := map[string][]string{
 				"safe":                {"cluster", "pause job", "retain claim", "cluster", "delete job", "cluster"},
@@ -346,27 +334,14 @@ func TestPostgresPlacementRollbackSettlesJoinBeforeReportingSuccess(t *testing.T
 func postgresRollbackTestOperation(t *testing.T) (*Service, model.Operation, string) {
 	t.Helper()
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("rollback")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "rollback", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "rollback")
+	project := mustCreateProject(t, st, tenant.ID, "rollback", "")
 	a, err := st.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Image: "example.invalid/sample:latest", Replicas: 1})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	// Only operation ownership is consumed by the rollback helper. The
 	// placement operation's dispatch is covered by its full-path test.
 	op, err := st.CreateOperation(model.Operation{Type: model.OperationTypeDeploy, TenantID: tenant.ID, AppID: a.ID, DesiredSpec: &a.Spec})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, ok, err := st.ClaimNextPendingOperation()
 	if err != nil || !ok || op.ID != claimed.ID {
 		t.Fatalf("could not claim rollback fixture operation %s: %v", op.ID, err)

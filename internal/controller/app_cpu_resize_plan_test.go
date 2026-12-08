@@ -15,30 +15,19 @@ import (
 
 func TestAppCPUResizeOutageDoesNotCreateOperationsAndPendingReplacementRecovers(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := st.CreateTenant("Tenant")
 	project, _ := st.CreateProject(tenant.ID, "services", "")
 	app, err := st.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{RuntimeID: "runtime_managed_shared", Image: "registry.example/service:one", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, st.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = st.GetApp(app.ID)
 	desired := app.Spec
 	desired.Resources = model.CloneResourceSpec(desired.Resources)
 	desired.Resources.CPUMilliCores = 75
 	op, err := st.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppCPUResize, DesiredSpec: &desired}, app.Spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, _, err = st.TryClaimPendingOperation(op.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := st.CompleteManagedOperationGuarded(op, &app, "", "verified", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -142,9 +131,7 @@ func TestAppCPUResizeRetryBudgetPersistsAcrossLeadersAndBoundsFailures(t *testin
 	// deadline is a multiple of five seconds; probe each such deadline.
 	for n := 0; n < 9*60*12; n++ {
 		ok, err := leaders[n%len(leaders)].admitAppCPUResizeReconcile(t.Context(), app, "same-pod-and-intent")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if ok {
 			admissions++
 		}

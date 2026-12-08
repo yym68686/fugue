@@ -61,9 +61,7 @@ func TestControlPlaneOutageReobservesRetainedDNSWithoutRenewingAuthority(t *test
 				return routeprobe.Proof{}, errors.New("unknown target")
 			}
 			got, err := s.refreshedDNSServingFacts(context.Background(), old, probe, reason, nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if !reflect.DeepEqual(got.record, before) || !reflect.DeepEqual(old.record, before) {
 				t.Fatal("runtime observation renewed or replaced configuration authority")
 			}

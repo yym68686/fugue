@@ -13,39 +13,17 @@ import (
 
 func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("recovery-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "recovery-test")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	rt, _, err := s.CreateRuntime(tenant.ID, "worker", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, key, err := s.CreateAPIKey(tenant.ID, "app-writer", []string{"app.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	_, key := mustCreateAPIKey(t, s, tenant.ID, "app-writer", []string{"app.write"})
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "example.test/app:v1", RuntimeID: rt.ID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", RuntimeID: rt.ID, StorageSize: "20Gi", Instances: 1}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, "bootstrap-test"), nil, ServerConfig{})
 	path := "/v1/apps/" + app.ID + "/database/recover"
-	rec := performJSONRequest(t, server, http.MethodPost, path, key, map[string]any{"dry_run": false})
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("app writer could grow host storage: %d %s", rec.Code, rec.Body.String())
-	}
-	rec = performJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", map[string]any{})
-	if rec.Code != http.StatusOK {
-		t.Fatalf("default dry run: %d %s", rec.Code, rec.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, path, key, map[string]any{"dry_run": false}, http.StatusForbidden)
+	mustJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", map[string]any{}, http.StatusOK)
 	ops, err := s.ListOperationsByApp(tenant.ID, true, app.ID)
 	if err != nil || len(ops) != 0 {
 		t.Fatalf("dry run mutated state: %v %v", ops, err)
@@ -78,9 +56,7 @@ func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
 			Operation model.Operation `json:"operation"`
 			Resumed   bool            `json:"resumed"`
 		}
-		if err := json.Unmarshal(result.body, &response); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(result.body, &response))
 		if response.Operation.ID == "" || response.Operation.Type != storagerecovery.OperationType {
 			t.Fatalf("unexpected operation type %s", response.Operation.Type)
 		}
@@ -100,9 +76,7 @@ func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
 		t.Fatalf("recovery operation was not unique: %v %v", ops, err)
 	}
 	events, err := s.ListAuditEvents(tenant.ID, false, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recoveryAudits := 0
 	for _, event := range events {
 		if event.Action == "app.database_recover" && event.TargetID == operationID {
@@ -112,8 +86,5 @@ func TestDatabaseRecoveryAuthorizationDryRunAndIdempotency(t *testing.T) {
 	if recoveryAudits != 1 {
 		t.Fatalf("expected one recovery acceptance audit, got %d", recoveryAudits)
 	}
-	rec = performJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", map[string]any{"dry_run": false, "target_node_name": "different-node"})
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("changed intent adopted wrong operation: %d", rec.Code)
-	}
+	mustJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", map[string]any{"dry_run": false, "target_node_name": "different-node"}, http.StatusConflict)
 }

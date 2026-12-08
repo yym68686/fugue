@@ -20,18 +20,12 @@ import (
 func activateTestProducer(t *testing.T, s *Server, generation, mode string) model.PlatformArtifactRelease {
 	t.Helper()
 	base, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: generation + "-base", Content: mustPlatformIntentContent(platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: generation + "-base"})})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err = s.store.ValidatePlatformArtifact(base.ID, []model.PlatformArtifactValidationResult{{Name: "pinned", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a := createTestProjectionPolicy(t, s, base, generation, mode)
 	_, r, _, _, err := s.store.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return r
 }
 
@@ -41,16 +35,12 @@ func createTestProjectionPolicy(t *testing.T, s *Server, base model.PlatformArti
 	var content map[string]any
 	json.Unmarshal(raw, &content)
 	a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = validatePlatformPolicyArtifact(a); err != nil {
 		t.Fatal(err)
 	}
 	a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "producer-policy", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return a
 }
 
@@ -113,9 +103,7 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 		t.Fatal("runtime recovery waited for periodic refresh", err)
 	}
 	route, err := server.consumerAssignmentChild(readyParent, model.PlatformArtifactKindEdgeRouteBundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projected, err := projectPlatformRouteArtifact(route)
 	if err != nil || len(projected.Routes) != 1 || projected.Routes[0].OriginStatus != "active" {
 		t.Fatal("recovered route was not active", projected, err)
@@ -137,34 +125,22 @@ func TestPlatformProducerPublishesAndReusesShadow(t *testing.T) {
 		t.Fatal("business change was not published")
 	}
 	produced, err := state.GetPlatformArtifact(second.ArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	content, err := state.GetPlatformArtifactContent(produced.Metadata["input_snapshot_digest"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot, err := platformconfig.DecodeRuntimeSnapshotContent(content.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	intent, err := state.GetPlatformArtifact(produced.Metadata["intent_generation"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy, err := state.GetPlatformArtifact(produced.Metadata["policy_generation"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var desiredIntent platformconfig.PlatformIntent
 	var desiredPolicy platformconfig.PolicySnapshot
 	if decodeCompilerArtifactContent(intent, &desiredIntent) != nil || decodeCompilerArtifactContent(policy, &desiredPolicy) != nil {
 		t.Fatal("cannot decode stored input")
 	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: desiredIntent, Policy: desiredPolicy, RuntimeSnapshot: snapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	operator := platformProducerPrincipal()
 	operator.ActorID = "operator-replay"
 	replay, err := server.materializePlatformCompilation(context.Background(), compiled, operator, &platformConfigStoredInputs{Intent: intent, Policy: policy})
@@ -201,27 +177,19 @@ func TestProducerPreservesInputAuthorsAndRejectsConflictingContent(t *testing.T)
 	state, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	request := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "authored-intent", Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}}, Policy: platformconfig.PolicySnapshot{Generation: "authored-policy", Scope: "global"}}
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	creator := platformProducerPrincipal()
 	creator.ActorID = "operator"
 	original, err := server.materializePlatformCompilation(context.Background(), compiled, creator, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inputs, err := state.EnsurePlatformProducerInputs(t.Context(), compiled, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if inputs.Intent.ID != original.IntentArtifact.ID || inputs.Policy.ID != original.PolicyArtifact.ID || inputs.Intent.CreatedByID != creator.ActorID || inputs.Policy.CreatedByID != creator.ActorID {
 		t.Fatal("producer replaced immutable authors")
 	}
 	request.Intent.Routes[0].UpstreamURL = "http://changed:8080"
 	changed, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = state.EnsurePlatformProducerInputs(t.Context(), changed, platformProducerPrincipal()); !errors.Is(err, store.ErrConflict) {
 		t.Fatal("same input generation accepted other content", err)
 	}
@@ -247,13 +215,9 @@ func TestPlatformProducerRechecksPolicyAfterCapture(t *testing.T) {
 				}
 				if change == "manual target" {
 					compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: "manual", Scope: "global"}, Policy: platformconfig.PolicySnapshot{Generation: "manual", Scope: "global"}})
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					result, err := server.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					if _, _, _, _, err = state.ReleasePlatformArtifact(result.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
 						t.Fatal(err)
 					}

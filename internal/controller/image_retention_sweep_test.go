@@ -15,18 +15,9 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Retention Sweep Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "gallery", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Retention Sweep Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "gallery", "")
 
 	const (
 		pushBase = "registry.push.example"
@@ -51,9 +42,7 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	oldSource := currentSource
 	oldSource.ResolvedImageRef = pushBase + "/fugue-apps/example-demo:git-old"
@@ -66,9 +55,7 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 		DesiredSpec:   &oldSpec,
 		DesiredSource: &oldSource,
 	})
-	if err != nil {
-		t.Fatalf("create old deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
 		t.Fatalf("complete old deploy operation: %v", err)
 	}
@@ -79,9 +66,7 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 		DesiredSpec:   &currentSpec,
 		DesiredSource: &currentSource,
 	})
-	if err != nil {
-		t.Fatalf("create current deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CompleteManagedOperationWithResult(currentDeployOp.ID, "/tmp/current.yaml", "current deployed", &currentSpec, &currentSource); err != nil {
 		t.Fatalf("complete current deploy operation: %v", err)
 	}
@@ -113,9 +98,7 @@ func TestSweepManagedAppImageRetentionBlocksWhenLiveScanIncomplete(t *testing.T)
 		},
 	}
 
-	if err := svc.sweepManagedAppImageRetention(context.Background()); err != nil {
-		t.Fatalf("sweep image retention: %v", err)
-	}
+	mustNoErr(t, svc.sweepManagedAppImageRetention(context.Background()))
 
 	if len(deletedRefs) != 0 || gcRequests != 0 {
 		t.Fatalf("deleted or GC'd images despite incomplete live reference scan: refs=%v gc=%d", deletedRefs, gcRequests)
@@ -126,18 +109,9 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Retention Cancel Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "gallery", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Retention Cancel Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "gallery", "")
 
 	const (
 		pushBase = "registry.push.example"
@@ -164,9 +138,7 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 			PublicURL:   "https://" + name + ".apps.example.com",
 			ServicePort: 80,
 		})
-		if err != nil {
-			t.Fatalf("create app %s: %v", name, err)
-		}
+		mustNoErr(t, err)
 		oldSource := currentSource
 		oldSource.ResolvedImageRef = pushBase + "/fugue-apps/" + name + ":git-old"
 		oldSpec := currentSpec
@@ -178,9 +150,7 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 			DesiredSpec:   &oldSpec,
 			DesiredSource: &oldSource,
 		})
-		if err != nil {
-			t.Fatalf("create old deploy operation for %s: %v", name, err)
-		}
+		mustNoErr(t, err)
 		if _, err := stateStore.CompleteManagedOperationWithResult(oldDeployOp.ID, "/tmp/"+name+"-old.yaml", "old deployed", &oldSpec, &oldSource); err != nil {
 			t.Fatalf("complete old deploy operation for %s: %v", name, err)
 		}
@@ -210,10 +180,8 @@ func TestSweepManagedAppImageRetentionStopsAfterContextCancellation(t *testing.T
 		},
 	}
 
-	err = svc.sweepManagedAppImageRetention(ctx)
-	if err != nil {
-		t.Fatalf("incomplete scan should defer without error, got %v", err)
-	}
+	err := svc.sweepManagedAppImageRetention(ctx)
+	mustNoErr(t, err)
 	if inspectCalls != 0 {
 		t.Fatalf("expected scan gate before registry inspect, got %d", inspectCalls)
 	}

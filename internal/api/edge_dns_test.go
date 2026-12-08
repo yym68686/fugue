@@ -238,9 +238,7 @@ func TestEdgeDNSBundleDerivesCustomDomainTargetsAndProbe(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&answer_ip=203.0.113.10&ttl=120", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	if recorder.Header().Get("ETag") == "" {
 		t.Fatal("expected DNS bundle ETag header")
 	}
@@ -306,9 +304,7 @@ func TestLegacyDNSMigrationReadsPublishedArtifact(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&dns_node_id=dns-us-1&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=203.0.113.10&route_a_answer_ip=136.112.185.40&ttl=60", nil)
 	publisher.handleMigrationDNSBundleForTest(recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var got model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &got)
 	if got.Version != bundle.Version {
@@ -344,9 +340,7 @@ func TestLegacyDNSMigrationRejectsArtifactMissWithoutDerive(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&answer_ip=203.0.113.10", nil)
 	publisher.handleMigrationDNSBundleForTest(recorder, req)
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusServiceUnavailable)
 	if !strings.Contains(recorder.Body.String(), "current verified LKG") {
 		t.Fatalf("expected explicit LKG retention response, got %s", recorder.Body.String())
 	}
@@ -399,9 +393,7 @@ func TestEdgeDNSBundleRejectsInvalidSignedArtifact(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&dns_node_id=dns-us-1&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=203.0.113.10&ttl=60", nil)
 	publisher.handleMigrationDNSBundleForTest(recorder, req)
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusServiceUnavailable)
 	var metrics strings.Builder
 	publisher.writeEdgeDNSArtifactMetrics(&metrics)
 	if !strings.Contains(metrics.String(), `fugue_edge_dns_artifact_handler_lookups_total{outcome="error"} 1.000000`) {
@@ -435,9 +427,7 @@ func TestEdgeDNSBundleRejectsInvalidImmutableFullRelease(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("load immutable full fixture: found=%t err=%v", found, err)
 	}
-	if err := server.validateEdgeDNSFullRelease(artifact, release); err != nil {
-		t.Fatalf("expected valid immutable full fixture: %v", err)
-	}
+	mustNoErr(t, server.validateEdgeDNSFullRelease(artifact, release))
 
 	tests := []struct {
 		name   string
@@ -470,13 +460,9 @@ func TestEdgeDNSBundleRejectsInvalidImmutableFullRelease(t *testing.T) {
 func publishFullEdgeDNSArtifactForTest(t *testing.T, storeState *store.Store, server *Server, projection edgeDNSBundleArtifact) {
 	t.Helper()
 	content, err := edgeDNSImmutableArtifactContentMap(projection)
-	if err != nil {
-		t.Fatalf("encode immutable DNS fixture: %v", err)
-	}
+	mustNoErr(t, err)
 	generation, err := edgeDNSImmutablePlatformGeneration(content)
-	if err != nil {
-		t.Fatalf("derive immutable DNS fixture generation: %v", err)
-	}
+	mustNoErr(t, err)
 	artifact, _, err := storeState.EnsurePlatformArtifact(model.PlatformArtifact{
 		ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle,
 		Scope: model.PlatformArtifactScope{
@@ -485,19 +471,13 @@ func publishFullEdgeDNSArtifactForTest(t *testing.T, storeState *store.Store, se
 		Generation: generation, Content: content, CompatibilityFloor: model.PlatformArtifactSchemaVersionV1,
 		CreatedByType: model.ActorTypeSystem, CreatedByID: "edge-dns-handler-test", CreatedAt: projection.GeneratedAt,
 	})
-	if err != nil {
-		t.Fatalf("ensure immutable DNS fixture: %v", err)
-	}
+	mustNoErr(t, err)
 	artifact, err = storeState.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{
 		Name: "edge_dns_bundle_integrity", Pass: true, Severity: model.RobustnessSeverityInfo,
 	}})
-	if err != nil {
-		t.Fatalf("validate immutable DNS fixture: %v", err)
-	}
+	mustNoErr(t, err)
 	lkg, err := storeState.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, projection.ScopeKey)
-	if err != nil {
-		t.Fatalf("load immutable DNS rollback fixture: %v", err)
-	}
+	mustNoErr(t, err)
 	if lkg == nil {
 		_, shadow, _, _, releaseErr := storeState.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
 			ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
@@ -520,9 +500,7 @@ func publishFullEdgeDNSArtifactForTest(t *testing.T, storeState *store.Store, se
 			t.Fatalf("verify immutable DNS rollback fixture: lkg=%+v err=%v", lkg, err)
 		}
 	}
-	if err := server.releaseFullEdgeDNSBundleArtifact(artifact); err != nil {
-		t.Fatalf("release immutable DNS full fixture: %v", err)
-	}
+	mustNoErr(t, server.releaseFullEdgeDNSBundleArtifact(artifact))
 }
 
 func TestEdgeDNSArtifactPublisherProjectsMultipleNodesFromOneSnapshot(t *testing.T) {
@@ -579,16 +557,12 @@ func TestEdgeDNSArtifactPublisherProjectsMultipleNodesFromOneSnapshot(t *testing
 			edgeDNSBundleArtifactScopeKey(options),
 			model.PlatformArtifactReleaseChannelShadow,
 		)
-		if err != nil {
-			t.Fatalf("load immutable shadow artifact for %s: %v", options.DNSNodeID, err)
-		}
+		mustNoErr(t, err)
 		if !found || platformArtifact.Status != model.PlatformArtifactStatusValidated || release.Status != model.PlatformArtifactReleaseStatusActive {
 			t.Fatalf("expected active validated immutable shadow for %s, found=%t artifact=%+v release=%+v", options.DNSNodeID, found, platformArtifact, release)
 		}
 		projected, err := edgeDNSBundleArtifactFromPlatformArtifact(platformArtifact)
-		if err != nil {
-			t.Fatalf("decode immutable shadow artifact for %s: %v", options.DNSNodeID, err)
-		}
+		mustNoErr(t, err)
 		artifacts = append(artifacts, projected)
 	}
 	canonicalNow := canonicalEdgeDNSArtifactTime(now)
@@ -650,9 +624,7 @@ func TestEdgeDNSArtifactPublisherRejectsInvalidBundleBeforeReplacingImmutableCur
 		t.Fatalf("load immutable current before invalid publication: found=%t err=%v", found, err)
 	}
 	before, err := edgeDNSBundleArtifactFromPlatformArtifact(platformBefore)
-	if err != nil {
-		t.Fatalf("decode immutable current before invalid publication: %v", err)
-	}
+	mustNoErr(t, err)
 	before.ActivatedAt = releaseBefore.ReleasedAt
 	before.UpdatedAt = releaseBefore.UpdatedAt
 	if _, err := server.publishEdgeDNSBundleArtifact(before, options, now); err != nil {
@@ -669,12 +641,8 @@ func TestEdgeDNSArtifactPublisherRejectsInvalidBundleBeforeReplacingImmutableCur
 
 	invalid := before
 	encoded, err := json.Marshal(before)
-	if err != nil {
-		t.Fatalf("clone immutable current: %v", err)
-	}
-	if err := json.Unmarshal(encoded, &invalid); err != nil {
-		t.Fatalf("decode immutable current clone: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, json.Unmarshal(encoded, &invalid))
 	invalid.Bundle.Records[0].Values = []string{"198.51.100.99"}
 	if _, err := server.publishEdgeDNSBundleArtifact(invalid, options, now.Add(time.Second)); err == nil {
 		t.Fatal("expected tampered signed bundle publication to fail")
@@ -720,9 +688,7 @@ func TestEdgeDNSArtifactPublisherRefreshesImmutableEnvelopeForStableBundleVersio
 		t.Fatalf("load first immutable envelope: found=%t err=%v", found, err)
 	}
 	beforeContent, err := edgeDNSBundleArtifactFromPlatformArtifact(before)
-	if err != nil {
-		t.Fatalf("decode first immutable envelope: %v", err)
-	}
+	mustNoErr(t, err)
 
 	publisher.runEdgeDNSArtifactController(context.Background(), now.Add(time.Minute))
 	publisher.edgeDNSArtifactMu.Lock()
@@ -740,9 +706,7 @@ func TestEdgeDNSArtifactPublisherRefreshesImmutableEnvelopeForStableBundleVersio
 		t.Fatalf("load refreshed immutable envelope: found=%t err=%v", found, err)
 	}
 	afterContent, err := edgeDNSBundleArtifactFromPlatformArtifact(after)
-	if err != nil {
-		t.Fatalf("decode refreshed immutable envelope: %v", err)
-	}
+	mustNoErr(t, err)
 	if beforeContent.Version != afterContent.Version {
 		t.Fatalf("expected stable semantic bundle version, before=%s after=%s", beforeContent.Version, afterContent.Version)
 	}
@@ -781,9 +745,7 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 		t.Fatalf("load first immutable current: found=%t err=%v", found, err)
 	}
 	firstProjection, err := edgeDNSBundleArtifactFromPlatformArtifact(firstArtifact)
-	if err != nil {
-		t.Fatalf("decode first immutable current: %v", err)
-	}
+	mustNoErr(t, err)
 	if firstProjection.Bundle.Generation == firstProjection.Bundle.Version || !strings.HasPrefix(firstProjection.Bundle.Generation, "dnsenv_") {
 		t.Fatalf("expected exact envelope generation distinct from semantic version, got version=%s generation=%s", firstProjection.Bundle.Version, firstProjection.Bundle.Generation)
 	}
@@ -843,9 +805,7 @@ func TestEdgeDNSArtifactPublisherPromotesObservedImmutableEnvelopeToFull(t *test
 	}
 
 	secondProjection, err := edgeDNSBundleArtifactFromPlatformArtifact(full)
-	if err != nil {
-		t.Fatalf("decode immutable full projection: %v", err)
-	}
+	mustNoErr(t, err)
 	node.DNSBundleVersion = secondProjection.Bundle.Version
 	node.ServingGeneration = secondProjection.Bundle.Generation
 	node.LKGGeneration = secondProjection.Bundle.Generation
@@ -885,17 +845,13 @@ func TestEdgeDNSExpiredUnverifiedCandidateCanBeReplacedWithoutAdvancingLKG(t *te
 		FencingToken: initialRelease.FencingToken, Reason: "seed recovery test baseline", AllowInitialLKG: true,
 		Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, ExpectedConsumerSetID: "dns-node:" + node.ID, EvidenceRefs: []string{"recovery-test:" + initial.Generation}},
 	}, model.Principal{ActorType: model.ActorTypeSystem, ActorID: "edge-dns-recovery-test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	baseline, err := storeState.GetPlatformLKG(model.PlatformArtifactKindDNSAnswerBundle, scope)
 	if err != nil || baseline == nil {
 		t.Fatalf("missing baseline: %v", err)
 	}
 	bundle, err := server.deriveEdgeDNSBundle(httptest.NewRequest(http.MethodGet, "/", nil), options)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate := newEdgeDNSBundleArtifact(options, bundle, time.Now().UTC())
 	publishFullEdgeDNSArtifactForTest(t, storeState, server, candidate)
 	fresh, err := server.reconcileEdgeDNSArtifactRelease(node, options, time.Now().UTC())
@@ -943,9 +899,7 @@ func TestEdgeDNSArtifactPublisherDoesNotSeedLKGFromAmbiguousLegacyGeneration(t *
 		t.Fatalf("load exact immutable current: found=%t err=%v", found, err)
 	}
 	legacy, err := edgeDNSBundleArtifactFromPlatformArtifact(shadow)
-	if err != nil {
-		t.Fatalf("decode exact immutable current: %v", err)
-	}
+	mustNoErr(t, err)
 	legacy.ActivatedAt = time.Now().UTC()
 	legacy.UpdatedAt = legacy.ActivatedAt
 	legacy.Bundle.Generation = legacy.Bundle.Version
@@ -962,9 +916,7 @@ func TestEdgeDNSArtifactPublisherDoesNotSeedLKGFromAmbiguousLegacyGeneration(t *
 		t.Fatalf("record ambiguous legacy-generation heartbeat: %v", err)
 	}
 	reconciliation, err := server.reconcileEdgeDNSArtifactRelease(node, options, time.Now().UTC())
-	if err != nil {
-		t.Fatalf("reconcile ambiguous legacy generation: %v", err)
-	}
+	mustNoErr(t, err)
 	if reconciliation.VerifiedLKG || reconciliation.ReadyForFull || !reconciliation.VerificationDeferred {
 		t.Fatalf("ambiguous legacy generation must remain shadow-only: %+v", reconciliation)
 	}
@@ -997,9 +949,7 @@ func TestEdgeDNSArtifactPublisherSkipsWhenAdvisoryLockIsHeld(t *testing.T) {
 	runCount := publisher.edgeDNSArtifactRunCount
 	publisher.edgeDNSArtifactMu.Unlock()
 	close(release)
-	if err := <-done; err != nil {
-		t.Fatalf("hold advisory lock: %v", err)
-	}
+	mustNoErr(t, <-done)
 	if skippedCount != 1 || runCount != 0 {
 		t.Fatalf("expected lock contention to skip without running publisher, skipped=%d runs=%d", skippedCount, runCount)
 	}
@@ -1017,17 +967,13 @@ func TestEdgeDNSStaticAnswerIPsDoNotBecomeBusinessCandidatesWithoutEvidence(t *t
 	now := time.Now().UTC()
 
 	byGroup, err := server.edgeDNSAnswerIPsByGroup(context.Background())
-	if err != nil {
-		t.Fatalf("build answer IPs by group: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(byGroup) != 0 {
 		t.Fatalf("expected no business answer IPs without inventory and route evidence, got %+v", byGroup)
 	}
 
 	candidates, err := server.edgeDNSAnswerCandidateByIP(context.Background(), options, now)
-	if err != nil {
-		t.Fatalf("build answer candidates: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(candidates) != 0 {
 		t.Fatalf("expected no business candidates without inventory and route evidence, got %+v", candidates)
 	}
@@ -1043,9 +989,7 @@ func TestEdgeDNSBundlePublishesCustomDomainTargetsBeforeVerification(t *testing.
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&answer_ip=203.0.113.10&ttl=120", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
@@ -1084,9 +1028,7 @@ func TestEdgeDNSBundlePublishesHostedZoneRecords(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=example.net&answer_ip=203.0.113.10&ttl=120", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
@@ -1132,9 +1074,7 @@ func TestEdgeDNSBundlePublishesDynamicHostedZoneInventory(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&answer_ip=203.0.113.10", nil)
 		serveEdgeDNSBundleRequest(t, server, recorder, req)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-		}
+		mustStatus(t, recorder, http.StatusOK)
 		var bundle model.EdgeDNSBundle
 		mustDecodeJSON(t, recorder, &bundle)
 		return bundle
@@ -1192,9 +1132,7 @@ func TestEdgeDNSBundlePublishesHostedFlattenedRecords(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=example.net&answer_ip=203.0.113.10&ttl=120", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
@@ -1236,9 +1174,7 @@ func TestEdgeDNSBundleExpandsHostedFugueAppRecord(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=example.net&answer_ip=203.0.113.10&ttl=120", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
@@ -1260,18 +1196,14 @@ func TestEdgeDNSBundleSkipsPreVerificationTargetsForExternalAppRoutes(t *testing
 	externalRoute.BaseDomain = "chikai.de"
 	externalRoute.PublicURL = "https://music.chikai.de"
 	app, err := storeState.UpdateAppRoute(app.ID, externalRoute)
-	if err != nil {
-		t.Fatalf("update app route: %v", err)
-	}
+	mustNoErr(t, err)
 	app = deployAppForEdgeRouteTest(t, storeState, app)
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-default-1", defaultEdgeGroupID, "203.0.113.20")
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&answer_ip=203.0.113.10&ttl=120", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
@@ -1309,9 +1241,7 @@ func TestEdgeDNSBundleSupportsGroupFilterAndConditionalFetch(t *testing.T) {
 	first := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&edge_group_id=edge-group-country-hk&answer_ip=203.0.113.10", nil)
 	serveEdgeDNSBundleRequest(t, server, first, req)
-	if first.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, first.Code, first.Body.String())
-	}
+	mustStatus(t, first, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, first, &bundle)
 	etag := first.Header().Get("ETag")
@@ -1325,9 +1255,7 @@ func TestEdgeDNSBundleSupportsGroupFilterAndConditionalFetch(t *testing.T) {
 	repeated := httptest.NewRecorder()
 	repeatedReq := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&edge_group_id=edge-group-country-hk&answer_ip=203.0.113.10", nil)
 	serveEdgeDNSBundleRequest(t, server, repeated, repeatedReq)
-	if repeated.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, repeated.Code, repeated.Body.String())
-	}
+	mustStatus(t, repeated, http.StatusOK)
 	var repeatedBundle model.EdgeDNSBundle
 	mustDecodeJSON(t, repeated, &repeatedBundle)
 	if repeatedBundle.Version != bundle.Version || repeated.Header().Get("ETag") != etag {
@@ -1338,9 +1266,7 @@ func TestEdgeDNSBundleSupportsGroupFilterAndConditionalFetch(t *testing.T) {
 	conditionalReq := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&edge_group_id=edge-group-country-hk&answer_ip=203.0.113.10", nil)
 	conditionalReq.Header.Set("If-None-Match", etag)
 	serveEdgeDNSBundleRequest(t, server, conditional, conditionalReq)
-	if conditional.Code != http.StatusOK {
-		t.Fatalf("expected signed DNS bundle refresh status %d, got %d body=%s", http.StatusOK, conditional.Code, conditional.Body.String())
-	}
+	mustStatus(t, conditional, http.StatusOK)
 	var conditionalBundle model.EdgeDNSBundle
 	mustDecodeJSON(t, conditional, &conditionalBundle)
 	if conditionalBundle.Version != bundle.Version {
@@ -1351,9 +1277,7 @@ func TestEdgeDNSBundleSupportsGroupFilterAndConditionalFetch(t *testing.T) {
 	changedReq := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&edge_group_id=edge-group-country-hk&answer_ip=203.0.113.11", nil)
 	changedReq.Header.Set("If-None-Match", etag)
 	serveEdgeDNSBundleRequest(t, server, changed, changedReq)
-	if changed.Code != http.StatusOK {
-		t.Fatalf("expected status %d after answer IP change, got %d body=%s", http.StatusOK, changed.Code, changed.Body.String())
-	}
+	mustStatus(t, changed, http.StatusOK)
 	var changedBundle model.EdgeDNSBundle
 	mustDecodeJSON(t, changed, &changedBundle)
 	if changedBundle.Version == bundle.Version {
@@ -1390,9 +1314,7 @@ func TestEdgeDNSBundleUsesDefaultEdgeCustomTargets(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&edge_group_id=edge-group-country-us&answer_ip=15.204.94.71&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	customTarget := edgeDNSRecordByNameAndType(bundle.Records, target, model.EdgeDNSRecordTypeA)
@@ -1429,9 +1351,7 @@ func TestEdgeDNSBundleKeepsCustomDomainTargetWhileTLSIsPending(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&answer_ip=203.0.113.10&ttl=120", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
@@ -1481,16 +1401,12 @@ func TestEdgeDNSBundleUsesHealthyPolicyEdgeGroupIPsForOptInTargets(t *testing.T)
 		"edge_group_id": "edge-group-country-hk",
 		"route_policy":  model.EdgeRoutePolicyCanary,
 	})
-	if put.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, put.Code, put.Body.String())
-	}
+	mustStatus(t, put, http.StatusOK)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&edge_group_id=edge-group-country-de&answer_ip=198.51.100.10&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	customTarget := edgeDNSRecordByNameAndType(bundle.Records, target, model.EdgeDNSRecordTypeA)
@@ -1524,18 +1440,14 @@ func TestEdgeDNSBundleDoesNotTreatDNSHeartbeatAsEdgeInventory(t *testing.T) {
 		t.Fatalf("record DNS node heartbeat: %v", err)
 	}
 	byGroup, err := server.edgeDNSAnswerIPsByGroup(context.Background())
-	if err != nil {
-		t.Fatalf("build answer IPs by group: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(byGroup) != 0 {
 		t.Fatalf("DNS heartbeat must not create Edge group answer inventory: %+v", byGroup)
 	}
 	candidateByIP, err := server.edgeDNSAnswerCandidateByIP(context.Background(), edgeDNSBundleOptions{
 		Zone: "fugue.pro", EdgeGroupID: "edge-group-country-us",
 	}, now)
-	if err != nil {
-		t.Fatalf("build Edge answer candidates: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(candidateByIP) != 0 {
 		t.Fatalf("DNS heartbeat must not create Edge answer candidates: %+v", candidateByIP)
 	}
@@ -1543,9 +1455,7 @@ func TestEdgeDNSBundleDoesNotTreatDNSHeartbeatAsEdgeInventory(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=198.51.100.20", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, request)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	record := edgeDNSRecordByNameAndType(bundle.Records, target, model.EdgeDNSRecordTypeA)
@@ -1583,16 +1493,12 @@ func TestEdgeDNSBundleVerifiedCustomDomainOwnsStableTarget(t *testing.T) {
 		"edge_group_id": "edge-group-country-de",
 		"route_policy":  model.EdgeRoutePolicyEnabled,
 	})
-	if put.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, put.Code, put.Body.String())
-	}
+	mustStatus(t, put, http.StatusOK)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&answer_ip=15.204.94.71", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	customTarget := edgeDNSRecordByNameAndType(bundle.Records, target, model.EdgeDNSRecordTypeA)
@@ -1631,9 +1537,7 @@ func TestEdgeDNSBundleDerivesFullZonePlatformAppRecords(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&answer_ip=203.0.113.10&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	platform := edgeDNSRecordByNameAndType(bundle.Records, app.Route.Hostname, model.EdgeDNSRecordTypeA)
@@ -1653,9 +1557,7 @@ func TestEdgeDNSBundleDerivesFullZonePlatformAppRecords(t *testing.T) {
 	otherGroupRecorder := httptest.NewRecorder()
 	otherGroupReq := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, otherGroupRecorder, otherGroupReq)
-	if otherGroupRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, otherGroupRecorder.Code, otherGroupRecorder.Body.String())
-	}
+	mustStatus(t, otherGroupRecorder, http.StatusOK)
 	var otherGroupBundle model.EdgeDNSBundle
 	mustDecodeJSON(t, otherGroupRecorder, &otherGroupBundle)
 	otherGroupPlatform := edgeDNSRecordByNameAndType(otherGroupBundle.Records, app.Route.Hostname, model.EdgeDNSRecordTypeA)
@@ -1692,9 +1594,7 @@ func TestEdgeDNSBundleUsesAllRouteReadyEdgesForDefaultPlatformDomain(t *testing.
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	rootA := edgeDNSRecordByNameAndType(bundle.Records, "fugue.pro", model.EdgeDNSRecordTypeA)
@@ -1729,16 +1629,12 @@ func TestEdgeDNSBundleExcludesPolicyBlockedEdgeNodeAnswers(t *testing.T) {
 		"excluded_edge_ids": []string{"edge-de-1"},
 		"exclusion_reason":  "edge DNS policy test",
 	})
-	if put.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, put.Code, put.Body.String())
-	}
+	mustStatus(t, put, http.StatusOK)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	record := edgeDNSRecordByNameAndType(bundle.Records, app.Route.Hostname, model.EdgeDNSRecordTypeA)
@@ -1769,9 +1665,7 @@ func TestEdgeDNSBundleExcludesDrainingEdgeNodeAnswers(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	record := edgeDNSRecordByNameAndType(bundle.Records, app.Route.Hostname, model.EdgeDNSRecordTypeA)
@@ -1810,9 +1704,7 @@ func TestEdgeDNSBundleKeepsObserveOnlyDeepHealthFailuresInAnswers(t *testing.T) 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	record := edgeDNSRecordByNameAndType(bundle.Records, app.Route.Hostname, model.EdgeDNSRecordTypeA)
@@ -1857,9 +1749,7 @@ func TestEdgeDNSBundleExcludesInvalidLKGEdgeNodeAnswers(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	record := edgeDNSRecordByNameAndType(bundle.Records, app.Route.Hostname, model.EdgeDNSRecordTypeA)
@@ -1921,16 +1811,12 @@ func TestEdgeDNSBundleSharedCustomDomainTargetKeepsStrictestEdgeExclusions(t *te
 		"excluded_edge_ids": []string{"edge-de-1"},
 		"exclusion_reason":  "shared-target-edge-exclusion",
 	})
-	if put.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, put.Code, put.Body.String())
-	}
+	mustStatus(t, put, http.StatusOK)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	record := edgeDNSRecordByNameAndType(bundle.Records, target, model.EdgeDNSRecordTypeA)
@@ -1979,9 +1865,7 @@ func TestEdgeDNSBundleUsesDegradedServingLKGEdgeIPsForPlatformAppRecords(t *test
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	platform := edgeDNSRecordByNameAndType(bundle.Records, app.Route.Hostname, model.EdgeDNSRecordTypeA)
@@ -2002,16 +1886,12 @@ func TestEdgeDNSBundleDoesNotFallbackToRouteAForUnavailableEdgeTraffic(t *testin
 		"edge_group_id": "edge-group-country-hk",
 		"route_policy":  model.EdgeRoutePolicyCanary,
 	})
-	if put.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, put.Code, put.Body.String())
-	}
+	mustStatus(t, put, http.StatusOK)
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	if platform := edgeDNSRecordByNameAndType(bundle.Records, app.Route.Hostname, model.EdgeDNSRecordTypeA); platform != nil {
@@ -2039,16 +1919,12 @@ func TestEdgeDNSBundlePublishesCustomDomainTargetForDisabledEdgeEnabledApp(t *te
 				DesiredSpec:     &disabledSpec,
 				ExecutionMode:   model.ExecutionModeManaged,
 			})
-			if err != nil {
-				t.Fatalf("create disable operation: %v", err)
-			}
+			mustNoErr(t, err)
 			if _, err := storeState.CompleteManagedOperationWithResult(disableOp.ID, "", "disabled", &disabledSpec, nil); err != nil {
 				t.Fatalf("complete disable operation: %v", err)
 			}
 			reloaded, err := storeState.GetApp(app.ID)
-			if err != nil {
-				t.Fatalf("reload disabled app: %v", err)
-			}
+			mustNoErr(t, err)
 			app = reloaded
 			target := server.primaryCustomDomainTarget(app)
 			now := time.Date(2026, 5, 11, 12, 0, 0, 0, time.UTC)
@@ -2070,16 +1946,12 @@ func TestEdgeDNSBundlePublishesCustomDomainTargetForDisabledEdgeEnabledApp(t *te
 				"edge_group_id": "edge-group-country-us",
 				"route_policy":  model.EdgeRoutePolicyEnabled,
 			})
-			if put.Code != http.StatusOK {
-				t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, put.Code, put.Body.String())
-			}
+			mustStatus(t, put, http.StatusOK)
 
 			recorder := httptest.NewRecorder()
 			req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=15.204.94.71&route_a_answer_ip=136.112.185.40", nil)
 			serveEdgeDNSBundleRequest(t, server, recorder, req)
-			if recorder.Code != http.StatusOK {
-				t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusOK)
 			var bundle model.EdgeDNSBundle
 			mustDecodeJSON(t, recorder, &bundle)
 			customTarget := edgeDNSRecordByNameAndType(bundle.Records, target, model.EdgeDNSRecordTypeA)
@@ -2115,9 +1987,7 @@ func TestEdgeDNSBundleKeepsStaticProtectedZoneRecordsAndWildcardFallback(t *test
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&answer_ip=203.0.113.10", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 
@@ -2181,9 +2051,7 @@ func TestEdgeDNSBundleLetsPlatformDomainBindingOverrideStaticAddressRecords(t *t
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&answer_ip=203.0.113.10&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	rootA := edgeDNSRecordByNameAndType(bundle.Records, "fugue.pro", model.EdgeDNSRecordTypeA)
@@ -2235,9 +2103,7 @@ func TestEdgeDNSBundleLetsConfiguredPlatformRouteOverrideStaticAddressRecords(t 
 	us := httptest.NewRecorder()
 	usReq := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=15.204.94.71&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, us, usReq)
-	if us.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, us.Code, us.Body.String())
-	}
+	mustStatus(t, us, http.StatusOK)
 	var usBundle model.EdgeDNSBundle
 	mustDecodeJSON(t, us, &usBundle)
 	apiA := edgeDNSRecordByNameAndType(usBundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
@@ -2255,9 +2121,7 @@ func TestEdgeDNSBundleLetsConfiguredPlatformRouteOverrideStaticAddressRecords(t 
 	de := httptest.NewRecorder()
 	deReq := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103&route_a_answer_ip=136.112.185.40", nil)
 	serveEdgeDNSBundleRequest(t, server, de, deReq)
-	if de.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, de.Code, de.Body.String())
-	}
+	mustStatus(t, de, http.StatusOK)
 	var deBundle model.EdgeDNSBundle
 	mustDecodeJSON(t, de, &deBundle)
 	apiA = edgeDNSRecordByNameAndType(deBundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
@@ -2311,17 +2175,13 @@ func TestEdgeDNSBundleGatesDynamicEdgeUntilCanaryAndProbePass(t *testing.T) {
 			TLSStatus:         model.EdgeTLSStatusReady,
 		},
 	} {
-		if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, node); err != nil {
-			t.Fatalf("record edge heartbeat: %v", err)
-		}
+		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, node))
 	}
 
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=15.204.94.71", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	apiA := edgeDNSRecordByNameAndType(bundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
@@ -2345,9 +2205,7 @@ func TestEdgeDNSBundleGatesDynamicEdgeUntilCanaryAndProbePass(t *testing.T) {
 	recorder = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=15.204.94.71", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &bundle)
 	apiA = edgeDNSRecordByNameAndType(bundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
 	if apiA == nil || !stringSliceContains(apiA.Values, "203.0.113.44") {
@@ -2378,9 +2236,7 @@ func TestEdgeDNSBundleGatesDynamicEdgeUntilCanaryAndProbePass(t *testing.T) {
 	recorder = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-us&answer_ip=15.204.94.71", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &bundle)
 	apiA = edgeDNSRecordByNameAndType(bundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
 	if apiA == nil {
@@ -2433,9 +2289,7 @@ func TestEdgeDNSBundleAppliesLatencyAwareWeights(t *testing.T) {
 			TLSStatus:       model.EdgeTLSStatusReady,
 		},
 	} {
-		if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, node); err != nil {
-			t.Fatalf("record edge heartbeat: %v", err)
-		}
+		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, node))
 	}
 	now := time.Now().UTC()
 	if err := storeState.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
@@ -2480,9 +2334,7 @@ func TestEdgeDNSBundleAppliesLatencyAwareWeights(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	apiA := edgeDNSRecordByNameAndType(bundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
@@ -2500,9 +2352,7 @@ func TestEdgeDNSBundleAppliesLatencyAwareWeights(t *testing.T) {
 		t.Fatalf("expected latency-aware policy with safety gates, got %+v", apiA.AnswerPolicy)
 	}
 	decisions, err := storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro")
-	if err != nil {
-		t.Fatalf("list routing decisions: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(decisions) != 0 {
 		t.Fatalf("GET /v1/edge/dns must not persist routing decisions, got %+v", decisions)
 	}
@@ -2512,9 +2362,7 @@ func TestEdgeDNSBundleAppliesLatencyAwareWeights(t *testing.T) {
 		t.Fatal("expected background reconciler to persist routing decisions")
 	}
 	decisions, err = storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro")
-	if err != nil {
-		t.Fatalf("list reconciled routing decisions: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(decisions) == 0 {
 		t.Fatal("expected background reconciler decisions")
 	}
@@ -2558,9 +2406,7 @@ func TestEdgeDNSShadowModeDoesNotChangeAnswerButRecordsShadowWinner(t *testing.T
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	apiA := edgeDNSRecordByNameAndType(bundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
@@ -2590,9 +2436,7 @@ func TestEdgeDNSLegacyModeDisablesScopedQualityRanking(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	apiA := edgeDNSRecordByNameAndType(bundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
@@ -2709,9 +2553,7 @@ func seedEdgeDNSLatencyFixture(t *testing.T, storeState *store.Store, server *Se
 			TLSStatus:       model.EdgeTLSStatusReady,
 		},
 	} {
-		if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, node); err != nil {
-			t.Fatalf("record edge heartbeat: %v", err)
-		}
+		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, node))
 	}
 	now := time.Now().UTC()
 	if err := storeState.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
@@ -2824,9 +2666,7 @@ func TestEdgeDNSBundleCreatesScopedLatencyProfileFromClientMetadata(t *testing.T
 			TLSStatus:       model.EdgeTLSStatusReady,
 		},
 	} {
-		if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, node); err != nil {
-			t.Fatalf("record edge heartbeat: %v", err)
-		}
+		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, node))
 	}
 	now := time.Now().UTC()
 	if err := storeState.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
@@ -2863,9 +2703,7 @@ func TestEdgeDNSBundleCreatesScopedLatencyProfileFromClientMetadata(t *testing.T
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	apiA := edgeDNSRecordByNameAndType(bundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
@@ -2923,9 +2761,7 @@ func TestEdgeDNSBundleHoldsLatencyAwareDecisionDuringCooldown(t *testing.T) {
 			TLSStatus:       model.EdgeTLSStatusReady,
 		},
 	} {
-		if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, node); err != nil {
-			t.Fatalf("record edge heartbeat: %v", err)
-		}
+		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, node))
 	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if err := storeState.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
@@ -2978,9 +2814,7 @@ func TestEdgeDNSBundleHoldsLatencyAwareDecisionDuringCooldown(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&edge_group_id=edge-group-country-de&answer_ip=51.38.126.103", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	apiA := edgeDNSRecordByNameAndType(bundle.Records, "api.fugue.pro", model.EdgeDNSRecordTypeA)
@@ -3000,9 +2834,7 @@ func TestEdgeDNSBundleHoldsLatencyAwareDecisionDuringCooldown(t *testing.T) {
 		t.Fatalf("expected DE candidate promoted during cooldown, got %+v", countryScoped.Candidates)
 	}
 	decisions, err := storeState.ListEdgeDNSRoutingDecisions("api.fugue.pro")
-	if err != nil {
-		t.Fatalf("list routing decisions: %v", err)
-	}
+	mustNoErr(t, err)
 	var held *model.EdgeDNSRoutingDecision
 	for index := range decisions {
 		if decisions[index].ScopeKey == "country:de" {
@@ -3044,9 +2876,7 @@ func TestDNSACMEChallengeAPIDrivesEdgeDNSBundleTXTRecords(t *testing.T) {
 		"ttl":                60,
 		"expires_in_seconds": 3600,
 	})
-	if first.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, first.Code, first.Body.String())
-	}
+	mustStatus(t, first, http.StatusCreated)
 	var firstResponse struct {
 		Challenge model.DNSACMEChallenge `json:"challenge"`
 	}
@@ -3062,18 +2892,13 @@ func TestDNSACMEChallengeAPIDrivesEdgeDNSBundleTXTRecords(t *testing.T) {
 		"ttl":                60,
 		"expires_in_seconds": 3600,
 	})
-	if second.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, second.Code, second.Body.String())
-	}
+	mustStatus(t, second, http.StatusCreated)
 	var secondResponse struct {
 		Challenge model.DNSACMEChallenge `json:"challenge"`
 	}
 	mustDecodeJSON(t, second, &secondResponse)
 
-	list := performJSONRequest(t, server, http.MethodGet, "/v1/dns/acme-challenges?zone=fugue.pro", platformAdminKey, nil)
-	if list.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, list.Code, list.Body.String())
-	}
+	list := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/acme-challenges?zone=fugue.pro", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {
 		Challenges []model.DNSACMEChallenge `json:"challenges"`
 	}
@@ -3085,9 +2910,7 @@ func TestDNSACMEChallengeAPIDrivesEdgeDNSBundleTXTRecords(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&answer_ip=203.0.113.10", nil)
 	serveEdgeDNSBundleRequest(t, server, recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var bundle model.EdgeDNSBundle
 	mustDecodeJSON(t, recorder, &bundle)
 	txt := edgeDNSRecordByNameAndType(bundle.Records, "_acme-challenge.fugue.pro", model.EdgeDNSRecordTypeTXT)
@@ -3098,17 +2921,12 @@ func TestDNSACMEChallengeAPIDrivesEdgeDNSBundleTXTRecords(t *testing.T) {
 		t.Fatalf("unexpected ACME TXT record: %+v", txt)
 	}
 
-	deleted := performJSONRequest(t, server, http.MethodDelete, "/v1/dns/acme-challenges/"+firstResponse.Challenge.ID, platformAdminKey, nil)
-	if deleted.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, deleted.Code, deleted.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodDelete, "/v1/dns/acme-challenges/"+firstResponse.Challenge.ID, platformAdminKey, nil, http.StatusOK)
 
 	afterDelete := httptest.NewRecorder()
 	afterDeleteReq := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token=edge-secret&zone=fugue.pro&answer_ip=203.0.113.10", nil)
 	serveEdgeDNSBundleRequest(t, server, afterDelete, afterDeleteReq)
-	if afterDelete.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, afterDelete.Code, afterDelete.Body.String())
-	}
+	mustStatus(t, afterDelete, http.StatusOK)
 	var afterDeleteBundle model.EdgeDNSBundle
 	mustDecodeJSON(t, afterDelete, &afterDeleteBundle)
 	txt = edgeDNSRecordByNameAndType(afterDeleteBundle.Records, "_acme-challenge.fugue.pro", model.EdgeDNSRecordTypeTXT)
@@ -3129,18 +2947,14 @@ func putHostedDNSZoneForEdgeDNSTest(t *testing.T, storeState *store.Store, tenan
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	})
-	if err != nil {
-		t.Fatalf("put hosted DNS zone %s: %v", zoneName, err)
-	}
+	mustNoErr(t, err)
 	return zone
 }
 
 func putHostedDNSRecordForEdgeDNSTest(t *testing.T, storeState *store.Store, zone model.HostedZone, record model.DNSRecord) model.DNSRecord {
 	t.Helper()
 	out, err := storeState.PutDNSRecord(zone, record, false)
-	if err != nil {
-		t.Fatalf("put hosted DNS record %s %s: %v", record.Name, record.Type, err)
-	}
+	mustNoErr(t, err)
 	return out
 }
 

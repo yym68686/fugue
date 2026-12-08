@@ -44,9 +44,7 @@ func TestFilesystemClientStopsAtFirstResponse(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := NewClient(server.URL, "fixture-token")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = client.PutAppFilesystemFile("app_fixture", "app", "/business/file", "fixture", "utf-8", "", 0, false)
 	if err == nil || ExitCodeForError(err) != ExitCodeIndeterminate || requests.Load() != 1 {
 		t.Fatalf("mutation: calls=%d err=%v", requests.Load(), err)
@@ -74,9 +72,7 @@ func TestFilesystemClientReportsUnconfirmedMutation(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			client, err := NewClient("https://api.example.test", "fixture-token")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			calls := 0
 			client.httpClient.Transport = retryRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				calls++

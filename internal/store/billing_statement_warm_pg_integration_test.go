@@ -27,14 +27,10 @@ func (capture *billingPrepareCapture) TracePrepareStart(ctx context.Context, con
 func TestPreparedBillingStatementsPreserveResultsWithoutForegroundPreparation(t *testing.T) {
 	s := billingBatchPGStore(t)
 	// Billing depends on the tables, not on a production Edge migration receipt.
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
 	tenant := billingBatchPGTenant(t, s)
 	config, err := pgx.ParseConfig(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	capture := &billingPrepareCapture{queries: map[string]bool{}}
 	config.Tracer = capture
 	firstDB := stdlib.OpenDB(*config)
@@ -42,38 +38,26 @@ func TestPreparedBillingStatementsPreserveResultsWithoutForegroundPreparation(t 
 	firstStore := &Store{databaseURL: s.databaseURL, db: firstDB}
 	ctx := WithReadStageObserver(context.Background(), func(string, time.Duration) {})
 	first, err := firstStore.GetTenantBillingSnapshot(ctx, []string{tenant.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(capture.queries) < 3 {
 		t.Fatalf("expected input, locking and persistence preparations; got %d", len(capture.queries))
 	}
 	secondDB, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer secondDB.Close()
 	secondDB.SetMaxOpenConns(1)
 	secondStore := &Store{databaseURL: s.databaseURL, db: secondDB}
 	var beforeWarm time.Time
-	if err := s.db.QueryRow("SELECT last_accrued_at FROM fugue_tenant_billing WHERE tenant_id = $1", tenant.ID).Scan(&beforeWarm); err != nil {
-		t.Fatal(err)
-	}
-	if err := secondStore.WarmBillingStatements(context.Background(), 4); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow("SELECT last_accrued_at FROM fugue_tenant_billing WHERE tenant_id = $1", tenant.ID).Scan(&beforeWarm))
+	mustNoErr(t, secondStore.WarmBillingStatements(context.Background(), 4))
 	var lastAccruedAt time.Time
-	if err := s.db.QueryRow("SELECT last_accrued_at FROM fugue_tenant_billing WHERE tenant_id = $1", tenant.ID).Scan(&lastAccruedAt); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow("SELECT last_accrued_at FROM fugue_tenant_billing WHERE tenant_id = $1", tenant.ID).Scan(&lastAccruedAt))
 	if !lastAccruedAt.Equal(beforeWarm) {
 		t.Fatal("preparation executed billing accrual")
 	}
 	stages := map[string]time.Duration{}
 	second, err := secondStore.GetTenantBillingSnapshot(WithReadStageObserver(context.Background(), func(name string, duration time.Duration) { stages[name] += duration }), []string{tenant.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, name := range []string{"billing_inputs_prepare", "billing_locks_prepare", "billing_persist_prepare"} {
 		if _, ok := stages[name]; ok {
 			t.Fatalf("foreground still prepared %s", name)
@@ -90,27 +74,19 @@ func TestPreparedBillingStatementsPreserveResultsWithoutForegroundPreparation(t 
 
 func TestBillingStatementWarmDistinctConnectionsAndReplacement(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	db.SetMaxIdleConns(3)
 	db.SetMaxOpenConns(3)
 	warmStore := &Store{db: db}
 	for round := 0; round < 2; round++ {
-		if err := warmStore.WarmBillingStatements(context.Background(), 3); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, warmStore.WarmBillingStatements(context.Background(), 3))
 		var held []*sql.Conn
 		for i := 0; i < 3; i++ {
 			conn, err := db.Conn(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			held = append(held, conn)
 			var count int
 			err = conn.QueryRowContext(context.Background(), "SELECT count(*) FROM pg_prepared_statements WHERE statement = ANY($1::text[])", []string{billingSnapshotInputsSQL, billingSnapshotLocksSQL, billingSnapshotPersistSQL, billingSnapshotEventsSQL}).Scan(&count)
@@ -133,9 +109,7 @@ func TestBillingStatementWarmDistinctConnectionsAndReplacement(t *testing.T) {
 	if stats := db.Stats(); stats.InUse != 0 {
 		t.Fatalf("connections leaked: %+v", stats)
 	}
-	if err := warmStore.WarmBillingStatements(context.Background(), 0); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, warmStore.WarmBillingStatements(context.Background(), 0))
 	if stats := db.Stats(); stats.OpenConnections != 0 {
 		t.Fatalf("disabled warmer opened connections: %+v", stats)
 	}
@@ -143,15 +117,11 @@ func TestBillingStatementWarmDistinctConnectionsAndReplacement(t *testing.T) {
 
 func TestBillingStatementWarmCannotWarmSeparateAPIPool(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
 	openPool := func() *Store {
 		t.Helper()
 		db, err := openPostgresDatabase(s.databaseURL)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		t.Cleanup(func() { _ = db.Close() })
 		db.SetMaxIdleConns(1)
 		db.SetMaxOpenConns(1)
@@ -167,13 +137,9 @@ func TestBillingStatementWarmCannotWarmSeparateAPIPool(t *testing.T) {
 		}
 	}
 	workerPool, apiPool := openPool(), openPool()
-	if err := workerPool.WarmBillingStatements(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, workerPool.WarmBillingStatements(t.Context(), 1))
 	prepared(workerPool, 4)
 	prepared(apiPool, 0)
-	if err := apiPool.WarmBillingStatements(t.Context(), 1); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, apiPool.WarmBillingStatements(t.Context(), 1))
 	prepared(apiPool, 4)
 }

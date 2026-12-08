@@ -15,24 +15,18 @@ import (
 func TestPermanentBuildFailureSurvivesRestartAndChangedInputsResume(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := &Service{Store: newStoreTestDatabase(t, path)}
-	if err := s.Store.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Store.Init())
 	ctx := context.Background()
 	app := model.App{ID: "app-fixture", TenantID: "tenant-fixture"}
 	source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/service", CommitSHA: strings.Repeat("a", 40), BuildStrategy: model.AppBuildStrategyDockerfile, DockerfilePath: "Dockerfile"}
 	spec := model.AppSpec{Env: map[string]string{"BUILD_MODE": "release"}}
 	policy := sourceimport.EffectiveBuilderPolicy(sourceimport.BuilderPodPolicy{}, 6<<30)
 	fingerprint := buildadmission.InputFingerprint(source, spec, policy)
-	if err := s.buildAdmission().RecordPermanentFailure(ctx, app, "operation-fixture", fingerprint, &sourceimport.BuilderResourceFailure{Resource: "memory", LimitBytes: 6 << 30}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.buildAdmission().RecordPermanentFailure(ctx, app, "operation-fixture", fingerprint, &sourceimport.BuilderResourceFailure{Resource: "memory", LimitBytes: 6 << 30}))
 	// A new controller instance reads the durable fact, not an in-memory cache.
 	s = &Service{Store: newStoreTestDatabase(t, path)}
 	ledger, err := s.buildAdmission().ReadFailureLedger(ctx, app)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var rejected *sourceimport.BuilderResourceFailure
 	if !errors.As(buildadmission.CachedRejection(ledger, fingerprint), &rejected) || !rejected.Preflight {
 		t.Fatal("identical inputs were not rejected", ledger)

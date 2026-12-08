@@ -21,9 +21,7 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 			{
 				dsn := disposablePhysicalDNSDatabase(t)
 				db, err := openPostgresDatabase(dsn)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				t.Cleanup(func() { db.Close() })
 				s = &Store{databaseURL: dsn, db: db, dbReady: true}
 				if _, err := pgInsertPlatformArtifact(ctx, db, a); err != nil {
@@ -44,9 +42,7 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 
 			write := func(m model.PlatformReleaseMessage) {
 				t.Helper()
-				if err := put(m); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, put(m))
 			}
 			for i := 0; i < 23; i++ {
 				write(buildPlatformReleaseMessage(a, r, model.PlatformReleaseMessageTypeVerifiedLKG, time.Now().UTC()))
@@ -99,9 +95,7 @@ func TestCurrentFullRollbackMessage(t *testing.T) {
 			if m, err := s.CurrentFullRollbackMessage(ctx, r); m != nil || !errors.Is(err, ErrConflict) {
 				t.Fatalf("duplicate: %v %v", m, err)
 			}
-			if err := replace(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, replace())
 			if m, err := s.CurrentFullRollbackMessage(ctx, r); m != nil || !errors.Is(err, ErrConflict) {
 				t.Fatalf("replaced: %v %v", m, err)
 			}

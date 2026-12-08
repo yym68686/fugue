@@ -44,23 +44,17 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 			t.Fatalf("wrong structured refusals: %+v", refs)
 		}
 		at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Second)
-		if err := s.rememberHostedExternalRefusals(t.Context(), source, at, refs); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.rememberHostedExternalRefusals(t.Context(), source, at, refs))
 		read := func() (string, time.Time) {
 			t.Helper()
 			var raw string
 			var observed time.Time
-			if err := db.QueryRow(`SELECT value,updated_at FROM fugue_meta WHERE key=$1`, hostedCompileDiagnosticsKey).Scan(&raw, &observed); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, db.QueryRow(`SELECT value,updated_at FROM fugue_meta WHERE key=$1`, hostedCompileDiagnosticsKey).Scan(&raw, &observed))
 			return raw, observed
 		}
 		raw, observed := read()
 		var report hostedCompileDiagnostics
-		if err := json.Unmarshal([]byte(raw), &report); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal([]byte(raw), &report))
 		_, scope := NormalizePlatformArtifactScope(model.PlatformArtifactScope{ScopeType: "hosted-path", Hostname: host, TenantID: "tenant", AppID: "app"})
 		got := matchingHostedCompileDiagnostic(report, scope, d, observed)
 		if got == nil || got.CandidateAddresses != 2 || got.ExpectedAddresses != 3 ||
@@ -68,12 +62,8 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 			matchingHostedCompileDiagnostic(report, "other hostname", d, observed) != nil {
 			t.Fatalf("refusal escaped its exact domain intent: %+v", got)
 		}
-		if err := s.rememberHostedExternalRefusals(t.Context(), source, at.Add(time.Millisecond), nil); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.rememberHostedExternalRefusals(t.Context(), source, at, refs); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.rememberHostedExternalRefusals(t.Context(), source, at.Add(time.Millisecond), nil))
+		mustNoErr(t, s.rememberHostedExternalRefusals(t.Context(), source, at, refs))
 		if raw, _ := read(); raw != "" {
 			t.Fatal("out-of-order capture reintroduced superseded refusal")
 		}
@@ -163,14 +153,10 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	checkBlockers := func(want ...model.ProjectHostPreparationBlocker) {
 		t.Helper()
 		tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		unit, err := routeartifact.OpenHostedPhase(p, c.DraftDigest, im.Digest, wire, "prepare")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		blockers, err := pgHostedPreparationBlockers(t.Context(), tx, model.PlatformArtifact{ID: "parent", ScopeKey: "global"}, p, unit, time.Now().UTC())
 		if err != nil || !slices.Equal(blockers, want) {
 			t.Fatalf("incorrect read-only admission evidence: %+v %v; want %v", blockers, err, want)
@@ -184,9 +170,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	}
 	checkBlockers(incapable(kinds[0]), incapable(kinds[1]))
 	var originalTLSSet string
-	if err := db.QueryRow(`SELECT consumers_json FROM fugue_platform_expected_consumer_sets WHERE id=$1`, "set-"+kinds[1]).Scan(&originalTLSSet); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT consumers_json FROM fugue_platform_expected_consumer_sets WHERE id=$1`, "set-"+kinds[1]).Scan(&originalTLSSet))
 	removeHeldTLSMember := func() {
 		exec(`UPDATE fugue_platform_expected_consumer_sets
  SET consumers_json=(SELECT jsonb_agg(m) FROM jsonb_array_elements(consumers_json) m WHERE m->>'node_id' <> $2)
@@ -211,14 +195,10 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	exec(`UPDATE fugue_platform_expected_consumer_sets SET consumers_json=$1 WHERE id=$2`, originalTLSSet, "set-"+kinds[1])
 	t.Run("new-domain-encoding-uses-every-physical-receiver", func(t *testing.T) {
 		tx, err := db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback() // test capabilities never affect the real admission fixture
 		unit, err := routeartifact.OpenHostedPhase(p, c.DraftDigest, im.Digest, wire, "prepare")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		want := func(expected string) {
 			t.Helper()
 			got, e := pgHostedNewDraftEncoding(t.Context(), tx, model.PlatformArtifact{ID: "parent", ScopeKey: "global"}, p, unit, time.Now().UTC())
@@ -288,18 +268,12 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	verifyParts := func(phase string, count int, state string, drift bool) {
 		t.Helper()
 		tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		unit, err := routeartifact.OpenHostedPhase(p, c.DraftDigest, im.Digest, wire, phase)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var manifest []byte
-		if err := tx.QueryRow("SELECT members FROM fugue_hosted_selections WHERE hostname=$1", host).Scan(&manifest); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, tx.QueryRow("SELECT members FROM fugue_hosted_selections WHERE hostname=$1", host).Scan(&manifest))
 		out, err := pgHostedPublishedParts(t.Context(), tx, model.PlatformArtifact{ID: base.ReleaseSetID, ScopeKey: "global"}, p, unit, manifest, c, phase, until)
 		if drift {
 			if !errors.Is(err, ErrConflict) {
@@ -327,13 +301,9 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	}
 	verifyParts("prepare", 0, "pending", false)
 	unit, err := routeartifact.OpenHostedPhase(p, c.DraftDigest, im.Digest, wire, "prepare")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	heldParts := make(map[string]bool)
 	_, _, err = pgHostedCurrentManifest(t.Context(), tx, model.PlatformArtifact{ID: base.ReleaseSetID, ScopeKey: "global"}, p, unit, nil, func(k string, r routeartifact.HostedRecipient) {
 		if r.Node == held.EdgeID {
@@ -397,9 +367,7 @@ func qualifyHostedProducerAdmission(t *testing.T, db *sql.DB) {
 	verifyParts("forward", 0, "pending", false)
 	for slot, content := range members { // Test fixture uses identical forward/prepare bytes, not identical fences.
 		tx, err := db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var forward string
 		if err = tx.QueryRow("SELECT decision FROM fugue_hosted_selections WHERE hostname=$1", host).Scan(&forward); err == nil {
 			err = pgRecordHostedPart(t.Context(), tx, hostedPartReceipt{Host: host, Fence: fence, Decision: forward, Part: slot, Content: content, Evidence: digest(forward + slot), Passing: true, ObservedAt: time.Now().UTC(), ValidUntil: until})

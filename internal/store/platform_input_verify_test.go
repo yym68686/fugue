@@ -20,9 +20,7 @@ func TestExistingCompilerInputVerifiesStoredBytesWithoutReturningBody(t *testing
 	for _, scenario := range []string{"valid", "changed_bytes", "changed_bytes_and_claim", "wrong_size", "wrong_order", "missing_chunk", "extra_chunk", "row_error", "query_error", "wrong_manifest_size"} {
 		t.Run(scenario, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			state := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
 			updateStoragePolicy(t, state, func(settings *storagePolicySnapshot) {
@@ -30,9 +28,7 @@ func TestExistingCompilerInputVerifiesStoredBytesWithoutReturningBody(t *testing
 			})
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-test", PolicyGeneration: "policy-test", Origins: []platformconfig.OriginObservation{{Ref: "origin-test", RuntimeID: strings.Repeat("payload", 120)}}}
 			raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 			// Exercise older valid manifests with a smaller chunk size too.
 			chunkSize := 256
@@ -94,9 +90,7 @@ func TestExistingCompilerInputVerifiesStoredBytesWithoutReturningBody(t *testing
 			if (err == nil) != (scenario == "valid") {
 				t.Fatalf("scenario=%s err=%v", scenario, err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -110,9 +104,7 @@ func TestChunkedCompilerInputRechecksExistingBytes(t *testing.T) {
 	for _, mutation := range []string{"data", "data_and_claim", "claim", "size", "missing", "extra", "order"} {
 		t.Run(mutation, func(t *testing.T) {
 			snapshot, digest := chunkedInputFixture(t)
-			if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 			t.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 			query := `UPDATE fugue_platform_input_hot_chunks SET data=set_byte(data,0,33) WHERE content_hash=$1 AND ordinal=0`
 			switch mutation {
@@ -192,9 +184,7 @@ func TestCompilerInputSmallChunkManifestRetainsBoundedReadback(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
 		t.Run(fmt.Sprint(corrupt), func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			state := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
 			updateStoragePolicy(t, state, func(settings *storagePolicySnapshot) {
@@ -202,9 +192,7 @@ func TestCompilerInputSmallChunkManifestRetainsBoundedReadback(t *testing.T) {
 			})
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: strings.Repeat("x", 5000)}
 			raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 			mock.ExpectBegin()
 			mock.ExpectExec(regexp.QuoteMeta(`SELECT pg_advisory_xact_lock(315609238744291)`)).WillReturnResult(sqlmock.NewResult(0, 1))
@@ -230,9 +218,7 @@ func TestCompilerInputSmallChunkManifestRetainsBoundedReadback(t *testing.T) {
 			if (err != nil) != corrupt {
 				t.Fatalf("corrupt=%v err=%v", corrupt, err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

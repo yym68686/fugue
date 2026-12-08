@@ -74,9 +74,7 @@ func TestBackupRunListLimitAggregatesAcrossServerPages(t *testing.T) {
 	var payload struct {
 		Runs []model.BackupRun `json:"runs"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode output: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if len(payload.Runs) != total || requests != 2 {
 		t.Fatalf("got runs=%d requests=%d, want runs=%d requests=2", len(payload.Runs), requests, total)
 	}
@@ -140,9 +138,7 @@ func TestBackupArtifactListAllAggregatesEveryServerPage(t *testing.T) {
 	var payload struct {
 		Artifacts []model.BackupArtifact `json:"artifacts"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode output: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if len(payload.Artifacts) != total || requests != 3 {
 		t.Fatalf("got artifacts=%d requests=%d, want artifacts=%d requests=3", len(payload.Artifacts), requests, total)
 	}
@@ -219,9 +215,7 @@ func TestBackupListLegacyServerRemainsCompatibleWithinOneRequestedPage(t *testin
 	var payload struct {
 		Artifacts []model.BackupArtifact `json:"artifacts"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode output: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if len(payload.Artifacts) != 20 {
 		t.Fatalf("legacy one-page artifacts=%d, want 20", len(payload.Artifacts))
 	}

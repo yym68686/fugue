@@ -71,24 +71,16 @@ func captureControlFixture(t *testing.T) (platformproducer.CaptureDeferralContro
 	policy := model.PlatformPublicationPrecondition{ArtifactID: "synthetic-policy", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "synthetic-release", FencingToken: 1}
 	original := platformproducer.CaptureDeferralRequest{SchemaVersion: platformproducer.CaptureDeferralSchema, OperationID: "control-http-alpha", RequestedAt: at, ExpiresAt: at.Add(time.Minute), Authorities: []platformproducer.CaptureDeferralAuthority{{Scope: platformproducer.Scope, Policy: policy}}}
 	record, err := platformproducer.PrepareCaptureDeferral(original, nil, platformproducer.CaptureDeferralObservation{At: at, Authorities: map[string]model.PlatformPublicationPrecondition{platformproducer.Scope: policy}, InFlight: map[string]uint64{platformproducer.Scope: 0}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return platformproducer.CaptureDeferralControlRequest{SchemaVersion: platformproducer.CaptureDeferralControlSchema, OperationID: original.OperationID, RequestDigest: record.RequestDigest, Action: "release"}, record
 }
 
 func captureControlAuthFixture(t *testing.T) (*store.Store, *auth.Authenticator, map[string]string) {
 	t.Helper()
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	keys := map[string]string{"bootstrap": "synthetic-capture-admin", "unauthenticated": ""}
 	for label, scopes := range map[string][]string{"tenant": {"artifact.read"}, "admin-only": {"platform.admin"}, "control-only": {"producer_capture.control"}, "explicit-admin": {"platform.admin", "producer_capture.control"}} {
-		_, key, err := db.CreateAPIKey("", label, scopes)
-		if err != nil {
-			t.Fatal(err)
-		}
+		_, key := mustCreateAPIKey(t, db, "", label, scopes)
 		keys[label] = key
 	}
 	return db, auth.New(db, keys["bootstrap"]), keys

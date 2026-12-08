@@ -14,23 +14,16 @@ func TestAppTrafficShadowPostgresFencesStaleResults(t *testing.T) {
 	s := billingBatchPGStore(t)
 	ctx := context.Background()
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "shadow", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "shadow", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "shadow", "", model.AppSpec{Image: "registry.example/image:v1", Ports: []int{8080}, Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	createRelease := func(version string) model.AppRelease {
 		t.Helper()
 		release, err := s.CreateAppRelease(model.AppRelease{
 			TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing,
 			UpstreamURL: "http://" + version, ResolvedImageRef: "registry.example/image:" + version,
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return release
 	}
 	first, second := createRelease("old"), createRelease("new")

@@ -15,9 +15,7 @@ func TestChunkedCompilerInputVerifiesNewStoredBytesBeforeCommit(t *testing.T) {
 		t.Run(mutation, func(t *testing.T) {
 			snapshot, digest := chunkedInputFixture(t)
 			raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			changed := append([]byte(nil), raw[:inputChunkBytes]...)
 			changed[0] = '!'
 			checksum := sha256.Sum256(changed)

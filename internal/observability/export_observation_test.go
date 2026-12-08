@@ -32,9 +32,7 @@ func (exportObservationTimeout) Temporary() bool { return true }
 func exportObservationRows(t *testing.T, p *Pipeline) map[string]exportAttemptSnapshot {
 	t.Helper()
 	value, err := p.DiagnosticExports(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := value.(exportObservationSnapshot)
 	if snapshot.Schema != "fugue.telemetry-export-observation/v1" || len(snapshot.Exporters) != 5 || snapshot.ObservedAt.IsZero() {
 		t.Fatal("invalid bounded snapshot", snapshot)
@@ -112,9 +110,7 @@ func TestExportObservationsExposeInflightAndRespectSnapshotCancellation(t *testi
 	}
 	row := exportObservationRows(t, p)["logs"]
 	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, <-done)
 	if row.Started != 1 || row.Completed != 0 || row.Inflight != 1 || row.AttemptEvents != 2 || row.LastStartedAt == nil || row.LastFinishedAt != nil {
 		t.Fatal("unfinished attempt was hidden", row)
 	}

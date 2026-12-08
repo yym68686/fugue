@@ -33,34 +33,24 @@ type reconfigurationFixture struct {
 func (f reconfigurationFixture) save(t *testing.T, p platformproducer.Policy) model.PlatformArtifact {
 	t.Helper()
 	raw, err := json.Marshal(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var content map[string]any
 	if err = json.Unmarshal(raw, &content); err != nil {
 		t.Fatal(err)
 	}
 	scope, err := platformproducer.PolicyScopeForTarget(p.TargetScope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err := f.s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: p.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = f.s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return a
 }
 
 func (f *reconfigurationFixture) bindKey(t *testing.T) {
 	t.Helper()
 	key, err := producerReconfigurationKey(f.next, *f.request.ProducerReconfiguration)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.request.IdempotencyKey = key
 }
 func (f reconfigurationFixture) release() (model.PlatformArtifactRelease, error) {
@@ -93,21 +83,15 @@ func TestProducerReconfigurationQueuedPostgres(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	tx, err := f.s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
-	if err := pgLockPromotionScope(ctx, tx, f.policy.TargetScope, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, pgLockPromotionScope(ctx, tx, f.policy.TargetScope, true))
 	done := make(chan error, 1)
 	go func() { _, err := f.release(); done <- err }()
 	deadline := time.Now().Add(4 * time.Second)
 	for {
 		var waiting int
-		if err := f.s.db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, f.s.db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&waiting))
 		if waiting > 0 {
 			break
 		}
@@ -120,9 +104,7 @@ func TestProducerReconfigurationQueuedPostgres(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	select {
 	case err := <-done:
 		if !errors.Is(err, ErrConflict) {
@@ -204,9 +186,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	}
 
 	base, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	schema := model.NewID("reconfiguration")
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
 	if _, err = base.Exec("CREATE SCHEMA " + quoted); err != nil {
@@ -223,15 +203,11 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	s := New(address)
 
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s = &Store{db: db, databaseURL: address}
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.applyPostgresSchemaTx(ctx, tx); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
@@ -246,9 +222,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	}
 
 	s.ConfigurePlatformArtifactSigning(celldns.Keys())
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	prepareCompilerInputTestSchema(t, s)
 
 	t.Cleanup(func() { s.db.Close() })
@@ -261,14 +235,10 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	for _, input := range inputs {
 		prepareCompiledInputPin(t, s, input)
 		policy, _, err := s.EnsurePlatformArtifact(input.PolicyArtifact)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if input.PolicyArtifact.Scope.Key == compiled.CellRoutePublications[0].Parent.ScopeKey {
 			staticSource, _, err = s.EnsurePlatformArtifact(input.IntentArtifact)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			projectionSource = policy
 		}
 	}
@@ -281,15 +251,11 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	// Seed a cryptographically verified recovery checkpoint. These tests
 	// isolate configuration CAS, not the independently tested probe verifier.
 	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "lkg-route", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: full.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, celldns.Keys())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	lkg, err = pgUpsertPlatformLKGSnapshot(context.Background(), s.db, lkg)
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "producer-old", Mode: "shadow", PublicationRole: platformconfig.PublicationRoleCellRoutes, AuthorityCellID: "cell-a", InputSource: "business-static-intent", TargetScope: parent.ScopeKey, IntervalSeconds: 30, RefreshSeconds: 120, RequireApplicationDomains: true, RequireRouteDefaults: true, StaticIntentArtifactID: "static", StaticIntentDigest: "sha256:" + strings.Repeat("b", 64), DNSPolicyArtifactID: "projection", DNSPolicyDigest: "sha256:" + strings.Repeat("c", 64)}
 
 	p.StaticIntentArtifactID, p.StaticIntentDigest = staticSource.ID, staticSource.ContentHash
@@ -298,9 +264,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	f := reconfigurationFixture{s: s, policy: p, lkg: lkg}
 	f.old = f.save(t, p)
 	_, previous, _, _, err := s.ReleasePlatformArtifact(f.old.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next := compiled.Intent.EdgeTopology.Clone()
 	before := next.Clone()
 	for i := range before.Cells {
@@ -308,9 +272,7 @@ func newReconfigurationFixture(t *testing.T, address string) reconfigurationFixt
 	}
 	rule := platformconfig.RoutePolicyConstraint{ID: "constraint", Hostname: "app.example.test", TenantID: "tenant-a", AppID: "app-a", EdgeGroupID: "edge-group-old-a", RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true}
 	digest, err := platformproducer.RouteConstraintDigest(rule)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.policy.Generation = "producer-next"
 	f.policy.RoutePlacementTransition = &platformproducer.RoutePlacementTransition{PreviousTopology: before, NextTopology: next, Constraints: []platformproducer.RouteConstraintTransition{{Source: rule, SourceDigest: digest}}}
 	f.next = f.save(t, f.policy)
@@ -333,9 +295,7 @@ func (f reconfigurationFixture) freeze(t *testing.T, scope string) {
 
 	_, err = f.s.db.Exec(`UPDATE fugue_platform_release_lanes SET frozen=true WHERE lane_key=$1`, key)
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }
 
 func testProducerReconfiguration(t *testing.T, address string) {
@@ -381,9 +341,7 @@ func testProducerReconfiguration(t *testing.T, address string) {
 					lkg.ExpiresAt = time.Now().Add(-time.Second)
 					var err error
 					lkg, err = platformsafety.SignPlatformLKGSnapshot(lkg, celldns.Keys())
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 				} else {
 					lkg.SnapshotProvenance.Signature = "wrong"
 				}
@@ -391,14 +349,10 @@ func testProducerReconfiguration(t *testing.T, address string) {
 
 				_, err = pgUpsertPlatformLKGSnapshot(context.Background(), f.s.db, lkg)
 
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			before, err := f.s.ListPlatformReleaseMessages(model.PlatformArtifactKindPolicySnapshot, f.old.ScopeKey, time.Time{}, 100)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			r, err := f.release()
 			positive := scenario == "success and replay" || scenario == "superseded retry" || scenario == "concurrent successor"
 			if (err == nil) != positive {

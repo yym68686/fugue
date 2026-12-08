@@ -40,14 +40,10 @@ func TestStaticEdgeCutoverHistoricalQUICFailurePreventsDNSWrites(t *testing.T) {
 func TestStaticEdgeHistoricalQUICRequirementsPersistAndChangeIntentIdentity(t *testing.T) {
 	_, o := newCutoverFixture(t)
 	base, err := normalizeStaticEdgeCutover(o)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	o.RequiredHTTP3Ports = []int{31443, 443, 443}
 	required, err := normalizeStaticEdgeCutover(o)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(required.RequiredHTTP3Ports, []int{443, 31443}) || staticEdgeCutoverID(required) == staticEdgeCutoverID(base) {
 		t.Fatal("historical coverage not bound to intent")
 	}

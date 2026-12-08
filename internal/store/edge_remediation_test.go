@@ -13,9 +13,6 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	active := healthyEdgeTestInstance("edge-us", "edge-group-country-us", model.EdgeSlotB, "active-pod", "release-active")
 	if _, _, err := s.UpdateEdgeHeartbeat(active.Node); err != nil {
 		t.Fatal(err)
@@ -42,9 +39,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	target := model.EdgeRemediationTarget{EdgeID: inactive.EdgeID, EdgeGroupID: inactive.EdgeGroupID, Slot: inactive.Slot, InstanceUID: inactive.InstanceUID, ReleaseEpoch: inactive.ReleaseEpoch, DaemonSetName: "fugue-edge-a", DaemonSetUID: "daemonset-a", DaemonSetVersion: "42", FailureClass: inactive.FailureClass}
 	prepare := edgeRemediationTestAdvance(state, 0, model.EdgeRemediationPhasePrepared, target)
 	state, err := s.AdvanceEdgeRemediation(prepare)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if state.Remediation == nil || state.Remediation.Phase != model.EdgeRemediationPhasePrepared || state.Remediation.Sequence != 1 {
 		t.Fatalf("remediation prepare was not durable: %+v", state.Remediation)
 	}
@@ -56,9 +51,7 @@ func TestEdgeRemediationIsDurableCASAndCannotExpandOnActiveFailure(t *testing.T)
 	commit.Nonce = state.Remediation.Nonce
 	commit.AuthorizationDigest = state.Remediation.AuthorizationDigest
 	state, err = s.AdvanceEdgeRemediation(commit)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if state.Remediation == nil || state.Remediation.Phase != model.EdgeRemediationPhaseCommitted {
 		t.Fatalf("remediation commit missing: %+v", state.Remediation)
 	}

@@ -26,26 +26,20 @@ func TestProducerPublicationLedgerPostgres(t *testing.T) {
 func testProducerPublicationLedger(t *testing.T, address string) {
 	f := activationFixture(t, address)
 	r, err := f.release()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if done, err := f.s.HasVerifiedProducerPublication(f.policy.TargetScope, r.ID); err != nil || done {
 		t.Fatal("old baseline consumed new bound", err)
 	}
 	// Model a historical completed producer publication, subsequently superseded
 	// by an operator. No current lane or LKG is needed to retain the bound.
 	parent, err := f.s.GetPlatformArtifact(f.lkg.ArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if parent.Metadata == nil {
 		parent.Metadata = map[string]string{}
 	}
 	parent.Metadata[platformproducer.PolicyReleaseMetadata] = r.ID
 	full, err := f.s.GetPlatformArtifactRelease(f.lkg.VerifiedByReleaseID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	full.ReleasedByType, full.ReleasedByID = model.ActorTypeBootstrap, platformproducer.Actor
 	full.Status = model.PlatformArtifactReleaseStatusSuperseded
 
@@ -55,9 +49,7 @@ func testProducerPublicationLedger(t *testing.T, address string) {
 		_, err = f.s.db.Exec(`UPDATE fugue_platform_artifact_releases SET released_by_type=$2,released_by_id=$3,status=$4 WHERE id=$1`, full.ID, full.ReleasedByType, full.ReleasedByID, full.Status)
 	}
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, query := range []struct {
 		scope, policy string
 		want          bool
@@ -68,9 +60,7 @@ func testProducerPublicationLedger(t *testing.T, address string) {
 		}
 
 		tx, err := f.s.db.BeginTx(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		done, err = pgHasVerifiedProducerPublication(context.Background(), tx, query.scope, query.policy)
 		tx.Rollback()
 		if err != nil || done != query.want {

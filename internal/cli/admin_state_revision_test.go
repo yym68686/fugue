@@ -100,9 +100,7 @@ func TestArtifactStateUsesNewestExactExpectationRevision(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := scenario == "latest-pass" || scenario == "revision-changes" || scenario == "out-of-order"
 			if view.ConsumersConverged != want {
 				t.Fatalf("historical/missing/ambiguous evidence changed newest convergence: want=%v view=%+v", want, view)

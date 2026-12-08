@@ -22,22 +22,14 @@ func TestPostgresScaleBillingEnforcesLimitsWithoutBlockingRecovery(t *testing.T)
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newStoreTestDatabase(t, "")
-			tenant, err := s.CreateTenant("Billing fixture")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := s.CreateProject(tenant.ID, "apps", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, s, "Billing fixture")
+			project := mustCreateProject(t, s, tenant.ID, "apps", "")
 			resources := model.DefaultManagedAppResources()
 			app, err := s.CreateApp(tenant.ID, project.ID, "workload", "", model.AppSpec{
 				Image: "registry.example/workload:stable", Ports: []int{8080},
 				Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Resources: &resources,
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			capacity := model.BillingResourceSpecFromResourceSpec(resources)
 			if tt.start > 1 || tt.deplete {
 				capacity.CPUMilliCores *= 2
@@ -53,9 +45,7 @@ func TestPostgresScaleBillingEnforcesLimitsWithoutBlockingRecovery(t *testing.T)
 			spec := app.Spec
 			spec.Replicas = tt.start
 			deploy, err := s.CreateOperation(model.Operation{Type: model.OperationTypeDeploy, TenantID: tenant.ID, AppID: app.ID, DesiredSpec: &spec})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = s.CompleteManagedOperation(deploy.ID, "", "fixture deployed"); err != nil {
 				t.Fatal(err)
 			}
@@ -63,9 +53,7 @@ func TestPostgresScaleBillingEnforcesLimitsWithoutBlockingRecovery(t *testing.T)
 				// Represent a historical allocation already above the current cap.
 				capacity = model.BillingResourceSpecFromResourceSpec(resources)
 				raw, err := json.Marshal(capacity)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err := s.db.ExecContext(t.Context(), `UPDATE fugue_tenant_billing SET managed_cap_json=$2 WHERE tenant_id=$1`, tenant.ID, raw); err != nil {
 					t.Fatal(err)
 				}
@@ -82,9 +70,7 @@ func TestPostgresScaleBillingEnforcesLimitsWithoutBlockingRecovery(t *testing.T)
 			if err := scale(tt.scale); !errors.Is(err, tt.want) {
 				t.Fatalf("scale up: got %v, want %v", err, tt.want)
 			}
-			if err := scale(tt.recovery); err != nil {
-				t.Fatalf("billing must allow scale down: %v", err)
-			}
+			mustNoErr(t, scale(tt.recovery))
 			if summary, err := s.GetTenantBillingSummary(tenant.ID); err != nil || summary.ManagedCap != capacity {
 				t.Fatalf("scale changed the configured cap: got %v, want %v: %v", summary.ManagedCap, capacity, err)
 			}

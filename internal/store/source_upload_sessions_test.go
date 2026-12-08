@@ -13,21 +13,14 @@ import (
 func TestSourceSessionChunksPersistAndSubmissionReservationIsAtomic(t *testing.T) {
 	fixture := "source-session"
 	s := newStoreTestDatabase(t, fixture)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := s.CreateTenant("Upload tenant")
 	archive := bytes.Repeat([]byte("x"), SourceUploadChunkSize+9)
 	hash := fmt.Sprintf("%x", sha256.Sum256(archive))
 	v, err := s.CreateSourceUploadSession(model.SourceUploadSession{TenantID: tenant.ID, RequestID: "source-request", Filename: "archive.tgz", SizeBytes: int64(len(archive)), SHA256: hash})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	first := archive[:SourceUploadChunkSize]
 	_, err = s.PutSourceUploadChunk(v.ID, 0, fmt.Sprintf("%x", sha256.Sum256(first)), first)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s = newStoreTestDatabase(t, fixture)
 	if err = s.Init(); err != nil {
 		t.Fatal(err)
@@ -44,9 +37,7 @@ func TestSourceSessionChunksPersistAndSubmissionReservationIsAtomic(t *testing.T
 		t.Fatal(err)
 	}
 	v, err = s.CompleteSourceUploadSession(v.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var wg sync.WaitGroup
 	started := make(chan bool, 8)
 	for i := 0; i < 8; i++ {

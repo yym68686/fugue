@@ -216,9 +216,7 @@ func TestStabilizeManagedPostgresStorageSpecsPreservesNonExpandablePVCSize(t *te
 
 	svc := &Service{}
 	stabilized, err := svc.stabilizeManagedPostgresStorageSpecs(context.Background(), client, namespace, objects)
-	if err != nil {
-		t.Fatalf("stabilize managed postgres storage specs: %v", err)
-	}
+	mustNoErr(t, err)
 	if !stabilized {
 		t.Fatal("expected managed postgres storage spec to be stabilized")
 	}
@@ -324,9 +322,7 @@ func TestStabilizeManagedPostgresStorageSpecsDoesNotShrinkRecordedClusterSpec(t 
 
 	svc := &Service{}
 	stabilized, err := svc.stabilizeManagedPostgresStorageSpecs(context.Background(), client, namespace, objects)
-	if err != nil {
-		t.Fatalf("stabilize managed postgres storage specs: %v", err)
-	}
+	mustNoErr(t, err)
 	if stabilized {
 		t.Fatal("expected recorded cluster storage spec to remain unchanged")
 	}
@@ -384,9 +380,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionForDesiredObjectsPatchesPV
 					} `json:"resources"`
 				} `json:"spec"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode pvc patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			patchedStorage = body.Spec.Resources.Requests["storage"]
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": pvcName},
@@ -421,9 +415,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionForDesiredObjectsPatchesPV
 	}
 
 	svc := &Service{Logger: log.New(io.Discard, "", 0)}
-	if err := svc.prepareManagedPostgresInPlaceStorageExpansionForDesiredObjects(context.Background(), client, namespace, objects); err != nil {
-		t.Fatalf("prepare storage expansion for desired objects: %v", err)
-	}
+	mustNoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansionForDesiredObjects(context.Background(), client, namespace, objects))
 	if patchedStorage != "20Gi" {
 		t.Fatalf("expected pvc storage patch to 20Gi, got %q", patchedStorage)
 	}
@@ -536,9 +528,7 @@ func TestPruneManagedAppStaleObjectsDoesNotInspectOrDeletePVCs(t *testing.T) {
 		},
 	}
 
-	if err := svc.pruneManagedAppStaleObjects(context.Background(), client, namespace, app, desiredObjects); err != nil {
-		t.Fatalf("prune stale managed app objects: %v", err)
-	}
+	mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, namespace, app, desiredObjects))
 	if listedPVCs {
 		t.Fatal("ordinary stale-object pruning must not inventory PVCs for deletion")
 	}
@@ -1836,9 +1826,7 @@ func TestDeleteManagedAppResourcesDeletesExpectedNamesWhenLabelsAreMissing(t *te
 	}
 
 	svc := &Service{}
-	if err := svc.deleteManagedAppResources(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app); err != nil {
-		t.Fatalf("delete managed app resources: %v", err)
-	}
+	mustNoErr(t, svc.deleteManagedAppResources(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app))
 
 	want := []string{
 		"DELETE /api/v1/namespaces/fg-tenant-demo/services/app-demo",
@@ -2116,17 +2104,8 @@ func TestReconcileManagedAppObjectSkipsApplyWhileOperationIsActive(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Active Operation")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Active Operation")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo:git-old",
 		Ports:     []int{8080},
@@ -2140,9 +2119,7 @@ func TestReconcileManagedAppObjectSkipsApplyWhileOperationIsActive(t *testing.T)
 		CommitSHA:        "sha256-old",
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	desiredSpec := app.Spec
 	desiredSpec.Image = "registry.pull.example/fugue-apps/demo:git-new"
 	if _, err := stateStore.CreateOperation(model.Operation{
@@ -2155,9 +2132,7 @@ func TestReconcileManagedAppObjectSkipsApplyWhileOperationIsActive(t *testing.T)
 	}
 
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	requests := 0
 	client := &kubeClient{
@@ -2171,9 +2146,7 @@ func TestReconcileManagedAppObjectSkipsApplyWhileOperationIsActive(t *testing.T)
 	svc := &Service{
 		Store: stateStore,
 	}
-	if err := svc.reconcileManagedAppObject(context.Background(), client, managed); err != nil {
-		t.Fatalf("reconcile managed app: %v", err)
-	}
+	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	if requests != 0 {
 		t.Fatalf("expected no kubernetes requests while active operation owns apply, got %d", requests)
 	}
@@ -2183,25 +2156,14 @@ func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Targeted Event Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Targeted Event Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example/fugue-apps/demo:latest",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/fugue-apps/demo:latest"})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	op, err := stateStore.CreateOperation(model.Operation{
 		TenantID:      tenant.ID,
 		AppID:         app.ID,
@@ -2209,9 +2171,7 @@ func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
 		DesiredSpec:   &app.Spec,
 		DesiredSource: app.Source,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var requests []string
 	client := &kubeClient{
@@ -2235,9 +2195,7 @@ func TestReconcileManagedAppEventTargetsOnlyNotifiesApp(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("resolve targeted reconcile key: found=%v err=%v", found, err)
 	}
-	if err := svc.reconcileManagedAppKey(ctx, key, false); err != nil {
-		t.Fatalf("targeted reconcile: %v", err)
-	}
+	mustNoErr(t, svc.reconcileManagedAppKey(ctx, key, false))
 	if len(requests) != 1 {
 		t.Fatalf("expected one targeted ManagedApp GET and no full LIST, got %v", requests)
 	}
@@ -2485,17 +2443,8 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Online Resource Rollout")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Online Resource Rollout")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.fugue.internal:5000/fugue-apps/demo@sha256:abc",
 		Ports:     []int{8080},
@@ -2510,18 +2459,14 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 		ImageRef:         "ghcr.io/example/demo:latest",
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo@sha256:abc",
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	staleManaged, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{
 		NodeSelector: map[string]string{
 			runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue,
 		},
 	}))
-	if err != nil {
-		t.Fatalf("build stale managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	latestApp := app
 	latestApp.Spec.RolloutIntent = model.AppRolloutIntentOnlineResourceUpdate
 	latestManaged, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(latestApp, runtime.SchedulingConstraints{
@@ -2530,13 +2475,9 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 			kubeHostnameLabelKey:       "node-a",
 		},
 	}))
-	if err != nil {
-		t.Fatalf("build latest managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	latestManagedJSON, err := json.Marshal(latestManaged)
-	if err != nil {
-		t.Fatalf("marshal latest managed app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
@@ -2564,9 +2505,7 @@ func TestRefreshStoredManagedAppDesiredBeforeApplyUsesLatestOnlineRolloutSnapsho
 		staleManaged,
 		runtime.AppFromManagedApp(staleManaged),
 	)
-	if err != nil {
-		t.Fatalf("refresh stored desired before apply: %v", err)
-	}
+	mustNoErr(t, err)
 	if skipApply {
 		t.Fatal("expected reconcile to continue after active operation completed")
 	}
@@ -2833,17 +2772,8 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Refresh Desired")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Refresh Desired")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	latestSource := model.AppSource{
 		Type:             model.AppSourceTypeUpload,
 		UploadID:         "upload_latest",
@@ -2856,9 +2786,7 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	}, latestSource)
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	staleApp := latestApp
 	staleApp.Spec.Image = "registry.pull.example/fugue-apps/demo:git-stale"
@@ -2874,9 +2802,7 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-stale",
 	})
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(staleApp, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build stale managed app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	namespace := runtime.NamespaceForTenant(latestApp.TenantID)
 	managedName := runtime.ManagedAppResourceName(latestApp)
@@ -2898,9 +2824,7 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 			return okJSONResponse(`{}`), nil
 		case req.Method == http.MethodPatch:
 			var body map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode apply object %s: %v", req.URL.Path, err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			switch strings.TrimSpace(body["kind"].(string)) {
 			case runtime.ManagedAppKind:
 				recordedManagedApp = body
@@ -2911,15 +2835,11 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 		case req.Method == http.MethodGet && req.URL.Path == managedAppAPIPath(namespace, managedName):
 			if recordedManagedApp == nil {
 				data, err := json.Marshal(managed)
-				if err != nil {
-					t.Fatalf("marshal stale managed app: %v", err)
-				}
+				mustNoErr(t, err)
 				return okJSONResponse(string(data)), nil
 			}
 			data, err := json.Marshal(recordedManagedApp)
-			if err != nil {
-				t.Fatalf("marshal recorded managed app: %v", err)
-			}
+			mustNoErr(t, err)
 			return okJSONResponse(string(data)), nil
 		case req.Method == http.MethodGet && req.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deploymentName:
 			return notFoundJSONResponse(), nil
@@ -2944,9 +2864,7 @@ func TestReconcileManagedAppObjectRefreshesStoredDesiredStateBeforeApply(t *test
 		namespace:   namespace,
 	}
 
-	if err := svc.reconcileManagedAppObject(context.Background(), client, managed); err != nil {
-		t.Fatalf("reconcile managed app: %v", err)
-	}
+	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	if got := managedAppSpecImage(recordedManagedApp); got != latestApp.Spec.Image {
 		t.Fatalf("expected managed app image %q, got %q", latestApp.Spec.Image, got)
 	}
@@ -2959,17 +2877,8 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Runtime Recovery")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Runtime Recovery")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo:git-old",
 		Ports:     []int{8080},
@@ -2986,9 +2895,7 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managed := runtime.ManagedAppObject{
@@ -3051,13 +2958,9 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 			}, nil
 		case req.Method == http.MethodGet && req.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deployment.Metadata.Name:
 			data, err := json.Marshal(deployment)
-			if err != nil {
-				t.Fatalf("marshal deployment: %v", err)
-			}
+			mustNoErr(t, err)
 			var raw map[string]any
-			if err := json.Unmarshal(data, &raw); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(data, &raw))
 			meta := objectMapField(raw, "metadata")
 			meta["uid"] = "deployment-current"
 			meta["labels"] = map[string]string{runtime.FugueLabelAppID: app.ID, runtime.FugueLabelTenantID: app.TenantID, runtime.FugueLabelManagedBy: runtime.FugueLabelManagedByValue}
@@ -3100,14 +3003,10 @@ func TestReconcileManagedAppObjectRepairsIncompleteStoredGitHubSourceFromReadyMa
 		Store: stateStore,
 	}
 
-	if err := svc.reconcileManagedAppObject(context.Background(), client, managed); err != nil {
-		t.Fatalf("reconcile managed app: %v", err)
-	}
+	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 
 	updated, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get updated app: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.Source == nil {
 		t.Fatal("expected source to be preserved after reconcile")
 	}
@@ -3126,17 +3025,8 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Failed Snapshot")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Failed Snapshot")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
@@ -3147,9 +3037,7 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 		CommitSHA:     "sha256-demo",
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
@@ -3203,9 +3091,7 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == deploymentAPIPath(namespace, deploymentName):
 			data, err := json.Marshal(deployment)
-			if err != nil {
-				t.Fatalf("marshal deployment: %v", err)
-			}
+			mustNoErr(t, err)
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data))), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet && req.URL.Path == managedAppAPIPath(namespace, managedName):
 			current := any(managed)
@@ -3213,9 +3099,7 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 				current = recordedDisabledManagedApp
 			}
 			data, err := json.Marshal(current)
-			if err != nil {
-				t.Fatalf("marshal managed app: %v", err)
-			}
+			mustNoErr(t, err)
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data))), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch && strings.HasSuffix(req.URL.Path, "/status"):
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
@@ -3225,16 +3109,12 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 					Replicas int `json:"replicas"`
 				} `json:"spec"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode deployment scale patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			scaledDeploymentReplicas = &body.Spec.Replicas
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch:
 			var body map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode apply object %s: %v", req.URL.Path, err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			if kind, _ := body["kind"].(string); kind == runtime.ManagedAppKind {
 				recordedDisabledManagedApp = body
 			}
@@ -3254,9 +3134,7 @@ func TestReconcileManagedAppObjectScalesDownUnrecoverableFailedSnapshot(t *testi
 		Store: stateStore,
 	}
 
-	if err := svc.reconcileManagedAppObject(context.Background(), client, managed); err != nil {
-		t.Fatalf("reconcile managed app: %v", err)
-	}
+	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	if recordedDisabledManagedApp == nil {
 		t.Fatal("expected unrecoverable managed app snapshot to be disabled")
 	}
@@ -3297,17 +3175,8 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Workload Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Workload Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{
 		Image:     "ghcr.io/example/gateway:latest",
 		Ports:     []int{8080},
@@ -3318,9 +3187,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 			"FUGUE_ONLY": "user-defined",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	app.Route = &model.AppRoute{
 		Hostname:  "gateway.example.com",
 		PublicURL: "https://gateway.example.com",
@@ -3347,9 +3214,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 			req.URL.Path == managedAppAPIPath(namespace, managedName) &&
 			strings.HasPrefix(req.Header.Get("Content-Type"), "application/json-patch+json"):
 			var patch []map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatalf("decode managed app spec patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			if len(patch) != 1 || patch[0]["op"] != "replace" || patch[0]["path"] != "/spec" {
 				t.Fatalf("expected managed app spec replacement patch, got %#v", patch)
 			}
@@ -3362,9 +3227,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 			req.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deploymentName &&
 			strings.HasPrefix(req.Header.Get("Content-Type"), "application/json-patch+json"):
 			var patch []map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatalf("decode deployment spec patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			if len(patch) != 1 || patch[0]["op"] != "replace" || patch[0]["path"] != "/spec" {
 				t.Fatalf("expected deployment spec replacement patch, got %#v", patch)
 			}
@@ -3375,9 +3238,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 			}, nil
 		case req.Method == http.MethodPatch:
 			var body map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode apply object %s: %v", req.URL.Path, err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			switch strings.TrimSpace(body["kind"].(string)) {
 			case runtime.ManagedAppKind:
 				recordedManagedApp = body
@@ -3398,9 +3259,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 				}, nil
 			}
 			data, err := json.Marshal(recordedManagedApp)
-			if err != nil {
-				t.Fatalf("marshal recorded managed app: %v", err)
-			}
+			mustNoErr(t, err)
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(strings.NewReader(string(data))),
@@ -3451,9 +3310,7 @@ func TestApplyManagedAppDesiredStateInjectsWorkloadIdentityOnlyIntoRuntimeObject
 		},
 	}
 
-	if err := svc.applyManagedAppDesiredState(context.Background(), app, runtime.SchedulingConstraints{}); err != nil {
-		t.Fatalf("apply managed app desired state: %v", err)
-	}
+	mustNoErr(t, svc.applyManagedAppDesiredState(context.Background(), app, runtime.SchedulingConstraints{}))
 	if recordedManagedApp == nil {
 		t.Fatal("expected managed app object to be applied")
 	}
@@ -3523,17 +3380,8 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Disabled Source Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Disabled Source Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Ports:     []int{8080},
 		Replicas:  1,
@@ -3545,9 +3393,7 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 		CommitSHA:     "sha256-demo",
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	app.Spec.Replicas = 0
 
 	namespace := runtime.NamespaceForTenant(app.TenantID)
@@ -3565,9 +3411,7 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 	transport := roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		switch {
 		case req.Method == http.MethodPatch && strings.HasSuffix(req.URL.Path, "/status"):
-			if err := json.NewDecoder(req.Body).Decode(&recordedStatus); err != nil {
-				t.Fatalf("decode managed app status: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&recordedStatus))
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch &&
 			req.URL.Path == managedAppAPIPath(namespace, managedName) &&
@@ -3575,9 +3419,7 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
 		case req.Method == http.MethodPatch:
 			var body map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode apply object %s: %v", req.URL.Path, err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			switch strings.TrimSpace(body["kind"].(string)) {
 			case runtime.ManagedAppKind:
 				recordedManagedApp = body
@@ -3596,9 +3438,7 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 				}, nil
 			}
 			data, err := json.Marshal(recordedManagedApp)
-			if err != nil {
-				t.Fatalf("marshal recorded managed app: %v", err)
-			}
+			mustNoErr(t, err)
 			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(data))), Header: make(http.Header)}, nil
 		case req.Method == http.MethodGet && req.URL.Path == deploymentAPIPath(namespace, deploymentName):
 			return &http.Response{
@@ -3642,9 +3482,7 @@ func TestApplyManagedAppDesiredStateOmitsDeploymentForDisabledAppWithoutImage(t 
 		},
 	}
 
-	if err := svc.applyManagedAppDesiredState(context.Background(), app, runtime.SchedulingConstraints{}); err != nil {
-		t.Fatalf("apply managed app desired state: %v", err)
-	}
+	mustNoErr(t, svc.applyManagedAppDesiredState(context.Background(), app, runtime.SchedulingConstraints{}))
 	if recordedManagedApp == nil {
 		t.Fatal("expected managed app desired state to be applied")
 	}
@@ -3667,21 +3505,10 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Runtime Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project A", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Runtime Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project A", "")
 	targetRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "shared-us", model.RuntimeTypeManagedShared, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	imageRef := "registry.fugue.internal:5000/fugue-apps/demo:git-current"
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     imageRef,
@@ -3693,9 +3520,7 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 		ImageRef:         imageRef,
 		ResolvedImageRef: imageRef,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           app.ID,
@@ -3703,9 +3528,7 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		LifecycleState:  model.ImageLifecycleLost,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
@@ -3764,18 +3587,14 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 			return okJSONResponse(`{}`), nil
 		case req.Method == http.MethodPatch:
 			var body map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode apply object %s: %v", req.URL.Path, err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			if strings.TrimSpace(body["kind"].(string)) == "Deployment" {
 				recordedDeployment = body
 			}
 			return okJSONResponse(`{}`), nil
 		case req.Method == http.MethodGet && req.URL.Path == managedAppAPIPath(namespace, managedName):
 			data, err := json.Marshal(staleManagedApp)
-			if err != nil {
-				t.Fatalf("marshal stale managed app: %v", err)
-			}
+			mustNoErr(t, err)
 			return okJSONResponse(string(data)), nil
 		case req.Method == http.MethodGet && req.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deploymentName:
 			return notFoundJSONResponse(), nil
@@ -3803,9 +3622,7 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 		},
 	}
 
-	if err := svc.applyManagedAppDesiredState(context.Background(), app, targetScheduling); err != nil {
-		t.Fatalf("apply managed app desired state: %v", err)
-	}
+	mustNoErr(t, svc.applyManagedAppDesiredState(context.Background(), app, targetScheduling))
 	if recordedDeployment == nil {
 		t.Fatal("expected runtime deployment object to be applied")
 	}
@@ -3813,9 +3630,7 @@ func TestApplyManagedAppDesiredStateUsesRequestedSchedulingWhenManagedAppReadIsS
 		t.Fatalf("expected deployment to use target runtime scheduling, got %#v", got)
 	}
 	refreshedImage, err := stateStore.GetImage(image.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("get refreshed image: %v", err)
-	}
+	mustNoErr(t, err)
 	if refreshedImage.LifecycleState != model.ImageLifecycleAvailable {
 		t.Fatalf("expected target image location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
 	}
@@ -4064,9 +3879,7 @@ func TestDeleteManagedAppResourcesIgnoresMissingCustomResourceAPIsForStatelessAp
 	}
 
 	svc := &Service{}
-	if err := svc.deleteManagedAppResources(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app); err != nil {
-		t.Fatalf("delete managed app resources: %v", err)
-	}
+	mustNoErr(t, svc.deleteManagedAppResources(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), app))
 
 	want := []string{
 		"DELETE /api/v1/namespaces/fg-tenant-demo/services/app-demo",
@@ -4088,9 +3901,6 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	namespace := runtime.NamespaceForTenant("tenant_demo")
 	managedName := "app-demo"
 	var patchedStatus runtime.ManagedAppStatus
@@ -4106,9 +3916,7 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 			var body struct {
 				Status runtime.ManagedAppStatus `json:"status"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode managed app status patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patchedStatus = body.Status
 			patchedStatuses = append(patchedStatuses, body.Status)
 			return &http.Response{
@@ -4122,9 +3930,7 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 					Replicas int `json:"replicas"`
 				} `json:"spec"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode deployment scale patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			scaled = append(scaled, fmt.Sprintf("%s=%d", req.URL.Path, body.Spec.Replicas))
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -4187,9 +3993,7 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 		},
 	}
 
-	if err := svc.reconcileManagedAppObject(context.Background(), client, managed); err != nil {
-		t.Fatalf("reconcile orphaned managed app: %v", err)
-	}
+	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	if !strings.Contains(logs.String(), "disabled orphan managed app") {
 		t.Fatalf("expected initial orphan disable to be logged, got %q", logs.String())
 	}
@@ -4221,9 +4025,7 @@ func TestReconcileManagedAppObjectDeletesOrphanedManagedApp(t *testing.T) {
 	}
 
 	managed.Status = patchedStatus
-	if err := svc.reconcileManagedAppObject(context.Background(), client, managed); err != nil {
-		t.Fatalf("reconcile unchanged disabled orphan managed app: %v", err)
-	}
+	mustNoErr(t, svc.reconcileManagedAppObject(context.Background(), client, managed))
 	if patches != 2 {
 		t.Fatalf("expected unchanged disabled orphan status to skip patch, got %d patches", patches)
 	}
@@ -4255,9 +4057,7 @@ func TestDisableMissingStoreManagedAppScaleFailureNeverPublishesAdoptableMarker(
 			var body struct {
 				Status runtime.ManagedAppStatus `json:"status"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode managed app status patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			statuses = append(statuses, body.Status)
 			return okJSONResponse(`{}`), nil
 		case req.Method == http.MethodPatch && req.URL.Path == deploymentAPIPath(namespace, managedName):
@@ -4322,9 +4122,7 @@ func TestDisableMissingStoreManagedAppRemainingPodNeverPublishesAdoptableMarker(
 			var body struct {
 				Status runtime.ManagedAppStatus `json:"status"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode managed app status patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			statuses = append(statuses, body.Status)
 			return okJSONResponse(`{}`), nil
 		case req.Method == http.MethodPatch && req.URL.Path == deploymentAPIPath(namespace, managedName):
@@ -4333,17 +4131,13 @@ func TestDisableMissingStoreManagedAppRemainingPodNeverPublishesAdoptableMarker(
 			return okJSONResponse(`{}`), nil
 		case req.Method == http.MethodGet && req.URL.Path == deploymentAPIPath(namespace, managedName):
 			payload, err := json.Marshal(deployment)
-			if err != nil {
-				t.Fatalf("marshal deployment: %v", err)
-			}
+			mustNoErr(t, err)
 			return okJSONResponse(string(payload)), nil
 		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
 			pod := kubePod{}
 			pod.Metadata.Name = "app-demo-live"
 			payload, err := json.Marshal(kubePodList{Items: []kubePod{pod}})
-			if err != nil {
-				t.Fatalf("marshal pod list: %v", err)
-			}
+			mustNoErr(t, err)
 			return okJSONResponse(string(payload)), nil
 		default:
 			t.Fatalf("unexpected request %s %s", req.Method, req.URL.String())
@@ -4357,9 +4151,7 @@ func TestDisableMissingStoreManagedAppRemainingPodNeverPublishesAdoptableMarker(
 		namespace:   namespace,
 	}
 
-	if err := (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason); err != nil {
-		t.Fatalf("disable orphan with remaining pod: %v", err)
-	}
+	mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason))
 	if len(statuses) != 1 {
 		t.Fatalf("expected only non-adoptable transition status while pod remains, got %+v", statuses)
 	}
@@ -4441,24 +4233,18 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 					var body struct {
 						Status runtime.ManagedAppStatus `json:"status"`
 					}
-					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-						t.Fatalf("decode managed app status patch: %v", err)
-					}
+					mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 					statuses = append(statuses, body.Status)
 					return okJSONResponse(`{}`), nil
 				case req.Method == http.MethodGet && req.URL.Path == deploymentAPIPath(namespace, managedName):
 					deploymentGets++
 					payload, err := json.Marshal(test.deployment)
-					if err != nil {
-						t.Fatalf("marshal deployment: %v", err)
-					}
+					mustNoErr(t, err)
 					return okJSONResponse(string(payload)), nil
 				case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
 					podListGets++
 					payload, err := json.Marshal(kubePodList{Items: test.pods})
-					if err != nil {
-						t.Fatalf("marshal pod list: %v", err)
-					}
+					mustNoErr(t, err)
 					return okJSONResponse(string(payload)), nil
 				case req.Method == http.MethodPatch && req.URL.Path == deploymentAPIPath(namespace, managedName):
 					scalePatches++
@@ -4478,9 +4264,7 @@ func TestDisableMissingStoreManagedAppRevalidatesExistingAdoptableMarker(t *test
 				namespace:   namespace,
 			}
 
-			if err := (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason); err != nil {
-				t.Fatalf("revalidate existing orphan marker: %v", err)
-			}
+			mustNoErr(t, (&Service{}).disableMissingStoreManagedApp(context.Background(), client, namespace, managed, app, reason))
 			if len(statuses) != 1 {
 				t.Fatalf("expected stale proof to be revoked without a new terminal marker, got %+v", statuses)
 			}
@@ -4543,9 +4327,7 @@ func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == deploymentAPIPath(namespace, name):
 			payload, err := json.Marshal(deployment)
-			if err != nil {
-				t.Fatalf("marshal deployment: %v", err)
-			}
+			mustNoErr(t, err)
 			return okJSONResponse(string(payload)), nil
 		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
 			if got := req.URL.Query().Get("labelSelector"); got != managedAppPodLabelSelector(app) {
@@ -4561,9 +4343,7 @@ func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T
 					UID string `json:"uid"`
 				} `json:"preconditions"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&options); err != nil {
-				t.Fatalf("decode delete options: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&options))
 			if options.Preconditions.UID != "pod-uid" {
 				t.Fatalf("expected exact UID precondition, got %q", options.Preconditions.UID)
 			}
@@ -4583,9 +4363,7 @@ func TestManagedAppOrphanWorkloadAtZeroIgnoresAndPrunesTerminalPods(t *testing.T
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 
 	zero, err := service.managedAppOrphanWorkloadAtZero(context.Background(), client, namespace, app)
-	if err != nil {
-		t.Fatalf("observe orphan workload zero: %v", err)
-	}
+	mustNoErr(t, err)
 	if !zero {
 		t.Fatal("expected terminal pods not to count as a live orphan workload")
 	}
@@ -4609,9 +4387,7 @@ func TestReconcileMissingStoreManagedPostgresLifecyclePatchesOnlyHibernationInte
 	}
 	managedMap := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed, err := runtime.ManagedAppObjectFromMap(managedMap)
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.UID = "managed-orphan-lifecycle-uid"
 	managed.Metadata.Generation = 2
 	clusterName := runtime.ManagedBackingServiceDeployments(app, managed.Spec.Scheduling)[0].ResourceName
@@ -4632,9 +4408,7 @@ func TestReconcileMissingStoreManagedPostgresLifecyclePatchesOnlyHibernationInte
 			return okJSONResponse(`{"type":"MODIFIED","object":{}}`), nil
 		case req.Method == http.MethodPatch && req.URL.Path == cloudNativePGClusterAPIPath(runtime.NamespaceForTenant(app.TenantID), clusterName):
 			var patch map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatalf("decode hibernation patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			hibernationPatches = append(hibernationPatches, patch)
 			return okJSONResponse(`{}`), nil
 		default:
@@ -4644,9 +4418,7 @@ func TestReconcileMissingStoreManagedPostgresLifecyclePatchesOnlyHibernationInte
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token"}
 	statuses, err := (&Service{}).reconcileMissingStoreManagedPostgresLifecycle(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), managed, app)
-	if err != nil {
-		t.Fatalf("reconcile orphan lifecycle: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(hibernationPatches) != 1 {
 		t.Fatalf("expected one CNPG hibernation patch, got %+v", hibernationPatches)
 	}
@@ -4681,9 +4453,7 @@ func TestReconcileMissingStoreManagedPostgresLifecycleSkipsNonOwnerCluster(t *te
 	}
 	managedMap := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed, err := runtime.ManagedAppObjectFromMap(managedMap)
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Name = runtime.ManagedAppResourceName(app)
 	managed.Metadata.UID = "managed-non-owner-uid"
 	clusterName := runtime.ManagedBackingServiceDeployments(app, managed.Spec.Scheduling)[0].ResourceName
@@ -4702,9 +4472,7 @@ func TestReconcileMissingStoreManagedPostgresLifecycleSkipsNonOwnerCluster(t *te
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", bearerToken: "token"}
 	statuses, err := (&Service{}).reconcileMissingStoreManagedPostgresLifecycle(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), managed, app)
-	if err != nil {
-		t.Fatalf("reconcile non-owner orphan lifecycle: %v", err)
-	}
+	mustNoErr(t, err)
 	if patches != 0 {
 		t.Fatalf("non-owner cluster must never be patched, got %d patches", patches)
 	}
@@ -4785,9 +4553,7 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 		switch {
 		case req.Method == http.MethodGet && req.URL.Path == deploymentAPIPath(namespace, name):
 			payload, err := json.Marshal(deployment)
-			if err != nil {
-				t.Fatalf("marshal deployment: %v", err)
-			}
+			mustNoErr(t, err)
 			return okJSONResponse(string(payload)), nil
 		case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
 			if got := req.URL.Query().Get("labelSelector"); got != managedAppPodLabelSelector(app) {
@@ -4800,9 +4566,7 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 					UID string `json:"uid"`
 				} `json:"preconditions"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&options); err != nil {
-				t.Fatalf("decode delete options: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&options))
 			if options.Preconditions.UID != pod.ObservedUID {
 				t.Fatalf("expected UID precondition %q, got %q", pod.ObservedUID, options.Preconditions.UID)
 			}
@@ -4821,9 +4585,7 @@ func TestCurrentZeroDowntimeBlockPrunesOldEvictedPodAfterFreshReadyProof(t *test
 	}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 
-	if err := service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app); err != nil {
-		t.Fatalf("reconcile current zero-downtime block: %v", err)
-	}
+	mustNoErr(t, service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app))
 	if !deleted {
 		t.Fatal("expected the proven old Evicted pod to be pruned")
 	}
@@ -4845,15 +4607,11 @@ func TestCurrentZeroDowntimeBlockSkipsCleanupWithoutFreshReadyProof(t *testing.T
 			t.Fatalf("unready proof must not list or delete pods, got %s %s", req.Method, req.URL.String())
 		}
 		payload, err := json.Marshal(deployment)
-		if err != nil {
-			t.Fatalf("marshal deployment: %v", err)
-		}
+		mustNoErr(t, err)
 		return okJSONResponse(string(payload)), nil
 	})
 	client := &kubeClient{client: &http.Client{Transport: transport}, baseURL: "http://kube.test", namespace: namespace}
 	service := &Service{Logger: log.New(io.Discard, "", 0)}
 
-	if err := service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app); err != nil {
-		t.Fatalf("reconcile current zero-downtime block: %v", err)
-	}
+	mustNoErr(t, service.reconcileCurrentManagedAppZeroDowntimeBlock(context.Background(), client, namespace, app))
 }

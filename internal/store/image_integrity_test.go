@@ -13,13 +13,7 @@ func TestImageStoreDoesNotAdvertiseAvailableWithoutCanonicalDigest(t *testing.T)
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("image-integrity")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "image-integrity")
 	if _, err := s.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		ImageRef:        "registry.example/app:tag",
@@ -32,9 +26,7 @@ func TestImageStoreDoesNotAdvertiseAvailableWithoutCanonicalDigest(t *testing.T)
 		TenantID: tenant.ID,
 		ImageRef: "registry.example/app:tag",
 	})
-	if err != nil {
-		t.Fatalf("implicit importing image should be accepted: %v", err)
-	}
+	mustNoErr(t, err)
 	if image.LifecycleState != model.ImageLifecycleImporting {
 		t.Fatalf("expected digest-less image to remain importing, got %+v", image)
 	}
@@ -44,22 +36,14 @@ func TestImageStorePresentReplicaRequiresCanonicalDigest(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("image-integrity")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "image-integrity")
 	image, err := s.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		ImageRef:        "registry.example/app:tag",
 		CanonicalDigest: testCanonicalImageDigest,
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("create image: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpsertImageReplica(model.ImageReplica{
 		ImageID:  image.ID,
 		TenantID: image.TenantID,
@@ -75,9 +59,7 @@ func TestImageStorePresentReplicaRequiresCanonicalDigest(t *testing.T) {
 		TenantID: image.TenantID,
 		Status:   model.ImageReplicaStatusPresent,
 	})
-	if err != nil {
-		t.Fatalf("enrich replica digest: %v", err)
-	}
+	mustNoErr(t, err)
 	if replica.Digest != testCanonicalImageDigest {
 		t.Fatalf("expected canonical replica digest, got %+v", replica)
 	}

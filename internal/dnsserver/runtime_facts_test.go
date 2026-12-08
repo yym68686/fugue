@@ -25,9 +25,7 @@ func runtimeFactsFixture(t *testing.T) (*Service, *dnsServingState, time.Time) {
 	parent, candidate := dnsServingFixture(t, true)
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "cache"), BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 	payload, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	facts := []dnsReadinessFact{}
 	for _, requirement := range payload.Plan.Probes {
@@ -40,9 +38,7 @@ func runtimeFactsFixture(t *testing.T) (*Service, *dnsServingState, time.Time) {
 	}
 	checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "edge-group-a", Parent: parent, Candidate: candidate, AppliedAt: now, Positive: true}
 	st, err := buildDNSServingState(checkpoint, payload, routeID, "dns-a", "edge-group-a", facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.platformServing.Store(st)
 	return s, st, now
 }
@@ -50,9 +46,7 @@ func runtimeFactsFixture(t *testing.T) (*Service, *dnsServingState, time.Time) {
 func TestDNSRuntimeFactsNeverRenewEvidenceOrMutateServingState(t *testing.T) {
 	_, st, now := runtimeFactsFixture(t)
 	before, err := json.Marshal([]any{st.record, st.payload, st.facts, st.checkedAt})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	first, err := dnsRuntimeFacts(st, now)
 	if err != nil || !first.Ready || len(first.Facts) == 0 {
 		t.Fatal(first, err)
@@ -118,9 +112,7 @@ func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
 	r := httptest.NewRecorder()
 	s.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/runtime-facts", nil))
 	var facts dnsfacts.Snapshot
-	if err := json.Unmarshal(r.Body.Bytes(), &facts); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(r.Body.Bytes(), &facts))
 	if r.Code != 200 || facts.Schema != dnsfacts.Schema || !facts.Ready || !reflect.DeepEqual(facts.Assignment, st.record.Candidate.Assignment) || facts.ParentDigest != st.record.Parent.ContentHash || r.Header().Get("Cache-Control") != "private, no-store" {
 		t.Fatal(r.Code, r.Body.String())
 	}
@@ -136,9 +128,7 @@ func TestDNSRuntimeFactsHTTPReadsOnlyTheCurrentVerifiedSnapshot(t *testing.T) {
 	s.listenerFailed.Store(true)
 	r = httptest.NewRecorder()
 	s.Handler().ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/runtime-facts", nil))
-	if err := json.Unmarshal(r.Body.Bytes(), &facts); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(r.Body.Bytes(), &facts))
 	if r.Code != 200 || facts.Ready {
 		t.Fatal("failed listener reported serving", r.Code, r.Body.String())
 	}
@@ -177,9 +167,7 @@ func TestDNSRuntimeFactsRequireAnAnswerFromTheExactSignedSelector(t *testing.T) 
 	build := func(payload dnsServingPayload) *dnsServingState {
 		t.Helper()
 		st, err := buildDNSServingState(base.record, payload, base.routeID, view.NodeID, view.EdgeGroupID, facts, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return st
 	}
 	blocked := build(payload)

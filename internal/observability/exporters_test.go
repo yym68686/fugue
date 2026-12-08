@@ -74,13 +74,9 @@ func TestPrometheusRemoteWriteExporterPushesMetricEventsWithAllowedLabels(t *tes
 		},
 		{Timestamp: time.Unix(11, 0).UTC(), Kind: EventKindLog, Message: "ignored by metrics"},
 	})
-	if err != nil {
-		t.Fatalf("export remote write payload: %v", err)
-	}
+	mustNoErr(t, err)
 	decoded, err := snappy.Decode(nil, compressed)
-	if err != nil {
-		t.Fatalf("decode remote write payload: %v", err)
-	}
+	mustNoErr(t, err)
 	text := string(decoded)
 	for _, want := range []string{"fugue_telemetry_scrape_samples", "tenant_123", "project_123", "app_123", "runtime_123", "runtime", "2xx"} {
 		if !strings.Contains(text, want) {
@@ -100,9 +96,7 @@ func TestPrometheusRemoteWriteExporterDropsDuplicateAndOutOfOrderSamples(t *test
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
 		decoded, err := snappy.Decode(nil, readAllBytes(t, r))
-		if err != nil {
-			t.Fatalf("decode remote write payload: %v", err)
-		}
+		mustNoErr(t, err)
 		sampleCounts = append(sampleCounts, strings.Count(string(decoded), "app_request_duration_ms"))
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -116,23 +110,17 @@ func TestPrometheusRemoteWriteExporterDropsDuplicateAndOutOfOrderSamples(t *test
 		prometheusMetricEvent(base, "5"),
 		prometheusMetricEvent(base.Add(2*time.Second), "30"),
 	}
-	if err := exporter.Export(context.Background(), events); err != nil {
-		t.Fatalf("export remote write payload: %v", err)
-	}
+	mustNoErr(t, exporter.Export(context.Background(), events))
 	if requests != 1 || len(sampleCounts) != 1 || sampleCounts[0] != 3 {
 		t.Fatalf("expected one request with three deduplicated monotonic samples, requests=%d samples=%+v", requests, sampleCounts)
 	}
 
-	if err := exporter.Export(context.Background(), events); err != nil {
-		t.Fatalf("export stale remote write payload: %v", err)
-	}
+	mustNoErr(t, exporter.Export(context.Background(), events))
 	if requests != 1 {
 		t.Fatalf("expected stale samples to be skipped without a second request, got %d requests", requests)
 	}
 
-	if err := exporter.Export(context.Background(), []Event{prometheusMetricEvent(base.Add(3*time.Second), "40")}); err != nil {
-		t.Fatalf("export newer remote write payload: %v", err)
-	}
+	mustNoErr(t, exporter.Export(context.Background(), []Event{prometheusMetricEvent(base.Add(3*time.Second), "40")}))
 	if requests != 2 || len(sampleCounts) != 2 || sampleCounts[1] != 1 {
 		t.Fatalf("expected newer sample to be sent once, requests=%d samples=%+v", requests, sampleCounts)
 	}
@@ -143,9 +131,7 @@ func TestMultiExporterRetriesOnlyFailedExporters(t *testing.T) {
 	flaky := &recordingExporter{name: "metrics", failures: 1}
 	multi := MultiExporter{exporters: []Exporter{success, flaky}}
 
-	if err := multi.ExportWithRetry(context.Background(), []Event{{Kind: EventKindLog}}, 3); err != nil {
-		t.Fatalf("export with retry: %v", err)
-	}
+	mustNoErr(t, multi.ExportWithRetry(context.Background(), []Event{{Kind: EventKindLog}}, 3))
 	if success.calls != 1 {
 		t.Fatalf("successful exporter should not be retried, got %d calls", success.calls)
 	}
@@ -182,9 +168,7 @@ func TestLokiExporterPushesLogEventsWithAllowedLabels(t *testing.T) {
 		if r.URL.Path != "/loki/api/v1/push" {
 			t.Fatalf("unexpected Loki path: %s", r.URL.Path)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-			t.Fatalf("decode Loki payload: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&payload))
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer server.Close()
@@ -209,9 +193,7 @@ func TestLokiExporterPushesLogEventsWithAllowedLabels(t *testing.T) {
 		},
 		{Timestamp: time.Unix(11, 0).UTC(), Kind: EventKindSpan, Message: "ignored by Loki"},
 	})
-	if err != nil {
-		t.Fatalf("export Loki payload: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(payload.Streams) != 1 || len(payload.Streams[0].Values) != 1 {
 		t.Fatalf("unexpected Loki streams: %+v", payload)
 	}
@@ -323,9 +305,7 @@ func TestClickHouseExporterRoutesStructuredEvents(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("export ClickHouse rows: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(inserts) != 3 {
 		t.Fatalf("expected three ClickHouse inserts, got %+v", inserts)
 	}
@@ -376,9 +356,7 @@ func TestClickHouseExporterPersistsRouteDecisionAndCorrelationMaterial(t *testin
 		"status_code": "503", "decision_id": "decision_123", "bundle_version": "bundle_123", "route_generation": "route_123",
 		"correlation_key": `["decision_123","bundle_123","route_123"]`, "status_reason": "runtime invariant violation: image_missing",
 	}}
-	if err := exporter.Export(context.Background(), []Event{decision, request}); err != nil {
-		t.Fatalf("export correlated evidence: %v", err)
-	}
+	mustNoErr(t, exporter.Export(context.Background(), []Event{decision, request}))
 	if len(inserts) != 2 {
 		t.Fatalf("expected decision and request inserts, got %+v", inserts)
 	}
@@ -411,9 +389,7 @@ func TestClickHouseExporterPersistsMissingDecisionLinkAlertIdempotencyKey(t *tes
 		"request_id": "req_123", "edge_id": "edge_de", "decision_id": "decision_123", "bundle_version": "bundle_123", "route_generation": "route_123",
 		"correlation_key": `["decision_123","bundle_123","route_123"]`, "reason": "decision material absent after grace period",
 	}}})
-	if err != nil {
-		t.Fatalf("export missing-link alert: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{`"request_id":"req_123"`, `"correlation_key":"[\"decision_123\",\"bundle_123\",\"route_123\"]"`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing-link row missing %q: %s", want, body)
@@ -423,9 +399,7 @@ func TestClickHouseExporterPersistsMissingDecisionLinkAlertIdempotencyKey(t *tes
 
 func TestParseClickHouseTargetSupportsClickHouseScheme(t *testing.T) {
 	target, err := parseClickHouseTarget("clickhouse://user:pass@clickhouse.internal/fugue_observability?secure=true")
-	if err != nil {
-		t.Fatalf("parse ClickHouse target: %v", err)
-	}
+	mustNoErr(t, err)
 	if target.URL.Scheme != "https" || target.URL.Host != "clickhouse.internal:8123" {
 		t.Fatalf("unexpected HTTP endpoint: %s", target.URL.String())
 	}
@@ -462,9 +436,7 @@ func TestClickHouseExporterReroutesIncompleteRequestFact(t *testing.T) {
 			"request_id": "request_missing_fields",
 		},
 	}})
-	if err != nil {
-		t.Fatalf("export ClickHouse rows: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(inserts) != 1 {
 		t.Fatalf("expected one ClickHouse insert, got %+v", inserts)
 	}
@@ -499,9 +471,7 @@ func TestClickHouseExporterQueriesJSONEachRow(t *testing.T) {
 
 	exporter := NewClickHouseExporter("http://user:pass@"+strings.TrimPrefix(server.URL, "http://")+"?database=fugue_observability", server.Client())
 	rows, err := exporter.QueryJSONEachRow(context.Background(), "SELECT * FROM request_spans FORMAT JSONEachRow", DefaultMaxPayloadBytes)
-	if err != nil {
-		t.Fatalf("query ClickHouse rows: %v", err)
-	}
+	mustNoErr(t, err)
 	if queryText != "SELECT * FROM request_spans FORMAT JSONEachRow" {
 		t.Fatalf("unexpected ClickHouse query: %q", queryText)
 	}
@@ -620,18 +590,14 @@ func (e *contextRecordingExporter) Export(ctx context.Context, _ []Event) error 
 func readAllString(t *testing.T, r *http.Request) string {
 	t.Helper()
 	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		t.Fatalf("read request body: %v", err)
-	}
+	mustNoErr(t, err)
 	return string(body)
 }
 
 func readAllBytes(t *testing.T, r *http.Request) []byte {
 	t.Helper()
 	body, err := io.ReadAll(r.Body)
-	if err != nil {
-		t.Fatalf("read request body: %v", err)
-	}
+	mustNoErr(t, err)
 	return body
 }
 

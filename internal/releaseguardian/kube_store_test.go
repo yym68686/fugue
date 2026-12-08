@@ -42,14 +42,10 @@ func TestLoadStableLKGIgnoresBrokenCandidateStateAndRejectsIdentityDrift(t *test
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "fugue-system"}, Data: map[string]string{"status.json": "broken status"}},
 	)
 	store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "service"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate := guardianCandidateFixture(t, key, target, artifact.TopDigest, []byte(data["forward.json"]), now)
 	plan, err := declarativerelease.DecodePlan(bytes.NewReader(candidate["release-plan.json"]))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release := plan.Releases[0]
 	failures := map[string]error{
 		state.Name:     &url.Error{Op: "Get", URL: "https://cluster.example.test", Err: syscall.ECONNREFUSED},
@@ -119,17 +115,11 @@ func TestStableLKGReadTransportClassification(t *testing.T) {
 func TestCanaryResultIsImmutableRecordBoundAndFresh(t *testing.T) {
 	key := Key{Component: "edge-control-de", Group: "de"}
 	record, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Unix(100, 0).UTC()
 	result, err := NewCanaryResult(record, HealthHealthy, testDigest, now, now.Add(30*time.Second))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := result.Validate(now.Add(29 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, result.Validate(now.Add(29*time.Second)))
 	if err := result.Validate(now.Add(31 * time.Second)); err == nil {
 		t.Fatal("expired canary result was accepted")
 	}
@@ -149,13 +139,9 @@ func TestObjectNamesRemainComponentAndGroupScoped(t *testing.T) {
 
 func TestGuardianWriterResourcesKeepIndependentProberAndComponentScopedRBAC(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/guardian/resources.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := declarativerelease.DecodeResourceSet(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(set.Items) != 14 {
 		t.Fatalf("resource count=%d", len(set.Items))
 	}
@@ -331,9 +317,7 @@ func TestLocalHealthCoversEveryDeclaredDaemonSetArtifact(t *testing.T) {
 		t.Fatalf("healthy component classified as %+v", health)
 	}
 	worker, err := client.AppsV1().DaemonSets("fugue-system").Get(context.Background(), "worker-b", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	worker.Status.NumberReady = 0
 	if _, err := client.AppsV1().DaemonSets("fugue-system").UpdateStatus(context.Background(), worker, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
@@ -411,14 +395,10 @@ func TestLocalHealthUsesPodTemplateLabelsForBroadDeploymentSelector(t *testing.T
 		if _, err := store.oneWorkloadHealth(context.Background(), release, target, "deployment", release.Workload.Name); err == nil {
 			t.Fatal("component health ignored non-terminal pod")
 		}
-		if err := client.CoreV1().Pods("fugue-system").Delete(context.Background(), "extra", metav1.DeleteOptions{}); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, client.CoreV1().Pods("fugue-system").Delete(context.Background(), "extra", metav1.DeleteOptions{}))
 	}
 	pod, err := client.CoreV1().Pods("fugue-system").Get(context.Background(), "api-1", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	pod.Status.ContainerStatuses[0].ImageID = ""
 	if _, err := client.CoreV1().Pods("fugue-system").UpdateStatus(context.Background(), pod, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)

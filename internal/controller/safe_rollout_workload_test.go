@@ -29,17 +29,13 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			svc := &Service{Store: st, Renderer: runtime.Renderer{StrictDrain: runtime.DefaultStrictDrainConfig()}}
 			app = svc.Renderer.PrepareApp(app)
 			release, err := st.CreateAppRelease(model.AppRelease{ID: "candidate", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&app.Spec)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			revision := safeRolloutCandidateRevision(release.ID)
 			options := runtime.RenderOptions{StrictDrain: svc.Renderer.StrictDrain, Revision: revision}
 			release.DeploymentName = runtime.RuntimeAppResourceNameWithOptions(app, options)
 			release.ServiceName = runtime.RuntimeAppServiceNameWithOptions(app, options)
 			release, err = st.UpdateAppRelease(release)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			objects := svc.Renderer.BuildManagedAppRevisionChildObjects(app, runtime.SchedulingConstraints{}, nil, nil, revision)
 			live := map[string]map[string]any{}
 			for _, o := range objects {
@@ -57,21 +53,13 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 				// A real API round trip omits empty lists and resource maps,
 				// unlike the map-only fake used by the other scenarios.
 				raw, err := json.Marshal(dep)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				var typed appsv1.Deployment
-				if err := json.Unmarshal(raw, &typed); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &typed))
 				raw, err = json.Marshal(typed)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				dep = nil
-				if err := json.Unmarshal(raw, &dep); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &dep))
 			case "omitted_zero_delay", "omitted_nonzero_delay":
 				for _, obj := range objects {
 					if obj["kind"] == "Deployment" {
@@ -156,18 +144,14 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			binding := state.Candidate.RevisionWorkload
 			if binding == nil || binding.OperationID != op.ID || binding.DeploymentUID != "deployment-uid" || binding.ServiceUID != "service-uid" || binding.BoundAt.IsZero() {
 				t.Fatalf("incomplete binding: %+v", binding)
 			}
 			aligned := svc.safeRolloutApplyCanonicalStableFields(context.Background(), app, state.Candidate, "aligned")
 			aligned, err = st.UpdateAppRelease(aligned)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if aligned.DeploymentName == binding.DeploymentName || !reflect.DeepEqual(aligned.RevisionWorkload, binding) {
 				t.Fatal("canonical alignment rewrote immutable revision")
 			}
@@ -190,9 +174,7 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			}
 			aligned.Status = model.AppReleaseStatusServing
 			aligned, err = st.UpdateAppRelease(aligned)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			priorReads := reads
 			if err := svc.reconcileServingReleaseCanonicalTargetIfReady(context.Background(), client, runtime.NamespaceForTenant(app.TenantID), changed); err != nil || reads != priorReads {
 				t.Fatal("mismatched reconciler should retain target without probing canonical", err)
@@ -206,13 +188,9 @@ func TestSafeRolloutBindsVerifiedRevisionAndPreservesCanonicalIdentity(t *testin
 			if preserved.SourceRef != aligned.SourceRef || preserved.ResolvedImageRef != aligned.ResolvedImageRef || preserved.RuntimeID != aligned.RuntimeID || !reflect.DeepEqual(preserved.SpecSnapshot, aligned.SpecSnapshot) {
 				t.Fatal("canonical alignment overwrote bound executable intent")
 			}
-			if err := svc.bindSafeRolloutWorkload(context.Background(), client, op, state, objects); err != nil {
-				t.Fatal("idempotent retry", err)
-			}
+			mustNoErr(t, svc.bindSafeRolloutWorkload(context.Background(), client, op, state, objects))
 			state.Candidate = aligned
-			if err := svc.verifyResumedSafeRolloutWorkload(context.Background(), client, op, state, objects); err != nil {
-				t.Fatal("resumed canonical verification", err)
-			}
+			mustNoErr(t, svc.verifyResumedSafeRolloutWorkload(context.Background(), client, op, state, objects))
 			if state.Candidate.DeploymentName != aligned.DeploymentName {
 				t.Fatal("resumed verification rewrote serving target")
 			}

@@ -10,17 +10,8 @@ func TestGeneratedEnvCreatedAndReused(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Generated Env")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Generated Env")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "nginx:1.27",
@@ -35,9 +26,7 @@ func TestGeneratedEnvCreatedAndReused(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	first := app.Spec.Env["APP_SECRET"]
 	if first == "" {
 		t.Fatal("expected generated APP_SECRET")
@@ -61,18 +50,14 @@ func TestGeneratedEnvCreatedAndReused(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil || op.DesiredSpec.Env["APP_SECRET"] != first {
 		t.Fatalf("expected deploy desired spec to reuse generated secret, got %+v", op.DesiredSpec)
 	}
 
 	deploySpec.Env = nil
 	updated, err := s.SyncObservedManagedAppBaseline(app.ID, deploySpec, nil)
-	if err != nil {
-		t.Fatalf("sync observed baseline: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := updated.Spec.Env["APP_SECRET"]; got != first {
 		t.Fatalf("expected baseline sync to reuse %q, got %q", first, got)
 	}

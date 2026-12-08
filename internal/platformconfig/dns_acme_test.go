@@ -12,9 +12,7 @@ func TestACMECompileAndExpiryKeepIntentImmutable(t *testing.T) {
 	request := CompileRequest{Intent: PlatformIntent{Generation: "acme", ACMEChallenges: []ACMEChallengeIntent{{ID: "one", Zone: "example", Hostname: "_acme-challenge.example", Value: "first", TTL: 60, ExpiresAt: now.Add(30 * time.Second)}, {ID: "two", Zone: "example", Hostname: "_acme-challenge.example", Value: "second", TTL: 60, ExpiresAt: now.Add(time.Minute)}}}, Policy: PolicySnapshot{Generation: "policy"}, RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &now}}
 	before, _ := json.Marshal(request)
 	first, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	after, _ := json.Marshal(request)
 	if string(before) != string(after) {
 		t.Fatal("mutated intent")
@@ -22,9 +20,7 @@ func TestACMECompileAndExpiryKeepIntentImmutable(t *testing.T) {
 	decode := func(result CompileResult) []DNSIntent {
 		raw, _ := json.Marshal(result.DNSArtifact.Content["records"])
 		var out []DNSIntent
-		if err := json.Unmarshal(raw, &out); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &out))
 		return out
 	}
 	records := decode(first)
@@ -39,9 +35,7 @@ func TestACMECompileAndExpiryKeepIntentImmutable(t *testing.T) {
 	later := now.Add(30 * time.Second)
 	request.RuntimeSnapshot.CapturedAt = &later
 	second, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	records = decode(second)
 	if len(records) != 1 || len(records[0].Values) != 1 || records[0].Values[0] != "second" {
 		t.Fatal("expired challenge retained")
@@ -60,9 +54,7 @@ func TestACMEPermanentTXTAndMultipleOwners(t *testing.T) {
 	permanent := DNSIntent{Hostname: "_acme-challenge.example", Type: "TXT", Values: []string{"permanent"}, TTL: 60}
 	challenges := []ACMEChallengeIntent{{ID: "a", Zone: "example", Hostname: permanent.Hostname, Value: "permanent", TTL: 30, ExpiresAt: now.Add(10 * time.Second)}, {ID: "b", Zone: "example", Hostname: permanent.Hostname, Value: "shared", TTL: 30, ExpiresAt: now.Add(10 * time.Second)}, {ID: "c", Zone: "example", Hostname: permanent.Hostname, Value: "shared", TTL: 30, ExpiresAt: now.Add(20 * time.Second)}}
 	got, err := CompileACMEChallenges([]DNSIntent{permanent}, challenges, &now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, expires := got[0].ValueExpirations["permanent"]; expires {
 		t.Fatal("permanent TXT acquired expiration")
 	}

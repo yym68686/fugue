@@ -25,9 +25,7 @@ func TestPhysicalOrderCompilesExactConfiguredOrder(t *testing.T) {
 	request := physicalOrderFixture()
 	before, _ := json.Marshal(request)
 	compiled, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	record := compiledQueryViews(t, compiled)[0].Records[0]
 	if !reflect.DeepEqual(record.AnswerPolicy.PhysicalOrder, request.Policy.DNSAnswerRules[0].PhysicalOrder) || record.AnswerPolicy.PhysicalSelection != nil {
 		t.Fatal("order changed or invented measurement evidence", record)

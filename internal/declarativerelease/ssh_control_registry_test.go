@@ -9,13 +9,9 @@ import (
 
 func TestSSHControlEnrollmentDoesNotGrantServingMutationAuthority(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/ssh-control/resources.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	resources, err := DecodeResourceSet(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	foundObserver, foundDeployment := false, false
 	for _, item := range resources.Items {
 		switch stringField(item, "kind") {

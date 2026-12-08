@@ -19,38 +19,26 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
 	ctx := context.Background()
-	tenant, err := s.CreateTenant("Import handoff")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "Import handoff")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores: 500, MemoryMebibytes: 2048, StorageGibibytes: 60,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.CreateProject(tenant.ID, "import", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "import", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "import", "", model.AppSpec{
 		Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
 		Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "secret"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	upload, err := s.CreateSourceUpload(tenant.ID, "dump.sql", "application/sql", []byte("select 1;"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := model.AppDatabaseImportJob{
 		AppID: app.ID, TenantID: tenant.ID, SourceUploadID: upload.ID,
 		Format: model.AppDatabaseImportFormatSQL, Status: model.OperationStatusPending,
 	}
 	job, err := s.CreateAppDatabaseImportJob(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	expire := func() {
 		t.Helper()
 		if _, err := s.db.ExecContext(ctx, `UPDATE fugue_meta SET updated_at=clock_timestamp()-interval '61 seconds' WHERE key=$1`, appDatabaseImportAttemptPrefix+job.ID); err != nil {
@@ -65,22 +53,16 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "standby"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("standby claim returned %v", err)
 	}
-	if err := s.SetTenantAccessHold(ctx, tenant.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, true))
 	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, job.ID, "held"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("held tenant's selected job could be claimed: %v", err)
 	}
-	if err := s.SetTenantAccessHold(ctx, tenant.ID, false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, false))
 	if _, err := s.ClaimAppDatabaseImportAttempt(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1"); err != nil {
 		t.Fatal(err)
 	}
 	sibling, err := s.CreateAppDatabaseImportJob(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if pending, err := s.ListPendingAppDatabaseImportJobs(1); err != nil || len(pending) != 0 {
 		t.Fatalf("pending jobs while the same app is importing = %+v, %v", pending, err)
 	}
@@ -91,9 +73,7 @@ func testPostgresAppDatabaseImportHandoff(t *testing.T, completeWithError bool) 
 		t.Fatalf("busy transfer returned %v, %v", transferred, err)
 	}
 	expire()
-	if err := s.RecoverExpiredAppDatabaseImportAttempts(ctx, AppDatabaseImportAPIWriter, 5); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RecoverExpiredAppDatabaseImportAttempts(ctx, AppDatabaseImportAPIWriter, 5))
 	if recovered, err := s.GetAppDatabaseImportJob(app.ID, job.ID); err != nil || recovered.Status != model.OperationStatusPending {
 		t.Fatalf("preparation recovery returned %+v, %v", recovered, err)
 	}
@@ -154,31 +134,21 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 	if err := s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportAPIWriter, job.ID, "api-1"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("old API attempt reached SQL: %v", err)
 	}
-	if err := s.SetTenantAccessHold(ctx, tenant.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, true))
 	if err := s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("tenant held since claim reached SQL: %v", err)
 	}
-	if err := s.SetTenantAccessHold(ctx, tenant.ID, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SetTenantAccessHold(ctx, tenant.ID, false))
+	mustNoErr(t, s.BeginAppDatabaseImportEffect(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1"))
 	otherApp, err := s.CreateApp(tenant.ID, project.ID, "other-import", "", model.AppSpec{
 		Image: "ghcr.io/example/demo:latest", Replicas: 1, RuntimeID: "runtime_managed_shared",
 		Postgres: &model.AppPostgresSpec{Database: "other", User: "demo", Password: "secret"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	unrelated := request
 	unrelated.AppID = otherApp.ID
 	other, err := s.CreateAppDatabaseImportJob(unrelated)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	wantLogs := 1
 	if completeWithError {
 		if _, err := s.CompleteAppDatabaseImportAttempt(ctx, AppDatabaseImportWorkerWriter, job.ID, "worker-1",
@@ -188,9 +158,7 @@ SET spec_json=jsonb_set(spec_json,'{postgres,suspended}',$2::jsonb) WHERE id=$1`
 		wantLogs++
 	} else {
 		expire()
-		if err := s.RecoverExpiredAppDatabaseImportAttempts(ctx, AppDatabaseImportWorkerWriter, 5); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.RecoverExpiredAppDatabaseImportAttempts(ctx, AppDatabaseImportWorkerWriter, 5))
 	}
 	lost, err := s.GetAppDatabaseImportJob(app.ID, job.ID)
 	if err != nil || lost.Status != model.OperationStatusFailed || lost.ErrorMessage != AppDatabaseImportAmbiguousMessage ||

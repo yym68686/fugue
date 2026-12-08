@@ -63,9 +63,7 @@ func publicationPreparationFixture(t *testing.T, mode string) (*Store, *archiveT
 		c.ArtifactID, c.ReleaseID = "", first.ID
 	}
 	plan, err := s.planPublicationInputPreparation(t.Context(), c, backend)
-	if err != nil {
-		t.Fatal("cold ordinary publication plan", err)
-	}
+	mustNoErr(t, err)
 	return s, objects, plan, first
 }
 
@@ -102,15 +100,11 @@ func TestPublicationPreparationPostgresColdRestoreConfirmAndFreshBusinessMutatio
 				t.Fatal("trusted confirmation", confirmed, err)
 			}
 			db, err := openPostgresDatabase(s.databaseURL)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			fresh := &Store{db: db, databaseURL: s.databaseURL}
 			fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
-			if err := invoke(fresh); err != nil {
-				t.Fatal("fresh business transaction without old chunks or GET", err)
-			}
+			mustNoErr(t, invoke(fresh))
 		})
 	}
 }
@@ -166,9 +160,7 @@ func TestPublicationPreparationPostgresTicketBindsRequestPurposeAndBudgets(t *te
 		t.Run(change, func(t *testing.T) {
 			raw, _ := json.Marshal(plan.Ticket)
 			var ticket PublicationInputPreparationTicket
-			if err := json.Unmarshal(raw, &ticket); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &ticket))
 			switch change {
 			case "request":
 				ticket.Contract.Request.ReleaseChannel = "full"
@@ -193,9 +185,7 @@ func TestPublicationPreparationPostgresTicketBindsRequestPurposeAndBudgets(t *te
 	}
 	signing := s.platformArtifactTrust.Snapshot()
 	taskKey, err := signing.PreparationVerificationKey(artifacttrust.TaskPreparation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	publicationKey, err := signing.PreparationVerificationKey(artifacttrust.PublicationPreparation)
 	if err != nil || taskKey == publicationKey {
 		t.Fatal("task signing domain reused", err)

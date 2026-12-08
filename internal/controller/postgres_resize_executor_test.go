@@ -35,9 +35,7 @@ func TestExecuteManagedPostgresResizeStagesConvergesOrderedStagesWithoutRestart(
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if err != nil {
-		t.Fatalf("execute resize stages: %v", err)
-	}
+	mustNoErr(t, err)
 	if fixture.patchCalls != 2 {
 		t.Fatalf("patch calls = %d, want one limit and one request stage", fixture.patchCalls)
 	}
@@ -82,9 +80,7 @@ func TestExecuteManagedPostgresResizeStagesConvergesMixedDirectionsInSafeOrder(t
 	final, err := executeManagedPostgresResizeStages(
 		context.Background(), target, gates, 5*time.Second, time.Millisecond, fixture.hooks(),
 	)
-	if err != nil {
-		t.Fatalf("execute mixed-direction resize: %v", err)
-	}
+	mustNoErr(t, err)
 	wantStages := "limit_upscale,request_upscale,request_downscale,limit_downscale"
 	if got := strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","); got != wantStages {
 		t.Fatalf("applied stages = %q, want %q", got, wantStages)
@@ -142,9 +138,7 @@ func TestExecuteManagedPostgresResizeStagesReportsDeferredThenConverges(t *testi
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if err != nil {
-		t.Fatalf("execute deferred resize: %v", err)
-	}
+	mustNoErr(t, err)
 	if final.Observation.ActualResources == nil || final.Observation.ActualResources.Requests["cpu"] != "150m" {
 		t.Fatalf("deferred resize did not converge: %+v", final.Observation.ActualResources)
 	}
@@ -243,9 +237,7 @@ func TestExecuteManagedPostgresResizeStagesRetriesConclusivePatchConflict(t *tes
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if err != nil {
-		t.Fatalf("execute resize after resourceVersion conflict: %v", err)
-	}
+	mustNoErr(t, err)
 	if fixture.patchCalls != 2 {
 		t.Fatalf("patch calls = %d, want one rejected conflict and one accepted resize", fixture.patchCalls)
 	}
@@ -325,9 +317,7 @@ func TestExecuteManagedPostgresResizeStagesNoopNeverPatches(t *testing.T) {
 		time.Millisecond,
 		fixture.hooks(),
 	)
-	if err != nil {
-		t.Fatalf("execute no-op resize: %v", err)
-	}
+	mustNoErr(t, err)
 	if fixture.patchCalls != 0 || fixture.probeCalls != 1 {
 		t.Fatalf("no-op calls: patches=%d probes=%d", fixture.patchCalls, fixture.probeCalls)
 	}
@@ -524,9 +514,7 @@ func TestExecuteManagedPostgresResizeFromUnlimitedCPU(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if got := strings.Join(fixture.eventStageNames(model.OperationEvidenceTypePostgresResizeApplying), ","); got != "limit_upscale,request_upscale,limit_downscale" {
 				t.Fatalf("unsafe stage ordering: %s", got)
 			}
@@ -543,15 +531,11 @@ func TestExecuteManagedPostgresResizePreservesUnlimitedCPU(t *testing.T) {
 	delete(fixture.snapshot.Observation.DesiredResources.Limits, "cpu")
 	delete(fixture.snapshot.Observation.ActualResources.Limits, "cpu")
 	target, err := managedPostgresKubeResources(model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1280, MemoryLimitMebibytes: 1792})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	final, err := executeManagedPostgresResizeStages(context.Background(), target,
 		config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestUpscaleEnabled: true, MemoryLimitUpscaleEnabled: true},
 		5*time.Second, time.Millisecond, fixture.hooks())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, present := final.Observation.DesiredResources.Limits["cpu"]; present {
 		t.Fatal("memory resize introduced an unsolicited CPU limit")
 	}

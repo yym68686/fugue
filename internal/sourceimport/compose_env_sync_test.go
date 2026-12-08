@@ -10,15 +10,9 @@ import (
 
 func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "apps", "api"), 0o755); err != nil {
-		t.Fatalf("mkdir api dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write root Dockerfile: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "apps", "api", "Dockerfile"), []byte("FROM scratch\nEXPOSE 8000\n"), 0o644); err != nil {
-		t.Fatalf("write api Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "apps", "api"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "apps", "api", "Dockerfile"), []byte("FROM scratch\nEXPOSE 8000\n"), 0o644))
 	compose := `services:
   worker:
     build: .
@@ -44,14 +38,10 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
   db:
     image: postgres:17.6-alpine
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644); err != nil {
-		t.Fatalf("write compose file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
 
 	topology, err := inspectImportableTopologyFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
-	if err != nil {
-		t.Fatalf("inspect importable topology: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appHosts := map[string]string{
 		"api":    "demo-api",
@@ -67,9 +57,7 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 	}
 
 	workerSuggestion, err := suggestComposeServiceEnvForTopology(topology, "worker", appHosts, nil, managedPostgresByOwner, nil)
-	if err != nil {
-		t.Fatalf("suggest worker env: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := workerSuggestion.Env["API_BASE_URL"]; got != "http://demo-api:8000/v1" {
 		t.Fatalf("expected worker API_BASE_URL rewrite, got %q", got)
 	}
@@ -81,9 +69,7 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 	}
 
 	apiSuggestion, err := suggestComposeServiceEnvForTopology(topology, "api", appHosts, nil, managedPostgresByOwner, nil)
-	if err != nil {
-		t.Fatalf("suggest api env: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := apiSuggestion.Env["DB_HOST"]; got != "demo-api-postgres" {
 		t.Fatalf("expected api DB_HOST rewrite, got %q", got)
 	}
@@ -105,9 +91,7 @@ func TestSuggestComposeServiceEnvRewritesCurrentTopologyHosts(t *testing.T) {
 	if got := apiSuggestion.Env["DATABASE_URL"]; got != "postgresql://demo:secret-pass@demo-api-postgres:5432/demo" {
 		t.Fatalf("expected api DATABASE_URL managed postgres rewrite, got %q", got)
 	}
-	if err := ValidateNoMissingRequiredComposeEnv("api", apiSuggestion.Env); err != nil {
-		t.Fatalf("expected managed postgres rewrite to satisfy required DATABASE_PASSWORD: %v", err)
-	}
+	mustNoErr(t, ValidateNoMissingRequiredComposeEnv("api", apiSuggestion.Env))
 }
 
 func TestValidateNoMissingRequiredComposeEnvRejectsUnresolvedRequiredValue(t *testing.T) {
@@ -144,9 +128,7 @@ func TestManagedPostgresRewritesRequiredInterpolationCredentials(t *testing.T) {
 	if got["DATABASE_URL"] != "postgres://demo:generated-password@demo-postgres:5432/demo" {
 		t.Fatalf("expected required compose interpolation credentials to be rewritten, got %q", got["DATABASE_URL"])
 	}
-	if err := ValidateNoMissingRequiredComposeEnv("api", got); err != nil {
-		t.Fatalf("expected managed postgres credentials to satisfy required interpolation: %v", err)
-	}
+	mustNoErr(t, ValidateNoMissingRequiredComposeEnv("api", got))
 }
 
 func TestValidateNoMissingRequiredComposeEnvRejectsEmbeddedRequiredValue(t *testing.T) {

@@ -12,26 +12,15 @@ import (
 
 func TestImageCandidateOperationsPostgresPreservesRepresentativesAndNull(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "images", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "images", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "images", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: cloneAppSpec(&app.Spec), DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/app:v1"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tx, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	for i := 0; i < 20; i++ {
 		duplicate := cloneOperation(parent)
@@ -44,23 +33,17 @@ FROM fugue_operations o WHERE id=$1`, parent.ID, duplicate.ID, duplicate.Created
 			t.Fatal(err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	// Preserve JSON null and legacy unwrapped source objects in the same scan.
 	if _, err := s.db.Exec(`UPDATE fugue_operations SET desired_source_json='null'::jsonb WHERE id=$1`, parent.ID); err != nil {
 		t.Fatal(err)
 	}
 	all, err := s.ListImageOperationsByApps(tenant.ID, false, []string{app.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	sort.Slice(all[app.ID], func(i, j int) bool { return all[app.ID][i].CreatedAt.Before(all[app.ID][j].CreatedAt) })
 	want := CompactImageCandidateOperations(all[app.ID])
 	got, err := s.ListImageCandidateOperationsByApps(tenant.ID, false, []string{app.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(got[app.ID], want) {
 		t.Fatalf("wrong SQL candidate projection: got=%+v want=%+v", got[app.ID], want)
 	}
@@ -93,16 +76,12 @@ FROM fugue_operations o WHERE id=$1`, parent.ID, duplicate.ID, duplicate.Created
 		t.Fatalf("legacy update did not refresh both references: %q %q %v", image, source, err)
 	}
 	rollback, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := rollback.Exec(`UPDATE fugue_operations SET desired_source_json=NULL WHERE id=$1`, parent.ID); err != nil {
 		_ = rollback.Rollback()
 		t.Fatal(err)
 	}
-	if err := rollback.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, rollback.Rollback())
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_image_candidate_operations WHERE operation_id=$1`, parent.ID).Scan(&count); err != nil || count != 1 {
 		t.Fatalf("rolled-back write changed the projection: %d %v", count, err)
 	}

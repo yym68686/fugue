@@ -50,14 +50,10 @@ func TestDNSForwardPermutationExecutesSuccessorWithoutRebindingOrBorrowingRecove
 	}
 	// A valid new selector cannot bypass the signed recovery count/span gate.
 	var next dnsServingPayload
-	if err := json.Unmarshal(after, &next); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(after, &next))
 	next.Queries[0].Records[0].AnswerPolicy.Availability = &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 	state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: bridge.candidate}, next, "route", "dns-a", "edge-group-a", facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	old.transition.state = state
 	query := new(dns.Msg)
 	query.SetQuestion(dns.Fqdn(old.payload.Plan.Records[0].Hostname), dns.TypeA)
@@ -76,9 +72,7 @@ func assertDNSForwardOrderAnswer(t *testing.T, old *dnsServingState, bridge *dns
 	build := func(observations []dnsReadinessFact) *dnsServingState {
 		t.Helper()
 		state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", "dns-a", "edge-group-a", observations, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return state
 	}
 	old.transition = &dnsRecordTransition{state: build(facts), hosts: hosts}

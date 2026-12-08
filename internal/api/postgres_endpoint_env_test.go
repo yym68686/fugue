@@ -32,9 +32,7 @@ func TestQueryAppDatabaseUsesRestoredStableEndpoint(t *testing.T) {
 	requested.RuntimeID, requested.StorageClassName = next.RuntimeID, next.StorageClassName
 	desired.Postgres = &requested
 	op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: storagerecovery.OperationType, TargetRuntimeID: next.RuntimeID, DesiredSpec: &desired})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, claimed, err := s.TryClaimPendingOperation(op.ID); err != nil || !claimed {
 		t.Fatal("recovery operation not claimed", err)
 	}
@@ -42,9 +40,7 @@ func TestQueryAppDatabaseUsesRestoredStableEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	host := "original-db." + runtime.NamespaceForTenant(app.TenantID) + ".svc.cluster.local"
 	server.openAppDatabase = func(driver, dsn string) (*sql.DB, error) {
@@ -56,11 +52,6 @@ func TestQueryAppDatabaseUsesRestoredStableEndpoint(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectQuery("select 1").WillReturnRows(sqlmock.NewRows([]string{"one"}).AddRow(1))
 	mock.ExpectCommit()
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": "select 1"})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("database query status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/database/query", apiKey, map[string]any{"sql": "select 1"}, http.StatusOK)
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

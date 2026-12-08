@@ -64,9 +64,7 @@ func TestProducedHostedDNSDeclarationRestoreReachesLockedAdmission(t *testing.T)
 	encode := func(v any) string {
 		t.Helper()
 		b, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return string(b)
 	}
 	metadata := map[string]string{

@@ -10,27 +10,15 @@ import (
 
 func TestVerifiedReplicaRestoresLostImageWithoutResurrectingRetirement(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("image-recovery")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "image-recovery")
 	im, err := st.UpsertImage(model.Image{TenantID: tenant.ID, AppID: "app_fixture", ImageRef: "registry.example/demo:v1", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleLost, RequiredReplicaCount: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	lease := now.Add(time.Hour)
 	_, err = st.UpsertImageReplica(model.ImageReplica{ImageID: im.ID, TenantID: im.TenantID, Digest: im.CanonicalDigest, RuntimeID: "runtime_fixture", ClusterNodeName: "worker", CacheEndpoint: "http://worker:5000", Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: &lease})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: st}
-	if err := svc.ensureImageReplicaPolicyWithEligibility(context.Background(), im, imageReplicationEligibility{}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.ensureImageReplicaPolicyWithEligibility(context.Background(), im, imageReplicationEligibility{}))
 	got, err := st.GetImage(im.ID, "", true)
 	if err != nil || got.LifecycleState != model.ImageLifecycleAvailable {
 		t.Fatal("fresh verification did not restore available image", got.LifecycleState, err)

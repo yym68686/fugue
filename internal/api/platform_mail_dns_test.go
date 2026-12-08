@@ -21,9 +21,7 @@ func mailDNSFixture() store.RouteBusinessSnapshot {
 func TestAppMailDNSCoexistsWithWebAndPreservesManualRecords(t *testing.T) {
 	b := mailDNSFixture()
 	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{DNS: []platformconfig.DNSIntent{{Hostname: b.AppMailBindings[0].Hostname, Type: "A", Values: []string{"192.0.2.10"}, TTL: 60}, {Hostname: b.AppMailBindings[0].Hostname, Type: "TXT", Values: []string{"manual-verification=keep"}, TTL: 900}}}}
-	if err := projectAppMailDNS(&r, b, "apps.example.test"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectAppMailDNS(&r, b, "apps.example.test"))
 	if len(r.Intent.DNS) != 4 || len(r.Issues) != 0 {
 		t.Fatal("mail/Web merge", r.Intent.DNS, r.Issues)
 	}
@@ -32,9 +30,7 @@ func TestAppMailDNSCoexistsWithWebAndPreservesManualRecords(t *testing.T) {
 			t.Fatal("manual TXT replaced", v)
 		}
 	}
-	if err := platformconfig.ValidateDNSIntents(r.Intent.DNS); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, platformconfig.ValidateDNSIntents(r.Intent.DNS))
 	if err := projectAppMailDNS(&r, b, "apps.example.test"); err != nil || len(r.Intent.DNS) != 4 {
 		t.Fatal("not idempotent", err)
 	}
@@ -65,9 +61,7 @@ func TestAppMailDNSDoesNotReplaceManualMXOrSPF(t *testing.T) {
 	b := mailDNSFixture()
 	host := b.AppMailBindings[0].Hostname
 	r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{DNS: []platformconfig.DNSIntent{{Hostname: host, Type: "MX", Values: []string{"20 user-mx.example.test."}, TTL: 900}, {Hostname: host, Type: "TXT", Values: []string{"v=spf1 include:manual.example.test -all"}, TTL: 900}}}}
-	if err := projectAppMailDNS(&r, b, "apps.example.test"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectAppMailDNS(&r, b, "apps.example.test"))
 	if len(r.Issues) != 2 {
 		t.Fatal("conflicts unreported", r.Issues)
 	}
@@ -128,9 +122,7 @@ func TestMailRelayDNSIsSpecificToExactActiveApplication(t *testing.T) {
 		"unbound": {{Name: "relay._domainkey", Type: "TXT", Values: []string{"v=DKIM1; p=unbound-public-key"}, TTL: 300}},
 	}
 	r := platformIntentProjectionResponse{}
-	if err := projectAppMailDNS(&r, b, "apps.example.test"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectAppMailDNS(&r, b, "apps.example.test"))
 	count := 0
 	for _, record := range r.Intent.DNS {
 		if strings.Contains(record.Hostname, "_domainkey") {
@@ -161,9 +153,7 @@ func TestMailRelayDNSIsSpecificToExactActiveApplication(t *testing.T) {
 				changed.Apps[0].TenantID = "new-tenant"
 			}
 			r := platformIntentProjectionResponse{}
-			if err := projectAppMailDNS(&r, changed, "apps.example.test"); err != nil {
-				t.Fatal("project application DNS", err)
-			}
+			mustNoErr(t, projectAppMailDNS(&r, changed, "apps.example.test"))
 			for _, record := range r.Intent.DNS {
 				if record.AppID != "other" || record.TenantID != "peer-tenant" {
 					t.Fatal("ineligible application retained mail DNS", record)

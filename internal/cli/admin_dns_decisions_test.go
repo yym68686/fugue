@@ -23,15 +23,11 @@ func cliDNSDecisionFixture(t *testing.T) dnsserver.DNSDecisionReceipt {
 	query := new(dns.Msg)
 	query.SetQuestion("outside.test.", dns.TypeA)
 	wire, err := query.Pack()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	input, err := json.Marshal(map[string]any{"version": dnsserver.DNSDecisionSchema, "query": wire, "stages": []any{map[string]any{
 		"query_at": now, "applied_at": now, "max_stale_seconds": 3600, "authorities": []any{}, "entries": []any{}, "selections": []any{},
 	}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt := dnsserver.DNSDecisionReceipt{Schema: dnsserver.DNSDecisionSchema, DecisionID: "test-1", ProcessID: "test", NodeID: "dns-test", ObservedAt: now,
 		Hostname: "outside.test", QType: dns.TypeA, QueryID: query.Id, RCode: dns.RcodeRefused,
 		AnswerPublication: &dnsserver.DNSDecisionPublication{},
@@ -75,9 +71,7 @@ func TestAdminDNSDecisionsReplayIsOffline(t *testing.T) {
 	for _, value := range []any{receipt, map[string]any{"snapshot": map[string]any{"receipts": []dnsserver.DNSDecisionReceipt{receipt}}}} {
 		raw, _ := json.Marshal(value)
 		filename := filepath.Join(t.TempDir(), "receipt.json")
-		if err := os.WriteFile(filename, raw, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filename, raw, 0600))
 		var stdout, stderr bytes.Buffer
 		err := runWithStreams([]string{"--base-url", server.URL, "--token", "invalid", "admin", "dns", "decisions", "replay", filename}, &stdout, &stderr)
 		if err != nil || calls.Load() != 0 || !bytes.Contains(stdout.Bytes(), []byte(`"matched": true`)) {

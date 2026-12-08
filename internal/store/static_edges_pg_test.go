@@ -19,9 +19,7 @@ func TestStaticEdgeRegistrationPostgresLifecycle(t *testing.T) {
 		t.Skip("dedicated PostgreSQL database not configured")
 	}
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	var count int
 	if err := db.QueryRow(`SELECT count(*) FROM pg_tables WHERE schemaname=current_schema()`).Scan(&count); err != nil || count != 0 {
@@ -50,9 +48,7 @@ func TestStaticEdgeRegistrationPostgresLifecycle(t *testing.T) {
 		t.Fatalf("cross-tenant project accepted: %v", err)
 	}
 	created, err := s.CreateStaticEdgeRegistration(in)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	duplicate := in
 	duplicate.Name, duplicate.EdgeID = "sample", "edge-two"
 	if _, err := s.CreateStaticEdgeRegistration(duplicate); !errors.Is(err, ErrConflict) {

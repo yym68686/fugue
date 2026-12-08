@@ -23,20 +23,14 @@ func TestProjectRouteArtifactCacheOwnsResultAndRevalidatesMutation(t *testing.T)
 			Scope:      "global",
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	artifact := compiled.RouteArtifact
 	artifact.CreatedAt = time.Date(2026, 12, 7, 1, 2, 3, 0, time.UTC)
 
 	first, err := ProjectRouteArtifact(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	second, err := ProjectRouteArtifact(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(first, second) {
 		t.Fatal("cached route projection differed from uncached result")
 	}
@@ -44,9 +38,7 @@ func TestProjectRouteArtifactCacheOwnsResultAndRevalidatesMutation(t *testing.T)
 	// Mutating the returned snapshot must not poison the cache.
 	first.Routes[0].Hostname = "mutated.example.test"
 	third, err := ProjectRouteArtifact(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if third.Routes[0].Hostname != "a.example.test" {
 		t.Fatalf("caller mutation poisoned route projection cache: got %q", third.Routes[0].Hostname)
 	}
@@ -55,9 +47,7 @@ func TestProjectRouteArtifactCacheOwnsResultAndRevalidatesMutation(t *testing.T)
 	routes := artifact.Content["routes"].([]any)
 	routes[0].(map[string]any)["hostname"] = "changed.example.test"
 	fourth, err := ProjectRouteArtifact(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if fourth.Routes[0].Hostname != "b.example.test" || fourth.Routes[1].Hostname != "changed.example.test" {
 		t.Fatalf("input mutation returned stale projection: %+v", fourth.Routes)
 	}

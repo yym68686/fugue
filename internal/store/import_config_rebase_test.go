@@ -10,33 +10,20 @@ import (
 
 func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("configuration isolation")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "site", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "configuration isolation")
+	project := mustCreateProject(t, s, tenant.ID, "site", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "site", "", model.AppSpec{
 		Image: "registry.example/site:old", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 		Env: map[string]string{"EDIT": "before", "REMOVE": "before", "KEEP": "before"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	requested := *cloneAppSpec(&app.Spec)
 	requested.Env["BUILD_SETTING"] = "requested"
 	parent, err := s.CreateOperation(model.Operation{
 		TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &requested,
 		DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/site:new"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if parent.ConfigBaseSpec == nil || !reflect.DeepEqual(*parent.ConfigBaseSpec, app.Spec) {
 		t.Fatal("import did not capture its acceptance-time config")
 	}
@@ -46,9 +33,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 	delete(changed.Env, "REMOVE")
 	changed.Replicas = 2
 	configOp, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &changed})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperation(configOp.ID, "", "configuration recovered"); err != nil {
 		t.Fatal(err)
 	}
@@ -59,9 +44,7 @@ func TestImportDeployPreservesInterveningConfiguration(t *testing.T) {
 		TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &built,
 		DesiredSource: parent.DesiredSource,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	wantEnv := map[string]string{"EDIT": "after", "NEW": "after", "KEEP": "before", "BUILD_SETTING": "requested"}
 	if !reflect.DeepEqual(deploy.DesiredSpec.Env, wantEnv) || deploy.DesiredSpec.Replicas != 2 || deploy.DesiredSpec.Image != built.Image || deploy.DesiredSpec.RestartToken != "restart_new" {
 		t.Fatalf("build reverted current configuration: %+v", deploy.DesiredSpec)
@@ -89,9 +72,7 @@ func TestImportConfigRebaseNestedDeletionAndImmutableInputs(t *testing.T) {
 	current.Resources.CPUMilliCores = 200
 	current.Env = nil
 	op := model.Operation{Type: model.OperationTypeDeploy, DesiredSpec: &desired}
-	if err := rebaseImportDeployConfiguration(&op, model.App{Spec: current}, &base); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, rebaseImportDeployConfiguration(&op, model.App{Spec: current}, &base))
 	if op.DesiredSpec.Env != nil || op.DesiredSpec.Resources.CPUMilliCores != 200 || op.DesiredSpec.Resources.MemoryMebibytes != 256 || op.DesiredSpec.Image != "new" {
 		t.Fatalf("wrong nested rebase: %+v", op.DesiredSpec)
 	}
@@ -103,18 +84,11 @@ func TestImportConfigRebaseNestedDeletionAndImmutableInputs(t *testing.T) {
 func TestImportConfigurationBaselinePostgres(t *testing.T) {
 	s := billingBatchPGStore(t)
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "config", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "config", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "config", "", model.AppSpec{Image: "registry.example/config:old", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Env: map[string]string{"CONFIG": "old"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: cloneAppSpec(&app.Spec), DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/config:new"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent, err = s.GetOperation(parent.ID)
 	if err != nil || parent.ConfigBaseSpec == nil || parent.ConfigBaseSpec.Env["CONFIG"] != "old" {
 		t.Fatalf("missing persisted acceptance baseline: %v", err)
@@ -128,9 +102,7 @@ func TestImportConfigurationBaselinePostgres(t *testing.T) {
 	built := *cloneAppSpec(parent.DesiredSpec)
 	built.Image = "registry.example/config:new"
 	deploy, err := s.CreateDeployOperationAfterImport(parent.ID, model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &built})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	deploy, err = s.GetOperation(deploy.ID)
 	if err != nil || deploy.DesiredSpec.Env["CONFIG"] != "recovered" || deploy.DesiredSpec.Image != built.Image {
 		t.Fatalf("stale persisted deployment: %+v %v", deploy.DesiredSpec, err)
@@ -153,9 +125,6 @@ func TestImportConfigurationBaselinePostgres(t *testing.T) {
 
 func TestQueuedBuildDeployRebasesAfterScaleAndEnvironmentComplete(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	testQueuedBuildRebase(t, s)
 }
 
@@ -165,57 +134,37 @@ func TestQueuedBuildDeployRebasesPostgres(t *testing.T) {
 
 func testQueuedBuildRebase(t *testing.T, s *Store) {
 	t.Helper()
-	tenant, err := s.CreateTenant(model.NewID("queued_build_merge"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "queued", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, model.NewID("queued_build_merge"))
+	project := mustCreateProject(t, s, tenant.ID, "queued", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "queued", "", model.AppSpec{Image: "registry.example/app:old", RuntimeID: model.DefaultManagedRuntimeID, Ports: []int{8080}, Replicas: 1, Env: map[string]string{"EDIT": "old", "REMOVE": "old"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: cloneAppSpec(&app.Spec), DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/app:new"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	built := cloneAppSpec(&app.Spec)
 	built.Image = "registry.example/app:new"
 	deploy, err := s.CreateDeployOperationAfterImport(parent.ID, model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: built, DesiredSource: parent.DesiredSource})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if deploy.ConfigBaseSpec == nil {
 		t.Fatal("queued deployment lost configuration baseline")
 	}
 	replicas := 2
 	scale, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &replicas})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.CompleteManagedOperation(scale.ID, "", "scaled"); err != nil {
 		t.Fatal(err)
 	}
 	live, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edited := cloneAppSpec(&live.Spec)
 	edited.Env["EDIT"] = "new"
 	delete(edited.Env, "REMOVE")
 	edit, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: edited})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.CompleteManagedOperation(edit.ID, "", "edited"); err != nil {
 		t.Fatal(err)
 	}
 	merged, err := s.RebaseDeployOperationForExecution(deploy.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if merged.DesiredSpec.Replicas != 2 || merged.DesiredSpec.Env["EDIT"] != "new" || merged.DesiredSpec.Env["REMOVE"] != "" || merged.DesiredSpec.Image != built.Image {
 		t.Fatalf("queued artifact reverted config: %+v", merged.DesiredSpec)
 	}

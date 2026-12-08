@@ -55,9 +55,7 @@ func TestLokiExporterKeepsOversizedEventsWithinServerLimitWithoutLosingContent(t
 			defer server.Close()
 			exporter := LokiExporter{Client: server.Client(), PushURL: server.URL}
 			for range 2 { // Retries must produce identical timestamps, IDs and fragments.
-				if err := exporter.Export(context.Background(), []Event{oversized, ordinary}); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, exporter.Export(context.Background(), []Event{oversized, ordinary}))
 			}
 			if len(received) != 2 || !reflect.DeepEqual(received[0], received[1]) {
 				t.Fatal("export must be deterministic on retry")
@@ -96,9 +94,7 @@ func TestLokiLogLinesExactByteBoundary(t *testing.T) {
 	for _, size := range []int{262143, 262144, 262145} {
 		event.Message = strings.Repeat("x", size-len(line)+1)
 		lines, err := lokiLogLines(event)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if (len(lines) == 1) != (size <= 262144) {
 			t.Fatalf("unexpected chunk count at %d bytes: %d", size, len(lines))
 		}

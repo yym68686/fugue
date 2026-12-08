@@ -70,9 +70,7 @@ func TestSelectManagedSharedAppNodePreservesReadyNodeAbovePlacementBudget(t *tes
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
 	svc := &Service{newKubeClient: func(string) (*kubeClient, error) { return client, nil }}
 	nodeName, found, err := svc.selectManagedSharedAppNode(context.Background(), app, selector)
-	if err != nil {
-		t.Fatalf("select shared app node: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found || nodeName != "node-a" {
 		t.Fatalf("expected serving node-a to remain pinned, got node=%q found=%t", nodeName, found)
 	}
@@ -96,17 +94,9 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("demo-tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "demo-tenant")
 	rt, _, err := stateStore.CreateRuntime(tenant.ID, "shared-de", model.RuntimeTypeManagedShared, "de", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app := model.App{
 		ID:       "app_demo",
 		TenantID: tenant.ID,
@@ -200,9 +190,7 @@ func TestManagedSchedulingConstraintsForAppAuditFastPath(t *testing.T) {
 			newKubeClient: func(string) (*kubeClient, error) { return client, nil },
 		}
 		got, err := svc.managedSchedulingConstraintsForApp(ctx, app)
-		if err != nil {
-			t.Fatalf("managedSchedulingConstraintsForApp: %v", err)
-		}
+		mustNoErr(t, err)
 		if podsCalls != wantPodsCalls {
 			t.Fatalf("expected /api/v1/pods calls=%d, got %d", wantPodsCalls, podsCalls)
 		}

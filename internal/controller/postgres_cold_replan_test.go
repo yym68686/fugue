@@ -88,20 +88,13 @@ func TestColdStorageRetryFencesOnlyOwnedUnpublishedTargetAndRetainsClaims(t *tes
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
 			tenant, _ := state.CreateTenant("Recovery")
 			project, _ := state.CreateProject(tenant.ID, "project", "")
 			rt, _, _ := state.CreateRuntime(tenant.ID, "runtime", model.RuntimeTypeManagedOwned, "", nil)
 			app, err := state.CreateApp(tenant.ID, project.ID, "application", "", model.AppSpec{RuntimeID: rt.ID, Image: "example.test/app:v1", Replicas: 1, Postgres: &model.AppPostgresSpec{ServiceName: "database", RuntimeID: rt.ID, Database: "records", User: "owner", Password: "fixture", StorageSize: "1Gi", Instances: 1}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, err := state.CreateOperation(model.Operation{AppID: app.ID, TenantID: tenant.ID, Type: storagerecovery.OperationType})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "inactive" {
 				state.FailOperation(op.ID, "test")
 			}

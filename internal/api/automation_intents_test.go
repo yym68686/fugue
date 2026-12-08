@@ -17,13 +17,9 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 
 	fixture := setupAutomationAPITestServer(t)
 	appBefore, err := fixture.store.GetApp(fixture.app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	operationsBefore, err := fixture.store.ListOperations(fixture.app.TenantID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	createRequest := automationCreateRequest(fixture.app)
 	createRequest.Mode = model.GatePolicyModeShadow
@@ -35,9 +31,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		fixture.writeKey,
 		createRequest,
 	)
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create shadow policy: status=%d body=%s", create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &policyResponse)
 	policy := policyResponse.Policy
@@ -63,9 +57,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		fixture.platformAdminKey,
 		replayRequest,
 	)
-	if evaluate.Code != http.StatusOK {
-		t.Fatalf("evaluate shadow replay: status=%d body=%s", evaluate.Code, evaluate.Body.String())
-	}
+	mustStatus(t, evaluate, http.StatusOK)
 	var response model.AutomationEvaluationResponse
 	mustDecodeJSON(t, evaluate, &response)
 	if !response.Decision.Matched ||
@@ -106,9 +98,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		fixture.platformAdminKey,
 		replayRequest,
 	)
-	if repeated.Code != http.StatusOK {
-		t.Fatalf("repeat shadow replay: status=%d body=%s", repeated.Code, repeated.Body.String())
-	}
+	mustStatus(t, repeated, http.StatusOK)
 	var repeatedResponse model.AutomationEvaluationResponse
 	mustDecodeJSON(t, repeated, &repeatedResponse)
 	if repeatedResponse.IntentCreated ||
@@ -125,9 +115,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		fixture.readKey,
 		nil,
 	)
-	if list.Code != http.StatusOK {
-		t.Fatalf("list intents: status=%d body=%s", list.Code, list.Body.String())
-	}
+	mustStatus(t, list, http.StatusOK)
 	var listResponse model.AutomationActionIntentListResponse
 	mustDecodeJSON(t, list, &listResponse)
 	if len(listResponse.Intents) != 1 || listResponse.Intents[0].ID != intent.ID {
@@ -141,14 +129,9 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		fixture.readKey,
 		nil,
 	)
-	if show.Code != http.StatusOK {
-		t.Fatalf("show intent: status=%d body=%s", show.Code, show.Body.String())
-	}
+	mustStatus(t, show, http.StatusOK)
 
-	otherList := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents", fixture.otherReadKey, nil)
-	if otherList.Code != http.StatusOK {
-		t.Fatalf("other tenant list: status=%d body=%s", otherList.Code, otherList.Body.String())
-	}
+	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationActionIntentListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
 	if len(otherListResponse.Intents) != 0 {
@@ -162,9 +145,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		fixture.otherReadKey,
 		nil,
 	)
-	if otherShow.Code != http.StatusNotFound {
-		t.Fatalf("cross-tenant intent get: status=%d body=%s", otherShow.Code, otherShow.Body.String())
-	}
+	mustStatus(t, otherShow, http.StatusNotFound)
 
 	remove := performJSONRequest(
 		t,
@@ -174,9 +155,7 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		fixture.writeKey,
 		nil,
 	)
-	if remove.Code != http.StatusOK {
-		t.Fatalf("delete source policy: status=%d body=%s", remove.Code, remove.Body.String())
-	}
+	mustStatus(t, remove, http.StatusOK)
 	historical := performJSONRequest(
 		t,
 		fixture.server,
@@ -185,30 +164,22 @@ func TestAutomationReplayCreatesOnlyAppendOnlyObserveIntent(t *testing.T) {
 		fixture.readKey,
 		nil,
 	)
-	if historical.Code != http.StatusOK {
-		t.Fatalf("intent did not survive policy deletion: status=%d body=%s", historical.Code, historical.Body.String())
-	}
+	mustStatus(t, historical, http.StatusOK)
 
 	appAfter, err := fixture.store.GetApp(fixture.app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(appAfter.Spec, appBefore.Spec) ||
 		!reflect.DeepEqual(appAfter.Status, appBefore.Status) {
 		t.Fatalf("observe-only replay mutated app: before=%+v after=%+v", appBefore, appAfter)
 	}
 	operationsAfter, err := fixture.store.ListOperations(fixture.app.TenantID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(operationsAfter) != len(operationsBefore) {
 		t.Fatalf("observe-only replay created an operation: before=%d after=%d", len(operationsBefore), len(operationsAfter))
 	}
 
 	events, err := fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	replayAudits := 0
 	for _, event := range events {
 		if event.TargetType != "automation_policy" || event.TargetID != policy.ID {
@@ -243,9 +214,7 @@ func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequ
 		fixture.writeKey,
 		automationCreateRequest(fixture.app),
 	)
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create disabled policy: status=%d body=%s", create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &policyResponse)
 	policy := policyResponse.Policy
@@ -271,9 +240,7 @@ func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequ
 		fixture.platformAdminKey,
 		valid,
 	)
-	if disabled.Code != http.StatusOK {
-		t.Fatalf("evaluate disabled policy: status=%d body=%s", disabled.Code, disabled.Body.String())
-	}
+	mustStatus(t, disabled, http.StatusOK)
 	var disabledResponse model.AutomationEvaluationResponse
 	mustDecodeJSON(t, disabled, &disabledResponse)
 	if disabledResponse.Decision.Matched ||
@@ -301,14 +268,8 @@ func TestAutomationReplayFailsClosedForDisabledStaleUnauthorizedAndMalformedRequ
 	}}
 	assertAutomationReplayStatus(t, fixture, fixture.platformAdminKey, negative, http.StatusBadRequest)
 
-	noScopeList := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents", fixture.noScopeKey, nil)
-	if noScopeList.Code != http.StatusForbidden {
-		t.Fatalf("no-scope intent list: status=%d body=%s", noScopeList.Code, noScopeList.Body.String())
-	}
-	badLimit := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents?limit=0", fixture.readKey, nil)
-	if badLimit.Code != http.StatusBadRequest {
-		t.Fatalf("invalid intent limit: status=%d body=%s", badLimit.Code, badLimit.Body.String())
-	}
+	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents", fixture.noScopeKey, nil, http.StatusForbidden)
+	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-intents?limit=0", fixture.readKey, nil, http.StatusBadRequest)
 }
 
 func assertAutomationReplayStatus(

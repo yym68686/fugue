@@ -20,37 +20,25 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	}
 
 	stateStore := New(databaseURL)
-	if err := stateStore.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, stateStore.Init())
 	t.Cleanup(func() {
 		_ = stateStore.db.Close()
 	})
 	suffix := model.NewID("integration")
-	tenant, err := stateStore.CreateTenant("automation-pg-integration-" + suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "automation-pg-integration-"+suffix)
 	t.Cleanup(func() {
 		_, _ = stateStore.DeleteTenant(tenant.ID)
 	})
-	project, err := stateStore.CreateProject(tenant.ID, "automation-pg-project-"+suffix, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, stateStore, tenant.ID, "automation-pg-project-"+suffix, "")
 
 	policy := testAutomationPolicy(tenant.ID, project.ID, "Postgres Recovery")
 	created, err := stateStore.CreateAutomationPolicy(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if created.Generation != 1 {
 		t.Fatalf("created generation=%d, want 1", created.Generation)
 	}
 	listed, err := stateStore.ListAutomationPolicies(AutomationPolicyFilter{TenantID: tenant.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 1 || listed[0].ID != created.ID {
 		t.Fatalf("listed policies=%+v", listed)
 	}
@@ -58,9 +46,7 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 	created.Name = "Postgres Recovery Shadow"
 	created.Mode = model.GatePolicyModeShadow
 	updated, err := stateStore.UpdateAutomationPolicy(created, tenant.ID, false, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if updated.Generation != 2 {
 		t.Fatalf("updated generation=%d, want 2", updated.Generation)
 	}
@@ -74,32 +60,21 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 		t.Fatalf("deleted policy get error=%v, want not found", err)
 	}
 
-	targetProject, err := stateStore.CreateProject(tenant.ID, "automation-pg-target-"+suffix, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	targetProject := mustCreateProject(t, stateStore, tenant.ID, "automation-pg-target-"+suffix, "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "automation-pg-app-"+suffix, "", model.AppSpec{
 		Image:     "ghcr.io/example/automation-pg:latest",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	appPolicy := testAutomationPolicy(tenant.ID, project.ID, "Postgres App Move")
 	appPolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	appPolicy, err = stateStore.CreateAutomationPolicy(appPolicy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := stateStore.MoveAppProject(app.ID, AppProjectMoveOptions{TargetProjectID: targetProject.ID})
-	if err != nil {
-		t.Fatalf("move app with automation policy: %v blockers=%v", err, plan.Blockers)
-	}
+	mustNoErr(t, err)
+	_, err = stateStore.MoveAppProject(app.ID, AppProjectMoveOptions{TargetProjectID: targetProject.ID})
+	mustNoErr(t, err)
 	movedPolicy, err := stateStore.GetAutomationPolicy(appPolicy.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if movedPolicy.ProjectID != targetProject.ID || movedPolicy.Generation != 2 {
 		t.Fatalf("Postgres policy did not follow app move: %+v", movedPolicy)
 	}
@@ -112,15 +87,11 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 		RepoURL:       "https://github.com/example/automation-pg-pending",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	purgePolicy := testAutomationPolicy(tenant.ID, project.ID, "Postgres App Purge")
 	purgePolicy.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: pendingApp.ID}
 	purgePolicy, err = stateStore.CreateAutomationPolicy(purgePolicy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.PurgeApp(pendingApp.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -130,26 +101,18 @@ func TestAutomationPolicyPostgresIntegration(t *testing.T) {
 
 	// The test is intentionally independent of the JSON path and confirms the
 	// parent composite foreign key rejects a project from another tenant.
-	otherTenant, err := stateStore.CreateTenant("automation-pg-other-" + suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
+	otherTenant := mustCreateTenant(t, stateStore, "automation-pg-other-"+suffix)
 	t.Cleanup(func() {
 		_, _ = stateStore.DeleteTenant(otherTenant.ID)
 	})
-	otherProject, err := stateStore.CreateProject(otherTenant.ID, "automation-pg-other-project-"+suffix, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "automation-pg-other-project-"+suffix, "")
 	mismatched := testAutomationPolicy(tenant.ID, otherProject.ID, "Mismatched")
 	mismatched.ID = "automation_policy_mismatched_parent"
 	mismatched.Generation = 1
 	mismatched.CreatedAt = time.Now().UTC()
 	mismatched.UpdatedAt = mismatched.CreatedAt
 	rulesJSON, metadataJSON, err := marshalAutomationPolicyJSON(mismatched)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = stateStore.db.ExecContext(context.Background(), `
 INSERT INTO fugue_automation_policies (
 	id, tenant_id, project_id, name, description, kind, owner_type,

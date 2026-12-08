@@ -168,18 +168,9 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	importApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-import", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-import:git-old",
@@ -199,9 +190,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 		PublicURL:   "https://import.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create import app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deployApp, err := stateStore.CreateApp(tenant.ID, project.ID, "demo-deploy", "", model.AppSpec{
 		Image:     "nginx:1.27",
@@ -209,9 +198,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create deploy app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importSpec := importApp.Spec
 	importSource := *importApp.Source
@@ -224,9 +211,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 		DesiredSpec:     &importSpec,
 		DesiredSource:   &importSource,
 	})
-	if err != nil {
-		t.Fatalf("create background import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deploySpec := deployApp.Spec
 	deploySpec.Image = "nginx:1.28"
@@ -236,9 +221,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 		AppID:       deployApp.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &blockingImporter{
 		started: make(chan struct{}),
@@ -270,25 +253,19 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 
 	select {
 	case err := <-fgDone:
-		if err != nil {
-			t.Fatalf("drain foreground operations: %v", err)
-		}
+		mustNoErr(t, err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("foreground deploy was blocked by background import")
 	}
 
 	gotDeployOp, err := stateStore.GetOperation(deployOp.ID)
-	if err != nil {
-		t.Fatalf("get deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotDeployOp.Status != model.OperationStatusCompleted {
 		t.Fatalf("expected deploy operation completed, got %q", gotDeployOp.Status)
 	}
 
 	gotImportOp, err := stateStore.GetOperation(importOp.ID)
-	if err != nil {
-		t.Fatalf("get import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotImportOp.Status != model.OperationStatusRunning {
 		t.Fatalf("expected import operation running while blocked, got %q", gotImportOp.Status)
 	}
@@ -296,9 +273,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockForegroundOperations(t *testing.T
 	close(importer.release)
 	select {
 	case err := <-bgDone:
-		if err != nil {
-			t.Fatalf("drain background imports: %v", err)
-		}
+		mustNoErr(t, err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("background import did not finish after release")
 	}
@@ -308,18 +283,9 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	importApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-import", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-import:git-old",
@@ -339,9 +305,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 		PublicURL:   "https://import.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create import app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deployApp, err := stateStore.CreateApp(tenant.ID, project.ID, "demo-deploy", "", model.AppSpec{
 		Image:     "nginx:1.27",
@@ -349,9 +313,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create deploy app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importSpec := importApp.Spec
 	importSource := *importApp.Source
@@ -364,9 +326,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 		DesiredSpec:     &importSpec,
 		DesiredSource:   &importSource,
 	})
-	if err != nil {
-		t.Fatalf("create background import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deploySpec := deployApp.Spec
 	deploySpec.Image = "nginx:1.28"
@@ -378,9 +338,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 		AppID:           deployApp.ID,
 		DesiredSpec:     &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create background deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &blockingImporter{
 		started: make(chan struct{}),
@@ -412,25 +370,19 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 
 	select {
 	case err := <-activateDone:
-		if err != nil {
-			t.Fatalf("drain github sync activations: %v", err)
-		}
+		mustNoErr(t, err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("github sync deploy was blocked by unrelated github sync import")
 	}
 
 	gotDeployOp, err := stateStore.GetOperation(deployOp.ID)
-	if err != nil {
-		t.Fatalf("get deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotDeployOp.Status != model.OperationStatusCompleted {
 		t.Fatalf("expected github sync deploy operation completed, got %q", gotDeployOp.Status)
 	}
 
 	gotImportOp, err := stateStore.GetOperation(importOp.ID)
-	if err != nil {
-		t.Fatalf("get import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotImportOp.Status != model.OperationStatusRunning {
 		t.Fatalf("expected github sync import operation running while deploy completed, got %q", gotImportOp.Status)
 	}
@@ -438,9 +390,7 @@ func TestBackgroundGitHubSyncImportDoesNotBlockGitHubSyncDeploysForOtherApps(t *
 	close(importer.release)
 	select {
 	case err := <-importDone:
-		if err != nil {
-			t.Fatalf("drain github sync imports: %v", err)
-		}
+		mustNoErr(t, err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("background import did not finish after release")
 	}
@@ -450,18 +400,9 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	appOne, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-one:git-old",
@@ -477,9 +418,7 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		CommitSHA:      "oldcommit-one",
 		ComposeService: "app-one",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create first app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appTwo, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-two:git-old",
@@ -495,9 +434,7 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		CommitSHA:      "oldcommit-two",
 		ComposeService: "app-two",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create second app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
@@ -510,9 +447,7 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
 	})
-	if err != nil {
-		t.Fatalf("create first github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
@@ -525,9 +460,7 @@ func TestBackgroundGitHubSyncImportWorkersProcessDifferentAppsInParallel(t *test
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
 	})
-	if err != nil {
-		t.Fatalf("create second github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -573,18 +506,9 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo:git-old",
@@ -600,9 +524,7 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 		CommitSHA:      "oldcommit",
 		ComposeService: "app",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specOne := app.Spec
 	sourceOne := *app.Source
@@ -615,9 +537,7 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
 	})
-	if err != nil {
-		t.Fatalf("create first github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specTwo := app.Spec
 	sourceTwo := *app.Source
@@ -630,9 +550,7 @@ func TestBackgroundGitHubSyncImportWorkersSerializeOperationsForSameApp(t *testi
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
 	})
-	if err != nil {
-		t.Fatalf("create second github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -675,18 +593,9 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	appOne, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-one:git-old",
@@ -702,9 +611,7 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		CommitSHA:      "oldcommit-one",
 		ComposeService: "app-one",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create first app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appTwo, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-two:git-old",
@@ -720,9 +627,7 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		CommitSHA:      "oldcommit-two",
 		ComposeService: "app-two",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create second app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
@@ -735,9 +640,7 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
 	})
-	if err != nil {
-		t.Fatalf("create first github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
@@ -750,9 +653,7 @@ func TestUnboundedPendingOperationWorkersProcessDifferentAppsInParallel(t *testi
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
 	})
-	if err != nil {
-		t.Fatalf("create second github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -799,18 +700,9 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	appOne, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo-one@sha256:1111111111111111111111111111111111111111111111111111111111111111",
@@ -825,9 +717,7 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo-one:git-new",
 		ComposeService:   "web-one",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create first app: %v", err)
-	}
+	mustNoErr(t, err)
 	appTwo, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo-two@sha256:2222222222222222222222222222222222222222222222222222222222222222",
 		Ports:     []int{8080},
@@ -841,9 +731,7 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo-two:git-new",
 		ComposeService:   "web-two",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create second app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specOne := appOne.Spec
 	specOne.RestartToken = "restart-one"
@@ -857,9 +745,7 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
 	})
-	if err != nil {
-		t.Fatalf("create first deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	specTwo := appTwo.Spec
 	specTwo.RestartToken = "restart-two"
 	sourceTwo := *appTwo.Source
@@ -872,9 +758,7 @@ func TestGitHubSyncActivateWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
 	})
-	if err != nil {
-		t.Fatalf("create second deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	started := make(chan string, 1)
 	release := make(chan struct{})
@@ -923,18 +807,9 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo:git-old",
@@ -950,9 +825,7 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 		CommitSHA:      "oldcommit",
 		ComposeService: "app",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specOne := app.Spec
 	sourceOne := *app.Source
@@ -965,9 +838,7 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
 	})
-	if err != nil {
-		t.Fatalf("create first github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specTwo := app.Spec
 	sourceTwo := *app.Source
@@ -980,9 +851,7 @@ func TestUnboundedPendingOperationWorkersSerializeOperationsForSameApp(t *testin
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
 	})
-	if err != nil {
-		t.Fatalf("create second github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -1021,18 +890,9 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	appOne, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-one", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-one:git-old",
@@ -1047,9 +907,7 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		DockerfilePath: "Dockerfile",
 		ComposeService: "app",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create first app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appTwo, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-two", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-two:git-old",
@@ -1064,9 +922,7 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		DockerfilePath: "Dockerfile",
 		ComposeService: "app",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create second app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specOne := appOne.Spec
 	sourceOne := *appOne.Source
@@ -1079,9 +935,7 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
 	})
-	if err != nil {
-		t.Fatalf("create first import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specTwo := appTwo.Spec
 	sourceTwo := *appTwo.Source
@@ -1094,9 +948,7 @@ func TestForegroundImportWorkersProcessDifferentAppsInParallel(t *testing.T) {
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
 	})
-	if err != nil {
-		t.Fatalf("create second import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -1142,18 +994,9 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo:git-old",
@@ -1168,9 +1011,7 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 		DockerfilePath: "Dockerfile",
 		ComposeService: "app",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specOne := app.Spec
 	sourceOne := *app.Source
@@ -1183,9 +1024,7 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 		DesiredSpec:     &specOne,
 		DesiredSource:   &sourceOne,
 	})
-	if err != nil {
-		t.Fatalf("create first import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specTwo := app.Spec
 	sourceTwo := *app.Source
@@ -1198,9 +1037,7 @@ func TestForegroundImportWorkersSerializeOperationsForSameApp(t *testing.T) {
 		DesiredSpec:     &specTwo,
 		DesiredSource:   &sourceTwo,
 	})
-	if err != nil {
-		t.Fatalf("create second import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -1243,18 +1080,9 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	runningApp, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-running", "", model.AppSpec{
 		Image:     "registry.push.example/fugue-apps/demo-running:git-old",
@@ -1268,9 +1096,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create running app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	runningSpec := runningApp.Spec
 	runningSource := *runningApp.Source
@@ -1283,9 +1109,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		RequestedByType: model.ActorTypeAPIKey,
 		RequestedByID:   "test-key",
 	})
-	if err != nil {
-		t.Fatalf("create running import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim running import operation: %v", err)
 	} else if !found {
@@ -1304,9 +1128,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		BuildStrategy:  model.AppBuildStrategyDockerfile,
 		DockerfilePath: "Dockerfile",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create pending app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	pendingSpec := pendingApp.Spec
 	pendingSource := *pendingApp.Source
@@ -1319,9 +1141,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		RequestedByType: model.ActorTypeAPIKey,
 		RequestedByID:   "test-key",
 	})
-	if err != nil {
-		t.Fatalf("create pending import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	client := &fakeBuilderJobClient{
 		jobs: []kubeJobInfo{
@@ -1335,9 +1155,7 @@ func TestCleanupZombieBuildJobsDeletesOrphanedActiveJobs(t *testing.T) {
 		Logger: log.New(io.Discard, "", 0),
 	}
 
-	if err := svc.cleanupZombieBuildJobsWithClient(context.Background(), client); err != nil {
-		t.Fatalf("cleanup zombie build jobs: %v", err)
-	}
+	mustNoErr(t, svc.cleanupZombieBuildJobsWithClient(context.Background(), client))
 
 	sort.Strings(client.deleted)
 	wantDeleted := []string{"build-orphan", "build-pending"}
@@ -1391,9 +1209,7 @@ func waitForDrain(t *testing.T, done <-chan error, label string) {
 
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatalf("%s: %v", label, err)
-		}
+		mustNoErr(t, err)
 	case <-time.After(2 * time.Second):
 		t.Fatalf("%s timed out", label)
 	}
@@ -1403,9 +1219,7 @@ func assertOperationStatus(t *testing.T, stateStore *store.Store, operationID st
 	t.Helper()
 
 	op, err := stateStore.GetOperation(operationID)
-	if err != nil {
-		t.Fatalf("get operation %s: %v", operationID, err)
-	}
+	mustNoErr(t, err)
 	if op.Status != want {
 		t.Fatalf("expected operation %s status %q, got %q", operationID, want, op.Status)
 	}
@@ -1417,9 +1231,7 @@ func waitForOperationStatus(t *testing.T, stateStore *store.Store, operationID s
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		op, err := stateStore.GetOperation(operationID)
-		if err != nil {
-			t.Fatalf("get operation %s: %v", operationID, err)
-		}
+		mustNoErr(t, err)
 		if op.Status == want {
 			return
 		}

@@ -18,9 +18,7 @@ func TestProjectionRequiresExactPolicyAndPreservesConfiguration(t *testing.T) {
 	base := createTestStaticIntent(t, s, "preview-base", "http://static:8080")
 	policy := createTestProjectionPolicy(t, s, base, "preview-pinned", "shadow")
 	before, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, tc := range []struct {
 		query  string
 		status int
@@ -60,9 +58,7 @@ func TestRetiredProducerPolicyCannotActivateButRemainsReadable(t *testing.T) {
 	state, s, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	for _, mode := range []string{"shadow", "paused", "serving"} {
 		a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: "retired-" + mode, Content: map[string]any{"schema_version": platformproducer.Schema, "generation": "retired-" + mode, "mode": mode, "input_source": "business-migration", "target_scope": "global", "interval_seconds": 30, "refresh_seconds": 300}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		r := performJSONRequest(t, s, http.MethodPost, "/v1/admin/artifacts/"+a.ID+"/validate", admin, model.PlatformArtifactValidateRequest{})
 		if r.Code != 409 {
 			t.Fatal("retired source validated", r.Code, r.Body.String())
@@ -70,9 +66,7 @@ func TestRetiredProducerPolicyCannotActivateButRemainsReadable(t *testing.T) {
 		// A pre-existing signed, validated historical artifact also cannot
 		// bypass typed admission at publication. Its immutable content remains.
 		a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "historical validation", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		_, _, _, _, err = state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
 		if err == nil {
 			t.Fatal("historical retired policy activated")

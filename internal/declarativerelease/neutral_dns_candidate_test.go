@@ -21,23 +21,15 @@ func TestIndependentDNSCandidateTemplatesDoNotOwnPublicTransport(t *testing.T) {
 func testIndependentDNSCandidateTemplates(t *testing.T, registryPath string) {
 	t.Helper()
 	f, err := os.Open(registryPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	registry, err := DecodeRegistry(f)
 	f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f, err = os.Open("../../deploy/edge/topology.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	topology, err := edgetopology.Decode(f)
 	f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checked := 0
 	for _, component := range registry.Components {
 		if component.Artifact.BuildPackage != "./cmd/fugue-dns" || component.Workload.Kind != "Deployment" {

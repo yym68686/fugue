@@ -80,9 +80,7 @@ func TestSharedOnlyCaddyHasExplicitHTTPChallengeListener(t *testing.T) {
 	service.Config.CaddyHTTPListenAddr = "127.0.0.1:18080"
 	service.Config.CaddyAdminURL = "http://127.0.0.1:2019"
 	raw, _, err := service.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document map[string]any
 	if err = json.Unmarshal(raw, &document); err != nil {
 		t.Fatal(err)

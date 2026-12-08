@@ -19,17 +19,13 @@ func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T
 	receipt := historicalBoundReceiptFixture(t)
 	raw, _ := json.Marshal(receipt)
 	selection, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projection, nodes, strategy, now := directQueryFixture()
 	strategy.ECSEnabled, strategy.ExplorationPercent = false, 0
 	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
 	availability := model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 	strategy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: receipt.Snapshot.Hostname, Policy: availability}}
-	if err := projectDirectDNSQueries(&projection, strategy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, strategy, nodes, now))
 	for i := range projection.RuntimeSnapshot.DNSSelections {
 		fact := &projection.RuntimeSnapshot.DNSSelections[i]
 		if fact.Type == "A" {
@@ -37,17 +33,11 @@ func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T
 		}
 	}
 	for iteration := 0; iteration < 2; iteration++ {
-		if err := applyDNSAvailabilityBaseline(&projection, receipt.Snapshot.Hostname, &availability); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, applyDNSAvailabilityBaseline(&projection, receipt.Snapshot.Hostname, &availability))
 		encoded, err := platformconfig.EncodeRuntimeSnapshot(projection.RuntimeSnapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		projection.RuntimeSnapshot, err = platformconfig.DecodeRuntimeSnapshotJSON(encoded)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, fact := range projection.RuntimeSnapshot.DNSSelections {
 			if fact.Type != "A" {
 				continue
@@ -58,9 +48,7 @@ func TestComparisonHistorySurvivesAvailabilityPublicationAndRestart(t *testing.T
 			input := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", PolicyGeneration: "policy-a", DNSSelections: []platformconfig.DNSSelectionObservation{fact}}
 			s, _, _ := qualityRestoreInputFixture(t, input)
 			ctx, err := s.prepareHistoricalQualityContext(t.Context(), "global")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			fresh := fact
 			fresh.RetainedPhysicalEvidence = nil
 			nextProjection := platformIntentProjectionResponse{RuntimeSnapshot: platformconfig.RuntimeSnapshot{DNSSelections: []platformconfig.DNSSelectionObservation{fresh}}}
@@ -108,9 +96,7 @@ func TestRetainedComparisonNeverPromotesLearningOrReplacesNewerEvidence(t *testi
 	newerSnapshot := measured.Snapshot
 	newerSnapshot.CapturedAt = newerSnapshot.CapturedAt.Add(time.Second)
 	newer, err := edgequality.Capture(newerSnapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	newerRaw, _ := json.Marshal(newer)
 	fact.PhysicalEvidence, fact.PhysicalSelection = nil, nil
 	fact.RetainedPhysicalEvidence = good

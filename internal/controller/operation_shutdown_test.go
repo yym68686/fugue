@@ -19,13 +19,9 @@ import (
 func TestCanceledOperationDrainDoesNotClaimPendingWork(t *testing.T) {
 	st, app := newSourceSyncFixture(t)
 	op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDelete})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, err = st.GetOperation(op.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: st, Logger: log.New(io.Discard, "", 0)}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -60,9 +56,7 @@ func TestPendingOperationWorkersJoinCancellationBeforeReturning(t *testing.T) {
 			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport,
 				RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController,
 				DesiredSpec: &app.Spec, DesiredSource: &source})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			importer := &shutdownImporter{blockingImporter: blockingImporter{started: make(chan struct{})}, canceled: make(chan struct{}), finish: make(chan struct{})}
 			svc := New(st, config.ControllerConfig{PollInterval: time.Hour, RenderDir: t.TempDir()}, log.New(io.Discard, "", 0))
 			svc.importer = importer
@@ -109,9 +103,7 @@ func TestPendingOperationWorkersJoinCancellationBeforeReturning(t *testing.T) {
 func TestDatabaseMigrationWorkerJoinsInFlightPass(t *testing.T) {
 	st, _ := newSourceSyncFixture(t)
 	_, err := st.CreateDatabaseMigration(model.DatabaseMigration{ID: "migration-one", Kind: controlPlaneDatabaseMigrationKind, ResourceID: "database-one", TargetStorageClassName: "target-storage"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	entered, finish := make(chan struct{}), make(chan struct{})
 	svc := &Service{Store: st, Logger: log.New(io.Discard, "", 0), newKubeClient: func(string) (*kubeClient, error) {
 		close(entered)

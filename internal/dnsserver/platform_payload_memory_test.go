@@ -12,9 +12,7 @@ import (
 func TestCompactDNSPublicationInputsRetainsBindingAndComparison(t *testing.T) {
 	a := celldns.Compile(t, celldns.TransitionRequest(t)).DNSArtifact
 	raw, err := json.Marshal(a.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var original, equivalent, changed dnsServingPayload
 	for _, p := range []*dnsServingPayload{&original, &equivalent, &changed} {
 		if err = json.Unmarshal(raw, p); err != nil {

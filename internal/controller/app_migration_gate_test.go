@@ -37,32 +37,17 @@ func TestDisabledMigrationCutoverRequiresQuiescentTarget(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := state.CreateTenant("disabled-migration")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := state.CreateProject(tenant.ID, "project", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, state, "disabled-migration")
+			project := mustCreateProject(t, state, tenant.ID, "project", "")
 			app, err := state.CreateApp(tenant.ID, project.ID, "disabled", "", model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			target, _, err := state.CreateRuntime(tenant.ID, "target", model.RuntimeTypeExternalOwned, "", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			desired := app.Spec
 			desired.Replicas = 0
 			desired.RuntimeID = target.ID
 			op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app.Spec = desired
 			managed := runtime.ManagedAppObject{}
 			managed.Metadata.Generation = 2
@@ -148,9 +133,7 @@ func TestDisabledMigrationCutoverRequiresQuiescentTarget(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if ledger.EndpointRequired || ledger.EndpointStatus != model.AppMigrationEvidenceNotApplicable || ledger.PhysicalReplicas == nil || *ledger.PhysicalReplicas != 0 || !ledger.OldArtifactsProtected {
 				t.Fatalf("unsafe disabled cutover: %+v", ledger)
 			}
@@ -165,13 +148,7 @@ func TestDisabledMigrationCutoverRequiresQuiescentTarget(t *testing.T) {
 func migrationImageEvidenceFixture(t *testing.T, strict bool) (*Service, model.App, model.Operation, string) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("migration-image-evidence")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "migration-image-evidence")
 	now := time.Now().UTC()
 	app := model.App{
 		ID: "app_migration_image", TenantID: tenant.ID,

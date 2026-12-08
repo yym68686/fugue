@@ -15,9 +15,7 @@ func TestPostgresCredentialAssignmentPersistsAndRejectsStaleIntent(t *testing.T)
 	f := newManagedPostgresPlacementFixture(t, false)
 	original := f.service
 	next, err := f.store.AssignManagedPostgresCredentialSecret(original, "stable-credential")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if next.Spec.Postgres.Password != original.Spec.Postgres.Password || next.Spec.Postgres.ServiceName != original.Spec.Postgres.ServiceName {
 		t.Fatal("assignment changed database configuration")
 	}
@@ -58,35 +56,17 @@ func TestPostgresCredentialAssignmentLiveStore(t *testing.T) {
 		t.Fatal("requires exact local test database")
 	}
 	s := New(address)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateEdgeInstanceFencing(context.Background(), address); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("credential transaction")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "credential-test", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
+	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), address))
+	mustNoErr(t, s.Init())
+	tenant := mustCreateTenant(t, s, "credential transaction")
+	project := mustCreateProject(t, s, tenant.ID, "credential-test", "")
 	service, err := s.CreateBackingService(tenant.ID, project.ID, "database", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{Password: "unchanged-test-password", StorageSize: "1Gi"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next, err := s.AssignManagedPostgresCredentialSecret(service, "persisted-credential")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stored, err := s.GetBackingService(service.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if stored.Spec.Postgres.CredentialSecretName != next.Spec.Postgres.CredentialSecretName || stored.Spec.Postgres.Password != service.Spec.Postgres.Password {
 		t.Fatal("database intent was not preserved")
 	}

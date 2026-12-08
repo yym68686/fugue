@@ -22,21 +22,13 @@ func configurationPreviewFixture(t *testing.T, s *Server) (model.PlatformArtifac
 	save := func(kind, scope, gen string, value any) model.PlatformArtifact {
 		t.Helper()
 		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var content map[string]any
-		if err := json.Unmarshal(raw, &content); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &content))
 		a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: gen, Content: content})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	p, consumers, _ := pinnedDNSFixture()
@@ -74,9 +66,7 @@ func TestConfigurationPreviewSurvivesUnavailableRuntimeWithoutAuthorizingPublica
 		return nil, errors.New("runtime intentionally unavailable")
 	}
 	before, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := "/v1/admin/platform-config/routes/project?producer_policy_artifact_id=" + policy.ID
 	for _, query := range []string{"", "&view=configuration"} {
 		response := performJSONRequest(t, s, http.MethodGet, path+query, admin, nil)
@@ -184,9 +174,7 @@ func TestConfigurationPreviewDistinguishesUncollectedEvidenceFromInvalidConfigur
 	zone := model.HostedZone{ID: "zone-a", TenantID: app.TenantID, ZoneName: "example.test", Status: model.HostedZoneStatusActive}
 	record := model.DNSRecord{ID: "record-a", ZoneID: zone.ID, TenantID: app.TenantID, FQDN: "missing.example.test", Type: model.DNSRecordTypeFUGUEAPP, Values: []string{"missing-app"}, TTL: 60}
 	result, err := projectBusinessRouteDraft(snapshot, apps, apps, nil, nil, []model.AppTrafficPolicy{traffic}, []model.AppRelease{release}, []model.HostedZone{zone}, []model.DNSRecord{record}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	hasIssue := func(code string) bool {
 		for _, issue := range result.Issues {
 			if issue.Code == code {

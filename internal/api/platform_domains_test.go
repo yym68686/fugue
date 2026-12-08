@@ -14,16 +14,12 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 	tenantRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/www.fugue.pro", apiKey, map[string]any{
 		"app_id": app.ID,
 	})
-	if tenantRecorder.Code != http.StatusForbidden {
-		t.Fatalf("expected tenant key to be forbidden, got %d body=%s", tenantRecorder.Code, tenantRecorder.Body.String())
-	}
+	mustStatus(t, tenantRecorder, http.StatusForbidden)
 
 	rootRecorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/fugue.pro", platformAdminKey, map[string]any{
 		"app_id": app.ID,
 	})
-	if rootRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, rootRecorder.Code, rootRecorder.Body.String())
-	}
+	mustStatus(t, rootRecorder, http.StatusOK)
 	var rootResponse struct {
 		Binding model.PlatformDomainBinding `json:"binding"`
 	}
@@ -40,9 +36,7 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 		"route_policy":  model.EdgeRoutePolicyCanary,
 		"edge_group_id": "edge-group-country-us",
 	})
-	if subdomainRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, subdomainRecorder.Code, subdomainRecorder.Body.String())
-	}
+	mustStatus(t, subdomainRecorder, http.StatusOK)
 	var subdomainResponse struct {
 		Binding model.PlatformDomainBinding `json:"binding"`
 	}
@@ -53,10 +47,7 @@ func TestPlatformDomainBindingAPIAllowsAdminBindingPlatformRootAndSubdomain(t *t
 		t.Fatalf("unexpected subdomain binding: %+v", subdomainResponse.Binding)
 	}
 
-	listRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/domains?zone=fugue.pro", platformAdminKey, nil)
-	if listRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, listRecorder.Code, listRecorder.Body.String())
-	}
+	listRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/domains?zone=fugue.pro", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {
 		Bindings []model.PlatformDomainBinding `json:"bindings"`
 	}
@@ -73,7 +64,5 @@ func TestPlatformDomainBindingAPIRejectsReservedSubzones(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPut, "/v1/admin/domains/d-test.dns.fugue.pro", platformAdminKey, map[string]any{
 		"app_id": app.ID,
 	})
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusBadRequest)
 }

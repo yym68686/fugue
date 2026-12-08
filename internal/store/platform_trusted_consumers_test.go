@@ -20,9 +20,7 @@ func trustedHeartbeatExpectedSet(t *testing.T, now time.Time) model.PlatformExpe
 			ID: "edge-node-1", EdgeGroupID: "edge-group-1", Country: "US",
 		}}},
 	})
-	if err != nil {
-		t.Fatalf("build expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	return set
 }
 
@@ -41,13 +39,9 @@ func trustedHeartbeatClaims(t *testing.T, now time.Time) platformcontrol.Platfor
 		ScopeKey:      "global",
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
 	}, now.Add(-time.Minute), 5*time.Minute)
-	if err != nil {
-		t.Fatalf("issue component identity: %v", err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(keyring, token, now)
-	if err != nil {
-		t.Fatalf("parse component identity: %v", err)
-	}
+	mustNoErr(t, err)
 	return claims
 }
 
@@ -72,12 +66,8 @@ func trustedHeartbeatEnvelope(
 		ApplyStatus:        model.PlatformConsumerApplyStatusApplied,
 		ProbeStatus:        model.PlatformConsumerProbeStatusPassed,
 	})
-	if err != nil {
-		t.Fatalf("bind trusted heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-	if err != nil {
-		t.Fatalf("hash trusted heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	return heartbeat
 }

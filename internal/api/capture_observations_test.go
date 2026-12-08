@@ -21,9 +21,7 @@ import (
 func captureReceipts(t *testing.T, s *Server) []captureReceipt {
 	t.Helper()
 	value, err := s.OperationSnapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return value.(map[string]any)["captures"].(map[string]any)["receipts"].([]captureReceipt)
 }
 
@@ -210,9 +208,7 @@ func TestAgentRejectedProofRetainsSameReadPublicationPairWithoutChangingDecision
 					cell = f.topology.Cells[1]
 				}
 				source, err := f.s.agentCellAuthorization(f.policy, f.topology, cell)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				want := capturePublicationReference(source.parent.ID, source.route.ID, source.release.ID, source.release.ReleaseChannel, source.release.FencingToken)
 				if event.Publication.Expected != want {
 					t.Fatal("expected evidence is not the captured publication", event.Publication.Expected, want)
@@ -341,9 +337,7 @@ func TestDNSObservationReadFailurePreservesSafeStageWithoutBody(t *testing.T) {
 			var snapshot dnsfacts.Snapshot
 			err := readDNSPodObservation(context.Background(), &clusterNodeClient{baseURL: server.URL, client: server.Client()}, "/", &snapshot, 64)
 			if scenario == "ok" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return
 			}
 			wantClass := map[string]string{"status": "http_status", "unsafe_header": "http_status", "decode": "decode", "budget": "response_budget", "truncated": "unexpected_eof"}[scenario]

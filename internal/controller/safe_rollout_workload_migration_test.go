@@ -22,15 +22,11 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 			t.Parallel()
 			st, _, app, _ := newSafeRolloutTestState(t)
 			rt, _, err := st.CreateRuntime(app.TenantID, "history", model.RuntimeTypeManagedShared, "", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app.Spec.RuntimeID = rt.ID
 			s := &Service{Store: st, Config: config.ControllerConfig{KubectlApply: true}, Renderer: runtime.Renderer{StrictDrain: runtime.DefaultStrictDrainConfig()}}
 			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
 				t.Fatal("claim", err)
 			}
@@ -39,16 +35,12 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 				role, status, action = model.AppReleaseRoleCandidate, model.AppReleaseStatusFailed, "app.release.abort.auto"
 			}
 			r, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: role, Status: status, SpecSnapshot: &app.Spec, RuntimeID: rt.ID, ResolvedImageRef: app.Spec.Image, DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if status == model.AppReleaseStatusDraining {
 				now := time.Now().UTC()
 				r.PromotedAt = &now
 				r, err = st.UpdateAppRelease(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			if scenario != "missing_source" {
 				s.appendSafeRolloutAuditEvent(app, action, r.ID, map[string]string{"operation_id": op.ID, "mode": "safe_zero_downtime"})
@@ -62,17 +54,11 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 			} else {
 				_, err = st.CompleteManagedOperation(op.ID, "", "done")
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, err = st.GetOperation(op.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			r, err = st.GetAppRelease(app.TenantID, false, r.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "missing_promotion" || scenario == "promotion_after_operation" {
 				r.PromotedAt = nil
 				if scenario == "promotion_after_operation" {
@@ -80,9 +66,7 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 					r.PromotedAt = &future
 				}
 				r, err = st.UpdateAppRelease(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			prepared := s.Renderer.PrepareApp(app)
 			objects := s.Renderer.BuildManagedAppRevisionChildObjects(prepared, runtime.SchedulingForRuntime(rt), nil, nil, safeRolloutCandidateRevision(r.ID))
@@ -125,9 +109,7 @@ func TestHistoricalWorkloadMigrationRequiresSourceAndExactExistingResources(t *t
 				copy.Command = []string{"changed"}
 				r.SpecSnapshot = &copy
 				r, err = st.UpdateAppRelease(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			case "recreated_after_operation":
 				objectMapField(service, "metadata")["creationTimestamp"] = op.CompletedAt.Add(time.Hour).Format(time.RFC3339)
 			case "old_resource":

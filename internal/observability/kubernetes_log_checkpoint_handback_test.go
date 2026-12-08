@@ -20,20 +20,12 @@ func TestHybridIncumbentDrainsWithoutReadingOrAdvancingItsCheckpoint(t *testing.
 	journal := filepath.Join(predecessor.directory, "journal")
 	const maxBytes = 8 << 20
 	// Drain mode must reopen the existing journal; it cannot invent a replacement.
-	if err := os.Mkdir(journal, 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(journal, 0700))
 	prior, err := openLogSpool(journal, maxBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(prior.append([]byte("[]")), prior.close()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, errors.Join(prior.append([]byte("[]")), prior.close()))
 	store, err := newLogCheckpoint(api, "system", predecessor.name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	store.directory = predecessor.directory
 	p := NewPipeline(Config{
 		KubernetesLogOtherNodesViaAPI: true, KubernetesLogSpoolDrainOnly: true,
@@ -53,13 +45,9 @@ func TestHybridIncumbentDrainsWithoutReadingOrAdvancingItsCheckpoint(t *testing.
 func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	ctx, now := t.Context(), time.Now().UTC()
 	parentAPI, parent, _, b := cohortSeedFixture(t, now)
-	if err := parent.stageCohortSeed(ctx, b); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, parent.stageCohortSeed(ctx, b))
 	seed, err := parent.readStagedCohortSeed(b)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	empty := ""
 	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
 		ObjectMeta: metav1.ObjectMeta{Name: "handback-receiver", UID: "receiver-uid", ResourceVersion: "1"},
@@ -67,9 +55,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	}}
 	api := multiCohortLease{checkpointLeaseAPI: receiverAPI, parent: parentAPI, parentName: parent.name}
 	receiver, err := newLogCheckpoint(api, "system", receiverAPI.lease.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: b.NodeName, UID: b.NodeUID}}
 	nodes := seedNodeLookup(func() *corev1.Node { return node.DeepCopy() })
 	receiver.directory, receiver.nodeName, receiver.nodes, receiver.requireReceiver = t.TempDir(), b.NodeName, nodes, true
@@ -81,9 +67,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 		func() error { return parent.withdrawRemoteCohort(ctx, &receiverView, nodes, uid, b) },
 		func() error { return receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, b) },
 	} {
-		if err := step(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, step())
 	}
 	state, ok, err := receiver.acquire(ctx, now)
 	if err != nil || !ok {
@@ -91,13 +75,9 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	}
 	newKey := logCheckpointKey("new receiver source")
 	state.Sources[newKey] = logCheckpointPosition{Time: now.Add(time.Second).UnixNano(), Visited: now.Unix()}
-	if err := receiver.save(ctx, state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, receiver.save(ctx, state, now, true))
 	restarted, err := newLogCheckpoint(parentAPI, "system", parent.name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	restarted.directory = parent.directory
 	parentState, ok, err := restarted.acquire(ctx, now)
 	if err != nil || !ok {
@@ -105,26 +85,16 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 	}
 	otherKey := logCheckpointKey("incumbent source")
 	parentState.Sources[otherKey] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
-	if err := restarted.save(ctx, parentState, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restarted.save(ctx, parentState, now, true))
 	lastReceiver := receiverAPI.lease
 	journal := privateLogSpoolDir(t)
 	const budget = 1 << 20
 	store, err := openLogSpool(journal, budget)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.append([]byte("[]")); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, store.append([]byte("[]")))
+	mustNoErr(t, store.close())
 	drainer, err := newLogCheckpoint(api, "system", receiver.name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	drainer.directory, drainer.nodeName, drainer.nodes, drainer.requireReceiver = receiver.directory, b.NodeName, nodes, true
 	p := NewPipeline(Config{
 		KubernetesLogSpoolDrainOnly: true, KubernetesLogSpoolDirectory: journal, KubernetesLogSpoolMaxBytes: budget,
@@ -138,15 +108,11 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 		p.logSpoolPendingBatches.Load() != 1 || p.logSpool.Load() == nil {
 		t.Fatalf("did not open only the authorized journal: %q, %v", outcome, err)
 	}
-	if err := draining.saveCheckpoint(ctx, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, draining.saveCheckpoint(ctx, true))
 	if receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != lastReceiver.Annotations[logCheckpointPointerAnnotation] {
 		t.Fatal("journal-only shutdown changed the data frontier")
 	}
-	if err := p.releaseLogSpool(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, p.releaseLogSpool())
 	lastReceiver = receiverAPI.lease
 	returning := handbackBinding(string(uid), lastReceiver.ResourceVersion, lastReceiver.Annotations[logCheckpointPointerAnnotation], b.NodeName, string(b.NodeUID))
 	retire := func() error { return receiver.retireForHandback(ctx, &sourceView, nodes, returning, journal, budget) }
@@ -155,32 +121,22 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 		t.Fatal("retirement accepted a non-empty spool")
 	}
 	store, err = openLogSpool(journal, budget)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	head, _, err := store.head()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := errors.Join(store.ack(head), store.close()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, errors.Join(store.ack(head), store.close()))
 	receiverAPI.updateErr = errors.New("retirement CAS interrupted")
 	if err := retire(); !errors.Is(err, receiverAPI.updateErr) {
 		t.Fatalf("did not report interrupted retirement: %v", err)
 	}
 	receiverAPI.updateErr = nil
 	capsule, err := receiver.readStagedCohortSeed(returning)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	restore := func() error { return parent.restoreHandback(ctx, &receiverView, nodes, returning, capsule) }
 	if err := restore(); err == nil {
 		t.Fatal("seed alone restored ownership before confirmed retirement")
 	}
-	if err := retire(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, retire())
 	if _, acquired, err := receiver.acquire(ctx, now); acquired || !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatalf("retired receiver could reacquire: %v", err)
 	}
@@ -192,9 +148,7 @@ func TestLogHandbackFencesReceiverBeforeRestoringSelection(t *testing.T) {
 		t.Fatalf("interrupted restore did not retain the exclusion: %v", err)
 	}
 	parentAPI.updateErr = nil
-	if err := restore(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restore())
 	got, err := parent.readCommittedCheckpoint(parentAPI.lease)
 	if err != nil || len(got.Cohorts) != 0 || got.Sources[newKey].Time != state.Sources[newKey].Time ||
 		got.Sources[otherKey].Time != parentState.Sources[otherKey].Time {

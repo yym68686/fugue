@@ -71,13 +71,9 @@ func TestRetiredSelectorsCannotEnterLiveServingPath(t *testing.T) {
 
 func TestHistoricalDNSReceiptsReplayAfterSelectorRetirement(t *testing.T) {
 	raw, err := os.ReadFile("testdata/retired-selector-receipts.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var receipts []DNSDecisionReceipt
-	if err := json.Unmarshal(raw, &receipts); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &receipts))
 	seen := map[string]bool{}
 	for _, receipt := range receipts {
 		result, err := ReplayDNSDecision(receipt)

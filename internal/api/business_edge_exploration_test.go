@@ -21,26 +21,16 @@ import (
 func TestBusinessCoverageCompilerInputRoundTrip(t *testing.T) {
 	source, route := businessPublicationFixture(t)
 	compiled, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var evidence businessPublicationEvidence
-	if err := json.Unmarshal(compiled.Evidence, &evidence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
 	coverage, err := businessExplorationCoverageFact(route, "dns-a", evidence)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := platformconfig.RuntimeSnapshot{Facts: map[string]any{"business_exploration_coverage": []map[string]any{coverage}}}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var encoded bytes.Buffer
-	if err := platformconfig.WriteRuntimeSnapshot(&encoded, snapshot); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, platformconfig.WriteRuntimeSnapshot(&encoded, snapshot))
 	for _, decode := range []func([]byte) (platformconfig.RuntimeSnapshot, error){
 		platformconfig.DecodeRuntimeSnapshotJSON,
 		func(raw []byte) (platformconfig.RuntimeSnapshot, error) {
@@ -48,9 +38,7 @@ func TestBusinessCoverageCompilerInputRoundTrip(t *testing.T) {
 		},
 	} {
 		decoded, err := decode(encoded.Bytes())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		actual, err := platformconfig.RuntimeSnapshotDigest(decoded)
 		if err != nil || actual != digest {
 			t.Fatalf("compiler input changed after storage decode: before=%s after=%s error=%v", digest, actual, err)
@@ -143,17 +131,13 @@ func businessPublicationFixtureForBaselines(t *testing.T, previous *model.DNSPhy
 	actual.RRSet, actual.Records = result.RRSet, result.Records
 	sign()
 	answer, err := dnsserver.QualityEvidenceFromDNSDecision(actual, now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(actual)
 	snapshot := edgequality.Snapshot{Schema: edgequality.Schema, Hostname: route.Hostname, PathPrefix: route.PathPrefix, TrafficClass: route.TrafficClass, Scope: "global", CapturedAt: now,
 		Policy: route.Policy, Candidates: candidates, ActualDNSReceipt: raw, NetworkSamples: []model.EdgeNetworkSample{}}
 	bindPhysicalQualityEvidence(&snapshot, answer)
 	source, err := edgequality.Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return source, route
 }
 
@@ -191,17 +175,13 @@ func TestBusinessPublicationPreservesDifferentDNSBaselines(t *testing.T) {
 		t.Run(nodeID, func(t *testing.T) {
 			source, route := businessPublicationFixtureForBaselines(t, nil, false, nodeID, baselines)
 			compiled, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			allocation := compiled.Selection.BusinessAllocation
 			if compiled.Selection.PrimaryEdgeID != baseline || allocation.Policy.BaselineEdgeID != baseline || allocation.State.BasisPoints[baseline] != 9900 || route.BusinessExploration.BaselineEdgeID != "edge-a" {
 				t.Fatal("initialization replaced a DNS node's serving baseline", allocation)
 			}
 			var evidence businessPublicationEvidence
-			if err := json.Unmarshal(compiled.Evidence, &evidence); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
 			if _, err := compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt); err != nil {
 				t.Fatal("node-local evaluation did not replay", err)
 			}
@@ -230,30 +210,22 @@ func TestBusinessPublicationPreservesDifferentDNSBaselines(t *testing.T) {
 func TestBusinessPublicationPreservesActualStoppedStateAcrossCapture(t *testing.T) {
 	source, route := businessPublicationFixture(t)
 	compiled, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	previous := compiled.Selection
 	previous.BusinessAllocation.State.Stopped["edge-b"] = "observed_transport_stop_threshold"
 	previous.BusinessAllocation.State.BasisPoints = map[string]int{"edge-a": 10000}
 	source, route = businessPublicationFixtureWithSelection(t, previous, false)
 	next, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state := next.Selection.BusinessAllocation.State
 	if state.Stopped["edge-b"] != "observed_transport_stop_threshold" || state.BasisPoints["edge-b"] != 0 || !state.LastAdjustedAt.Equal(previous.BusinessAllocation.State.LastAdjustedAt) {
 		t.Fatal("actual serving predecessor stop or cooldown was reset", state)
 	}
 	var evidence businessPublicationEvidence
-	if err := json.Unmarshal(next.Evidence, &evidence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(next.Evidence, &evidence))
 	evidence.Evaluation.Input.Previous = nil
 	evidence.Evaluation, err = edgequality.CaptureBusinessExploration(evidence.Evaluation.Input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt); err == nil {
 		t.Fatal("freshly rehashed offline reset replaced stopped serving state")
 	}
@@ -279,27 +251,17 @@ func TestBusinessPublicationRetainsCapturedPassiveSamples(t *testing.T) {
 	sample.ClientNetwork = &model.EdgeClientNetworkSample{ConnectionID: "connection-a", Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(-time.Minute), ObservedAt: sample.ObservedAt, TCPInfoAvailable: true, RTTMS: &rtt}
 	source.Snapshot.NetworkSamples = []model.EdgeNetworkSample{sample}
 	var actual dnsserver.DNSDecisionReceipt
-	if err := json.Unmarshal(source.Snapshot.ActualDNSReceipt, &actual); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(source.Snapshot.ActualDNSReceipt, &actual))
 	answer, err := dnsserver.QualityEvidenceFromDNSDecision(actual, now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source.Snapshot.Observations = nil
 	bindPhysicalQualityEvidence(&source.Snapshot, answer)
 	source, err = edgequality.Capture(source.Snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	compiled, err := captureBusinessPublication(source, route, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var evidence businessPublicationEvidence
-	if err := json.Unmarshal(compiled.Evidence, &evidence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
 	if len(evidence.Evaluation.Input.NetworkSamples) != 1 || evidence.Evaluation.Input.NetworkSamples[0].ID != sample.ID {
 		t.Fatal("derived observation ID omitted the original passive TCP sample")
 	}
@@ -308,16 +270,12 @@ func TestBusinessPublicationRetainsCapturedPassiveSamples(t *testing.T) {
 func TestBusinessPublicationReconstructsExactDNSAndServingPredecessor(t *testing.T) {
 	source, route := businessPublicationFixture(t)
 	compiled, err := captureBusinessPublication(source, route, source.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if compiled.Selection.Version != model.DNSPhysicalBusinessSelectionVersion || compiled.Selection.BusinessAllocation.State.BasisPoints["edge-b"] != 100 {
 		t.Fatal("explicit bounded exploration did not compile", compiled.Selection)
 	}
 	var evidence businessPublicationEvidence
-	if err := json.Unmarshal(compiled.Evidence, &evidence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(compiled.Evidence, &evidence))
 	rebuilt, err := compileBoundBusinessSelection(evidence, route, source.Snapshot.CapturedAt)
 	if err != nil || !reflect.DeepEqual(rebuilt, compiled.Selection) {
 		t.Fatal("publication did not replay", err)
@@ -325,9 +283,7 @@ func TestBusinessPublicationReconstructsExactDNSAndServingPredecessor(t *testing
 	for _, scenario := range []string{"path", "baseline", "candidate", "invented_previous", "omitted_candidates", "expired_dns", "unbound_route", "old_fence", "old_digest"} {
 		t.Run(scenario, func(t *testing.T) {
 			var changed businessPublicationEvidence
-			if err := json.Unmarshal(compiled.Evidence, &changed); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(compiled.Evidence, &changed))
 			changedRoute, now := route, source.Snapshot.CapturedAt
 			policy := model.CloneBusinessEdgeExplorationPolicy(*route.BusinessExploration)
 			changedRoute.BusinessExploration = &policy
@@ -380,19 +336,13 @@ func TestBusinessPublicationAppliesOnlyExactOwnedServiceAtomically(t *testing.T)
 			source.Snapshot.Policy = route.Policy
 			var err error
 			source, err = edgequality.Capture(source.Snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			compiled, err := captureBusinessPublication(source, route, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			policy.ECSEnabled, policy.ExplorationPercent = false, 0
 			policy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
 			policy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{route}
-			if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 			selections := map[string]compiledPhysicalDNSSelection{"dns-a\x00app.example.test": compiled}
 			switch scenario {
 			case "additional_path":
@@ -418,9 +368,7 @@ func TestBusinessPublicationAppliesOnlyExactOwnedServiceAtomically(t *testing.T)
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			fact := projection.RuntimeSnapshot.DNSSelections[0]
 			if !reflect.DeepEqual(fact.PhysicalSelection, compiled.Selection) || len(fact.PhysicalEvidence) == 0 || projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality {
 				t.Fatal("verified allocation and evidence were not published together")

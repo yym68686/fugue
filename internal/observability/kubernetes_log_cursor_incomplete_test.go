@@ -100,9 +100,7 @@ func TestCursorRetriesIncompleteResponseTailWithoutInventingBoundary(t *testing.
 			}))
 			defer server.Close()
 			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			c.client = client
 			rotationPoll(t, c, target)
 			key := logTargetKey(target)

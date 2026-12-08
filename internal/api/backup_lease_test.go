@@ -109,9 +109,7 @@ func TestKubernetesControlPlaneBackupCoordinationLeaseLifecycle(t *testing.T) {
 		},
 	}
 	coordinationLease, err := server.newKubernetesControlPlaneBackupCoordinationLease(runID)
-	if err != nil {
-		t.Fatalf("create coordination Lease client: %v", err)
-	}
+	mustNoErr(t, err)
 	defer coordinationLease.Close()
 	now := time.Date(2026, 7, 14, 12, 0, 0, 0, time.UTC)
 	held, err := coordinationLease.TryAcquireOrRenew(context.Background(), now)
@@ -217,18 +215,13 @@ func TestExpiredBackupCoordinationHolderRequiresExactStoreProof(t *testing.T) {
 func newBackupCoordinationProofStore(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
 		Name:     "coordination-proof-r2",
 		Provider: model.DataBackendProviderCloudflareR2,
 		Bucket:   "coordination-proof-bucket",
 		Endpoint: "https://example.r2.cloudflarestorage.com",
 	})
-	if err != nil {
-		t.Fatalf("create backup backend: %v", err)
-	}
+	mustNoErr(t, err)
 	return stateStore, backend.ID
 }
 
@@ -240,17 +233,13 @@ func createBackupCoordinationProofRun(t *testing.T, stateStore *store.Store, bac
 		Trigger:   model.BackupRunTriggerManual,
 		Status:    model.BackupRunStatusPending,
 	})
-	if err != nil {
-		t.Fatalf("create backup run: %v", err)
-	}
+	mustNoErr(t, err)
 	if status == model.BackupRunStatusPending {
 		return run
 	}
 	now := time.Now().UTC()
 	claimed, err := stateStore.ClaimBackupRun(run.ID, "test-worker", now, 2*time.Minute)
-	if err != nil {
-		t.Fatalf("claim backup run: %v", err)
-	}
+	mustNoErr(t, err)
 	if status == model.BackupRunStatusRunning {
 		return claimed
 	}
@@ -258,8 +247,6 @@ func createBackupCoordinationProofRun(t *testing.T, stateStore *store.Store, bac
 		Status:     status,
 		FinishedAt: now.Add(time.Second),
 	})
-	if err != nil {
-		t.Fatalf("finish backup run: %v", err)
-	}
+	mustNoErr(t, err)
 	return finished
 }

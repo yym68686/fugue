@@ -21,9 +21,7 @@ func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T
 		input := platformArtifactEnsureFixture(model.NewID("generation"), 100)
 		input.Content["hostname"] = "reference.example.test"
 		a, err := s.CreatePlatformArtifact(input)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var inline bool
 		var ref *string
 		if err := db.QueryRow(`SELECT content_json IS NOT NULL,content_ref_hash FROM fugue_platform_artifacts WHERE id=$1`, a.ID).Scan(&inline, &ref); err != nil || inline == enabled || enabled && (ref == nil || *ref != a.ContentHash) {
@@ -32,12 +30,8 @@ func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T
 		expect, _ := json.Marshal(a)
 		check := func(got model.PlatformArtifact, err error) {
 			t.Helper()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.VerifyPlatformArtifactIntegrity(got); err != nil {
-				t.Fatal("signature changed", err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, s.VerifyPlatformArtifactIntegrity(got))
 			actual, _ := json.Marshal(got)
 			if string(actual) != string(expect) {
 				t.Fatal("artifact API changed")
@@ -73,9 +67,7 @@ func TestArtifactContentReferencePostgresReadsSignaturesAndRollback(t *testing.T
 				t.Fatal("reader-only rollback failed", err)
 			}
 		}
-		if err := schemamigrate.MigratePlatformArtifactContent(t.Context(), address); err != nil {
-			t.Fatal("idempotent migration", err)
-		}
+		mustNoErr(t, schemamigrate.MigratePlatformArtifactContent(t.Context(), address))
 	}
 }
 
@@ -87,9 +79,7 @@ func TestArtifactContentReferenceMissingAndCorruptBodiesFailClosed(t *testing.T)
 		settings.ArtifactReferences.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
 	})
 	a, err := s.CreatePlatformArtifact(platformArtifactEnsureFixture("reference-corruption", 100))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := db.Exec(`UPDATE fugue_platform_artifact_contents SET content_json='{"corrupt":true}' WHERE content_hash=$1`, a.ContentHash); err != nil {
 		t.Fatal(err)
 	}
@@ -115,9 +105,7 @@ func TestArtifactContentDeduplicationBoundedAndPreservesSignedHistory(t *testing
 	artifacts := []model.PlatformArtifact{}
 	for range 5 {
 		a, err := s.CreatePlatformArtifact(platformArtifactEnsureFixture(model.NewID("generation"), 100))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		artifacts = append(artifacts, a)
 	}
 	// Legacy CAS rows predate the explicit kind. Exact verified matches can
@@ -141,9 +129,7 @@ func TestArtifactContentDeduplicationBoundedAndPreservesSignedHistory(t *testing
 	}
 	for _, before := range artifacts {
 		after, err := s.GetPlatformArtifact(before.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		want, _ := json.Marshal(before)
 		got, _ := json.Marshal(after)
 		if string(want) != string(got) || s.VerifyPlatformArtifactIntegrity(after) != nil {

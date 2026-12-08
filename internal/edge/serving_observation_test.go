@@ -40,9 +40,7 @@ func TestServingObservationBoundedPrivateAndIndependent(t *testing.T) {
 			}
 		}
 		var snapshot map[string]any
-		if err := json.Unmarshal(raw, &snapshot); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &snapshot))
 		return snapshot
 	}
 	value := read()

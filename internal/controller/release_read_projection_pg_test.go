@@ -41,14 +41,10 @@ func controllerProjectionPostgres(t *testing.T) (*store.Store, *sql.DB, *atomic.
 		t.Fatal("requires a disposable loopback fugue_test database")
 	}
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var received atomic.Int64
 	var connections sync.Map
 	var workers sync.WaitGroup
@@ -97,31 +93,21 @@ func controllerProjectionPostgres(t *testing.T) (*store.Store, *sql.DB, *atomic.
 	u.Host = listener.Addr().String()
 	state := store.New(u.String())
 	t.Cleanup(func() { _ = state.Close() })
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, state.Init())
 	return state, db, &received
 }
 
 func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 	state, db, received := controllerProjectionPostgres(t)
-	tenant, err := state.CreateTenant(model.NewID("release_projection"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, model.NewID("release_projection"))
 	t.Cleanup(func() {
 		if _, err := db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID); err != nil {
 			t.Error(err)
 		}
 	})
-	project, err := state.CreateProject(tenant.ID, "projection", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, state, tenant.ID, "projection", "")
 	app, err := state.CreateApp(tenant.ID, project.ID, "projection", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app.Route = &model.AppRoute{Hostname: "projection.example.test", PathPrefix: "/", ServicePort: 8080}
 	large := strings.Repeat("configuration", 100000)
 	var releases []model.AppRelease
@@ -140,9 +126,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 			UpstreamURL:  "http://revision.example.test:8080",
 			SpecSnapshot: &model.AppSpec{Image: app.Spec.Image, Env: map[string]string{"LARGE_CONFIG": large}},
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		releases = append(releases, release)
 	}
 	stable, candidate := releases[0], releases[1]
@@ -162,9 +146,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 	t.Run("resource protection", func(t *testing.T) {
 		measure(t, func() {
 			protected := map[string]map[string]struct{}{}
-			if err := (&Service{Store: state}).preserveActiveAppReleaseResources(app, protected); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, (&Service{Store: state}).preserveActiveAppReleaseResources(app, protected))
 			for _, release := range releases {
 				options := runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)}
 				for kind, names := range map[string][]string{"Deployment": {release.DeploymentName, runtime.RuntimeAppResourceNameWithOptions(app, options)}, "Service": {release.ServiceName, runtime.RuntimeAppServiceNameWithOptions(app, options)}} {
@@ -182,9 +164,7 @@ func TestControllerReleaseMetadataPathsBoundPostgresTransfer(t *testing.T) {
 		measure(t, func() {
 			observer := edgeevidence.Observer{Traffic: state}
 			got, err := observer.ExpectedAppTrafficDigest(app, candidate, 20)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			upstream := func(release model.AppRelease, weight int) model.EdgeRouteUpstream {
 				return model.EdgeRouteUpstream{Role: release.Role, ReleaseID: release.ID, Weight: weight, UpstreamKind: model.EdgeRouteUpstreamKindKubernetesService, UpstreamScope: model.EdgeRouteUpstreamScopeLocalService, UpstreamURL: release.UpstreamURL, ServicePort: 8080, RuntimeID: release.RuntimeID, DeploymentGeneration: release.ResolvedImageRef}
 			}

@@ -99,7 +99,5 @@ func TestLonghornOnlineIntentDoesNotBlockInitialClaimCreation(t *testing.T) {
 	svc := &Service{}
 	scheduling := schedulingPinnedToNode(runtime.SchedulingConstraints{}, "storage-ready")
 	objects := svc.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)
-	if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, objects))
 }

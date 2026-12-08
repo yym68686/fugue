@@ -17,9 +17,6 @@ func retainedTrafficAPIFixture(t *testing.T, configure ...func(*platformconfig.C
 	t.Helper()
 	const path = "retained-traffic"
 	st := newStoreTestDatabase(t, path)
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	s := NewServer(st, auth.New(st, ""), nil, ServerConfig{BundleSigningKey: "synthetic-partition-signing", BundleSigningKeyID: "key"})
 	s.clusterNodeInventoryCache = newClusterInventory(time.Hour, nil)
 	s.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Name: "edge-a"}, labels: map[string]string{runtimepkg.EdgeRoleLabelKey: runtimepkg.NodeRoleLabelValue}}, {node: model.ClusterNode{Name: "dns-a"}, labels: map[string]string{runtimepkg.DNSRoleLabelKey: runtimepkg.NodeRoleLabelValue}}})
@@ -51,13 +48,9 @@ func retainedTrafficAPIFixture(t *testing.T, configure ...func(*platformconfig.C
 		apply(&r)
 	}
 	compiled, err := platformconfig.Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	response, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent := response.ReleaseArtifact
 	for _, channel := range []string{"shadow", "gray", "full"} {
 		request := model.PlatformArtifactReleaseRequest{ReleaseChannel: channel}
@@ -65,15 +58,11 @@ func retainedTrafficAPIFixture(t *testing.T, configure ...func(*platformconfig.C
 			request.CanaryRuleRef = "cohort=complete"
 		}
 		_, release, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())
-		if err != nil {
-			t.Fatal(channel, err)
-		}
+		mustNoErr(t, err)
 		reportServingProducerAPI(t, s, parent, release)
 		if channel != "shadow" {
 			_, _, _, _, err = st.VerifyPlatformArtifactReleaseLKG(release.ID, model.PlatformArtifactVerifyLKGRequest{FencingToken: release.FencingToken, AllowInitialLKG: channel == "gray", Reason: "explicit synthetic bootstrap", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{"synthetic-bootstrap"}}}, platformProducerPrincipal())
-			if err != nil {
-				t.Fatal("verify", channel, err)
-			}
+			mustNoErr(t, err)
 		}
 	}
 	return s, r, parent, path
@@ -97,14 +86,10 @@ func TestRetainedTrafficHostnameProjectionPreservesMultiHostAndSharedPaths(t *te
 		}},
 	}
 	old, err := platformconfig.Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var routes []platformconfig.CompiledRoute
 	raw, _ := json.Marshal(old.RouteArtifact.Content["routes"])
-	if err := json.Unmarshal(raw, &routes); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &routes))
 	previous := []platformconfig.CompiledRoute{}
 	for _, route := range routes {
 		if route.AppID == "app-a" {
@@ -112,9 +97,7 @@ func TestRetainedTrafficHostnameProjectionPreservesMultiHostAndSharedPaths(t *te
 		}
 	}
 	digest, err := platformconfig.TrafficPartitionInputDigest(r.Intent, r.Policy, "tenant-a", "app-a")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r.RuntimeSnapshot.RetainedTrafficPartitions = []platformconfig.RetainedTrafficPartition{{TenantID: "tenant-a", AppID: "app-a", InputDigest: digest, Source: model.PlatformPublicationPrecondition{ArtifactID: "old-parent", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "old-full", FencingToken: 1}, RouteArtifactID: "old-routes", RouteArtifactDigest: "sha256:" + strings.Repeat("b", 64), ObservedAt: now, ExpiresAt: now.Add(time.Minute), Routes: platformconfig.NormalizeTrafficPartitionRoutes(previous)}}
 	r.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	r.RuntimeSnapshot.Releases[1].UpstreamURL = "http://b-new:8080"
@@ -164,19 +147,13 @@ func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
 	decodeRoutes := func(result platformconfig.CompileResult) []platformconfig.CompiledRoute {
 		t.Helper()
 		raw, err := json.Marshal(result.RouteArtifact.Content["routes"])
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var routes []platformconfig.CompiledRoute
-		if err := json.Unmarshal(raw, &routes); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &routes))
 		return routes
 	}
 	old, err := platformconfig.Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	previous := retainedTrafficSource{intent: r.Intent, policy: r.Policy, snapshot: r.RuntimeSnapshot,
 		parent:  model.PlatformArtifact{ID: "parent", ContentHash: "sha256:" + strings.Repeat("a", 64)},
 		route:   model.PlatformArtifact{ID: "route", ContentHash: "sha256:" + strings.Repeat("b", 64)},
@@ -198,9 +175,7 @@ func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
 			p.RuntimeSnapshot.Releases[0].UpstreamURL, p.RuntimeSnapshot.Releases[0].Status = tc.origin, tc.status
 			new(Server).captureRetainedTrafficPartitionsWithSource(t.Context(), &p, func() (retainedTrafficSource, error) { return previous, nil })
 			got, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			seen := map[string]bool{}
 			for _, route := range decodeRoutes(got) {
 				seen[route.AppID] = true
@@ -228,9 +203,7 @@ func TestRetainedTrafficDoesNotRestoreReboundReleaseService(t *testing.T) {
 func TestRetainedTrafficExpiryCannotBeRenewedOrOutliveRolloutBudget(t *testing.T) {
 	s, r, _, _ := retainedTrafficAPIFixture(t)
 	source, err := s.readRetainedTrafficSource(context.Background(), "global")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	cutoff := time.Now().UTC().Add(10 * time.Second)
 	source.snapshot.RetainedTrafficPartitions = []platformconfig.RetainedTrafficPartition{{TenantID: "tenant-a", AppID: "app-a", ExpiresAt: cutoff}}
 	if !source.expiry("tenant-a", "app-a").Equal(cutoff) {
@@ -243,9 +216,7 @@ func TestRetainedTrafficExpiryCannotBeRenewedOrOutliveRolloutBudget(t *testing.T
 		t.Fatal("evidence expires before safe observation windows")
 	}
 	result, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal("failed partition blocked peer", err)
-	}
+	mustNoErr(t, err)
 	var routes []platformconfig.CompiledRoute
 	raw, _ := json.Marshal(result.RouteArtifact.Content["routes"])
 	_ = json.Unmarshal(raw, &routes)

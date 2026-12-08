@@ -210,14 +210,10 @@ func TestNetworkExtensionDoesNotBreakHeartbeatAgainstOldAPI(t *testing.T) {
 	service := &Service{HTTPClient: server.Client()}
 	payload := []byte(`{"edge_id":"edge-a","performance_samples":[{"id":"ordinary-sample"}],"network_samples":[{"id":"network-sample"}]}`)
 	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost, server.URL+"?token=test-token", bytes.NewReader(payload))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request.Header.Set(edgeServingActiveHeader, "true")
 	response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || attempts != 2 {
 		t.Fatal("old API compatibility failed", response.StatusCode, attempts)
@@ -229,9 +225,7 @@ func TestProbeExtensionRetriesOnlyItsActualUnsupportedField(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		attempts++
 		var body map[string]json.RawMessage
-		if err := json.NewDecoder(request.Body).Decode(&body); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(request.Body).Decode(&body))
 		if string(body["edge_id"]) != `"edge-a"` {
 			t.Fatal("ordinary identity lost")
 		}
@@ -245,13 +239,9 @@ func TestProbeExtensionRetriesOnlyItsActualUnsupportedField(t *testing.T) {
 	defer server.Close()
 	service := &Service{HTTPClient: server.Client()}
 	request, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader(`{"edge_id":"edge-a","network_samples":[{"service_connect_failed":false}]}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || attempts != 2 {
 		t.Fatal("old API compatibility lost", response.StatusCode, attempts)
@@ -277,13 +267,9 @@ func TestNetworkHeartbeatFallbackOnlyRetriesExactUnsupportedField(t *testing.T) 
 		}))
 		service := &Service{HTTPClient: server.Client()}
 		request, err := http.NewRequest(http.MethodPost, server.URL, bytes.NewReader([]byte(`{"network_samples":[]}`)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		body, err := io.ReadAll(response.Body)
 		response.Body.Close()
 		server.Close()
@@ -317,13 +303,9 @@ func TestClientNetworkExtensionDoesNotBreakHeartbeatAgainstOriginOnlyAPI(t *test
 			service := &Service{HTTPClient: server.Client()}
 			payload := []byte(`{"edge_id":"edge-a","performance_samples":[{"id":"ordinary-sample"}],"network_samples":[{"id":"network-sample","client_network":{}}]}`)
 			request, err := http.NewRequest(http.MethodPost, server.URL, bytes.NewReader(payload))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			response, err := service.sendHeartbeatWithOptionalNetworkSamples(request)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer response.Body.Close()
 			if response.StatusCode != http.StatusOK || attempts != 2 {
 				t.Fatal("origin-only API compatibility failed", response.StatusCode, attempts)

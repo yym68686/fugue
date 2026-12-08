@@ -32,9 +32,7 @@ func TestRunProjectImageUsagePrintsMeasurementReasons(t *testing.T) {
 		"--token", "token",
 		"project", "images", "usage",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run project image usage: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{
 		"image_store_mode=distributed",
 		"measurement_status=partial",

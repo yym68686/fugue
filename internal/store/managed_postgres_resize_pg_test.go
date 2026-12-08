@@ -15,15 +15,11 @@ import (
 func TestPGResizeAllowsOnlyExclusivelyBoundStandaloneDatabase(t *testing.T) {
 	for _, shared := range []bool{false, true} {
 		db, mock, err := sqlmock.New()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 		mock.ExpectBegin()
 		tx, err := db.Begin()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		expectPGResizeBackingServiceForUpdate(mock, time.Now().UTC(), "tenant-db", "project-db", "", "service-db", model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512}, nil)
 		rows := sqlmock.NewRows([]string{"tenant_id", "app_id"}).AddRow("tenant-db", "app-db")
 		if shared {
@@ -35,12 +31,8 @@ func TestPGResizeAllowsOnlyExclusivelyBoundStandaloneDatabase(t *testing.T) {
 			t.Fatalf("shared=%v err=%v", shared, err)
 		}
 		mock.ExpectRollback()
-		if err := tx.Rollback(); err != nil {
-			t.Fatal(err)
-		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, tx.Rollback())
+		mustNoErr(t, mock.ExpectationsWereMet())
 		db.Close()
 	}
 }
@@ -48,9 +40,7 @@ func TestPGResizeAllowsOnlyExclusivelyBoundStandaloneDatabase(t *testing.T) {
 func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create resize sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -138,26 +128,20 @@ func TestPGCreateManagedPostgresResizePersistsNarrowIntent(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create PostgreSQL resize operation: %v; remaining SQL: %v", err, mock.ExpectationsWereMet())
-	}
+	mustNoErr(t, err)
 	if !result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged ||
 		created.DesiredSpec == nil || created.DesiredSpec.Postgres == nil ||
 		created.DesiredSpec.Postgres.RuntimeResources == nil || *created.DesiredSpec.Postgres.RuntimeResources != target ||
 		created.DesiredReplicas != nil || created.DesiredSource != nil {
 		t.Fatalf("PostgreSQL resize operation was not narrowed: op=%+v result=%+v", created, result)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("resize create sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create resize completion sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -197,9 +181,7 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 			RuntimeResources: model.CloneResourceSpec(&target),
 		},
 	})
-	if err != nil {
-		t.Fatalf("marshal resize desired spec: %v", err)
-	}
+	mustNoErr(t, err)
 	serviceRow := pgResizeBoundServiceRow(now, tenantID, projectID, appID, serviceID, bootstrap, nil)
 
 	mock.ExpectBegin()
@@ -259,17 +241,13 @@ func TestPGCompleteManagedPostgresResizeUpdatesOnlyExactService(t *testing.T) {
 		&malicious,
 		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"},
 	)
-	if err != nil {
-		t.Fatalf("complete PostgreSQL resize operation: %v; remaining SQL: %v", err, mock.ExpectationsWereMet())
-	}
+	mustNoErr(t, err)
 	if completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
 		completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil ||
 		*completed.DesiredSpec.Postgres.RuntimeResources != target {
 		t.Fatalf("resize completion replaced the stored target: %+v", completed)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("resize completion sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func pgResizeBoundServiceRow(

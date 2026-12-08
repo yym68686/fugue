@@ -16,50 +16,31 @@ import (
 func migrationArtifactGuardFixture(t *testing.T) (*store.Store, model.App, model.Operation) {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("migration-retirement")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "migration-retirement")
+	project := mustCreateProject(t, s, tenant.ID, "project", "")
 	imageRef := "registry.fugue.internal:5000/fugue-apps/app:v1"
 	app, err := s.CreateApp(tenant.ID, project.ID, "app", "", model.AppSpec{
 		Image: imageRef, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeExternalOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.RuntimeID = target.ID
 	op, err := s.CreateOperation(model.Operation{
 		TenantID: tenant.ID, Type: model.OperationTypeMigrate, AppID: app.ID,
 		TargetRuntimeID: target.ID, DesiredSpec: &desired,
 	})
-	if err != nil {
-		t.Fatalf("create migration operation: %v", err)
-	}
+	mustNoErr(t, err)
 	return s, app, op
 }
 
 func TestManagedImageRetentionStopsBeforeMigrationCutover(t *testing.T) {
 	s, app, _ := migrationArtifactGuardFixture(t)
 	apps, err := s.ListAppsMetadata("", true)
-	if err != nil {
-		t.Fatalf("list apps: %v", err)
-	}
+	mustNoErr(t, err)
 	ops, err := s.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deleted []string
 	svc := &Service{
 		Store:            s,
@@ -73,9 +54,7 @@ func TestManagedImageRetentionStopsBeforeMigrationCutover(t *testing.T) {
 			return appimages.DeleteResult{ImageRef: ref, Deleted: true}, nil
 		},
 	}
-	if err := svc.pruneExcessManagedAppImagesWithSnapshot(context.Background(), app, ops, apps, ops, nil); err != nil {
-		t.Fatalf("retention guard: %v", err)
-	}
+	mustNoErr(t, svc.pruneExcessManagedAppImagesWithSnapshot(context.Background(), app, ops, apps, ops, nil))
 	if len(deleted) != 0 {
 		t.Fatalf("migration artifacts were deleted before cutover: %v", deleted)
 	}
@@ -92,9 +71,7 @@ func TestDistributedRetentionStopsBeforeMigrationCutover(t *testing.T) {
 		Config: config.ControllerConfig{ImageStoreMode: "distributed"},
 	}
 	plan, err := svc.reconcileDistributedImageRetentionForApp(context.Background(), app, nil, nil)
-	if err != nil {
-		t.Fatalf("distributed retention guard: %v", err)
-	}
+	mustNoErr(t, err)
 	if plan.AppID != app.ID || len(plan.DropImageIDs) != 0 {
 		t.Fatalf("unexpected retention plan while migration is pending: %+v", plan)
 	}
@@ -122,15 +99,11 @@ func TestImageCachePruneProtectsPendingMigrationImage(t *testing.T) {
 	}
 	svc := &Service{Store: s, Config: config.ControllerConfig{ImageStoreOrphanPruneGracePeriod: 0}}
 	protected, err := svc.controllerImageCacheProtectedSet(context.Background())
-	if err != nil {
-		t.Fatalf("build protected set: %v", err)
-	}
+	mustNoErr(t, err)
 	plan, err := svc.computeControllerImageCachePrunePlan(context.Background(), model.ImageCacheNodeInventory{
 		NodeID: "machine-1", ClusterNodeName: "worker-1", RuntimeID: "runtime-1",
 	}, protected, model.ImageCachePruneModeObserve)
-	if err != nil {
-		t.Fatalf("compute cache plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Candidates) != 0 || len(plan.ProtectedManifests) != 1 || plan.ProtectedManifests[0].SkipReason != "migration_cutover_pending" {
 		t.Fatalf("pending migration image was not protected: %+v", plan)
 	}

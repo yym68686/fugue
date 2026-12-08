@@ -20,23 +20,15 @@ func TestDecodeEdgeGroupRegistryRejectsPreClientShape(t *testing.T) {
 
 func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 	baseFile, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err := DecodeRegistry(baseFile)
 	_ = baseFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edgeFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	virtual := edgeGroupFixture("gamma", "edge-group-metro-gamma")
 	virtual.Client.Artifact = edge.Groups[0].Client.Artifact
 	virtual.Client.SourceRoots = append([]string(nil), edge.Groups[0].Client.SourceRoots...)
@@ -46,13 +38,9 @@ func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 	virtual.Worker.SourceRoots = append([]string(nil), edge.Groups[0].Worker.SourceRoots...)
 	edge.Groups = append(edge.Groups, virtual)
 	sort.Slice(edge.Groups, func(i, j int) bool { return edge.Groups[i].ID < edge.Groups[j].ID })
-	if err := edge.Validate(); err != nil {
-		t.Fatalf("third data-defined group: %v", err)
-	}
+	mustNoErr(t, edge.Validate())
 	registry, err := MergeEdgeGroupRegistry(base, edge)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	byID := make(map[string]Component, len(registry.Components))
 	for _, component := range registry.Components {
@@ -94,9 +82,7 @@ func TestThirdEdgeGroupIsPureDataAndPlansIndependently(t *testing.T) {
 		"internal/edge/service.go",
 		virtual.Worker.IntentPath,
 	})
-	if err != nil {
-		t.Fatalf("plan third group: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != virtual.Worker.ID {
 		t.Fatalf("third group release plan was not isolated: %+v", plan.Releases)
 	}
@@ -134,27 +120,17 @@ func TestEdgeGroupRegistryRejectsUnselectedSourceRootNarrowing(t *testing.T) {
 
 func TestProductionEdgeWorkersHaveGenericPublicRouteCanary(t *testing.T) {
 	baseFile, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err := DecodeRegistry(baseFile)
 	_ = baseFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edgeFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	merged, err := MergeEdgeGroupRegistry(base, edge)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	byID := make(map[string]Component, len(merged.Components))
 	for _, component := range merged.Components {
 		byID[component.ID] = component
@@ -168,9 +144,7 @@ func TestProductionEdgeWorkersHaveGenericPublicRouteCanary(t *testing.T) {
 			}
 			count++
 			workerCanary = probe
-			if err := probe.validate(); err != nil {
-				t.Fatalf("group %s public route canary is invalid: %v", group.ID, err)
-			}
+			mustNoErr(t, probe.validate())
 			if probe.Name != group.GroupID {
 				t.Fatalf("group %s public route canary is not group-bound: %+v", group.ID, probe)
 			}
@@ -202,18 +176,12 @@ func TestProductionEdgeWorkersHaveGenericPublicRouteCanary(t *testing.T) {
 
 func TestProductionGoAndWorkflowDoNotNameConfiguredGroups(t *testing.T) {
 	edgeFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	workflow, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, group := range edge.Groups {
 		for _, forbidden := range []string{group.Control.ID, group.Worker.ID} {
 			if strings.Contains(string(workflow), forbidden) {
@@ -270,40 +238,26 @@ func TestProductionGoAndWorkflowDoNotNameConfiguredGroups(t *testing.T) {
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 }
 
 func TestSharedEdgeWorkerManifestRollsOneGroupPerIntent(t *testing.T) {
 	baseFile, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err := DecodeRegistry(baseFile)
 	_ = baseFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edgeFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	registry, err := MergeEdgeGroupRegistry(base, edge)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	selected := edge.Groups[0].Worker
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{selected.ManifestPath, selected.IntentPath})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != selected.ID {
 		t.Fatalf("shared manifest did not remain single-group: %+v", plan.Releases)
 	}
@@ -311,27 +265,21 @@ func TestSharedEdgeWorkerManifestRollsOneGroupPerIntent(t *testing.T) {
 
 func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) {
 	baseFile, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err := DecodeRegistry(baseFile)
 	closeErr := baseFile.Close()
 	if err != nil || closeErr != nil {
 		t.Fatalf("decode base registry: %v close: %v", err, closeErr)
 	}
 	edgeFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	closeErr = edgeFile.Close()
 	if err != nil || closeErr != nil {
 		t.Fatalf("decode edge registry: %v close: %v", err, closeErr)
 	}
 	registry, err := MergeEdgeGroupRegistry(base, edge)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checks := []struct {
 		group, component, dependency string
 	}{
@@ -352,26 +300,20 @@ func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) 
 				t.Fatalf("%s Edge Worker delivery is not Guardian-scoped: %+v", check.group, worker)
 			}
 			intentFile, err := os.Open("../../" + worker.IntentPath)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			intent, err := DecodeIntent(intentFile)
 			closeErr := intentFile.Close()
 			if err != nil || closeErr != nil {
 				t.Fatalf("decode %s Worker intent: %v close: %v", check.group, err, closeErr)
 			}
-			if err := intent.Validate(); err != nil {
-				t.Fatalf("%s Edge Worker intent is invalid: %v", check.group, err)
-			}
+			mustNoErr(t, intent.Validate())
 			if intent.Component != check.component || !intent.ExpectedPreviousPresent ||
 				intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousManifestSHA ||
 				intent.ExpectedPreviousConfigSHA != intent.ExpectedPreviousOCIRevision {
 				t.Fatalf("%s Edge Worker intent does not declare one immutable production predecessor: %+v", check.group, intent)
 			}
 			plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/edge-groups.json", worker.IntentPath})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			prior := intent
 			prior.Generation--
 			superseded := SupersededIntents{}
@@ -390,14 +332,10 @@ func TestEdgeWorkerGuardianDeliveryValidatesProductionLKGIdentity(t *testing.T) 
 
 func TestEdgeWorkerTemplatePreservesExternalCaddyAndTenantNodePlacement(t *testing.T) {
 	edgeFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	const caddyImage = "docker.io/library/caddy@sha256:4c6e91c6ed0e2fa03efd5b44747b625fec79bc9cd06ac5235a779726618e530d"
 	for _, group := range edge.Groups {
 		for _, target := range group.Worker.ArtifactTargets {
@@ -457,18 +395,12 @@ func TestEdgeWorkerTemplatePreservesExternalCaddyAndTenantNodePlacement(t *testi
 
 func TestEdgeWorkerTemplateOmitsAPIServerDefaultedEmptyEnvValues(t *testing.T) {
 	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
 	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, item := range set.Items {
 		if item["kind"] != "DaemonSet" {
 			continue
@@ -492,18 +424,12 @@ func TestEdgeWorkerTemplateOmitsAPIServerDefaultedEmptyEnvValues(t *testing.T) {
 
 func TestEdgeWorkerTemplateSeparatesProcessLivenessFromServingReadiness(t *testing.T) {
 	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
 	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checked := 0
 	for _, item := range set.Items {
 		if item["kind"] != "DaemonSet" {
@@ -540,18 +466,12 @@ func TestEdgeWorkerTemplateSeparatesProcessLivenessFromServingReadiness(t *testi
 
 func TestEdgeWorkerTemplateSharesCaddyStorageAcrossSlots(t *testing.T) {
 	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
 	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	wantCaddyPath := "/var/lib/fugue/edge-owned/edge-group-metro-gamma/caddy-data"
 	wantWorkerPaths := map[string]string{
@@ -594,18 +514,12 @@ func TestEdgeWorkerTemplateSharesCaddyStorageAcrossSlots(t *testing.T) {
 
 func TestEdgeWorkerTemplateAllowsActiveSlotHeartbeats(t *testing.T) {
 	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
 	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checked := 0
 	for _, item := range set.Items {
 		if item["kind"] != "DaemonSet" {
@@ -632,18 +546,12 @@ func TestEdgeWorkerTemplateAllowsActiveSlotHeartbeats(t *testing.T) {
 
 func TestEdgeWorkerTemplateBindsCurrentAndInactiveCandidateBundleSources(t *testing.T) {
 	raw, err := os.ReadFile("../../internal/edge/component/resources.inventory-producer.group.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	group := edgeGroupFixture("gamma", "edge-group-metro-gamma")
 	materialized, err := MaterializeManifestTemplate(raw, group.Worker.ManifestVariables)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(strings.NewReader(string(materialized)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	wantCurrent := "http://edge-control-gamma.fugue-system.svc:8092/v1/edge/routes"
 	wantCandidate := "http://edge-control-gamma.fugue-system.svc:8092/v1/edge/candidate-routes"
 	checked := 0

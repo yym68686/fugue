@@ -34,9 +34,7 @@ FROM (VALUES
 	want := []string{"upgrade", "overdue", "capacity", "rescue", "deploy", "journald", "policy", "prune", "inventory", "fresh-policy", "refresh"}
 	for _, limit := range []int{1, 5, 11} {
 		tasks, err := s.ListPendingNodeUpdateTasks("updater", limit)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		got := make([]string, 0, len(tasks))
 		for _, task := range tasks {
 			got = append(got, task.ID)
@@ -69,9 +67,7 @@ func TestPGListPendingNodeUpdateTasksPromotesOverdueInventory(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -104,13 +100,9 @@ LIMIT $4
 		}))
 
 	tasks, err := stateStore.ListPendingNodeUpdateTasks("nodeupdater_test", 1)
-	if err != nil {
-		t.Fatalf("list pending node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 0 {
 		t.Fatalf("expected no mocked tasks, got %+v", tasks)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

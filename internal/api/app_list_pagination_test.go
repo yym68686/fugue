@@ -24,14 +24,9 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 		}
 	}
 
-	legacy := performJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false", apiKey, nil)
-	if legacy.Code != http.StatusOK {
-		t.Fatalf("legacy list status %d body=%s", legacy.Code, legacy.Body.String())
-	}
+	legacy := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false", apiKey, nil, http.StatusOK)
 	var legacyPayload map[string]json.RawMessage
-	if err := json.Unmarshal(legacy.Body.Bytes(), &legacyPayload); err != nil {
-		t.Fatalf("decode legacy response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(legacy.Body.Bytes(), &legacyPayload))
 	if _, present := legacyPayload["page_info"]; present {
 		t.Fatal("legacy unpaginated response unexpectedly includes page_info")
 	}
@@ -49,14 +44,9 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 		if cursor != "" {
 			target += "&cursor=" + url.QueryEscape(cursor)
 		}
-		recorder := performJSONRequest(t, server, http.MethodGet, target, apiKey, nil)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("page status %d body=%s", recorder.Code, recorder.Body.String())
-		}
+		recorder := mustJSONRequest(t, server, http.MethodGet, target, apiKey, nil, http.StatusOK)
 		var payload response
-		if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
-			t.Fatalf("decode page: %v", err)
-		}
+		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 		if len(payload.Apps) > 2 {
 			t.Fatalf("page exceeded limit: %d", len(payload.Apps))
 		}
@@ -88,25 +78,15 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 	if len(seen) != 6 {
 		t.Fatalf("pagination omitted apps: got %d", len(seen))
 	}
-	secondRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&cursor="+url.QueryEscape(firstNextCursor), apiKey, nil)
-	if secondRecorder.Code != http.StatusOK {
-		t.Fatalf("second page status %d body=%s", secondRecorder.Code, secondRecorder.Body.String())
-	}
+	secondRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&cursor="+url.QueryEscape(firstNextCursor), apiKey, nil, http.StatusOK)
 	var secondPage response
-	if err := json.Unmarshal(secondRecorder.Body.Bytes(), &secondPage); err != nil {
-		t.Fatalf("decode second page: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(secondRecorder.Body.Bytes(), &secondPage))
 	if secondPage.Page.PreviousCursor == "" {
 		t.Fatal("second page is missing previous_cursor")
 	}
-	previousRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&cursor="+url.QueryEscape(secondPage.Page.PreviousCursor), apiKey, nil)
-	if previousRecorder.Code != http.StatusOK {
-		t.Fatalf("previous page status %d body=%s", previousRecorder.Code, previousRecorder.Body.String())
-	}
+	previousRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&cursor="+url.QueryEscape(secondPage.Page.PreviousCursor), apiKey, nil, http.StatusOK)
 	var previousPage response
-	if err := json.Unmarshal(previousRecorder.Body.Bytes(), &previousPage); err != nil {
-		t.Fatalf("decode previous page: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(previousRecorder.Body.Bytes(), &previousPage))
 	previousIDs := make([]string, 0, len(previousPage.Apps))
 	for _, app := range previousPage.Apps {
 		previousIDs = append(previousIDs, app.ID)
@@ -115,18 +95,12 @@ func TestListAppsOptInPaginationIsStableAndLegacyCompatible(t *testing.T) {
 		t.Fatalf("previous page changed: got %v want %v", previousIDs, firstPageIDs)
 	}
 
-	invalid := performJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&q=changed&cursor="+url.QueryEscape(cursor), apiKey, nil)
-	if invalid.Code != http.StatusBadRequest {
-		t.Fatalf("filter-bound cursor status %d body=%s", invalid.Code, invalid.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?include_resource_usage=false&limit=2&sort=name_asc&q=changed&cursor="+url.QueryEscape(cursor), apiKey, nil, http.StatusBadRequest)
 }
 
 func TestListAppsPaginationRejectsOutOfRangeLimit(t *testing.T) {
 	t.Parallel()
 
 	_, server, apiKey, _ := setupSearchTestServer(t)
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps?limit=201", apiKey, nil)
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?limit=201", apiKey, nil, http.StatusBadRequest)
 }

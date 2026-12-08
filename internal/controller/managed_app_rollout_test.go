@@ -23,25 +23,14 @@ func TestRefreshManagedAppStatusPublishesReadyWhileOperationIsActive(t *testing.
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project", "")
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example/fugue-apps/demo:release",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/demo:release"})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CreateOperation(model.Operation{
 		TenantID:    app.TenantID,
 		AppID:       app.ID,
@@ -55,9 +44,7 @@ func TestRefreshManagedAppStatusPublishesReadyWhileOperationIsActive(t *testing.
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 2
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseProgressing,
@@ -112,9 +99,7 @@ func TestRefreshManagedAppStatusPublishesReadyWhileOperationIsActive(t *testing.
 		bearerToken: "token",
 	}
 	svc := &Service{Store: stateStore}
-	if err := svc.refreshManagedAppStatus(context.Background(), client, app); err != nil {
-		t.Fatalf("refresh managed app status: %v", err)
-	}
+	mustNoErr(t, svc.refreshManagedAppStatus(context.Background(), client, app))
 	if patched.Phase != runtime.ManagedAppPhaseReady || patched.ReadyReplicas != 1 {
 		t.Fatalf("expected active operation status refresh to publish Ready 1/1, got %+v", patched)
 	}
@@ -130,34 +115,21 @@ func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Rollout status tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Rollout status tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Project", "")
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example/fugue-apps/demo:release",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/demo:release"})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	op, err := stateStore.CreateOperation(model.Operation{
 		TenantID:    app.TenantID,
 		AppID:       app.ID,
 		Type:        model.OperationTypeDeploy,
 		DesiredSpec: &app.Spec,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	op, claimed, err := stateStore.TryClaimPendingOperation(op.ID)
 	if err != nil || !claimed {
 		t.Fatalf("claim operation: claimed=%v err=%v", claimed, err)
@@ -167,9 +139,7 @@ func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *t
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managedName := runtime.ManagedAppResourceName(app)
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 2
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:               runtime.ManagedAppPhaseProgressing,
@@ -244,9 +214,7 @@ func TestWaitForManagedAppRolloutPublishesReadyBeforeGatingOnObservedStatus(t *t
 			return client, nil
 		},
 	}
-	if err := svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, op.ID, runtime.SchedulingConstraints{}); err != nil {
-		t.Fatalf("ready deployment must publish observed status before the final status gate: %v", err)
-	}
+	mustNoErr(t, svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, op.ID, runtime.SchedulingConstraints{}))
 	if statusPatches != 1 {
 		t.Fatalf("expected exactly one ready status patch, got %d", statusPatches)
 	}
@@ -297,17 +265,11 @@ func TestWaitForManagedAppRolloutFailsWhenManagedAppReportsError(t *testing.T) {
 
 		switch r.URL.Path {
 		case "/apis/apps/v1/namespaces/" + namespace + "/deployments/" + deploymentName:
-			if err := json.NewEncoder(w).Encode(deployment); err != nil {
-				t.Fatalf("encode deployment: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
 		case managedAppAPIPath(namespace, managedAppName):
-			if err := json.NewEncoder(w).Encode(managedApp); err != nil {
-				t.Fatalf("encode managed app: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(managedApp))
 		case "/api/v1/namespaces/" + namespace + "/pods":
-			if err := json.NewEncoder(w).Encode(kubePodList{}); err != nil {
-				t.Fatalf("encode pod list: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(kubePodList{}))
 		default:
 			http.NotFound(w, r)
 		}
@@ -534,23 +496,15 @@ func TestRolloutSchedulingBlockTrackerFailsAfterGracePeriodAndResets(t *testing.
 	tracker := rolloutSchedulingBlockTracker{}
 	message := "pod demo-pending is unschedulable: 0/7 nodes are available: 1 Insufficient cpu"
 
-	if err := tracker.observe(startedAt, message); err != nil {
-		t.Fatalf("first scheduling block observation: %v", err)
-	}
-	if err := tracker.observe(startedAt.Add(managedAppSchedulingBlockGracePeriod-time.Millisecond), message); err != nil {
-		t.Fatalf("scheduling block before grace period: %v", err)
-	}
+	mustNoErr(t, tracker.observe(startedAt, message))
+	mustNoErr(t, tracker.observe(startedAt.Add(managedAppSchedulingBlockGracePeriod-time.Millisecond), message))
 	err := tracker.observe(startedAt.Add(managedAppSchedulingBlockGracePeriod), message)
 	if err == nil || !strings.Contains(err.Error(), "rollout scheduling blocked for 30s") || !strings.Contains(err.Error(), "Insufficient cpu") {
 		t.Fatalf("expected actionable scheduling timeout, got %v", err)
 	}
 
-	if err := tracker.observe(startedAt.Add(time.Minute), ""); err != nil {
-		t.Fatalf("reset scheduling block: %v", err)
-	}
-	if err := tracker.observe(startedAt.Add(time.Minute), message); err != nil {
-		t.Fatalf("first scheduling block after reset: %v", err)
-	}
+	mustNoErr(t, tracker.observe(startedAt.Add(time.Minute), ""))
+	mustNoErr(t, tracker.observe(startedAt.Add(time.Minute), message))
 }
 
 func TestRestoreFailedManagedAppRolloutUsesDurablePreviousSpec(t *testing.T) {
@@ -586,9 +540,7 @@ func TestRestoreFailedManagedAppRolloutUsesDurablePreviousSpec(t *testing.T) {
 			return nil
 		},
 	}
-	if err := svc.restoreFailedManagedAppRollout(context.Background(), op, previous, scheduling, cause); err != nil {
-		t.Fatalf("restore failed managed app rollout: %v", err)
-	}
+	mustNoErr(t, svc.restoreFailedManagedAppRollout(context.Background(), op, previous, scheduling, cause))
 	if !called {
 		t.Fatal("expected failed right-sizing rollout restore")
 	}
@@ -732,17 +684,11 @@ func TestZeroDowntimeRolloutCapacityBlockMessageIgnoresCPURequestPressure(t *tes
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/pods":
-			if err := json.NewEncoder(w).Encode(kubePodList{Items: []kubePod{existingPod}}); err != nil {
-				t.Fatalf("encode pods: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(kubePodList{Items: []kubePod{existingPod}}))
 		case "/api/v1/nodes":
-			if err := json.NewEncoder(w).Encode(kubeNodeList{Items: []kubeNode{node}}); err != nil {
-				t.Fatalf("encode nodes: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(kubeNodeList{Items: []kubeNode{node}}))
 		case "/api/v1/nodes/node-a":
-			if err := json.NewEncoder(w).Encode(node); err != nil {
-				t.Fatalf("encode node: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(node))
 		default:
 			http.NotFound(w, r)
 		}
@@ -755,9 +701,7 @@ func TestZeroDowntimeRolloutCapacityBlockMessageIgnoresCPURequestPressure(t *tes
 		bearerToken: "test",
 	}
 	message, err := zeroDowntimeRolloutCapacityBlockMessage(context.Background(), client, deployment, 1)
-	if err != nil {
-		t.Fatalf("capacity preflight: %v", err)
-	}
+	mustNoErr(t, err)
 	if message != "" {
 		t.Fatalf("expected CPU request pressure not to block rollout preflight, got %q", message)
 	}
@@ -809,9 +753,7 @@ func TestZeroDowntimeRolloutCapacityBlockMessageReportsInsufficientMemory(t *tes
 
 	client := &kubeClient{client: kubeServer.Client(), baseURL: kubeServer.URL, bearerToken: "test"}
 	message, err := zeroDowntimeRolloutCapacityBlockMessage(context.Background(), client, deployment, 1)
-	if err != nil {
-		t.Fatalf("capacity preflight: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(message, "zero-downtime rollout blocked") ||
 		!strings.Contains(message, "candidate-1") || strings.Contains(message, "node-a") ||
 		!strings.Contains(message, "224Mi memory") ||
@@ -845,9 +787,7 @@ func TestDeploymentRolloutReadyRequiresExpectedRelease(t *testing.T) {
 	}
 
 	ready, message, err := deploymentRolloutReady(deployment, true, 1, runtime.RuntimeAppResourceName(app), expectedReleaseKey, app.Spec.Image)
-	if err != nil {
-		t.Fatalf("unexpected rollout error: %v", err)
-	}
+	mustNoErr(t, err)
 	if ready {
 		t.Fatal("expected old deployment image to be rejected")
 	}
@@ -857,9 +797,7 @@ func TestDeploymentRolloutReadyRequiresExpectedRelease(t *testing.T) {
 
 	setKubeDeploymentPrimaryImage(&deployment, app.Name, app.Spec.Image)
 	ready, message, err = deploymentRolloutReady(deployment, true, 1, runtime.RuntimeAppResourceName(app), expectedReleaseKey, app.Spec.Image)
-	if err != nil {
-		t.Fatalf("unexpected rollout error: %v", err)
-	}
+	mustNoErr(t, err)
 	if ready {
 		t.Fatal("expected old deployment release key to be rejected")
 	}
@@ -869,9 +807,7 @@ func TestDeploymentRolloutReadyRequiresExpectedRelease(t *testing.T) {
 
 	deployment.Metadata.Annotations[runtime.FugueAnnotationReleaseKey] = expectedReleaseKey
 	ready, _, err = deploymentRolloutReady(deployment, true, 1, runtime.RuntimeAppResourceName(app), expectedReleaseKey, app.Spec.Image)
-	if err != nil {
-		t.Fatalf("unexpected rollout error: %v", err)
-	}
+	mustNoErr(t, err)
 	if !ready {
 		t.Fatal("expected deployment with matching image and release key to be ready")
 	}
@@ -1003,9 +939,7 @@ func TestWaitForManagedAppRolloutWithSchedulingAcceptsAppliedHostnamePin(t *test
 		},
 	}
 
-	if err := svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", appliedScheduling); err != nil {
-		t.Fatalf("expected rollout wait to accept applied hostname pin, got %v", err)
-	}
+	mustNoErr(t, svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", appliedScheduling))
 }
 
 func TestWaitForManagedAppRolloutRequiresReadyPodFromAppliedTemplate(t *testing.T) {
@@ -1115,9 +1049,7 @@ func TestWaitForManagedAppRolloutRequiresReadyPodFromAppliedTemplate(t *testing.
 		},
 	}
 
-	if err := svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", runtime.SchedulingConstraints{}); err != nil {
-		t.Fatalf("expected rollout wait to succeed once applied-template pod is ready, got %v (deployment calls=%d managed calls=%d pod list calls=%d)", err, deploymentCalls.Load(), managedAppCalls.Load(), podListCalls.Load())
-	}
+	mustNoErr(t, svc.waitForManagedAppRolloutWithScheduling(context.Background(), app, "", runtime.SchedulingConstraints{}))
 	if got := podListCalls.Load(); got < 2 {
 		t.Fatalf("expected wait to reject old-template pod before succeeding, pod list calls=%d", got)
 	}
@@ -1138,13 +1070,9 @@ func TestDeploymentReadyPodsMatchTemplateAfterCPURequestResize(t *testing.T) {
 			}
 			resizePod := appResizeTestPod(t)
 			encoded, err := json.Marshal(resizePod)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var raw map[string]any
-			if err := json.Unmarshal(encoded, &raw); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(encoded, &raw))
 			meta := raw["metadata"].(map[string]any)
 			meta["labels"] = map[string]string{"release": "stable"}
 			spec := raw["spec"].(map[string]any)
@@ -1186,13 +1114,9 @@ func TestDeploymentReadyPodsMatchTemplateAfterCPURequestResize(t *testing.T) {
 				delete(actual, "resources")
 			}
 			encoded, err = json.Marshal(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var pod kubePod
-			if err := json.Unmarshal(encoded, &pod); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(encoded, &pod))
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/pods") {
 					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -1205,9 +1129,7 @@ func TestDeploymentReadyPodsMatchTemplateAfterCPURequestResize(t *testing.T) {
 			defer server.Close()
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test"}
 			ready, _, err := deploymentReadyPodsMatchTemplate(context.Background(), client, "namespace", app, deployment, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if ready != (scenario == "converged") {
 				t.Fatalf("ready=%t for %s", ready, scenario)
 			}
@@ -1248,9 +1170,7 @@ func TestManagedAppRuntimeSchedulingReadyRequiresTargetRuntimeScheduling(t *test
 			runtime.SharedPoolLabelKey: runtime.SharedPoolLabelValue,
 		},
 	}))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	ready, message := managedAppRuntimeSchedulingReady(managed, true, app, expected, "")
 	if ready {
@@ -1297,9 +1217,7 @@ func TestManagedAppRuntimeSchedulingReadyRequiresObservedExpectedSpec(t *testing
 		},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, expected))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 7
 	expectedSpecHash := runtime.ManagedAppSpecHash(managed.Spec)
 
@@ -1360,9 +1278,7 @@ func TestManagedAppRuntimeSchedulingReadyIgnoresObservedBackingServiceUsage(t *t
 		NodeSelector: map[string]string{runtime.RuntimeIDLabelKey: "runtime_agent"},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, expected))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	// Kubernetes prunes observational fields that are not in the ManagedApp
 	// desired-state schema. The expected hash must be computed from the same
 	// durable subset or the rollout waiter can never converge.
@@ -1505,13 +1421,9 @@ func TestWaitForManagedAppRolloutSucceedsWhenDeploymentIsReadyDespiteManagedAppE
 
 		switch r.URL.Path {
 		case "/apis/apps/v1/namespaces/" + namespace + "/deployments/" + deploymentName:
-			if err := json.NewEncoder(w).Encode(deployment); err != nil {
-				t.Fatalf("encode deployment: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
 		case managedAppAPIPath(namespace, managedAppName):
-			if err := json.NewEncoder(w).Encode(managedApp); err != nil {
-				t.Fatalf("encode managed app: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(managedApp))
 		default:
 			http.NotFound(w, r)
 		}
@@ -1534,9 +1446,7 @@ func TestWaitForManagedAppRolloutSucceedsWhenDeploymentIsReadyDespiteManagedAppE
 		},
 	}
 
-	if err := svc.waitForManagedAppRollout(context.Background(), app, ""); err != nil {
-		t.Fatalf("expected rollout wait to succeed once deployment is ready, got %v", err)
-	}
+	mustNoErr(t, svc.waitForManagedAppRollout(context.Background(), app, ""))
 }
 
 func TestManagedAppRolloutFailureIgnoresStaleExpectedSpec(t *testing.T) {
@@ -1558,9 +1468,7 @@ func TestManagedAppRolloutFailureIgnoresStaleExpectedSpec(t *testing.T) {
 	newApp.Spec.RestartToken = "restart_new"
 
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(oldApp, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 3
 	managed.Status.Phase = runtime.ManagedAppPhaseError
 	managed.Status.Message = "pod demo-old failed: Evicted: old pod"
@@ -1568,9 +1476,7 @@ func TestManagedAppRolloutFailureIgnoresStaleExpectedSpec(t *testing.T) {
 	managed.Status.LastAppliedSpecHash = runtime.ManagedAppSpecHash(managed.Spec)
 
 	expected, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(newApp, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("decode expected managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	expectedSpecHash := runtime.ManagedAppSpecHash(expected.Spec)
 
 	if got := managedAppRolloutFailure(managed, true, expectedSpecHash); got != "" {
@@ -1658,18 +1564,14 @@ func TestWaitForManagedAppRolloutUsesWatchEvents(t *testing.T) {
 				flusher.Flush()
 			}
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deploymentName:
-			if err := json.NewEncoder(w).Encode(deploymentForState(ready.Load() == 1)); err != nil {
-				t.Fatalf("encode deployment: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(deploymentForState(ready.Load() == 1)))
 		case r.Method == http.MethodGet &&
 			r.URL.Path == managedAppCollectionAPIPath(namespace) &&
 			r.URL.Query().Get("watch") == "true" &&
 			r.URL.Query().Get("fieldSelector") == "metadata.name="+managedAppName:
 			<-r.Context().Done()
 		case r.Method == http.MethodGet && r.URL.Path == managedAppAPIPath(namespace, managedAppName):
-			if err := json.NewEncoder(w).Encode(managedApp); err != nil {
-				t.Fatalf("encode managed app: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(managedApp))
 		default:
 			http.NotFound(w, r)
 		}
@@ -1693,9 +1595,7 @@ func TestWaitForManagedAppRolloutUsesWatchEvents(t *testing.T) {
 	}
 
 	startedAt := time.Now()
-	if err := svc.waitForManagedAppRollout(context.Background(), app, ""); err != nil {
-		t.Fatalf("expected rollout wait to succeed from watch event, got %v", err)
-	}
+	mustNoErr(t, svc.waitForManagedAppRollout(context.Background(), app, ""))
 	if elapsed := time.Since(startedAt); elapsed > time.Second {
 		t.Fatalf("expected watch event to avoid waiting for poll interval, elapsed=%s", elapsed)
 	}
@@ -1786,9 +1686,7 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 		},
 	}
 	targets, err := svc.managedBackingServiceRolloutTargets(context.Background(), app)
-	if err != nil {
-		t.Fatalf("resolve rollout targets: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(targets) != 1 {
 		t.Fatalf("expected exactly one backing service rollout target, got %d", len(targets))
 	}
@@ -1799,13 +1697,9 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 
 		switch r.URL.Path {
 		case "/apis/apps/v1/namespaces/" + namespace + "/deployments/" + deploymentName:
-			if err := json.NewEncoder(w).Encode(deployment); err != nil {
-				t.Fatalf("encode deployment: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
 		case managedAppAPIPath(namespace, managedAppName):
-			if err := json.NewEncoder(w).Encode(managedApp); err != nil {
-				t.Fatalf("encode managed app: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(managedApp))
 		case cloudNativePGClusterAPIPath(namespace, clusterName):
 			cluster := kubeCloudNativePGCluster{}
 			cluster.Metadata.Name = clusterName
@@ -1817,18 +1711,14 @@ func TestWaitForManagedAppRolloutWaitsForManagedPostgresClusterHealth(t *testing
 			} else {
 				cluster.Status.ReadyInstances = 0
 			}
-			if err := json.NewEncoder(w).Encode(cluster); err != nil {
-				t.Fatalf("encode cluster: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(cluster))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer kubeServer.Close()
 
-	if err := svc.waitForManagedAppRollout(context.Background(), app, ""); err != nil {
-		t.Fatalf("expected rollout wait to succeed after cluster becomes healthy, got %v", err)
-	}
+	mustNoErr(t, svc.waitForManagedAppRollout(context.Background(), app, ""))
 	if got := atomic.LoadInt32(&clusterGets); got < 2 {
 		t.Fatalf("expected rollout wait to poll cluster health until ready, got %d cluster reads", got)
 	}
@@ -1906,31 +1796,21 @@ func TestWaitForManagedAppRolloutFailsWhenManagedPostgresPodCrashes(t *testing.T
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/apis/apps/v1/namespaces/" + namespace + "/deployments/" + deploymentName:
-			if err := json.NewEncoder(w).Encode(deployment); err != nil {
-				t.Fatalf("encode deployment: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
 		case managedAppAPIPath(namespace, managedAppName):
-			if err := json.NewEncoder(w).Encode(managedApp); err != nil {
-				t.Fatalf("encode managed app: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(managedApp))
 		case cloudNativePGClusterAPIPath(namespace, clusterName):
 			cluster := kubeCloudNativePGCluster{}
 			cluster.Metadata.Name = clusterName
 			cluster.Spec.Instances = 1
 			cluster.Status.ReadyInstances = 0
-			if err := json.NewEncoder(w).Encode(cluster); err != nil {
-				t.Fatalf("encode cluster: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(cluster))
 		case "/api/v1/namespaces/" + namespace + "/pods":
 			switch r.URL.Query().Get("labelSelector") {
 			case managedAppPodLabelSelector(app):
-				if err := json.NewEncoder(w).Encode(kubePodList{}); err != nil {
-					t.Fatalf("encode app pods: %v", err)
-				}
+				mustNoErr(t, json.NewEncoder(w).Encode(kubePodList{}))
 			case fmt.Sprintf(managedPostgresPodSelectorTemplate, clusterName):
-				if err := json.NewEncoder(w).Encode(kubePodList{Items: []kubePod{postgresPod}}); err != nil {
-					t.Fatalf("encode postgres pods: %v", err)
-				}
+				mustNoErr(t, json.NewEncoder(w).Encode(kubePodList{Items: []kubePod{postgresPod}}))
 			default:
 				http.NotFound(w, r)
 			}
@@ -2078,9 +1958,7 @@ func TestManagedBackingServicesRolloutRequiresZeroObservedPodsForSuspension(t *t
 				Status: "True",
 				Reason: "Hibernated",
 			}}
-			if err := json.NewEncoder(w).Encode(cluster); err != nil {
-				t.Fatalf("encode cluster: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(cluster))
 		case "/api/v1/namespaces/" + namespace + "/pods":
 			if denyPodObservation.Load() {
 				w.WriteHeader(http.StatusForbidden)
@@ -2093,9 +1971,7 @@ func TestManagedBackingServicesRolloutRequiresZeroObservedPodsForSuspension(t *t
 				pod.Metadata.Name = "demo-postgres-1"
 				pods.Items = []kubePod{pod}
 			}
-			if err := json.NewEncoder(w).Encode(pods); err != nil {
-				t.Fatalf("encode pods: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(pods))
 		default:
 			http.NotFound(w, r)
 		}
@@ -2117,18 +1993,14 @@ func TestManagedBackingServicesRolloutRequiresZeroObservedPodsForSuspension(t *t
 	}}
 
 	ready, message, _, err := service.managedBackingServicesRolloutReady(context.Background(), client, namespace, model.App{}, deployments)
-	if err != nil {
-		t.Fatalf("check suspension rollout: %v", err)
-	}
+	mustNoErr(t, err)
 	if ready || !strings.Contains(message, "1 remaining") {
 		t.Fatalf("expected observed pod to keep suspension pending, ready=%v message=%q", ready, message)
 	}
 
 	remainingPods.Store(0)
 	ready, message, _, err = service.managedBackingServicesRolloutReady(context.Background(), client, namespace, model.App{}, deployments)
-	if err != nil {
-		t.Fatalf("check completed suspension rollout: %v", err)
-	}
+	mustNoErr(t, err)
 	if !ready || message != "" {
 		t.Fatalf("expected zero observed pods to complete suspension, ready=%v message=%q", ready, message)
 	}
@@ -2178,13 +2050,9 @@ func TestWaitForManagedBackingServiceLifecycleChecksSuspendedDatabaseWhenAppIsDi
 				Status: "True",
 				Reason: "Hibernated",
 			}}
-			if err := json.NewEncoder(w).Encode(cluster); err != nil {
-				t.Fatalf("encode cluster: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(cluster))
 		case "/api/v1/namespaces/" + namespace + "/pods":
-			if err := json.NewEncoder(w).Encode(kubePodList{}); err != nil {
-				t.Fatalf("encode pods: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(kubePodList{}))
 		default:
 			http.NotFound(w, r)
 		}
@@ -2206,9 +2074,7 @@ func TestWaitForManagedBackingServiceLifecycleChecksSuspendedDatabaseWhenAppIsDi
 			}, nil
 		},
 	}
-	if err := service.waitForManagedBackingServiceLifecycle(context.Background(), app, "", "service_postgres"); err != nil {
-		t.Fatalf("expected disabled owner app database suspension to be verified, got %v", err)
-	}
+	mustNoErr(t, service.waitForManagedBackingServiceLifecycle(context.Background(), app, "", "service_postgres"))
 }
 
 func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDeletingUnknownWriter(t *testing.T) {
@@ -2299,13 +2165,9 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/"+namespace+"/deployments/"+deploymentName:
-			if err := json.NewEncoder(w).Encode(deployment); err != nil {
-				t.Fatalf("encode deployment: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(deployment))
 		case r.Method == http.MethodGet && r.URL.Path == managedAppAPIPath(namespace, managedAppName):
-			if err := json.NewEncoder(w).Encode(managedApp); err != nil {
-				t.Fatalf("encode managed app: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(managedApp))
 		case r.Method == http.MethodGet && r.URL.Path == cloudNativePGClusterAPIPath(namespace, clusterName):
 			cluster := kubeCloudNativePGCluster{}
 			cluster.Metadata.Name = clusterName
@@ -2313,9 +2175,7 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 			cluster.Spec.Instances = 2
 			cluster.Status.ReadyInstances = 1
 			cluster.Status.CurrentPrimary = "demo-postgres-4"
-			if err := json.NewEncoder(w).Encode(cluster); err != nil {
-				t.Fatalf("encode cluster: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(cluster))
 		case r.Method == http.MethodGet &&
 			r.URL.Path == "/api/v1/namespaces/"+namespace+"/pods" &&
 			r.URL.Query().Get("labelSelector") == "cnpg.io/cluster=demo-postgres,app.kubernetes.io/managed-by=cloudnative-pg":
@@ -2354,16 +2214,12 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 					},
 				},
 			}
-			if err := json.NewEncoder(w).Encode(pods); err != nil {
-				t.Fatalf("encode pod list: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(pods))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/nodes/node-old":
 			node := kubeNode{}
 			node.Metadata.Name = "node-old"
 			node.Status.Conditions = []kubeNodeCondition{{Type: "Ready", Status: "False"}}
-			if err := json.NewEncoder(w).Encode(node); err != nil {
-				t.Fatalf("encode old node: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(node))
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/namespaces/"+namespace+"/pods/demo-postgres-1"):
 			deletedPod.Store(1)
 			w.WriteHeader(http.StatusOK)
@@ -2373,9 +2229,7 @@ func TestWaitForManagedAppRolloutAllowsManagedPostgresPrimaryRecoveryWithoutDele
 	}))
 	defer kubeServer.Close()
 
-	if err := svc.waitForManagedAppRollout(context.Background(), app, ""); err != nil {
-		t.Fatalf("expected rollout wait to succeed once the primary is ready, got %v", err)
-	}
+	mustNoErr(t, svc.waitForManagedAppRollout(context.Background(), app, ""))
 	if deletedPod.Load() != 0 {
 		t.Fatal("an unavailable node is not proof that its old database writer stopped")
 	}
@@ -2432,9 +2286,7 @@ func TestCleanupRetainedManagedAppEvictedPodsDeletesOnlyProvenOldReplicaSetPods(
 				UID string `json:"uid"`
 			} `json:"preconditions"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&options); err != nil {
-			t.Fatalf("decode delete options: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&options))
 		if options.APIVersion != "v1" || options.Kind != "DeleteOptions" || options.GracePeriodSeconds != 0 || options.PropagationPolicy != "Background" {
 			t.Fatalf("unexpected delete options: %+v", options)
 		}
@@ -2449,9 +2301,7 @@ func TestCleanupRetainedManagedAppEvictedPodsDeletesOnlyProvenOldReplicaSetPods(
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: namespace}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
 	pods := []kubePod{old, rejected, recent, nonEvicted, wrongOwner, wrongApp, missingUID, terminating, missingTerminalProof}
-	if err := service.cleanupRetainedManagedAppEvictedPods(context.Background(), client, namespace, app, pods); err != nil {
-		t.Fatalf("cleanup retained evicted pods: %v", err)
-	}
+	mustNoErr(t, service.cleanupRetainedManagedAppEvictedPods(context.Background(), client, namespace, app, pods))
 	if len(deleted) != len(wantUID) || !deleted["old"] || !deleted["rejected"] {
 		t.Fatalf("expected only proven old evicted pods to be deleted, got %+v", deleted)
 	}
@@ -2484,9 +2334,7 @@ func TestCleanupRetainedManagedAppEvictedPodsBoundsBatchAndSkipsUIDConflict(t *t
 
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: namespace}
 	service := &Service{now: func() time.Time { return now }, Logger: log.New(io.Discard, "", 0)}
-	if err := service.cleanupRetainedManagedAppEvictedPods(context.Background(), client, namespace, app, pods); err != nil {
-		t.Fatalf("expected UID conflict to fail closed without blocking the batch, got %v", err)
-	}
+	mustNoErr(t, service.cleanupRetainedManagedAppEvictedPods(context.Background(), client, namespace, app, pods))
 	if len(deleted) != managedAppEvictedPodBatchLimit {
 		t.Fatalf("expected bounded batch of %d deletes, got %d: %+v", managedAppEvictedPodBatchLimit, len(deleted), deleted)
 	}
@@ -2545,9 +2393,7 @@ func markManagedAppFixtureApplied(t *testing.T, managedApp map[string]any) {
 	t.Helper()
 
 	managed, err := runtime.ManagedAppObjectFromMap(managedApp)
-	if err != nil {
-		t.Fatalf("decode managed app fixture: %v", err)
-	}
+	mustNoErr(t, err)
 	metadata, _ := managedApp["metadata"].(map[string]any)
 	if metadata == nil {
 		metadata = map[string]any{}
@@ -2598,27 +2444,14 @@ func TestCaptureDeploymentRolloutFailureEvidenceCapturesLogsEventsSnapshotsAndRe
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Collector Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "ops", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Collector Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "ops", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example/fugue-apps/demo:broken", Replicas: 1})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	app = runtime.Renderer{}.PrepareApp(app)
 	spec := app.Spec
 	op, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	attempt, err := stateStore.CreateReleaseAttempt(model.ReleaseAttempt{
 		TenantID:          tenant.ID,
 		ProjectID:         project.ID,
@@ -2630,9 +2463,7 @@ func TestCaptureDeploymentRolloutFailureEvidenceCapturesLogsEventsSnapshotsAndRe
 		Status:            model.ReleaseAttemptStatusRollingOut,
 		Confidence:        model.OperationEvidenceConfidenceEvidenceBacked,
 	})
-	if err != nil {
-		t.Fatalf("create release attempt: %v", err)
-	}
+	mustNoErr(t, err)
 
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	deployment, found := expectedManagedAppDeployment(app, runtime.SchedulingConstraints{})
@@ -2691,9 +2522,7 @@ func TestCaptureDeploymentRolloutFailureEvidenceCapturesLogsEventsSnapshotsAndRe
 		t.Fatal("expected primary evidence id")
 	}
 	evidence, err := stateStore.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Limit: 100})
-	if err != nil {
-		t.Fatalf("list evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, typ := range []string{
 		model.OperationEvidenceTypeRolloutContainerTerminated,
 		model.OperationEvidenceTypeRolloutPodSnapshot,
@@ -2727,9 +2556,6 @@ func TestCaptureDeploymentRolloutFailureEvidenceCollectorErrorDoesNotHidePrimary
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	tenant, _ := stateStore.CreateTenant("Collector Error Tenant")
 	project, _ := stateStore.CreateProject(tenant.ID, "ops", "")
 	app, _ := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "registry.example/fugue-apps/demo:broken", Replicas: 1})
@@ -2754,9 +2580,7 @@ func TestCaptureDeploymentRolloutFailureEvidenceCollectorErrorDoesNotHidePrimary
 		t.Fatal("expected primary evidence id despite collector errors")
 	}
 	evidence, err := stateStore.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Limit: 100})
-	if err != nil {
-		t.Fatalf("list evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if !operationEvidenceHasType(evidence, model.OperationEvidenceTypeRolloutContainerTerminated) {
 		t.Fatalf("expected primary pod failure evidence, got %+v", evidence)
 	}
@@ -2908,9 +2732,7 @@ func TestManagedPostgresFailureSeparatesJobCompletionFromServiceExit(t *testing.
 		t.Run(test.name, func(t *testing.T) {
 			pods := []kubePod{completed, test.pod}
 			before, err := json.Marshal(pods)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			got := managedPostgresPodFailureMessage(pods)
 			if (test.want == "" && got != "") || (test.want != "" && !strings.Contains(got, test.want)) {
 				t.Fatalf("failure = %q, want %q", got, test.want)

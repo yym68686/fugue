@@ -42,9 +42,7 @@ func TestLocalInputPinRejectsInvalidIntentBeforeDatabaseAccess(t *testing.T) {
 func TestLocalInputPinPostgresVerifiedProtectionAndExactRelease(t *testing.T) {
 	db, address, _ := hotInventoryTestDatabase(t)
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
-		if err := migrate(t.Context(), address); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, migrate(t.Context(), address))
 	}
 	digest := seedHotInventoryHistory(t, db)
 	o := CompilerInputLocalPinOptions{Key: "rollback/neutral-1", Digest: digest, MaxRawBytes: 1024}
@@ -168,9 +166,7 @@ func TestLocalInputPinPostgresFailureRemainsPendingAndYieldsWriter(t *testing.T)
 		t.Fatal("exact pending retry failed", retry, err)
 	}
 	lock, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer lock.Rollback()
 	if _, err = lock.Exec(`SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 		t.Fatal(err)
@@ -196,9 +192,7 @@ func TestLocalInputPinPostgresSharedFormatsProtectRollbackAndCollector(t *testin
 		t.Run(map[bool]string{false: "shared", true: "separated"}[separated], func(t *testing.T) {
 			db, address, _ := hotInventoryTestDatabase(t)
 			for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
-				if err := migrate(t.Context(), address); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, migrate(t.Context(), address))
 			}
 			s := &Store{db: db}
 			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
@@ -207,9 +201,7 @@ func TestLocalInputPinPostgresSharedFormatsProtectRollbackAndCollector(t *testin
 			})
 			snapshot := separatedFixture(t)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-			if err := s.pgEnsureChunkedInput(t.Context(), snapshot, digest); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.pgEnsureChunkedInput(t.Context(), snapshot, digest))
 			t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 			r, err := RunCompilerInputLocalPin(t.Context(), address, CompilerInputLocalPinOptions{Key: "current/neutral", Digest: digest, MaxRawBytes: inputMaxBytes, Apply: true})
 			if err != nil || !r.Verified {
@@ -240,9 +232,7 @@ func TestLocalInputPinPostgresReadbackDoesNotHoldWriterAndRechecksEpoch(t *testi
 			}
 			t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 			barrier, err := db.Conn(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer barrier.Close()
 			if _, err = barrier.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID); err != nil {
 				t.Fatal(err)
@@ -274,9 +264,7 @@ func TestLocalInputPinPostgresReadbackDoesNotHoldWriterAndRechecksEpoch(t *testi
 				time.Sleep(10 * time.Millisecond)
 			}
 			writer, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer writer.Rollback()
 			var acquired bool
 			if err = writer.QueryRow(`SELECT pg_try_advisory_xact_lock(315609238744290)`).Scan(&acquired); err != nil || !acquired {
@@ -327,9 +315,7 @@ func testLocalInputPinPostgresSchemaBarrierFailsClosed(t *testing.T, change stri
 			t.Fatal(err)
 		}
 	}
-	if err := schemamigrate.MigrateCompilerInputArchive(t.Context(), address); err != nil {
-		t.Fatal("idempotent additive migration failed", err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputArchive(t.Context(), address))
 	if _, err := db.Exec(change); err != nil {
 		t.Fatal(err)
 	}

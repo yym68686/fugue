@@ -24,15 +24,10 @@ func testExclusionPolicy() model.EdgeRoutePolicy {
 func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	input := testExclusionPolicy()
 	seedStoreTestIdentity(t, s, input.TenantID, "edge-test", input.AppID)
 	created, err := s.PutEdgeRoutePolicyCAS(input, 0, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if created.ExclusionGeneration != 1 || created.ExclusionFence == "" || created.ExclusionScope != model.EdgeExclusionScopeEdge {
 		t.Fatalf("unexpected created CAS record: %+v", created)
 	}
@@ -67,13 +62,8 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 	}
 
 	reopened := newStoreTestDatabase(t, path)
-	if err := reopened.Init(); err != nil {
-		t.Fatal(err)
-	}
 	stored, err := reopened.GetEdgeRoutePolicy(created.Hostname)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if stored.ExclusionGeneration != 2 || stored.ExclusionFence == created.ExclusionFence || stored.ExclusionReason != "concurrent update" {
 		t.Fatalf("reopened CAS record mismatch: %+v", stored)
 	}
@@ -87,9 +77,6 @@ func TestEdgeRoutePolicyExclusionCASAndCrashReopen(t *testing.T) {
 
 func TestEdgeRoutePolicyExclusionCASRejectsUnsealedOwnerMaterial(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	invalidOwner := testExclusionPolicy()
 	invalidOwner.ExclusionOwnerDigest = "platform-admin"
 	if _, err := s.PutEdgeRoutePolicyCAS(invalidOwner, 0, ""); !errors.Is(err, ErrInvalidInput) {
@@ -128,9 +115,7 @@ func TestEdgeExclusionClearMaterialRequiresEnforcedAuthorityAndNoConflict(t *tes
 		t.Fatalf("in-flight active phase clear = %v", err)
 	}
 	activation.Phase = model.EdgeActivationPhaseEnforced
-	if err := validateEdgeExclusionClearMaterial(activation, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, []string{instance.EdgeID}, nil, now); err != nil {
-		t.Fatalf("stable enforced evidence rejected: %v", err)
-	}
+	mustNoErr(t, validateEdgeExclusionClearMaterial(activation, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, []string{instance.EdgeID}, nil, now))
 	activation.Remediation = &model.EdgeRemediationAction{Phase: model.EdgeRemediationPhasePrepared}
 	if err := validateEdgeExclusionClearMaterial(activation, []model.EdgeNodeInstance{instance}, []model.EdgeActiveEpoch{epoch}, []string{instance.EdgeID}, nil, now); !errors.Is(err, ErrConflict) {
 		t.Fatalf("conflicting remediation clear = %v", err)
@@ -140,9 +125,6 @@ func TestEdgeExclusionClearMaterialRequiresEnforcedAuthorityAndNoConflict(t *tes
 func TestLegacyEdgeRoutePolicyExclusionMigratesToHold(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	legacy := testExclusionPolicy()
 	legacy.ExclusionOwnerDigest = ""
 	legacy.ExclusionCreatedAt = nil
@@ -152,9 +134,7 @@ func TestLegacyEdgeRoutePolicyExclusionMigratesToHold(t *testing.T) {
 	// Simulate data from before PostgreSQL started rejecting unfenced
 	// exclusions, then rerun the real schema migration against it.
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(t.Context(), `ALTER TABLE fugue_edge_route_policies DISABLE TRIGGER fugue_edge_route_policy_exclusion_cas_guard`); err != nil {
 		t.Fatal(err)
@@ -168,18 +148,11 @@ func TestLegacyEdgeRoutePolicyExclusionMigratesToHold(t *testing.T) {
 	if _, err := tx.ExecContext(t.Context(), postgresSchemaBatch()); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 
 	reopened := newStoreTestDatabase(t, path)
-	if err := reopened.Init(); err != nil {
-		t.Fatal(err)
-	}
 	stored, err := reopened.GetEdgeRoutePolicy(legacy.Hostname)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if stored.ExclusionLifecycle != model.EdgeExclusionLifecycleLegacyHold || stored.ExclusionGeneration != 1 || stored.ExclusionFence == "" || stored.ExclusionCreatedAt == nil {
 		t.Fatalf("legacy exclusion did not migrate fail-closed: %+v", stored)
 	}

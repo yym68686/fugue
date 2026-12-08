@@ -24,9 +24,7 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 	})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	currentPod := fakePod("demo-8c9f6d74f7-abc12", "Running", time.Date(2026, 4, 15, 1, 5, 0, 0, time.UTC), containerName)
@@ -104,10 +102,7 @@ func TestGetAppRuntimePodsReturnsReplicaSetHistory(t *testing.T) {
 		return fake, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-pods", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-pods", apiKey, nil, http.StatusOK)
 
 	var response model.AppRuntimePodInventory
 	mustDecodeJSON(t, recorder, &response)

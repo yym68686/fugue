@@ -37,9 +37,7 @@ func TestCursorBoundaryContainsOnlyItsTimestamp(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: 10, KubernetesLogMaxLinesPerCycle: 10, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{

@@ -36,9 +36,7 @@ func TestPlanAppVersionEdgeSelectionMatchesFullCompiler(t *testing.T) {
 		t.Helper()
 		rebindPlacement(&r)
 		c, err := Compile(r)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var p struct {
 			Routes []CompiledRoute `json:"routes"`
 			Policy PolicySnapshot  `json:"policy"`
@@ -58,9 +56,7 @@ func TestPlanAppVersionEdgeSelectionMatchesFullCompiler(t *testing.T) {
 	}
 	full, after, _ := compile()
 	got, err := PlanAppVersionEdgeSelection(r.Intent, base, policy, wanted, app.RuntimeID, app.DeploymentGeneration, before, after)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	expected, err := AppVersionEdgeSelectionGrants(full)
 	if err != nil || !reflect.DeepEqual(got, expected) {
 		t.Fatalf("scoped grants differ from full compiler: got %+v want %+v: %v", got, expected, err)

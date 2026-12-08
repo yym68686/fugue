@@ -139,9 +139,7 @@ func TestCandidateAdmissionRejectsBeforeCreatingReleaseOrChangingTraffic(t *test
 				// and observed the historical Deployment at zero replicas.
 				objectMapField(f.deployment, "spec")["replicas"] = 0
 				f.deployment["status"] = map[string]any{"observedGeneration": 1, "replicas": 0}
-				if err := s.checkSafeRolloutCandidateAdmission(context.Background(), candidate, ""); err != nil {
-					t.Fatalf("cold history permanently occupied the candidate slot: %v", err)
-				}
+				mustNoErr(t, s.checkSafeRolloutCandidateAdmission(context.Background(), candidate, ""))
 			}
 		})
 	}

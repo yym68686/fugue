@@ -25,9 +25,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 		t.Fatal("requires a disposable loopback fugue_test database")
 	}
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	schema := fmt.Sprintf("lifecycle_test_%d", time.Now().UnixNano())
 	if _, err := db.Exec("CREATE SCHEMA " + schema); err != nil {
@@ -38,9 +36,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 	query.Set("search_path", schema)
 	u.RawQuery = query.Encode()
 	isolated, err := sql.Open("pgx", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer isolated.Close()
 	isolated.SetMaxOpenConns(1)
 	s := &Store{db: isolated, databaseURL: u.String(), dbReady: true}
@@ -62,9 +58,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
  INSERT INTO fugue_operations(id,app_id,type,status,created_at,started_at)
  VALUES ('old-active','app','deploy','waiting-agent',now()-interval '2 years',now()-interval '2 years');
  ANALYZE fugue_operations;`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	started := time.Now()
 	active, err := s.ListActiveOperationLifecycles()
 	if err != nil || len(active) != 1 || active[0].ID != "old-active" {
@@ -81,9 +75,7 @@ func TestOperationLifecyclesPostgresIgnoresLargeTerminalPayloads(t *testing.T) {
 		t.Fatal("old active lifecycle changed between projections")
 	}
 	encoded, err := json.Marshal(all)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if strings.Contains(string(encoded), "payload ") {
 		t.Fatal("lifecycle result contains deployment files")
 	}

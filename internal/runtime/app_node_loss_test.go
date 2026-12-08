@@ -36,9 +36,7 @@ func TestAppNodeLossPolicyOnlyChangesExplicitAppPodTolerations(t *testing.T) {
 					} `json:"template"`
 				} `json:"spec"`
 			}
-			if err := json.Unmarshal(raw, &deployment); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &deployment))
 			if deployment.Spec.Replicas != 1 || !reflect.DeepEqual(deployment.Spec.Template.Spec.NodeSelector, base.NodeSelector) {
 				t.Fatal("node loss policy changed authorized capacity/placement")
 			}

@@ -10,13 +10,9 @@ import (
 
 func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/observation-worker/resources.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(set.Items) != 2 {
 		t.Fatal("the release may manage only its Deployment and its dedicated, unprivileged ServiceAccount")
 	}
@@ -44,9 +40,7 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 		t.Fatal("the new worker must prove sample retention is ready before rolling out")
 	}
 	registry, err := os.ReadFile("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if bytes.Contains(registry, []byte("/sample-retention/readyz")) {
 		t.Fatal("release health checks must be supported by the previous worker")
 	}
@@ -64,9 +58,7 @@ func TestObservationWorkerManifestUsesOnlyItsOwnCredentials(t *testing.T) {
 		// The comparison release must be declared explicitly. The separate
 		// stage preflight verifies that no inventory or database grants exist.
 		stageRaw, err := os.ReadFile("../../deploy/releases/observation-worker/comparison-stage.json")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var stage struct {
 			Schema   string   `json:"schema"`
 			DNSNodes []string `json:"dnsNodes"`
@@ -182,9 +174,7 @@ func assertObservationProjection(t *testing.T, actual map[string]any, expected s
 	decoder := json.NewDecoder(bytes.NewBufferString(expected))
 	decoder.UseNumber()
 	var want map[string]any
-	if err := decoder.Decode(&want); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, decoder.Decode(&want))
 	if !reflect.DeepEqual(actual, want) {
 		t.Fatalf("unexpected observation projection: %s", actual["name"])
 	}

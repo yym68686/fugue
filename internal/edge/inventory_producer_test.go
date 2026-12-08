@@ -60,9 +60,7 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 			var heartbeat edgecontrol.GroupInventoryHeartbeat
 			decoder := json.NewDecoder(request.Body)
 			decoder.DisallowUnknownFields()
-			if err := decoder.Decode(&heartbeat); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, decoder.Decode(&heartbeat))
 			if heartbeat.GroupID != groupID || heartbeat.ProducerNodeID != nodeID || heartbeat.ProducerGeneration != 8 ||
 				heartbeat.FaultDomainID != "fault-domain-primary-b" || heartbeat.EdgePoolID != "edge-pool-public-b" ||
 				heartbeat.ExpectedSequence != 9 || heartbeat.Inventory.Sequence != 10 || heartbeat.Inventory.ActiveEpoch.FenceSequence != 1 ||
@@ -97,9 +95,7 @@ func TestInventoryProducerBindsPlatformIdentityNodeGroupAndMonotonicCursor(t *te
 	service.snapshot.Healthy = true
 	service.snapshot.Status = "healthy"
 	service.mu.Unlock()
-	if err := service.InventoryHeartbeatOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	status := service.Status()
 	if !status.InventoryProducerActive || status.InventoryHeartbeatGeneration != 8 || status.InventoryHeartbeatAt == nil || status.InventoryHeartbeatError != "" || requests.Load() != 2 {
 		t.Fatalf("inventory producer status is not complete: %+v requests=%d", status, requests.Load())
@@ -199,9 +195,7 @@ func TestInventoryProducerPublishesBootstrapHealthyHeartbeat(t *testing.T) {
 			}), nil
 		}
 		var heartbeat edgecontrol.GroupInventoryHeartbeat
-		if err := json.NewDecoder(request.Body).Decode(&heartbeat); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(request.Body).Decode(&heartbeat))
 		instance := heartbeat.Inventory.Instances[0]
 		if !instance.NodeHealthy || instance.EffectiveHealthy || instance.ServingHealthy == nil || *instance.ServingHealthy ||
 			instance.NodeStatus != model.EdgeHealthHealthy || instance.BootstrapEligibility == nil ||
@@ -215,9 +209,7 @@ func TestInventoryProducerPublishesBootstrapHealthyHeartbeat(t *testing.T) {
 			Authority: "edge-control", Publication: true, ProducerNodeID: nodeID, ProducerGeneration: 3,
 		}), nil
 	})}
-	if err := service.InventoryHeartbeatOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 }
 
 func TestInventoryProducerInteroperatesWithGroupAuthorityVerifierAndDurableLedger(t *testing.T) {
@@ -229,43 +221,27 @@ func TestInventoryProducerInteroperatesWithGroupAuthorityVerifierAndDurableLedge
 	activeKeyID := "inventory-platform-current"
 
 	keyringDir := t.TempDir()
-	if err := os.Chmod(keyringDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chmod(keyringDir, 0o700))
 	keyringRaw, err := json.Marshal(map[string]any{
 		"schema": edgecontrol.InventoryPlatformIdentityKeyringSchemaV1, "generation": 1, "edge_group_id": groupID,
 		"active_key_id": activeKeyID, "active_key": activeKey,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(keyringDir, groupID+".json"), keyringRaw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(filepath.Join(keyringDir, groupID+".json"), keyringRaw, 0o600))
 	stateDir := t.TempDir()
-	if err := os.Chmod(stateDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chmod(stateDir, 0o700))
 	store, err := edgecontrol.OpenPersistentGroupStore(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	heartbeatHandler, err := edgecontrol.NewGroupInventoryHeartbeatHandler(edgecontrol.GroupInventoryHeartbeatHandlerConfig{
 		Store: store, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Authority: "edge-control", PublicationEnabled: true,
 		Path: edgecontrol.GroupAuthorityInventoryHeartbeatPathV1, Now: func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	statusHandler, err := edgecontrol.NewAuthorityStatusHandler(store, []string{groupID}, edgecontrol.NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	keyringFile := filepath.Join(t.TempDir(), "keyring.json")
-	if err := os.WriteFile(keyringFile, keyringRaw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(keyringFile, keyringRaw, 0o600))
 	activationFile := writeInventoryActivationFixture(t, now, groupID, model.EdgeSlotA, sourceCommit)
 	service := NewServiceWithEdgeSources(config.EdgeConfig{
 		EdgeID: nodeID, EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotA, EdgeInstanceUID: "pod-uid-de-a", EdgeReleaseEpoch: sourceCommit, FaultDomainID: "fault-domain-primary-a", EdgePoolID: "edge-pool-public-a",
@@ -288,9 +264,7 @@ func TestInventoryProducerInteroperatesWithGroupAuthorityVerifierAndDurableLedge
 	service.snapshot.Healthy = true
 	service.snapshot.Status = "healthy"
 	service.mu.Unlock()
-	if err := service.InventoryHeartbeatOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	producer, exists, err := store.ReadGroupInventoryProducerState(context.Background(), groupID)
 	if err != nil || !exists || producer.Generation != 1 || len(producer.Observations) != 1 || producer.Observations[0].NodeID != nodeID {
 		t.Fatalf("durable producer ledger=%+v exists=%t err=%v", producer, exists, err)
@@ -318,9 +292,7 @@ func TestInventoryProducerInactiveSlotDoesNotWriteAndCrossGroupIdentityFailsClos
 		t.Fatalf("inactive slot unexpectedly contacted inventory authority: %s", request.URL.String())
 		return nil, nil
 	})}
-	if err := service.InventoryHeartbeatOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	if service.Status().InventoryProducerActive {
 		t.Fatal("inactive slot claimed inventory producer authority")
 	}
@@ -393,9 +365,7 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 			}), nil
 		}
 		var heartbeat edgecontrol.GroupInventoryHeartbeat
-		if err := json.NewDecoder(request.Body).Decode(&heartbeat); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(request.Body).Decode(&heartbeat))
 		attempt := postAttempts.Add(1)
 		if failure == "unknown_conflict" {
 			return inventoryJSONResponse(http.StatusConflict, map[string]string{"schema": "edge-control-error/v1", "error": "other_conflict"}), nil
@@ -442,9 +412,7 @@ func testInventoryProducerRetry(t *testing.T, failure string) {
 		}
 		return
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if getAttempts.Load() != 2 || postAttempts.Load() != 2 || service.Status().InventoryHeartbeatGeneration != 11 {
 		t.Fatalf("heartbeat retry did not converge: gets=%d posts=%d status=%+v", getAttempts.Load(), postAttempts.Load(), service.Status())
 	}
@@ -544,9 +512,7 @@ func writeInventoryActivationFixtureWithBundle(t *testing.T, now time.Time, grou
 		WorkerImageDigest: "sha256:" + strings.Repeat("b", 64), Operation: edgegroupfront.ActivationOperationInit,
 		Reason: "inventory producer test activation",
 	}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return path
 }
 
@@ -557,12 +523,8 @@ func writeInventoryProducerKeyringFixture(t *testing.T, groupID string) (string,
 		"schema": edgecontrol.InventoryPlatformIdentityKeyringSchemaV1, "generation": 1, "edge_group_id": groupID,
 		"active_key_id": "inventory-platform-current", "active_key": activeKey,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := filepath.Join(t.TempDir(), "keyring.json")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 	return path, activeKey
 }

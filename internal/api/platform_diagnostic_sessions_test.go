@@ -83,9 +83,7 @@ func TestPlatformDiagnosticStartResolvesTrustedComponentIdentity(t *testing.T) {
 		"target": map[string]any{"type": "platform_component", "component": "api"},
 		"kind":   "memory-profile", "duration_seconds": 300, "sample_interval_milliseconds": 500,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected 202, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 	if backend.created.Labels[livediagnostics.TargetTypeLabel] != string(livediagnostics.TargetPlatformComponent) || backend.created.Annotations[livediagnostics.TargetPodUIDAnnotation] != "pod-uid-1" || backend.created.Annotations[livediagnostics.TargetImageAnnotation] == "" {
 		t.Fatalf("target runtime facts were not frozen: labels=%+v annotations=%+v", backend.created.Labels, backend.created.Annotations)
 	}
@@ -105,9 +103,7 @@ func TestPlatformDiagnosticStartRejectsTenantAndArbitraryTargets(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", tenantKey, map[string]any{
 		"target": map[string]any{"type": "platform_component", "component": "api"},
 	})
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("expected tenant request to be forbidden, got %d", recorder.Code)
-	}
+	mustStatus(t, recorder, http.StatusForbidden)
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{
 		"target": map[string]any{"type": "platform_component", "component": "api", "namespace": "tenant-runtime"},
 	})

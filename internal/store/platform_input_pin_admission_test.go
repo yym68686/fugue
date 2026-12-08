@@ -45,14 +45,10 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 	db, address, binding := verifiedPinAdmissionFixture(t)
 	// A fresh connection consumes the committed readback, not process memory.
 	reopened, err := openPostgresDatabase(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer reopened.Close()
 	tx, err := reopened.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}); err != nil {
 		t.Fatal(err)
@@ -60,9 +56,7 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 	// Another activation can share the barrier; ordinary writers are not
 	// serialized behind an exclusive activation lock.
 	other, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer other.Rollback()
 	if err = lockCompilerInputVerifiedPins(t.Context(), other, []compilerInputPinBinding{binding}); err != nil {
 		t.Fatal("shared activation blocked", err)
@@ -96,9 +90,7 @@ func TestVerifiedPinAdmissionPostgresDurableAcrossConnectionsAndNoReleaseRace(t 
 	// This primitive protects through commit, not for the future activation
 	// lifetime. The eventual caller must also install its retention root.
 	tx, err = db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}); !errors.Is(err, ErrConflict) {
 		t.Fatal("released tombstone admitted", err)
@@ -120,9 +112,7 @@ func TestVerifiedPinAdmissionPostgresRejectsEveryChangedWitness(t *testing.T) {
 				t.Fatal(err)
 			}
 			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			if err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}); err == nil {
 				t.Fatal("changed durable witness admitted")
@@ -141,9 +131,7 @@ func TestVerifiedPinAdmissionPostgresRejectsEveryChangedWitness(t *testing.T) {
 				binding.Key += "/missing"
 			}
 			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			if err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding}); !errors.Is(err, ErrConflict) {
 				t.Fatal("wrong exact pin admitted", err)
@@ -156,9 +144,7 @@ func TestVerifiedPinAdmissionPostgresPreservesStricterBudgetsAndRejectsOldSnapsh
 	db, _, binding := verifiedPinAdmissionFixture(t)
 	for _, options := range []*sql.TxOptions{{Isolation: sql.LevelRepeatableRead}, {ReadOnly: true}} {
 		tx, err := db.BeginTx(t.Context(), options)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding})
 		_ = tx.Rollback()
 		if !errors.Is(err, ErrConflict) {
@@ -167,9 +153,7 @@ func TestVerifiedPinAdmissionPostgresPreservesStricterBudgetsAndRejectsOldSnapsh
 	}
 	for _, limit := range []string{"0", "100ms", "10s"} {
 		tx, err := db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err = tx.Exec(`SELECT set_config('statement_timeout',$1,true),set_config('lock_timeout',$1,true)`, limit); err != nil {
 			t.Fatal(err)
 		}
@@ -194,14 +178,10 @@ func TestVerifiedPinAdmissionPostgresPreservesStricterBudgetsAndRejectsOldSnapsh
 func TestVerifiedPinAdmissionPostgresYieldsToWriterAndCancellation(t *testing.T) {
 	db, _, binding := verifiedPinAdmissionFixture(t)
 	writer, err := beginCompilerInputPinMutation(t.Context(), db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer writer.Rollback()
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	started := time.Now()
 	err = lockCompilerInputVerifiedPins(t.Context(), tx, []compilerInputPinBinding{binding})
 	_ = tx.Rollback()
@@ -211,9 +191,7 @@ func TestVerifiedPinAdmissionPostgresYieldsToWriterAndCancellation(t *testing.T)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	tx, err = db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if err = lockCompilerInputVerifiedPins(ctx, tx, []compilerInputPinBinding{binding}); !errors.Is(err, context.Canceled) {
 		t.Fatal("cancelled activation admitted", err)
@@ -228,9 +206,7 @@ func TestVerifiedPinAdmissionPostgresMultiPinFailureRollsBackActivation(t *testi
 	}
 	bindings := []compilerInputPinBinding{{Key: second.Key, Token: second.Token, Digest: second.Digest}, first}
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = lockCompilerInputVerifiedPins(t.Context(), tx, bindings); err != nil {
 		t.Fatal("multiple independently owned pins rejected", err)
 	}
@@ -242,9 +218,7 @@ func TestVerifiedPinAdmissionPostgresMultiPinFailureRollsBackActivation(t *testi
 		t.Fatal(err)
 	}
 	tx, err = db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = tx.Exec(`INSERT INTO fugue_meta(key,value) VALUES('must-not-activate','pending')`); err != nil {
 		t.Fatal(err)
 	}

@@ -10,18 +10,11 @@ import (
 
 func TestLonghornCleanupBlocksSharedLiveReferences(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	manifest := model.BackupManifest{Metadata: map[string]string{"longhorn_backup_url": "s3://example@auto/root?backup=one&volume=one"}}
 	a, err := s.CreateBackupArtifact(model.BackupArtifact{Kind: model.BackupArtifactKindLonghornSnapshot, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Manifest: manifest})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = s.CreateBackupArtifact(model.BackupArtifact{Kind: model.BackupArtifactKindLonghornSnapshot, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, Manifest: manifest})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if referenced, err := s.LonghornBackupHasOtherReferences(a); err != nil || !referenced {
 		t.Fatalf("live alias not protected: %v %v", referenced, err)
 	}
@@ -29,9 +22,7 @@ func TestLonghornCleanupBlocksSharedLiveReferences(t *testing.T) {
 
 func TestPGLonghornReconciliationProjectionAndReferenceGuard(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	raw, _ := json.Marshal(map[string]string{"longhorn_backup_name": "backup-one", "longhorn_cleanup_version": "1"})
@@ -46,7 +37,5 @@ func TestPGLonghornReconciliationProjectionAndReferenceGuard(t *testing.T) {
 	if referenced, err := s.LonghornBackupHasOtherReferences(items[0].Artifact); err != nil || !referenced {
 		t.Fatalf("guard: %v %v", referenced, err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

@@ -89,9 +89,7 @@ func (a *checkpointLeaseAPI) Update(_ context.Context, lease *coordinationv1.Lea
 func checkpointStore(t *testing.T, api *checkpointLeaseAPI) *logCheckpoint {
 	t.Helper()
 	store, err := newLogCheckpoint(api, "system", "log-cursors")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return store
 }
 
@@ -206,9 +204,7 @@ func TestLogCheckpointFencesPausedPredecessorAndPreservesStateOnTakeover(t *test
 	}
 	key := logCheckpointKey("synthetic-source")
 	state.Sources[key] = logCheckpointPosition{Time: now.Add(-20 * time.Minute).UnixNano(), Visited: now.Unix()}
-	if err := a.save(t.Context(), state, now, false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, a.save(t.Context(), state, now, false))
 	if _, acquired, err := b.acquire(t.Context(), now.Add(30*time.Second)); err != nil || acquired {
 		t.Fatal("live owner was replaced", acquired, err)
 	}
@@ -223,9 +219,7 @@ func TestLogCheckpointFencesPausedPredecessorAndPreservesStateOnTakeover(t *test
 	if _, _, err := a.acquire(t.Context(), now.Add(123*time.Second)); !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatal("fenced predecessor reacquired old in-memory cursors", err)
 	}
-	if err := b.save(t.Context(), recovered, now.Add(62*time.Second), true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, b.save(t.Context(), recovered, now.Add(62*time.Second), true))
 	c := checkpointStore(t, api)
 	if actual, acquired, err := c.acquire(t.Context(), now.Add(63*time.Second)); err != nil || !acquired || !reflect.DeepEqual(actual, recovered) {
 		t.Fatal("graceful release did not hand over immediately", actual, err)
@@ -269,9 +263,7 @@ func TestLogCheckpointRestoresBacklogBeyondFiveMinutesFromRetainedFiles(t *testi
 	c.deliveries = &logDeliveryTracker{}
 	rotationPoll(t, c, target)
 	state, err := c.checkpointState()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	persisted, _ := json.Marshal(state)
 	// The admitted boundary is still unexported, so the durable cursor must
 	// replay it rather than treating queue admission as an acknowledgement.
@@ -289,9 +281,7 @@ func TestLogCheckpointRestoresBacklogBeyondFiveMinutesFromRetainedFiles(t *testi
 	// A missing persisted witness remains a real gap after process replacement.
 	other, otherTarget, otherRotated, _ := rotationFixture(t, 10, "B stdout F retained\n", "C stdout F after\n")
 	reloaded, err := decodeLogCheckpoint(string(persisted))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	other.restored = reloaded.Sources
 	otherRotated.Store(true)
 	rotationPoll(t, other, otherTarget)
@@ -308,9 +298,7 @@ func TestLogCheckpointReplayKeepsEqualTimestampOccurrencesAcrossBudgets(t *testi
 	cur.Boundary[sha256.Sum256([]byte("before"))] = 2
 	c.cursors[key] = cur
 	state, err := c.checkpointState()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	replacement := newKubernetesLogCollectorWithClient(NewPipeline(c.pipeline.cfg, nil), c.client)
 	replacement.restored = state.Sources
 	rotated.Store(true)
@@ -347,9 +335,7 @@ func TestLogCheckpointCancelledExporterLeavesQueuedFrontierPinned(t *testing.T) 
 	}}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := p.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, p.Start(ctx))
 	now := time.Now().UTC()
 	c := &kubernetesLogCollector{pipeline: p, deliveries: &logDeliveryTracker{}, cursors: map[string]kubernetesLogCursor{"source": {Time: now, Visited: now}}}
 	at := now.Add(-20 * time.Minute)
@@ -365,9 +351,7 @@ func TestLogCheckpointCancelledExporterLeavesQueuedFrontierPinned(t *testing.T) 
 		t.Fatal("queue admission failed")
 	}
 	cancel()
-	if err := p.Stop(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, p.Stop(t.Context()))
 	state, err := c.checkpointState()
 	if err != nil || state.Sources[logCheckpointKey("source")].Time != at.UnixNano() {
 		t.Fatal("cancellation persisted an unacknowledged record as delivered", state, err)
@@ -456,9 +440,7 @@ func TestLogCheckpointPersistsDiscoveryBeforeOpeningAnySource(t *testing.T) {
 			}))
 			defer server.Close()
 			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			c := newKubernetesLogCollectorWithClient(NewPipeline(Config{Enabled: true, QueueSize: 32}, nil), client)
 			c.checkpoint, c.deliveries = store, &logDeliveryTracker{}
 			c.collectOnce(t.Context())
@@ -491,9 +473,7 @@ func TestLogDeliveryAcknowledgesOnlyAfterAllExportersComplete(t *testing.T) {
 			}}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			if err := p.Start(ctx); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, p.Start(ctx))
 			tracker := &logDeliveryTracker{}
 			at := time.Now().UTC()
 			receipt := tracker.begin("source", at)
@@ -526,9 +506,7 @@ func TestLogDeliveryAcknowledgesOnlyAfterAllExportersComplete(t *testing.T) {
 			if pinned != fails {
 				t.Error("export result did not preserve the correct replay frontier")
 			}
-			if err := p.Stop(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, p.Stop(t.Context()))
 		})
 	}
 }
@@ -578,9 +556,7 @@ func TestLogCheckpointCompactionNeverAdvancesUnreadFrontier(t *testing.T) {
 				state.Sources[key], original[key] = position, position
 			}
 			bounded, err := compactLogCheckpoint(state)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			raw, _ := json.Marshal(bounded)
 			if len(raw) > logCheckpointLimit || len(bounded.Sources) > logCheckpointSources || bounded.ReplayFloor == 0 {
 				t.Fatal("checkpoint not bounded", len(raw), len(bounded.Sources))
@@ -595,9 +571,7 @@ func TestLogCheckpointCompactionNeverAdvancesUnreadFrontier(t *testing.T) {
 				}
 			}
 			decoded, err := decodeLogCheckpoint(string(raw))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			c := &kubernetesLogCollector{restored: decoded.Sources, replayFloor: decoded.ReplayFloor, replayFilter: decoded.ReplayFilter}
 			for i := range logCheckpointSources + 100 {
 				identity := fmt.Sprint(i)
@@ -647,9 +621,7 @@ func TestLogCheckpointPrunesCompleteSourcesBeforeAdmissionSave(t *testing.T) {
 	if _, ok := c.cursors["complete"]; ok || len(c.restored) != 0 || len(c.cursors) != 2 {
 		t.Fatal("unsafe completed-source pruning", c.cursors, c.restored)
 	}
-	if err := c.saveCheckpoint(t.Context(), false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.saveCheckpoint(t.Context(), false))
 	state, err := decodeLogCheckpoint(api.lease.Annotations[logCheckpointAnnotation])
 	if err != nil || len(state.Sources) != 2 || c.pipeline.sourceCheckpoint.Sources != 2 {
 		t.Fatal("admission save lost pending/unread frontier", state, err)
@@ -709,9 +681,7 @@ func TestLogCheckpointRetentionResetDoesNotKeepObsoleteWitness(t *testing.T) {
 	c, target, rotated, _ := rotationFixture(t, 10, "A stdout F before\nB stdout F retained\n", "C stdout F after\n")
 	rotationPoll(t, c, target)
 	state, err := c.checkpointState()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	replacement := newKubernetesLogCollectorWithClient(NewPipeline(c.pipeline.cfg, nil), c.client)
 	replacement.pipeline.cfg.Retention = 5 * time.Minute
 	replacement.restored = state.Sources
@@ -765,9 +735,7 @@ func TestLogCheckpointCompactionPreservesMembershipAcrossChurnAndSaturation(t *t
 		}
 		var err error
 		state, err = compactLogCheckpoint(state)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		raw, _ := json.Marshal(state)
 		state, err = decodeLogCheckpoint(string(raw))
 		if err != nil || len(raw) > logCheckpointLimit {
@@ -824,9 +792,7 @@ func TestLogCheckpointConfigurationRequiresPairAndDelivery(t *testing.T) {
 			t.Fatal("invalid durable collection config accepted")
 		}
 	}
-	if err := (Config{KubernetesLogsEnabled: true, LogCheckpointNamespace: "system", LogCheckpointName: "positions", LokiURL: "http://logs.example.test"}).Validate(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, (Config{KubernetesLogsEnabled: true, LogCheckpointNamespace: "system", LogCheckpointName: "positions", LokiURL: "http://logs.example.test"}).Validate())
 }
 
 func TestLogCheckpointRollingSuccessorWaitsAndReleasesPinnedFrontier(t *testing.T) {
@@ -871,9 +837,7 @@ func TestLogCheckpointRollingSuccessorWaitsAndReleasesPinnedFrontier(t *testing.
 	if discoveries.Load() != 0 {
 		t.Fatal("standby collector performed source I/O")
 	}
-	if err := owner.save(t.Context(), state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, owner.save(t.Context(), state, now, true))
 	wait(func() bool { return p.received.Load() > 0 })
 	cancel()
 	select {

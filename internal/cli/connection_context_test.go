@@ -20,9 +20,7 @@ func TestContextPrecedenceAndAPIIsolation(t *testing.T) {
 	t.Setenv("FUGUE_PROJECT", "")
 	t.Setenv("FUGUE_PROJECT_NAME", "")
 	cfg := connectionContextFile{SchemaVersion: 1, Active: "production", Contexts: []connectionContext{{Name: "production", BaseURL: "https://api.example.com", Tenant: "tenant-a", Project: "project-a"}}}
-	if err := saveConnectionContexts(cfg); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, saveConnectionContexts(cfg))
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	if c.effectiveBaseURL() != "https://api.example.com" || c.effectiveProjectName() != "project-a" {
 		t.Fatal("context defaults missing")
@@ -40,9 +38,7 @@ func TestContextPrecedenceAndAPIIsolation(t *testing.T) {
 		t.Fatal("cross-API scope leaked")
 	}
 	raw, err := os.ReadFile(connectionContextPath())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if strings.Contains(string(raw), "token") || strings.Contains(string(raw), "spec") {
 		t.Fatal("context must not persist credentials or serving state")
 	}
@@ -54,9 +50,7 @@ func TestContextRejectsSecretURLsAndUnknownFields(t *testing.T) {
 		}
 	}
 	t.Setenv("FUGUE_CONTEXT_FILE", filepath.Join(t.TempDir(), "contexts.json"))
-	if err := os.WriteFile(connectionContextPath(), []byte(`{"schema_version":1,"contexts":[],"token":"forbidden"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(connectionContextPath(), []byte(`{"schema_version":1,"contexts":[],"token":"forbidden"}`), 0600))
 	if _, err := readConnectionContexts(); err == nil {
 		t.Fatal("unknown fields accepted")
 	}
@@ -82,13 +76,9 @@ func TestCapabilitiesSeparatesProtocolAndAuthorization(t *testing.T) {
 	defer srv.Close()
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "capabilities"}, &out, &stderr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var result map[string]any
-	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(out.Bytes(), &result))
 	if result["authorization"] != "enforced_by_server" || result["feature_enablement"] != "unknown" {
 		t.Fatal(result)
 	}

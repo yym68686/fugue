@@ -24,7 +24,5 @@ func TestLoadGroupBundleReaderKeyringAllowsSharedTokenAcrossEdges(t *testing.T) 
 	if _, err := loadGroupBundleReaderKeyring(path, keyring.GroupID); err != nil {
 		t.Fatalf("shared reader token must be valid for multiple edge IDs: %v", err)
 	}
-	if err := authenticateGroupBundleReader(path, keyring.GroupID, "bwg", "shared-reader-token", now); err != nil {
-		t.Fatalf("shared reader token must authenticate bwg: %v", err)
-	}
+	mustNoErr(t, authenticateGroupBundleReader(path, keyring.GroupID, "bwg", "shared-reader-token", now))
 }

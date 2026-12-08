@@ -24,9 +24,7 @@ import (
 func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.T) {
 	address := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
@@ -46,14 +44,10 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	connect := func(name string) *sql.DB {
 		t.Helper()
 		u, err := url.Parse(address)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		u.User = url.UserPassword(name, routeHandoffFixturePassword)
 		db, err := sql.Open("pgx", u.String())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		t.Cleanup(func() { _ = db.Close() })
 		return db
 	}
@@ -69,9 +63,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	}
 	apiRole := quotePostgresIntegrationIdentifier(t, apiName)
 	guardianRole := quotePostgresIntegrationIdentifier(t, guardianName)
-	if err := schemamigrate.MigratePlatformRecoveryStandby(ctx, address); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigratePlatformRecoveryStandby(ctx, address))
 	exec(admin, `CREATE TRIGGER fugue_route_checkpoint_v1
 		BEFORE INSERT OR UPDATE OR DELETE ON public.fugue_meta
 		FOR EACH ROW EXECUTE FUNCTION fugue_platform_ownership.guard_route_checkpoint_v1();
@@ -85,9 +77,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 	apiDB, guardian := connect(apiName), connect(guardianName)
 	api := &Store{db: apiDB, dbReady: true}
 	api.ConfigurePlatformProducerWriterFence(true)
-	if err := api.ConfigurePlatformRouteRecoveryCheckpoint(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, api.ConfigurePlatformRouteRecoveryCheckpoint())
 	route := "sha256:" + strings.Repeat("a", 64)
 	capacity := "sha256:" + strings.Repeat("b", 64)
 	empty := "sha256:" + strings.Repeat("c", 64)
@@ -110,22 +100,16 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 		t.Fatalf("failed arming partially published a route: %+v, %v", snapshot, err)
 	}
 	inFlight, err := apiDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer inFlight.Rollback()
 	if _, err := inFlight.ExecContext(ctx, legacyWrite, rawKey, activeClaim); err != nil {
 		t.Fatal(err)
 	}
 	_, err = admin.ExecContext(ctx, arm, []string{route})
 	sqlState(err, "55P03")
-	if err := inFlight.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, inFlight.Commit())
 	stale, err := apiDB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer stale.Rollback()
 	var value string
 	if err := stale.QueryRowContext(ctx, `SELECT value FROM public.fugue_meta WHERE key=$1`, rawKey).Scan(&value); err != nil || value != activeClaim {
@@ -257,17 +241,13 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 		EdgeID: hold.EdgeID, DeclarationDigest: digest, LastSuccess: now, LastAttempt: now,
 		ProofValidUntil: now.Add(time.Hour), Successes: 3, Admitted: true,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	exec(apiDB, legacyWrite, observationCheckpointKey(platformproducer.OfflineRecoveryKey(hold)), string(body))
 	exec(admin, arm, []string{digest})
 	physical := platformconfig.HostedAddressHold{EdgeID: hold.EdgeID, EdgeGroupID: hold.EdgeGroupID, Address: hold.PublicIPv4}
 	proposal := platformconfig.HostedScopeProposal{Physical: []platformconfig.HostedAddressHold{physical}, Eligible: []platformconfig.HostedAddressHold{physical}}
 	hosted, err := admin.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer hosted.Rollback()
 	for _, statement := range []string{
 		`CREATE TEMP TABLE fugue_edge_nodes(id text PRIMARY KEY, edge_group_id text, public_ipv4 text, public_ipv6 text)`,
@@ -278,9 +258,7 @@ func TestPlatformRouteRecoveryCheckpointBlocksLegacyWritesAndResumes(t *testing.
 			t.Fatal(err)
 		}
 	}
-	if err := pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, true); err != nil {
-		t.Fatalf("hosted reader did not see migrated evidence: %v", err)
-	}
+	mustNoErr(t, pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, true))
 	if err := pgCheckHostedPhysicalWithRecovery(ctx, hosted, proposal, []platformproducer.OfflineEdge{hold}, now, false); !errors.Is(err, ErrConflict) {
 		t.Fatalf("legacy reader treated the tombstone as recovery evidence: %v", err)
 	}

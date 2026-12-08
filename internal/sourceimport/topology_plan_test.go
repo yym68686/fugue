@@ -25,9 +25,7 @@ func TestAnalyzeNormalizedTopologyIgnoresComposeServiceSelectorEnvBindings(t *te
 			},
 		},
 	}, "gateway")
-	if err != nil {
-		t.Fatalf("analyze normalized topology: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if got := plan.BindingsBySource["gateway"]; len(got) != 0 {
 		t.Fatalf("expected compose service selector env to be ignored, got %+v", got)

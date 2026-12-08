@@ -70,16 +70,12 @@ func releaseReadinessFixture(t *testing.T, candidate bool, independentStable ...
 			object["status"] = map[string]any{"observedGeneration": 3, "replicas": 2, "updatedReplicas": 2, "readyReplicas": 2, "availableReplicas": 2}
 			raw, _ := json.Marshal(object)
 			var d kubeDeploymentRuntimeEvidence
-			if err := json.Unmarshal(raw, &d); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &d))
 			snapshot.deployments[kubeNamespacedKey(ns, d.Metadata.Name)] = d
 		case "Service":
 			raw, _ := json.Marshal(object)
 			var service kubeServiceRuntimeEvidence
-			if err := json.Unmarshal(raw, &service); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &service))
 			key := kubeNamespacedKey(ns, service.Metadata.Name)
 			snapshot.serviceDetails[key] = service
 			snapshot.services[key] = struct{}{}
@@ -407,9 +403,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 			}}
 			projection := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", AppID: app.ID, TenantID: app.TenantID, Enabled: true, UpstreamURL: stable.UpstreamURL}}}, RuntimeSnapshot: platformconfig.RuntimeSnapshot{Releases: []platformconfig.ReleaseObservation{{ID: stable.ID}, {ID: candidate.ID}}}}
 			policy, err := platformconfig.ProjectPolicySnapshot(platformconfig.PolicySnapshot{Scope: "global", MinimumHealthyEdges: 1, MaxStaleSeconds: 120}, nil, []model.AppTrafficPolicy{traffic}, "policy")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			projection.Policy = policy
 			before, _ := json.Marshal(projection)
 			err = server.captureReleaseRuntimeReadiness(context.Background(), &projection, business)
@@ -423,9 +417,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			for _, r := range projection.RuntimeSnapshot.Releases {
 				if r.Status != model.EdgeRouteStatusActive || r.ObservedAt.IsZero() {
 					t.Fatal("independent release not ready", r)
@@ -433,9 +425,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 			}
 			beforeInput, _ := json.Marshal(projection)
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: projection.Intent, Policy: projection.Policy, RuntimeSnapshot: projection.RuntimeSnapshot})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			raw, _ := json.Marshal(compiled.RouteArtifact.Content)
 			var payload struct {
 				Routes []platformconfig.CompiledRoute `json:"routes"`
@@ -458,9 +448,6 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				}
 				fixture := fmt.Sprintf("canary-readiness-%t", advanceDesired)
 				state := newStoreTestDatabase(t, fixture)
-				if err := state.Init(); err != nil {
-					t.Fatal(err)
-				}
 				persistHandoffBusiness(t, openStoreTestSQL(t, fixture), store.RouteBusinessSnapshot{
 					Apps: []model.App{desired}, Releases: []model.AppRelease{stable, candidate},
 					TrafficPolicies: []model.AppTrafficPolicy{traffic},
@@ -489,9 +476,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 				})
 				static := platformproducer.StaticIntentInput{Consumers: consumers, ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", DefaultDNSTTL: 60, ReservedHostnames: []string{}}}
 				draft, err := fullServer.capturePlatformIntentWithInputs(context.Background(), platformProducerPrincipal(), static, &dnsPolicy, nil)
-				if err != nil {
-					t.Fatal("full capture", err)
-				}
+				mustNoErr(t, err)
 				if len(draft.RuntimeSnapshot.DNSSelections) == 0 {
 					t.Fatal("ready release routes lost owned dynamic DNS queries")
 				}
@@ -499,9 +484,7 @@ func testCaptureReleaseRuntimeReadiness(t *testing.T, draining bool) {
 					t.Fatalf("expected one route, got %d", len(draft.Intent.Routes))
 				}
 				result, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: draft.Intent, Policy: draft.Policy, RuntimeSnapshot: draft.RuntimeSnapshot})
-				if err != nil {
-					t.Fatal("captured canary", advanceDesired, err)
-				}
+				mustNoErr(t, err)
 				raw, _ = json.Marshal(result.RouteArtifact.Content)
 				var routes struct {
 					Routes []platformconfig.CompiledRoute `json:"routes"`

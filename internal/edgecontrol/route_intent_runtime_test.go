@@ -69,9 +69,7 @@ func TestRouteIntentClientAuthenticatesAndBindsVersion(t *testing.T) {
 	client, err := NewRouteIntentClient(RouteIntentClientConfig{
 		Endpoint: server.URL + RouteIntentPathV1, EdgeGroupID: "edge-group-test-a", IssuerFile: tokenFile, IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: serverName, Now: func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bindRouteIntentTestDialer(t, client, dialAddress)
 	transport, ok := client.client.Transport.(*http.Transport)
 	if !ok || transport.Proxy != nil || transport.ForceAttemptHTTP2 || transport.TLSNextProto == nil || len(transport.TLSNextProto) != 0 ||
@@ -81,9 +79,7 @@ func TestRouteIntentClientAuthenticatesAndBindsVersion(t *testing.T) {
 		t.Fatalf("unsafe RouteIntent transport: %+v", transport)
 	}
 	got, err := client.FetchRouteIntents(context.Background())
-	if err != nil {
-		t.Fatalf("FetchRouteIntents() error = %v", err)
-	}
+	mustNoErr(t, err)
 	if got.Generation != snapshot.Generation || got.SchemaVersion != model.EdgeRouteIntentSchemaVersionV1 || requests.Load() != 1 {
 		t.Fatalf("fetched snapshot = %+v requests=%d", got, requests.Load())
 	}
@@ -101,9 +97,7 @@ func TestRouteIntentBootstrapBindsLiteralAddressWithoutChangingAuthority(t *test
 		CAFile: caFile, ServerName: serverName, BootstrapIP: "10.43.0.12",
 	}
 	client, err := NewRouteIntentClient(base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	transport := client.client.Transport.(*http.Transport)
 	if transport.TLSClientConfig.InsecureSkipVerify || transport.TLSClientConfig.ServerName != serverName {
 		t.Fatal("literal address changed trusted authority identity")
@@ -146,19 +140,13 @@ func TestRouteIntentClientCredentialFailuresAreClosedBeforeLedger(t *testing.T) 
 				Endpoint:   server.URL + RouteIntentPathV1,
 				IssuerFile: writeRouteIntentIssuerFixture(t, test.issuer), IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: serverName, Now: func() time.Time { return now },
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			bindRouteIntentTestDialer(t, client, dialAddress)
 			store, err := OpenPersistentGroupStore(privateStateDir(t))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			groupID := "edge-group-country-us"
 			inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-us-b", "inventory-us-1", false)
-			if err := store.StoreGroupInventoryCAS(context.Background(), groupID, 0, inventory); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, store.StoreGroupInventoryCAS(context.Background(), groupID, 0, inventory))
 			if _, err := reconcileRouteIntents(context.Background(), client, GroupShadowCompiler{Inventory: store, Ledger: store}, []string{groupID}); !errors.Is(err, ErrRouteIntentCredential) && !errors.Is(err, ErrRouteIntentUnauthorized) {
 				t.Fatalf("RunOnce() error = %v", err)
 			}
@@ -207,9 +195,7 @@ func TestRouteIntentClientVersionMismatchesFailClosed(t *testing.T) {
 				Endpoint:   server.URL + RouteIntentPathV1,
 				IssuerFile: writeRouteIntentIssuerFixture(t, token), IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: serverName, Now: func() time.Time { return now },
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			bindRouteIntentTestDialer(t, client, dialAddress)
 			if _, err := client.FetchRouteIntents(context.Background()); !errors.Is(err, ErrRouteIntentVersionBinding) {
 				t.Fatalf("FetchRouteIntents() error = %v, want %v", err, ErrRouteIntentVersionBinding)
@@ -230,24 +216,16 @@ func TestRouteIntentClientRejectsUnsafeEndpointAndIssuerFile(t *testing.T) {
 		t.Fatal("wrong RouteIntent path unexpectedly accepted")
 	}
 	path := writeRouteIntentIssuerFixture(t, "fugue_pc_v1.invalid.invalid.invalid")
-	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chmod(path, 0o644))
 	client, err := NewRouteIntentClient(RouteIntentClientConfig{Endpoint: "https://api.example.test" + RouteIntentPathV1, IssuerFile: path, IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: "api.example.test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := client.FetchRouteIntents(context.Background()); !errors.Is(err, ErrRouteIntentCredential) {
 		t.Fatalf("world-readable issuer file error = %v", err)
 	}
 	groupWritable := writeRouteIntentIssuerFixture(t, "fugue_pc_v1.invalid.invalid.invalid")
-	if err := os.Chmod(groupWritable, 0o660); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chmod(groupWritable, 0o660))
 	client, err = NewRouteIntentClient(RouteIntentClientConfig{Endpoint: "https://api.example.test" + RouteIntentPathV1, IssuerFile: groupWritable, IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: "api.example.test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := client.readBoundCredential(now); !errors.Is(err, ErrRouteIntentCredential) {
 		t.Fatalf("group-writable issuer file error = %v", err)
 	}
@@ -262,9 +240,7 @@ func TestRouteIntentClientRequiresExplicitCAAndServerName(t *testing.T) {
 		CAFile:     "/var/run/secrets/fugue-edge-control/route-intent-ca/ca.crt",
 		ServerName: "fugue-api-tls.fugue-system.svc",
 	}
-	if err := ValidateRouteIntentClientConfig(config); err != nil {
-		t.Fatalf("explicit RouteIntent TLS contract rejected: %v", err)
-	}
+	mustNoErr(t, ValidateRouteIntentClientConfig(config))
 	if _, err := NewRouteIntentClient(config); err == nil {
 		t.Fatal("missing projected RouteIntent CA unexpectedly allowed process startup")
 	}
@@ -297,9 +273,7 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	base := RouteIntentClientConfig{Endpoint: server.URL + RouteIntentPathV1, IssuerFile: writeRouteIntentIssuerFixture(t, token), IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: serverName, Now: func() time.Time { return now }}
 
 	malformed := filepath.Join(t.TempDir(), "ca.crt")
-	if err := os.WriteFile(malformed, []byte("not a certificate\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(malformed, []byte("not a certificate\n"), 0o600))
 	candidate := base
 	candidate.CAFile = malformed
 	if _, err := NewRouteIntentClient(candidate); err == nil {
@@ -307,9 +281,7 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	}
 
 	worldReadable, _ := routeIntentTestPKI(t, now, serverName)
-	if err := os.Chmod(worldReadable, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chmod(worldReadable, 0o644))
 	candidate = base
 	candidate.CAFile = worldReadable
 	if _, err := NewRouteIntentClient(candidate); err == nil {
@@ -317,9 +289,7 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	}
 
 	fsGroupReadable, _ := routeIntentTestPKI(t, now, serverName)
-	if err := os.Chmod(fsGroupReadable, 0o640); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Chmod(fsGroupReadable, 0o640))
 	candidate = base
 	candidate.CAFile = fsGroupReadable
 	if _, err := NewRouteIntentClient(candidate); err != nil {
@@ -330,9 +300,7 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	candidate = base
 	candidate.CAFile = unrelatedCA
 	client, err := NewRouteIntentClient(candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bindRouteIntentTestDialer(t, client, dialAddress)
 	if _, err := client.FetchRouteIntents(context.Background()); !errors.Is(err, ErrRouteIntentFetch) {
 		t.Fatalf("untrusted RouteIntent chain error=%v", err)
@@ -342,19 +310,13 @@ func TestRouteIntentClientRejectsMalformedCAUntrustedChainAndSANMismatch(t *test
 	candidate.ServerName = "wrong.route-intent.test"
 	candidate.Endpoint = "https://wrong.route-intent.test:" + serverPort(t, server.URL) + RouteIntentPathV1
 	client, err = NewRouteIntentClient(candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bindRouteIntentTestDialer(t, client, dialAddress)
 	groupID := "edge-group-country-us"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-us-b", "inventory-us-1", false)
-	if err := store.StoreGroupInventoryCAS(context.Background(), groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(context.Background(), groupID, 0, inventory))
 	if _, err := reconcileRouteIntents(context.Background(), client, GroupShadowCompiler{Inventory: store, Ledger: store}, []string{groupID}); !errors.Is(err, ErrRouteIntentFetch) {
 		t.Fatalf("RouteIntent SAN mismatch error=%v", err)
 	}
@@ -373,21 +335,13 @@ func TestRouteIntentClientAcceptsPrivateProjectedSecretRotation(t *testing.T) {
 	root := t.TempDir()
 	writeVersion := func(name, token string) {
 		directory := filepath.Join(root, name)
-		if err := os.Mkdir(directory, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(directory, "issuer.json"), []byte(token+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.Mkdir(directory, 0o700))
+		mustNoErr(t, os.WriteFile(filepath.Join(directory, "issuer.json"), []byte(token+"\n"), 0o600))
 	}
 	writeVersion("..2026_08_04_15_30_00", first)
 	writeVersion("..2026_08_04_15_30_01", second)
-	if err := os.Symlink("..2026_08_04_15_30_00", filepath.Join(root, "..data")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("..data/issuer.json", filepath.Join(root, "issuer.json")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Symlink("..2026_08_04_15_30_00", filepath.Join(root, "..data")))
+	mustNoErr(t, os.Symlink("..data/issuer.json", filepath.Join(root, "issuer.json")))
 
 	client, err := NewRouteIntentClient(RouteIntentClientConfig{
 		Endpoint:       "https://api.example.test" + RouteIntentPathV1,
@@ -397,23 +351,17 @@ func TestRouteIntentClientAcceptsPrivateProjectedSecretRotation(t *testing.T) {
 		ServerName:     "api.example.test",
 		Now:            func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got, err := client.readBoundCredential(now); err != nil {
 		t.Fatalf("first projected credential: %v", err)
 	} else if _, err := platformcontrol.ParsePlatformComponentIdentity(firstKeyring, got, now); err != nil {
 		t.Fatalf("first minted credential: %v", err)
 	}
-	if err := os.Remove(filepath.Join(root, "..data")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Remove(filepath.Join(root, "..data")))
 	if _, err := client.readBoundCredential(now.Add(time.Second)); !errors.Is(err, ErrRouteIntentCredential) {
 		t.Fatalf("missing rotation target did not fail closed: %v", err)
 	}
-	if err := os.Symlink("..2026_08_04_15_30_01", filepath.Join(root, "..data")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Symlink("..2026_08_04_15_30_01", filepath.Join(root, "..data")))
 	if got, err := client.readBoundCredential(now.Add(time.Second)); err != nil {
 		t.Fatalf("rotated projected credential: %v", err)
 	} else if _, err := platformcontrol.ParsePlatformComponentIdentity(secondKeyring, got, now.Add(time.Second)); err != nil {
@@ -430,17 +378,11 @@ func TestRouteIntentClientRejectsProjectedSecretEscape(t *testing.T) {
 	root := t.TempDir()
 	escapeRoot := t.TempDir()
 	outside := filepath.Join(escapeRoot, "token")
-	if err := os.WriteFile(outside, []byte(token), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(outside, []byte(token), 0o600))
 	projected := filepath.Join(root, "token")
-	if err := os.Symlink(outside, projected); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Symlink(outside, projected))
 	client, err := NewRouteIntentClient(RouteIntentClientConfig{Endpoint: "https://api.example.test" + RouteIntentPathV1, IssuerFile: projected, IdentityNodeID: "edge-control-test", CAFile: caFile, ServerName: "api.example.test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := client.readBoundCredential(now); !errors.Is(err, ErrRouteIntentCredential) {
 		t.Fatalf("escaped projected credential error = %v", err)
 	}
@@ -483,9 +425,7 @@ func routeIntentTestPKI(t *testing.T, _ time.Time, serverName string) (string, t
 	t.Helper()
 	certificateNow := time.Now().UTC()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	caTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "RouteIntent Test CA"},
 		NotBefore: certificateNow.Add(-24 * time.Hour), NotAfter: certificateNow.Add(365 * 24 * time.Hour),
@@ -493,37 +433,25 @@ func routeIntentTestPKI(t *testing.T, _ time.Time, serverName string) (string, t
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 	}
 	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	leafTemplate := &x509.Certificate{
 		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: serverName}, DNSNames: []string{serverName},
 		NotBefore: certificateNow.Add(-24 * time.Hour), NotAfter: certificateNow.Add(24 * time.Hour),
 		BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTemplate, caTemplate, &leafKey.PublicKey, caKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	leafKeyDER, err := x509.MarshalPKCS8PrivateKey(leafKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	certificate, err := tls.X509KeyPair(
 		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}),
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: leafKeyDER}),
 	)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	caFile := filepath.Join(t.TempDir(), "ca.crt")
-	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600))
 	return caFile, certificate
 }
 
@@ -535,17 +463,13 @@ func routeIntentIdentityFixture(t *testing.T, now time.Time, ttl time.Duration, 
 	rawKey := fmt.Sprintf("edge-control-route-intent-test-secret-%d", now.UnixNano())
 	keyring := platformcontrol.DerivePlatformComponentIdentityKeyring(rawKey, keyID, "", "", nil)
 	issuer, err := json.Marshal(map[string]any{"schema": routeIntentIssuerSchemaV1, "generation": uint64(1), "key_id": keyID, "key": rawKey})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return keyring, string(issuer)
 }
 
 func writeRouteIntentIssuerFixture(t *testing.T, issuer string) string {
 	t.Helper()
 	path := t.TempDir() + "/issuer.json"
-	if err := os.WriteFile(path, []byte(issuer+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(issuer+"\n"), 0o600))
 	return path
 }

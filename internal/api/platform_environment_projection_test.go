@@ -29,36 +29,26 @@ func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
 		{"name":"example","type":"NS","values":["NS.Example."],"ttl":3600}
 	]}`
 	imported, err := platformconfig.ImportEnvironment(map[string]string{"FUGUE_PLATFORM_ROUTES_JSON": routesJSON, "FUGUE_DNS_STATIC_RECORDS_JSON": dnsJSON}, "migration-comparison")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	// The producer's pinned static adapter must preserve the legacy import
 	// interpretation, including default route fields and DNS exclusions.
 	server.platformRoutes = parsePlatformRoutes(routesJSON, nil)
 	server.dnsStaticRecords = parseEdgeDNSStaticRecords(dnsJSON, nil)
 	legacyCapture, err := server.capturePlatformIntent(context.Background(), platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	staticArtifact := model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, ScopeKey: "global", Generation: imported.Intent.Generation, Content: mustPlatformIntentContent(imported.Intent)}
 	static, err := platformproducer.DecodeStaticIntent(staticArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	pinnedCapture, err := server.capturePlatformIntentWithStatic(context.Background(), platformProducerPrincipal(), static)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(legacyCapture.Intent, pinnedCapture.Intent) || !reflect.DeepEqual(legacyCapture.Policy, pinnedCapture.Policy) || !reflect.DeepEqual(legacyCapture.DNSExclusions, pinnedCapture.DNSExclusions) {
 		t.Fatal("pinned import changed legacy desired semantics")
 	}
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, platformConfigCompileRequest{
 		Intent: imported.Intent, Policy: platformconfig.PolicySnapshot{Generation: "migration-policy", MinimumHealthyEdges: 2},
 	})
-	if response.Code != http.StatusCreated {
-		t.Fatalf("compile: %d %s", response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	seedVerifiedPlatformArtifactAPI(t, server, admin, compiled.RouteArtifact.ID)
@@ -92,13 +82,9 @@ func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
 	}
 	legacyDNS := parseEdgeDNSStaticRecords(dnsJSON, nil)
 	raw, err := json.Marshal(compiled.DNSArtifact.Content["records"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var records []platformconfig.DNSIntent
-	if err := json.Unmarshal(raw, &records); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &records))
 	if len(records) != len(legacyDNS) {
 		t.Fatal("DNS inventory changed")
 	}
@@ -118,9 +104,7 @@ func TestImportedEnvironmentMatchesLegacyRouteAndDNSProjection(t *testing.T) {
 	}
 	// Compiler lineage must remain replayable with the imported snapshot.
 	first, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: imported.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy"}, CreatedAt: time.Now()})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	second, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: imported.Intent, Policy: platformconfig.PolicySnapshot{Generation: "policy"}, CreatedAt: time.Now().Add(time.Hour)})
 	if err != nil || !reflect.DeepEqual(first.RouteArtifact.Content, second.RouteArtifact.Content) {
 		t.Fatal("compiler replay changed imported route content")
@@ -135,9 +119,7 @@ func TestStaticTopologySurvivesProducerProjection(t *testing.T) {
 		Edges: []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-a"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "host-a"}}},
 	}
 	projection, err := server.capturePlatformIntentWithStatic(context.Background(), platformProducerPrincipal(), platformproducer.StaticIntentInput{EdgeTopology: &topology})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if projection.Intent.EdgeTopology == nil || !reflect.DeepEqual(*projection.Intent.EdgeTopology, topology) ||
 		projection.RuntimeSnapshot.IntentGeneration != projection.Intent.Generation {
 		t.Fatalf("topology or generation was lost in projection: %+v", projection.Intent)

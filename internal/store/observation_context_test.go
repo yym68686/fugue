@@ -47,9 +47,7 @@ func TestObservationQueriesHonorCallerBudget(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{db: db, databaseURL: "postgres://example", dbReady: true}
 			mock.ExpectQuery(tt.query).WillDelayFor(time.Second).WillReturnRows(sqlmock.NewRows([]string{"unused"}))
@@ -62,9 +60,7 @@ func TestObservationQueriesHonorCallerBudget(t *testing.T) {
 			if time.Since(start) > 500*time.Millisecond {
 				t.Fatal("query ignored caller budget")
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

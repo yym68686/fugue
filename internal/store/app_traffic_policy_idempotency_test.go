@@ -17,21 +17,12 @@ func TestAppTrafficPolicyIdempotency(t *testing.T) {
 
 func TestAppTrafficPolicyIdempotencyPostgres(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
+	mustNoErr(t, schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "traffic-retry", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "traffic-retry", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "traffic-retry", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	testAppTrafficPolicyIdempotency(t, s, app)
 }
 
@@ -39,9 +30,7 @@ func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 	t.Helper()
 	createRelease := func() model.AppRelease {
 		r, err := s.CreateAppRelease(model.AppRelease{AppID: app.ID, TenantID: app.TenantID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusReady})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return r
 	}
 	stable, candidate := createRelease(), createRelease()
@@ -49,9 +38,7 @@ func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 		StableReleaseID: stable.ID, StableWeight: 100, StickyCookie: "release-stickiness",
 		UpdatedByType: model.ActorTypeSystem, UpdatedByID: "promotion-controller"}
 	policy, err := s.UpsertAppTrafficPolicy(base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for i := 0; i < 3; i++ {
 		retry := base // No ID or timestamps: a caller can reconstruct the same intent.
 		retry.Mode = " SINGLE "
@@ -75,9 +62,7 @@ func testAppTrafficPolicyIdempotency(t *testing.T, s *Store, app model.App) {
 	for name, change := range changes {
 		t.Run(name, func(t *testing.T) {
 			before, err := s.UpsertAppTrafficPolicy(base)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			updated := base
 			change(&updated)
 			updated.UpdatedByType, updated.UpdatedByID = "user", "intent-changing-actor"

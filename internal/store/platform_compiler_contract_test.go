@@ -17,9 +17,7 @@ import (
 func installCompilerContractTest(t *testing.T, s *Store) {
 	t.Helper()
 	for range 2 {
-		if err := schemamigrate.MigrateCompilerContract(t.Context(), s.databaseURL); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigrateCompilerContract(t.Context(), s.databaseURL))
 	}
 }
 
@@ -101,9 +99,7 @@ func TestCompilerContractPostgresTransitionWaitsForObserveWriter(t *testing.T) {
 	s, _, _ := inputActivationFixturePhase(t, 0, false)
 	installCompilerContractTest(t, s)
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err := tx.Exec(`UPDATE fugue_platform_artifacts SET updated_at=now() WHERE id='activation-root'`); err != nil {
 		t.Fatal(err)
@@ -111,9 +107,7 @@ func TestCompilerContractPostgresTransitionWaitsForObserveWriter(t *testing.T) {
 	// An old writer has passed observe admission but has not committed. The
 	// epoch transition must wait for that writer, rather than overtake it.
 	transition, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer transition.Rollback()
 	if _, err := transition.Exec(`SET LOCAL lock_timeout='100ms'`); err != nil {
 		t.Fatal(err)
@@ -125,11 +119,7 @@ func TestCompilerContractPostgresTransitionWaitsForObserveWriter(t *testing.T) {
 	}
 	// A caller deadline alone leaves an autocommit query's outcome uncertain.
 	// Roll back the server-side lock timeout before releasing the writer.
-	if err := transition.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, transition.Rollback())
+	mustNoErr(t, tx.Commit())
 	enforceCompilerContractTest(t, s)
 }

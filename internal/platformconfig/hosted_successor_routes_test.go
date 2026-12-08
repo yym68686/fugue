@@ -50,9 +50,7 @@ func testHostedSuccessorWire(t *testing.T, start, stage, desired model.PlatformA
 	// release retains both the row and its latest upstream, not a snapshot
 	// of the group taken before that tenant's deployment.
 	var foreign map[string]any
-	if err := json.Unmarshal(y.Rows[0], &foreign); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(y.Rows[0], &foreign))
 	foreign["hostname"] = "unrelated.example.test"
 	b, _ := json.Marshal(foreign)
 	newer := y

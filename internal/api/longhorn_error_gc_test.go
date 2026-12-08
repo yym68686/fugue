@@ -18,17 +18,10 @@ func TestLonghornErrorGCPaginatesAndPreservesArtifactsAndActiveRuns(t *testing.T
 	finished := now.Add(-48 * time.Hour)
 	message := "failed to acquire lock backupstore/volumes/aa/bb when performing backup create/restore"
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	backend, err := db.CreateBackupBackend(model.BackupBackend{Name: "backup-store", Provider: model.DataBackendProviderCloudflareR2, Bucket: "backup-bucket"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	run, err := db.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}, BackendID: backend.ID, Trigger: model.BackupRunTriggerManual, Status: model.BackupRunStatusFailed, ErrorMessage: message, FinishedAt: &finished})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	object := map[string]any{
 		"metadata": map[string]any{"name": "empty-error", "uid": "error-uid", "resourceVersion": "12", "finalizers": []any{"longhorn.io"}, "creationTimestamp": finished.Format(time.RFC3339Nano), "labels": map[string]any{"fugue.pro/backup-run": run.ID}},
 		"spec":     map[string]any{"snapshotName": "source-snapshot"},
@@ -81,9 +74,7 @@ func TestLonghornErrorGCPaginatesAndPreservesArtifactsAndActiveRuns(t *testing.T
 	client := &kubeLogsClient{baseURL: remote.URL, client: remote.Client()}
 	reconcile := func() {
 		t.Helper()
-		if err := s.reconcileLonghornErrorBackups(context.Background(), client, now); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.reconcileLonghornErrorBackups(context.Background(), client, now))
 	}
 	reconcile()
 	if deletes != 1 || pages != 2 {

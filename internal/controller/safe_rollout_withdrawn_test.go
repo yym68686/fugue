@@ -31,27 +31,19 @@ func TestIndependentCandidateAbortDoesNotRewriteRetainedCanonicalWorkload(t *tes
 		return nil, nil
 	}
 	state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, ok, err := st.TryClaimPendingOperation(op.ID); err != nil || !ok {
 		t.Fatal("claim", err)
 	}
 	state.Candidate.DeploymentName, state.Candidate.ServiceName = "independent", "independent"
 	state.Candidate, err = st.UpdateAppRelease(state.Candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state.Candidate, err = st.BindAppReleaseWorkload(context.Background(), state.Candidate, model.AppReleaseWorkload{
 		OperationID: op.ID, Namespace: runtime.NamespaceForTenant(candidate.TenantID), DeploymentName: "independent", DeploymentUID: "deployment-uid", DeploymentGeneration: 1,
 		ServiceName: "independent", ServiceUID: "service-uid", ReleaseKey: "release-key", RuntimeID: candidate.Spec.RuntimeID, ImageRef: candidate.Spec.Image,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.abortSafeZeroDowntimeRollout(context.Background(), op, state, "candidate could not be scheduled"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.abortSafeZeroDowntimeRollout(context.Background(), op, state, "candidate could not be scheduled"))
 	failed, err := st.GetAppRelease(candidate.TenantID, true, state.Candidate.ID)
 	if err != nil || failed.Status != model.AppReleaseStatusFailed {
 		t.Fatal("abort did not persist failed release", err)
@@ -69,9 +61,7 @@ func TestWithdrawnRetirementDoesNotDependOnServingBusinessHealth(t *testing.T) {
 			health := &unhealthyRetirementMetrics{}
 			s.releaseGateMetricsQuerier = health
 			s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
-			if err := s.retryDrainingAppReleaseRetirement(context.Background(), app); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.retryDrainingAppReleaseRetirement(context.Background(), app))
 			got, err := s.Store.GetAppRelease(app.TenantID, true, old.ID)
 			if err != nil || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls < 4 || health.calls != 0 {
 				t.Fatalf("withdrawn release retained by business health: status=%s deletes=%d drain=%d gate=%d err=%v", got.Status, f.deleteCalls, f.proxyCalls, health.calls, err)
@@ -123,9 +113,7 @@ func TestFailedUnscheduledCandidateCancelsThenRetiresAfterZeroProof(t *testing.T
 				}
 				patches++
 				var patch map[string]any
-				if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 				if objectStringField(objectMapField(patch, "metadata"), "uid") != "deployment-uid" || objectStringField(objectMapField(patch, "metadata"), "resourceVersion") != "1" || nestedObjectValue(patch, "spec", "replicas") != float64(0) {
 					t.Error("cancellation lacks identity/version/zero replicas", patch)
 				}
@@ -149,14 +137,10 @@ func TestFailedUnscheduledCandidateCancelsThenRetiresAfterZeroProof(t *testing.T
 				return true
 			}
 			for i := 0; i < 2; i++ {
-				if err := s.retryDrainingAppReleaseRetirement(context.Background(), app); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.retryDrainingAppReleaseRetirement(context.Background(), app))
 			}
 			got, err := s.Store.GetAppRelease(app.TenantID, true, old.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "idle" {
 				if patches != 1 || got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || f.proxyCalls != 0 {
 					t.Fatalf("never-started candidate not retired: patches=%d status=%s deletes=%d proxies=%d", patches, got.Status, f.deleteCalls, f.proxyCalls)

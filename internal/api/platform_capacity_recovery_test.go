@@ -27,18 +27,12 @@ func capacityRecoveryFixture(t *testing.T) (*Server, platformproducer.Policy, pl
 	var content map[string]any
 	json.Unmarshal(raw, &content)
 	source, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: input.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source, err = s.store.ValidatePlatformArtifact(source.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p.DNSPolicyArtifactID, p.DNSPolicyDigest = source.ID, source.ContentHash
 	_, _, err = s.store.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-b", EdgeGroupID: "edge-group-a", PublicIPv4: "9.9.9.9", Healthy: true, Status: model.EdgeHealthHealthy})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
 		return testCapacityCode(), nil
 	}
@@ -60,9 +54,7 @@ func capacityReport(t *testing.T, s *Server, plan model.EdgeClientProbePlan, sta
 		rtt := 30.0
 		sample := model.EdgeClientNetworkSample{ConnectionID: "connection-" + permit.AttemptID, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: started, ObservedAt: started, TCPInfoAvailable: true, RTTMS: &rtt, Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("b", 64)}}
 		attestation, err := clientmeasurement.SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: permit.EdgeID, EdgeGroupID: permit.EdgeGroupID, RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: sample.ObservedAt, ClientNetwork: sample}, s.clientProbeKeys())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		report.Outcomes = append(report.Outcomes, model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: started, CompletedAt: completed, BytesReceived: clientmeasurement.BodyBytes, BodySHA256: permit.BodySHA256, BodySeconds: completed.Sub(started).Seconds() / 2, HTTPStatus: 200, Attestation: &attestation})
 	}
 	return report
@@ -215,13 +207,9 @@ func TestCapacityRecoveryPersistsSignedRoundBeforeAdmittingAndRejectsCodeChange(
 				}
 				return report, nil
 			}
-			if err := s.reconcileOfflineEdgeRecovery(context.Background(), p); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.reconcileOfflineEdgeRecovery(context.Background(), p))
 			observed, err := s.readOfflineRecovery(context.Background(), h)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if observed.Ready(h, time.Now().UTC()) != (scenario == "valid") {
 				t.Fatal("incorrect readmission", scenario, observed)
 			}
@@ -282,13 +270,9 @@ func TestOfflineRecoveryWorkerDoesNotOwnConfigurationProducerLock(t *testing.T) 
 	var content map[string]any
 	json.Unmarshal(raw, &content)
 	a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: p.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, _, err = s.store.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
 		t.Fatal(err)
 	}
@@ -342,14 +326,10 @@ func TestCapacityCodeFailuresCannotInventOrRetainACatchupPlan(t *testing.T) {
 			previous := model.EdgeCodeRecoveryTarget{Slot: "b", FrontGeneration: 2, BundleGeneration: "bundle-b", WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("b", 64)}
 			observed := model.EdgeCodeRecoveryTarget{Slot: "a", FrontGeneration: 1, BundleGeneration: "bundle-a", WorkerSourceSHA: strings.Repeat("a", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}
 			plan, err := model.PlanEdgeCodeRecovery("sha256:"+strings.Repeat("d", 64), observed, current, &previous)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			before := platformproducer.OfflineRecoveryObservation{EdgeID: hold.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(hold), LastAttempt: time.Now().Add(-6 * time.Minute), CodePlan: &plan, CodeDetail: "code_binding", LastResult: "code_not_current"}
 			_, err = s.store.UpdateObservationCheckpoint(context.Background(), platformproducer.OfflineRecoveryKey(hold), func([]byte) ([]byte, error) { return json.Marshal(before) })
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			s.offlineCapacityCode = func(context.Context, model.EdgeNode) (platformproducer.CapacityCodeIdentity, error) {
 				if scenario == "code-old" {
 					return testCapacityCode(), &edgecode.Error{Reason: "code_not_current", Detail: "code_binding", Plan: &plan}

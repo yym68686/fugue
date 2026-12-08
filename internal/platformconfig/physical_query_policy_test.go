@@ -18,19 +18,13 @@ func physicalPolicyFixture() DNSQueryPolicy {
 func TestPhysicalDNSQueryPolicyRequiresCompleteExplicitOptIn(t *testing.T) {
 	policy := physicalPolicyFixture()
 	raw, err := json.Marshal(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var decoded DNSQueryPolicy
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &decoded))
 	for _, name := range []string{"null_routes", "partial_route", "unknown_route_field", "unknown_policy_field", "omitted_cooldown", "omitted_budget", "null_budget"} {
 		t.Run(name, func(t *testing.T) {
 			var fields map[string]any
-			if err := json.Unmarshal(raw, &fields); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &fields))
 			route := fields["physical_routes"].([]any)[0].(map[string]any)
 			values := route["policy"].(map[string]any)
 			switch name {

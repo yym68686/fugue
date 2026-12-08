@@ -23,16 +23,12 @@ func clientReportFixture(t *testing.T, server *Server) model.EdgeClientProbeRepo
 	for _, edge := range []string{"edge-a", "edge-b"} {
 		permit, err := clientmeasurement.SignPermit(model.EdgeClientProbePermit{Schema: "fugue.client-probe-permit/v1", RoundID: "round-a", AttemptID: "attempt-" + edge, ObserverID: clientProbeObserver(model.Principal{ActorType: model.ActorTypeBootstrap, ActorID: "bootstrap-admin"}), Hostname: "app.example.test", Path: "/", TrafficClass: "streaming",
 			EdgeID: edge, EdgeGroupID: "group-a", Address: "8.8.8.8", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-a", IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute), BodyBytes: clientmeasurement.BodyBytes, BodySeed: seed, BodySHA256: clientmeasurement.Digest(clientmeasurement.Payload(seed)), TargetEdgeIDs: []string{"edge-a", "edge-b"}}, server.clientProbeKeys())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		rtt := 50.0
 		client := model.EdgeClientNetworkSample{ConnectionID: "connection-" + edge, Slot: "a", Scope: "tcp_peer:203.0.113.0/24", StartedAt: now.Add(time.Second), ObservedAt: now.Add(2 * time.Second), TCPInfoAvailable: true, RTTMS: &rtt,
 			Backend: &model.EdgeClientNetworkBackend{Namespace: "system", PodName: "front", PodUID: "pod-a", PodVersion: "10", ServiceName: "public", ServiceUID: "service-a", ServiceVersion: "20", EndpointsDigest: "sha256:" + strings.Repeat("b", 64)}}
 		attestation, err := clientmeasurement.SignAttestation(model.EdgeClientProbeAttestation{Schema: "fugue.client-probe-attestation/v1", AttemptID: permit.AttemptID, EdgeID: edge, EdgeGroupID: permit.EdgeGroupID, RouteDigest: permit.RouteDigest, BundleVersion: permit.BundleVersion, ObservedAt: client.ObservedAt, ClientNetwork: client}, server.clientProbeKeys())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		report.Plan.Permits = append(report.Plan.Permits, permit)
 		report.Outcomes = append(report.Outcomes, model.EdgeClientProbeOutcome{AttemptID: permit.AttemptID, StartedAt: now.Add(time.Second), CompletedAt: now.Add(4 * time.Second), BytesReceived: clientmeasurement.BodyBytes, BodySHA256: permit.BodySHA256, BodySeconds: 2, Attestation: &attestation})
 	}
@@ -41,9 +37,6 @@ func clientReportFixture(t *testing.T, server *Server) model.EdgeClientProbeRepo
 
 func TestClientProbeReportAuthenticatesCompleteRoundAndKeepsLegacyCollectionSeparate(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	server := NewServer(state, auth.New(state, "synthetic-admin"), nil, ServerConfig{BundleSigningKey: "synthetic-probe-key", BundleSigningKeyID: "key-a"})
 	report := clientReportFixture(t, server)
 	path := "/v1/admin/edge-quality/client-probes/report"
@@ -64,10 +57,7 @@ func TestClientProbeReportAuthenticatesCompleteRoundAndKeepsLegacyCollectionSepa
 	if response := performJSONRequest(t, server, http.MethodPost, path, "invalid-key", report); response.Code != http.StatusUnauthorized {
 		t.Fatal(response.Code)
 	}
-	response := performJSONRequest(t, server, http.MethodPost, path, "synthetic-admin", report)
-	if response.Code != http.StatusOK {
-		t.Fatal(response.Code, response.Body.String())
-	}
+	response := mustJSONRequest(t, server, http.MethodPost, path, "synthetic-admin", report, http.StatusOK)
 	if !strings.Contains(response.Body.String(), `"routing_authorized":false`) {
 		t.Fatal("measurement retention claimed serving authority")
 	}
@@ -106,13 +96,9 @@ func TestClientProbePublicationReconstructsNetworkMetricsAndRejectsOmission(t *t
 		t.Fatal(observations, err)
 	}
 	snapshot.Observations = observations
-	if err := validateBoundPhysicalQualitySnapshot(snapshot, evidence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateBoundPhysicalQualitySnapshot(snapshot, evidence))
 	receipt, err := edgequality.Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := edgequality.Replay(receipt); err != nil {
 		t.Fatal(err)
 	}

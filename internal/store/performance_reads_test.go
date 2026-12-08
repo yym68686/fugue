@@ -11,9 +11,7 @@ import (
 
 func TestReleaseMetricsSnapshotUsesTwoQueriesAndNarrowProjection(t *testing.T) {
 	db, mock, err := sqlmock.New(sqlmock.ValueConverterOption(performanceArrayConverter{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: "postgres://example", dbReady: true}
 	now := time.Now()
@@ -22,9 +20,7 @@ func TestReleaseMetricsSnapshotUsesTwoQueriesAndNarrowProjection(t *testing.T) {
 	mock.ExpectQuery(`(?s)SELECT release_attempt_id.*FROM fugue_release_steps WHERE release_attempt_id = ANY`).WithArgs(sqlmock.AnyArg()).WillReturnRows(sqlmock.NewRows([]string{"release_attempt_id", "id", "step_type", "status", "started_at", "finished_at", "phase"}).AddRow("attempt", "step", "deploy_apply", "succeeded", now, now, "candidate"))
 	mock.ExpectCommit()
 	got, err := s.LoadReleaseMetricsSnapshot(t.Context(), 500)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(got.Attempts) != 1 || len(got.Steps["attempt"]) != 1 || got.Steps["attempt"][0].Payload["phase"] != "candidate" {
 		t.Fatalf("bad projection %+v", got)
 	}

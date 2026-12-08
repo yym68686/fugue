@@ -24,9 +24,7 @@ func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/dns/acme-challenges" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-			t.Fatalf("decode request: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 		writeJSONResponse(t, w, dnsACMEChallengeResponse{
 			Challenge: model.DNSACMEChallenge{
 				ID:        "dnsacme_123",
@@ -55,9 +53,7 @@ func TestAdminDNSACMEPresentCommandWritesChallenge(t *testing.T) {
 		"--expires-in", "2h",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run acme present: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotRequest.Zone != "fugue.pro" || gotRequest.Name != "_acme-challenge.fugue.pro" || gotRequest.Value != "token-value" || gotRequest.TTL != 30 || gotRequest.ExpiresInSeconds != 7200 {
 		t.Fatalf("unexpected ACME request: %+v", gotRequest)
 	}
@@ -123,9 +119,7 @@ func TestAdminDNSACMECleanupCommandCanDeleteByNameAndValue(t *testing.T) {
 		"--name", "_acme-challenge.fugue.pro",
 		"--value", "token-value",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run acme cleanup: %v", err)
-	}
+	mustNoErr(t, err)
 	if deletedID != "dnsacme_123" {
 		t.Fatalf("expected cleanup to delete dnsacme_123, got %q", deletedID)
 	}
@@ -138,9 +132,7 @@ func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 	t.Parallel()
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen tcp dns: %v", err)
-	}
+	mustNoErr(t, err)
 	server := &miekgdns.Server{
 		Listener: listener,
 		Net:      "tcp",
@@ -168,9 +160,7 @@ func TestQueryDNSACMETXTUsesTCP(t *testing.T) {
 	})
 
 	visible, err := queryDNSACMETXT(listener.Addr().String(), "_acme-challenge.fugue.pro", "token-value")
-	if err != nil {
-		t.Fatalf("query ACME TXT: %v", err)
-	}
+	mustNoErr(t, err)
 	if !visible {
 		t.Fatal("expected ACME TXT to be visible over TCP")
 	}

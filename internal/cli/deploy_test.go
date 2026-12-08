@@ -56,14 +56,10 @@ func TestResolveTenantSelectionAutoSelectsSingleVisibleTenant(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewClient(server.URL, "token")
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 
 	tenantID, err := resolveTenantSelection(client, "", "")
-	if err != nil {
-		t.Fatalf("resolve tenant: %v", err)
-	}
+	mustNoErr(t, err)
 	if tenantID != "tenant_123" {
 		t.Fatalf("unexpected tenant id %q", tenantID)
 	}
@@ -81,9 +77,7 @@ func TestResolveTenantSelectionMultipleTenantsSuggestsAccount(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewClient(server.URL, "token")
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, err = resolveTenantSelection(client, "", "")
 	if err == nil {
@@ -128,13 +122,9 @@ func TestResolveAppReferenceFallsBackToSingleAppInMatchedProject(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewClient(server.URL, "token")
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := resolveAppReference(client, "sample-api-web", "", "")
-	if err != nil {
-		t.Fatalf("resolve app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.ID != "app_123" {
 		t.Fatalf("expected app_123, got %+v", app)
 	}
@@ -170,13 +160,9 @@ func TestResolveAppReferenceUsesSlugQueryFallback(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewClient(server.URL, "token")
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := resolveAppReference(client, "My App", "", "")
-	if err != nil {
-		t.Fatalf("resolve app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.ID != "app_123" {
 		t.Fatalf("expected app_123, got %+v", app)
 	}
@@ -194,14 +180,10 @@ func TestResolveProjectSelectionSkipsLookupForDefaultProject(t *testing.T) {
 	defer server.Close()
 
 	client, err := NewClient(server.URL, "token")
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 
 	projectID, projectRequest, err := resolveProjectSelection(client, "tenant_123", "", "default")
-	if err != nil {
-		t.Fatalf("resolve project: %v", err)
-	}
+	mustNoErr(t, err)
 	if projectID != "" {
 		t.Fatalf("expected empty project id, got %q", projectID)
 	}
@@ -232,17 +214,11 @@ func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse inspect multipart form: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
 			_, _ = w.Write([]byte(`{"upload":{"default_app_name":"demo","source_kind":"archive","source_path":"."}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse import multipart form: %v", err)
-			}
-			if err := json.Unmarshal([]byte(r.FormValue("request")), &importRequest); err != nil {
-				t.Fatalf("decode import request: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
+			mustNoErr(t, json.Unmarshal([]byte(r.FormValue("request")), &importRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_created","name":"demo"},"operation":{"id":"op_created","app_id":"app_created"}}`))
 		default:
@@ -276,9 +252,7 @@ func TestRunDeployLocalWithAccountResolvesWorkspaceThroughWeb(t *testing.T) {
 		"--dir", dir,
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run account deploy: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if importRequest.TenantID != "tenant_acct" {
 		t.Fatalf("expected tenant from workspace resolver, got %+v", importRequest)
@@ -349,17 +323,11 @@ func TestRunDeployLocalOrdinaryUserAutoSelectsSingleWorkspace(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse inspect multipart form: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
 			_, _ = w.Write([]byte(`{"upload":{"default_app_name":"demo","source_kind":"archive","source_path":"."}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse import multipart form: %v", err)
-			}
-			if err := json.Unmarshal([]byte(r.FormValue("request")), &importRequest); err != nil {
-				t.Fatalf("decode import request: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
+			mustNoErr(t, json.Unmarshal([]byte(r.FormValue("request")), &importRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_user","name":"demo"},"operation":{"id":"op_user","app_id":"app_user"}}`))
 		default:
@@ -376,9 +344,7 @@ func TestRunDeployLocalOrdinaryUserAutoSelectsSingleWorkspace(t *testing.T) {
 		"--dir", dir,
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run ordinary deploy: %v", err)
-	}
+	mustNoErr(t, err)
 	if importRequest.TenantID != "tenant_user" {
 		t.Fatalf("expected auto-selected tenant_user, got %+v", importRequest)
 	}
@@ -399,14 +365,10 @@ func TestRunDeployJSONRedactsImportBundleSecretsByDefault(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse inspect multipart form: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
 			_, _ = w.Write([]byte(`{"upload":{"default_app_name":"demo","source_kind":"archive","source_path":"."}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse import multipart form: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{
 				"app":{
@@ -449,9 +411,7 @@ func TestRunDeployJSONRedactsImportBundleSecretsByDefault(t *testing.T) {
 		"--wait=false",
 		"--json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy json: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, leaked := range []string{
@@ -498,9 +458,7 @@ func TestValidateLocalDeployPreflightRejectsIgnoredDockerfile(t *testing.T) {
 func mustMarshalJSON(t *testing.T, value any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatalf("marshal json: %v", err)
-	}
+	mustNoErr(t, err)
 	return raw
 }
 
@@ -528,9 +486,7 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 			if got := r.Header.Get("Content-Type"); !strings.HasPrefix(got, "application/json") {
 				t.Fatalf("expected application/json content type, got %q", got)
 			}
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode github import request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123"},"operation":{"id":"op_123"}}`))
 		default:
@@ -551,9 +507,7 @@ func TestRunDeployWithRepoURLImportsGitHubAndLoadsEnv(t *testing.T) {
 		"--dockerfile-path", "Dockerfile",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.RepoURL != "https://github.com/example/demo" {
 		t.Fatalf("expected repo_url to be forwarded, got %q", gotRequest.RepoURL)
@@ -600,9 +554,7 @@ func TestRunDeployWithRepoURLUsesFugueManifestEnvFile(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-github":
 			_, _ = w.Write([]byte(`{"repository":{"repo_url":"https://github.com/example/demo","repo_visibility":"public","repo_owner":"example","repo_name":"demo","branch":"main","default_app_name":"demo"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-github":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode github import request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123"},"operation":{"id":"op_123"}}`))
 		default:
@@ -621,9 +573,7 @@ func TestRunDeployWithRepoURLUsesFugueManifestEnvFile(t *testing.T) {
 		"--branch", "main",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.Env["APP_ENV"] != "fugue" {
 		t.Fatalf("expected APP_ENV from .env.fugue, got %q", gotRequest.Env["APP_ENV"])
@@ -643,9 +593,7 @@ func TestRunDeployExistingAppCanClearFiles(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM nginx:alpine\n"), 0o644); err != nil {
-		t.Fatalf("write dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM nginx:alpine\n"), 0o644))
 
 	var gotRequest importUploadRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -653,12 +601,8 @@ func TestRunDeployExistingAppCanClearFiles(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse multipart form: %v", err)
-			}
-			if err := json.Unmarshal([]byte(r.FormValue("request")), &gotRequest); err != nil {
-				t.Fatalf("decode upload import request: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
+			mustNoErr(t, json.Unmarshal([]byte(r.FormValue("request")), &gotRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","name":"demo"},"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -677,9 +621,7 @@ func TestRunDeployExistingAppCanClearFiles(t *testing.T) {
 		"--clear-files",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy existing app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.AppID != "app_123" {
 		t.Fatalf("expected app_id app_123, got %+v", gotRequest)
@@ -700,9 +642,7 @@ func TestRunDeployImageCanUpdateExistingApp(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","source":{"type":"docker-image","image_ref":"ghcr.io/example/demo:old"},"origin_source":{"type":"docker-image","image_ref":"ghcr.io/example/demo:old"},"build_source":{"type":"docker-image","image_ref":"ghcr.io/example/demo:old"},"spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/rebuild":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode rebuild body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123"},"build":{"source_type":"docker-image","image_ref":"ghcr.io/example/demo:new","build_strategy":""}}`))
 		default:
@@ -720,9 +660,7 @@ func TestRunDeployImageCanUpdateExistingApp(t *testing.T) {
 		"--app", "demo",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy image existing app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.ImageRef != "ghcr.io/example/demo:new" {
 		t.Fatalf("expected image override to be forwarded, got %+v", gotBody)
@@ -752,9 +690,7 @@ func TestRunDeployImageExistingAppWaitsForDerivedDeploy(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","source":{"type":"docker-image","image_ref":"ghcr.io/example/demo:new"},"origin_source":{"type":"docker-image","image_ref":"ghcr.io/example/demo:new"},"build_source":{"type":"docker-image","image_ref":"ghcr.io/example/demo:new"},"spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"deployed","current_replicas":1,"last_operation_id":"op_deploy"},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:01:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/rebuild":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode rebuild body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_import","app_id":"app_123","type":"import","status":"pending","created_at":"2026-04-02T00:00:01Z","updated_at":"2026-04-02T00:00:01Z"},"build":{"source_type":"docker-image","image_ref":"ghcr.io/example/demo:new","build_strategy":""}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/operations/op_import":
@@ -782,9 +718,7 @@ func TestRunDeployImageExistingAppWaitsForDerivedDeploy(t *testing.T) {
 		"deploy", "image", "ghcr.io/example/demo:new",
 		"--app", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy image existing app: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	if gotBody.ImageRef != "ghcr.io/example/demo:new" {
 		t.Fatalf("expected image override to be forwarded, got %+v", gotBody)
@@ -803,9 +737,7 @@ func TestRunDeployLocalDryRunKeepsTopologyModeWhenDefaultNameCollidesWithExistin
 	t.Parallel()
 
 	repoRoot := filepath.Join(t.TempDir(), "argus")
-	if err := os.MkdirAll(repoRoot, 0o755); err != nil {
-		t.Fatalf("mkdir repo root: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(repoRoot, 0o755))
 	if err := os.WriteFile(filepath.Join(repoRoot, "fugue.yaml"), []byte(strings.TrimSpace(`
 version: 1
 primary_service: web
@@ -821,9 +753,7 @@ services:
 `)), 0o644); err != nil {
 		t.Fatalf("write fugue manifest: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(repoRoot, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoRoot, "Dockerfile"), []byte("FROM scratch\n"), 0o644))
 
 	var importRequest importUploadRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -835,24 +765,16 @@ services:
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_existing","tenant_id":"tenant_123","project_id":"project_default","name":"argus"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse inspect multipart form: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
 			var inspectRequest importUploadRequest
-			if err := json.Unmarshal([]byte(r.FormValue("request")), &inspectRequest); err != nil {
-				t.Fatalf("decode inspect request: %v", err)
-			}
+			mustNoErr(t, json.Unmarshal([]byte(r.FormValue("request")), &inspectRequest))
 			if strings.TrimSpace(inspectRequest.AppID) != "" {
 				t.Fatalf("inspect request unexpectedly pinned app_id=%q", inspectRequest.AppID)
 			}
 			_, _ = w.Write([]byte(`{"upload":{"default_app_name":"argus","source_kind":"fugue","source_path":"fugue.yaml"},"fugue_manifest":{"manifest_path":"fugue.yaml","primary_service":"web","services":[]}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-upload":
-			if err := r.ParseMultipartForm(32 << 20); err != nil {
-				t.Fatalf("parse import multipart form: %v", err)
-			}
-			if err := json.Unmarshal([]byte(r.FormValue("request")), &importRequest); err != nil {
-				t.Fatalf("decode import request: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(32<<20))
+			mustNoErr(t, json.Unmarshal([]byte(r.FormValue("request")), &importRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"plan":{"mode":"update_existing","delete_missing":false,"dry_run":true,"services":[{"service":"web","action":"update","app_name":"argus","build_strategy":"dockerfile"}],"delete_candidates":[],"warnings":[]},"fugue_manifest":{"manifest_path":"fugue.yaml","primary_service":"web","services":[]}}`))
 		default:
@@ -872,9 +794,7 @@ services:
 		"--dry-run",
 		"--json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run local topology deploy dry-run: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if strings.TrimSpace(importRequest.AppID) != "" {
 		t.Fatalf("expected topology dry-run to avoid app_id pinning, got %q", importRequest.AppID)
@@ -887,9 +807,7 @@ services:
 	}
 
 	var payload importBundleJSON
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode stdout json: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if payload.Plan == nil || !payload.Plan.DryRun {
 		t.Fatalf("expected dry-run plan in stdout, got %s", stdout.String())
 	}
@@ -901,9 +819,7 @@ services:
 func TestRunDeployExistingAppResumableUsesResolvedTenant(t *testing.T) {
 	t.Setenv("FUGUE_CONFIG_FILE", filepath.Join(t.TempDir(), "config.json"))
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM nginx:alpine\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM nginx:alpine\n"), 0o644))
 	var tenant string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

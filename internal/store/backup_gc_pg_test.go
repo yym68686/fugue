@@ -17,9 +17,7 @@ func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	cutoff := time.Date(2026, time.July, 29, 8, 0, 0, 0, time.UTC)
@@ -28,9 +26,7 @@ func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 		WithArgs(cutoff, 20).
 		WillReturnRows(sqlmock.NewRows(strings.Split(backuppg.ArtifactColumns(), ", ")))
 	candidates, err := stateStore.ListBackupArtifactCleanupCandidates(BackupArtifactCleanupFilter{Before: cutoff, Limit: 20})
-	if err != nil {
-		t.Fatalf("list physical cleanup candidates: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(candidates) != 0 {
 		t.Fatalf("unexpected candidates: %#v", candidates)
 	}
@@ -40,9 +36,7 @@ func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 	mock.ExpectQuery(markQuery).
 		WithArgs("artifact-1", completedAt).
 		WillReturnRows(sqlmock.NewRows([]string{"marked", "present"}).AddRow(true, true))
-	if err := stateStore.MarkBackupArtifactPhysicalDeleted("artifact-1", completedAt); err != nil {
-		t.Fatalf("mark physical cleanup: %v", err)
-	}
+	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted("artifact-1", completedAt))
 	for _, tc := range []struct {
 		id      string
 		present bool
@@ -62,22 +56,16 @@ func TestPGBackupArtifactPhysicalCleanupIsRestoreSafeAndDurable(t *testing.T) {
 	mock.ExpectExec(`(?s)UPDATE fugue_backup_artifacts SET physical_delete_attempted_at = \$2, physical_delete_error = \$3,.*longhorn_cleanup_version.*status IN \('deleted', 'expired'\) AND protected = FALSE`).
 		WithArgs("artifact-2", failureAt, "access denied").
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := stateStore.RecordBackupArtifactPhysicalCleanupFailure("artifact-2", failureAt, "access denied"); err != nil {
-		t.Fatalf("record physical cleanup failure: %v", err)
-	}
+	mustNoErr(t, stateStore.RecordBackupArtifactPhysicalCleanupFailure("artifact-2", failureAt, "access denied"))
 
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGFailedBackupRunObjectCleanupIsDurableAndArtifactSafe(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	cutoff := time.Date(2026, time.July, 29, 8, 0, 0, 0, time.UTC)
@@ -86,9 +74,7 @@ func TestPGFailedBackupRunObjectCleanupIsDurableAndArtifactSafe(t *testing.T) {
 		WithArgs(cutoff, 20).
 		WillReturnRows(sqlmock.NewRows(strings.Split(backuppg.RunColumns(), ", ")))
 	runs, err := stateStore.ListFailedBackupRunObjectCleanupCandidates(BackupRunObjectCleanupFilter{Before: cutoff, Limit: 20})
-	if err != nil {
-		t.Fatalf("list failed-run cleanup candidates: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(runs) != 0 {
 		t.Fatalf("unexpected failed-run cleanup candidates: %#v", runs)
 	}
@@ -105,30 +91,22 @@ func TestPGFailedBackupRunObjectCleanupIsDurableAndArtifactSafe(t *testing.T) {
 	mock.ExpectExec(`UPDATE fugue_backup_runs SET orphan_cleanup_at = COALESCE\(orphan_cleanup_at, \$2\),.*NOT EXISTS \(.*fugue_backup_artifacts`).
 		WithArgs("run-no-artifact", completedAt).
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := stateStore.MarkBackupRunObjectsCleaned("run-no-artifact", completedAt); err != nil {
-		t.Fatalf("mark failed-run cleanup: %v", err)
-	}
+	mustNoErr(t, stateStore.MarkBackupRunObjectsCleaned("run-no-artifact", completedAt))
 
 	failureAt := completedAt.Add(time.Minute)
 	mock.ExpectExec(`UPDATE fugue_backup_runs SET orphan_cleanup_attempted_at = \$2,.*orphan_cleanup_error = \$3.*NOT EXISTS \(.*fugue_backup_artifacts`).
 		WithArgs("run-failed-cleanup", failureAt, "access denied").
 		WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := stateStore.RecordBackupRunObjectCleanupFailure("run-failed-cleanup", failureAt, "access denied"); err != nil {
-		t.Fatalf("record failed-run cleanup failure: %v", err)
-	}
+	mustNoErr(t, stateStore.RecordBackupRunObjectCleanupFailure("run-failed-cleanup", failureAt, "access denied"))
 
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGListBackupUsageArtifactsIsUnpaginatedAndIncludesPhysicalState(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	createdAt := time.Date(2026, time.July, 30, 1, 0, 0, 0, time.UTC)
@@ -156,9 +134,7 @@ func TestPGListBackupUsageArtifactsIsUnpaginatedAndIncludesPhysicalState(t *test
 		WillReturnRows(backupUsageArtifactRows(physicalDeletedAt, physicalAttemptedAt, "", artifact))
 
 	artifacts, err := stateStore.ListBackupUsageArtifacts(artifact.TenantID, false)
-	if err != nil {
-		t.Fatalf("list backup usage artifacts: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(artifacts) != 1 || artifacts[0].Artifact.ID != artifact.ID {
 		t.Fatalf("unexpected artifacts: %+v", artifacts)
 	}
@@ -168,9 +144,7 @@ func TestPGListBackupUsageArtifactsIsUnpaginatedAndIncludesPhysicalState(t *test
 	if artifacts[0].PhysicalDeletedAt == nil || !artifacts[0].PhysicalDeletedAt.Equal(physicalDeletedAt) || artifacts[0].PhysicalDeleteAttemptedAt == nil || !artifacts[0].PhysicalDeleteAttemptedAt.Equal(physicalAttemptedAt) {
 		t.Fatalf("physical state was not scanned: %+v", artifacts[0])
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGBackupArtifactRestoreMutationInterlockUsesArtifactRowLock(t *testing.T) {
@@ -208,9 +182,7 @@ func TestPGBackupArtifactRestoreMutationInterlockUsesArtifactRowLock(t *testing.
 		mock.ExpectCommit()
 
 		created, err := s.CreateBackupRestorePlan(plan)
-		if err != nil {
-			t.Fatalf("create restore plan: %v", err)
-		}
+		mustNoErr(t, err)
 		if created.ID != plan.ID || created.ArtifactID != artifact.ID {
 			t.Fatalf("unexpected restore plan: %+v", created)
 		}
@@ -271,9 +243,7 @@ func TestPGBackupArtifactRestoreMutationInterlockUsesArtifactRowLock(t *testing.
 		mock.ExpectCommit()
 
 		got, err := s.MarkBackupArtifactDeleted(artifact.ID, artifact.TenantID, false)
-		if err != nil {
-			t.Fatalf("delete artifact: %v", err)
-		}
+		mustNoErr(t, err)
 		if got.Status != model.BackupArtifactStatusDeleted {
 			t.Fatalf("unexpected deleted artifact: %+v", got)
 		}

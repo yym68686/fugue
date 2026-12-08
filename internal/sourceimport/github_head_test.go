@@ -6,9 +6,7 @@ func TestParseGitRemoteHeadOutput(t *testing.T) {
 	t.Parallel()
 
 	branch, commitSHA, err := parseGitRemoteHeadOutput("ref: refs/heads/main HEAD\nabcdef1234567890\tHEAD\n")
-	if err != nil {
-		t.Fatalf("parse head output: %v", err)
-	}
+	mustNoErr(t, err)
 	if branch != "main" {
 		t.Fatalf("expected branch main, got %q", branch)
 	}
@@ -21,9 +19,7 @@ func TestParseGitRemoteBranchOutput(t *testing.T) {
 	t.Parallel()
 
 	commitSHA, err := parseGitRemoteBranchOutput("abcdef1234567890\trefs/heads/release\n", "release")
-	if err != nil {
-		t.Fatalf("parse branch output: %v", err)
-	}
+	mustNoErr(t, err)
 	if commitSHA != "abcdef1234567890" {
 		t.Fatalf("expected commit abcdef1234567890, got %q", commitSHA)
 	}

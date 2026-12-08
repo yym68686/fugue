@@ -26,12 +26,8 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 	certPath, keyPath := filepath.Join(dir, "tls.crt"), filepath.Join(dir, "tls.key")
 	writePair := func() {
 		cert, key := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(30*24*time.Hour))
-		if err := os.WriteFile(certPath, []byte(cert+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(keyPath, []byte(key+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(certPath, []byte(cert+"\n"), 0o600))
+		mustNoErr(t, os.WriteFile(keyPath, []byte(key+"\n"), 0o600))
 	}
 	writePair()
 	config := map[string]any{
@@ -52,27 +48,19 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 		},
 	}
 	raw, err := json.Marshal(config)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	configPath := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(configPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(configPath, raw, 0o600))
 	start := exec.Command("docker", "run", "--rm", "-d", "-p", "127.0.0.1::2019", "-p", "127.0.0.1::8443",
 		"-v", dir+":/certs:ro", "-v", configPath+":/etc/caddy/config.json:ro", image,
 		"caddy", "run", "--config", "/etc/caddy/config.json")
 	output, err := start.CombinedOutput()
-	if err != nil {
-		t.Fatalf("start isolated Caddy: %v: %s", err, output)
-	}
+	mustNoErr(t, err)
 	containerID := strings.TrimSpace(string(output))
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", containerID).Run() })
 	port := func(containerPort string) string {
 		out, err := exec.Command("docker", "port", containerID, containerPort).CombinedOutput()
-		if err != nil {
-			t.Fatalf("inspect Caddy port %s: %v: %s", containerPort, err, out)
-		}
+		mustNoErr(t, err)
 		return strings.TrimSpace(string(out))
 	}
 	adminAddr, tlsAddr := port("2019/tcp"), port("8443/tcp")
@@ -92,24 +80,18 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 	fingerprint := func() [32]byte {
 		conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 2 * time.Second}, "tcp", tlsAddr,
 			&tls.Config{ServerName: host, InsecureSkipVerify: true}) // isolated self-signed fixture
-		if err != nil {
-			t.Fatalf("isolated TLS handshake: %v", err)
-		}
+		mustNoErr(t, err)
 		defer conn.Close()
 		return sha256.Sum256(conn.ConnectionState().PeerCertificates[0].Raw)
 	}
 	before := fingerprint()
 	writePair()
 	req, err := http.NewRequest(http.MethodPost, "http://"+adminAddr+"/load", bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Cache-Control", "must-revalidate")
 	resp, err := httpClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("reload returned %s", resp.Status)
@@ -119,17 +101,13 @@ func TestImportedCertificateReloadWithRealCaddy(t *testing.T) {
 	}
 	secret := "isolated-redaction-sentinel"
 	request, err := http.NewRequest(http.MethodGet, "https://"+tlsAddr+"/", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request.Host = host
 	request.Header.Set("X-Api-Key", secret)
 	transport := &http.Transport{TLSClientConfig: &tls.Config{ServerName: host, InsecureSkipVerify: true}} // isolated fixture
 	client := &http.Client{Transport: transport, Timeout: 2 * time.Second}
 	response, err := client.Do(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	response.Body.Close()
 	if response.StatusCode != http.StatusBadGateway {
 		t.Fatalf("expected isolated proxy error, got %s", response.Status)

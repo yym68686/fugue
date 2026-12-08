@@ -11,18 +11,14 @@ import (
 
 func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 	baseFile, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err := DecodeRegistry(baseFile)
 	closeErr := baseFile.Close()
 	if err != nil || closeErr != nil {
 		t.Fatalf("decode base registry: %v close: %v", err, closeErr)
 	}
 	edgeFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	closeErr = edgeFile.Close()
 	if err != nil || closeErr != nil {
@@ -183,9 +179,7 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 	}
 
 	intentFile, err := os.Open("../../" + us.Control.IntentPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	intent, err := DecodeIntent(intentFile)
 	closeErr = intentFile.Close()
 	if err != nil || closeErr != nil {
@@ -201,13 +195,9 @@ func TestEdgeControlUSNetworkPolicyAddsOnlyExactAuthorityReaders(t *testing.T) {
 		t.Fatalf("US Edge Control intent does not bind a complete production predecessor: %+v", intent)
 	}
 	registry, err := MergeEdgeGroupRegistry(base, edge)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/edge-groups.json", us.Control.IntentPath})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prior := intent
 	lkgSHA := intent.ExpectedPreviousConfigSHA
 	prior.Generation = intent.Generation - 1
@@ -299,29 +289,19 @@ func equalCanonicalJSON(left, right any) bool {
 func materializedResourceSetItems(t *testing.T, path string, variables map[string]string) []map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile("../../" + path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err = MaterializeManifestTemplate(raw, variables)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return set.Items
 }
 
 func cloneJSONMap(t *testing.T, value map[string]any) map[string]any {
 	t.Helper()
 	raw, err := CanonicalJSON(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var result map[string]any
-	if err := decodeStrict(bytes.NewReader(raw), &result); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, decodeStrict(bytes.NewReader(raw), &result))
 	return result
 }

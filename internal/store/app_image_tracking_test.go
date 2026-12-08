@@ -16,14 +16,10 @@ func TestAppImageTrackingQueuesAsBackgroundImport(t *testing.T) {
 		ImageRef: "ghcr.io/acme/web:latest",
 		Enabled:  true,
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 
 	op, err := s.ImageTracking().QueueAppImageTrackingImport(app, tracking, model.ActorTypeBootstrap, model.OperationRequestedByImageTracking)
-	if err != nil {
-		t.Fatalf("queue image tracking import: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.RequestedByID != model.OperationRequestedByImageTracking {
 		t.Fatalf("expected image tracking requested_by_id, got %q", op.RequestedByID)
 	}
@@ -35,9 +31,7 @@ func TestAppImageTrackingQueuesAsBackgroundImport(t *testing.T) {
 	}
 
 	claimed, found, err := s.ClaimNextPendingGitHubSyncImportOperation()
-	if err != nil {
-		t.Fatalf("claim background import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected background import operation")
 	}
@@ -51,9 +45,7 @@ func TestAppImageTrackingImportPreservesComposeMetadataFromUploadSource(t *testi
 
 	s, _, _, app := newAppImageTrackingTestStore(t)
 	upload, err := s.CreateSourceUpload(app.TenantID, "demo.tgz", "application/gzip", []byte("archive"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	uploadSource := model.AppSource{
 		Type:             model.AppSourceTypeUpload,
 		UploadID:         upload.ID,
@@ -73,23 +65,17 @@ func TestAppImageTrackingImportPreservesComposeMetadataFromUploadSource(t *testi
 		t.Fatalf("update source: %v", err)
 	}
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	tracking, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
 		AppID:    app.ID,
 		ImageRef: "ghcr.io/acme/frontend:main",
 		Enabled:  true,
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 
 	op, err := s.ImageTracking().QueueAppImageTrackingImport(app, tracking, model.ActorTypeBootstrap, model.OperationRequestedByImageTracking)
-	if err != nil {
-		t.Fatalf("queue image tracking import: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSource == nil {
 		t.Fatal("expected desired source")
 	}
@@ -136,9 +122,7 @@ func assertImageTrackingRecordsDeployDigest(t *testing.T, s *Store, tenant model
 		ImageRef: "ghcr.io/acme/web:latest",
 		Enabled:  true,
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	spec.Image = "registry.fugue.local/acme/web@sha256:abc123"
@@ -155,9 +139,7 @@ func assertImageTrackingRecordsDeployDigest(t *testing.T, s *Store, tenant model
 		DesiredSpec:   &spec,
 		DesiredSource: &source,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if claimed, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy operation: %v", err)
 	} else if !found || claimed.ID != deployOp.ID {
@@ -168,9 +150,7 @@ func assertImageTrackingRecordsDeployDigest(t *testing.T, s *Store, tenant model
 	}
 
 	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("get tracking: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.LastDeployedDigest != "sha256:abc123" {
 		t.Fatalf("expected deployed digest to be recorded, got %q", updated.LastDeployedDigest)
 	}
@@ -188,9 +168,7 @@ func TestAppImageTrackingClearsDeployDigestWhenDifferentSourceDeploys(t *testing
 		ImageRef: "ghcr.io/acme/web:latest",
 		Enabled:  true,
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 
 	trackedSpec := app.Spec
 	trackedSpec.Image = "registry.fugue.local/acme/web@sha256:abc123"
@@ -207,9 +185,7 @@ func TestAppImageTrackingClearsDeployDigestWhenDifferentSourceDeploys(t *testing
 		DesiredSpec:   &trackedSpec,
 		DesiredSource: &trackedSource,
 	})
-	if err != nil {
-		t.Fatalf("create tracked deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim tracked deploy operation: %v", err)
 	} else if !found {
@@ -241,9 +217,7 @@ func TestAppImageTrackingClearsDeployDigestWhenDifferentSourceDeploys(t *testing
 		DesiredSpec:   &uploadSpec,
 		DesiredSource: &uploadSource,
 	})
-	if err != nil {
-		t.Fatalf("create upload deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim upload deploy operation: %v", err)
 	} else if !found {
@@ -254,9 +228,7 @@ func TestAppImageTrackingClearsDeployDigestWhenDifferentSourceDeploys(t *testing
 	}
 
 	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("get tracking: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.LastDeployedDigest != "" {
 		t.Fatalf("expected deployed digest to be cleared after upload deploy, got %q", updated.LastDeployedDigest)
 	}
@@ -275,9 +247,7 @@ func TestAppImageTrackingCheckHistoryRecordsAndFilters(t *testing.T) {
 		ImageRef: "ghcr.io/acme/api:main",
 		Enabled:  true,
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 	check, err := s.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{
 		TenantID:         tenant.ID,
 		AppID:            app.ID,
@@ -289,9 +259,7 @@ func TestAppImageTrackingCheckHistoryRecordsAndFilters(t *testing.T) {
 		OperationID:      "op_123",
 		Event:            "poll",
 	})
-	if err != nil {
-		t.Fatalf("create check: %v", err)
-	}
+	mustNoErr(t, err)
 	if check.ID == "" {
 		t.Fatal("expected generated check id")
 	}
@@ -304,9 +272,7 @@ func TestAppImageTrackingCheckHistoryRecordsAndFilters(t *testing.T) {
 		AppID:    app.ID,
 		Limit:    10,
 	})
-	if err != nil {
-		t.Fatalf("list checks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(checks) != 1 || checks[0].ID != check.ID {
 		t.Fatalf("expected one recorded check, got %+v", checks)
 	}
@@ -326,9 +292,7 @@ func TestAppImageTrackingCheckRetentionKeepsBoundedRecentHistory(t *testing.T) {
 		ImageRef: "ghcr.io/acme/api:main",
 		Enabled:  true,
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	for i := 0; i < appImageTrackingCheckRetentionLimit+5; i++ {
 		if _, err := s.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{
@@ -348,9 +312,7 @@ func TestAppImageTrackingCheckRetentionKeepsBoundedRecentHistory(t *testing.T) {
 		AppID:    app.ID,
 		Limit:    appImageTrackingCheckRetentionLimit + 10,
 	})
-	if err != nil {
-		t.Fatalf("list checks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(checks) != appImageTrackingCheckRetentionLimit {
 		t.Fatalf("expected %d checks after retention, got %d", appImageTrackingCheckRetentionLimit, len(checks))
 	}
@@ -363,32 +325,21 @@ func newAppImageTrackingTestStore(t *testing.T) (*Store, model.Tenant, model.Pro
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	tenant, project, app := seedAppImageTrackingTestStore(t, s, "Acme")
 	return s, tenant, project, app
 }
 
 func seedAppImageTrackingTestStore(t *testing.T, s *Store, name string) (model.Tenant, model.Project, model.App) {
 	t.Helper()
-	tenant, err := s.CreateTenant(name)
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "web project")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, name)
+	project := mustCreateProject(t, s, tenant.ID, "web", "web project")
 	app, err := s.CreateApp(tenant.ID, project.ID, "web", "", model.AppSpec{
 		Image:     "registry.fugue.local/acme/web@sha256:old",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:   500,
 		MemoryMebibytes: 1024,

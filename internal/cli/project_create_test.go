@@ -26,9 +26,7 @@ func TestProjectCreateGitHubPreservesAccountAndExplicitRuntime(t *testing.T) {
 		case "/v1/apps/import-github":
 			posts++
 			var req importGitHubRequest
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&req))
 			if req.TenantID != "tenant_example" || req.RuntimeID != "runtime_example" || req.Project == nil || req.Project.Name != "example-project" || req.ProjectID != "" || req.RepoAuthToken != "test-repository-token" || req.RepoVisibility != "private" {
 				t.Errorf("account, new project, runtime or private credentials not forwarded")
 			}
@@ -41,9 +39,7 @@ func TestProjectCreateGitHubPreservesAccountAndExplicitRuntime(t *testing.T) {
 	defer backend.Close()
 	var out, errs bytes.Buffer
 	err := runWithStreams([]string{"--base-url", backend.URL, "--web-base-url", backend.URL, "--token", "test-admin-token", "--account", "owner@example.com", "--json", "project", "create", "example-project", "--github", "example/source", "--private", "--branch", "main", "--default-runtime", "example-node", "--wait=false"}, &out, &errs)
-	if err != nil {
-		t.Fatalf("create: %v stdout=%s stderr=%s", err, &out, &errs)
-	}
+	mustNoErr(t, err)
 	if posts != 1 {
 		t.Fatalf("expected one import submission, got %d", posts)
 	}

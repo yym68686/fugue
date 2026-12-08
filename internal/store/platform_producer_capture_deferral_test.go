@@ -82,13 +82,9 @@ func producerCapturePrivatePostgres(t *testing.T, bin string, minimumVersion int
 	}
 	run("initdb", "-D", data, "-A", "trust", "--no-locale", "--encoding=UTF8", "-U", "deferral_test")
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	port := listener.Addr().(*net.TCPAddr).Port
-	if err := listener.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, listener.Close())
 	options := fmt.Sprintf("-h 127.0.0.1 -p %d -c unix_socket_directories='' -c fsync=on -c full_page_writes=on -c synchronous_commit=on", port)
 	start := func() { run("pg_ctl", "-D", data, "-l", log, "-o", options, "-t", "15", "-w", "start") }
 	t.Cleanup(func() {
@@ -110,9 +106,7 @@ func producerCapturePrivatePostgres(t *testing.T, bin string, minimumVersion int
 	open := func() *Store {
 		t.Helper()
 		db, err := sql.Open("pgx", address.String())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		db.SetMaxOpenConns(12)
 		db.SetMaxIdleConns(0)
 		t.Cleanup(func() { _ = db.Close() })
@@ -160,31 +154,21 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	if err := s.RegisterProducerCaptureParticipant(ctx, participant, model.Principal{ActorID: "ordinary"}); err == nil {
 		t.Fatal("unprivileged replica registered")
 	}
-	if err := s.RegisterProducerCaptureParticipant(ctx, participant, principal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RegisterProducerCaptureParticipant(ctx, participant, principal))
 	if err := s.RegisterProducerCaptureParticipant(ctx, participant, principal); err == nil {
 		t.Fatal("same boot registered twice")
 	}
 	file := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(file)
-	if err := file.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, file.Init())
 	policy := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "policy-alpha", Mode: "shadow", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 120, StaticIntentArtifactID: "synthetic-static", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64)}
 	raw, _ := json.Marshal(policy)
 	var content map[string]any
-	if err := json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &content))
 	a, err := file.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: platformproducer.Scope}, Generation: policy.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = file.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "synthetic policy", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := pgInsertPlatformArtifact(ctx, s.db, a); err != nil {
 		t.Fatal(err)
 	}
@@ -205,9 +189,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	control := func(request platformproducer.CaptureDeferralRequest, action string) platformproducer.CaptureDeferralControlRequest {
 		t.Helper()
 		digest, err := request.Digest()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return platformproducer.CaptureDeferralControlRequest{SchemaVersion: platformproducer.CaptureDeferralControlSchema, OperationID: request.OperationID, RequestDigest: digest, Action: action}
 	}
 	update := func(db *Store, request platformproducer.CaptureDeferralRequest, action string) (platformproducer.CaptureDeferralRecord, error) {
@@ -284,9 +266,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if err := restarted.FinishProducerCapture(ctx, work, principal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restarted.FinishProducerCapture(ctx, work, principal))
 	record, err = update(restarted, req, "observe")
 	if err != nil || record.Phase != "active" || !record.Request.ExpiresAt.Equal(req.ExpiresAt) {
 		t.Fatal("zero-ticket activation", record, err)
@@ -362,12 +342,8 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	if err != nil || deferred || work.ID == "" {
 		t.Fatal("absolute expiry remained restrictive", work, deferred, err)
 	}
-	if err := restarted.FinishProducerCapture(ctx, work, principal); err != nil {
-		t.Fatal(err)
-	}
-	if err := restarted.FinishProducerCapture(ctx, expiryWork, principal); err != nil {
-		t.Fatal("pre-expiry ticket did not retain its exact completion", err)
-	}
+	mustNoErr(t, restarted.FinishProducerCapture(ctx, work, principal))
+	mustNoErr(t, restarted.FinishProducerCapture(ctx, expiryWork, principal))
 	record, err = update(restarted, short, "observe")
 	if err != nil || record.Phase != "expired" || !record.Request.ExpiresAt.Equal(short.ExpiresAt) {
 		t.Fatal("expiry tombstone", record, err)
@@ -395,9 +371,7 @@ func TestCaptureDeferralPrivatePostgresAtomicDrainCrashAndExpiry(t *testing.T) {
 	if _, err := restarted.PrepareProducerCaptureDeferral(ctx, request("tampered-policy", time.Minute), principal); err == nil {
 		t.Fatal("matching metadata hid an invalid signed policy body")
 	}
-	if err := restarted.CloseProducerCaptureParticipant(ctx, participant, principal); err != nil {
-		t.Fatal("empty participant did not close", err)
-	}
+	mustNoErr(t, restarted.CloseProducerCaptureParticipant(ctx, participant, principal))
 	crash()
 	restarted = open()
 	if err := restarted.RegisterProducerCaptureParticipant(ctx, participant, principal); err == nil {

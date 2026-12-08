@@ -13,15 +13,9 @@ import (
 func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T) {
 	repoDir := t.TempDir()
 	password := composeFixturePassword()
-	if err := os.MkdirAll(filepath.Join(repoDir, "apps", "api"), 0o755); err != nil {
-		t.Fatalf("mkdir api dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write root Dockerfile: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "apps", "api", "Dockerfile"), []byte("FROM scratch\nEXPOSE 8000\n"), 0o644); err != nil {
-		t.Fatalf("write api Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "apps", "api"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "apps", "api", "Dockerfile"), []byte("FROM scratch\nEXPOSE 8000\n"), 0o644))
 	compose := fmt.Sprintf(`services:
   web:
     build: .
@@ -42,9 +36,7 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
     depends_on:
       - db
 `, password, composeFixturePostgresURL("demo", password, "db", "demo"))
-	if err := os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644); err != nil {
-		t.Fatalf("write compose file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -54,9 +46,7 @@ func TestInspectComposeStackFromRepoParsesBuildAndPostgresServices(t *testing.T)
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect compose stack: %v", err)
-	}
+	mustNoErr(t, err)
 	if stack.ComposePath != "docker-compose.yml" {
 		t.Fatalf("unexpected compose path: %q", stack.ComposePath)
 	}
@@ -139,9 +129,7 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
     ports:
       - "23000:3000"
 `, database, password, composeFixturePostgresURL("demo", password, "postgres", database))
-	if err := os.WriteFile(filepath.Join(repoDir, "docker-compose.yaml"), []byte(compose), 0o644); err != nil {
-		t.Fatalf("write compose file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yaml"), []byte(compose), 0o644))
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{
 		RepoOwner:      "ding113",
@@ -151,9 +139,7 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "claude-code-hub",
 	})
-	if err != nil {
-		t.Fatalf("inspect compose stack: %v", err)
-	}
+	mustNoErr(t, err)
 	if stack.ComposePath != "docker-compose.yaml" {
 		t.Fatalf("unexpected compose path: %q", stack.ComposePath)
 	}
@@ -209,21 +195,11 @@ func TestInspectComposeStackFromRepoParsesImageBackedServices(t *testing.T) {
 
 func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "api.yaml"), []byte("providers: []\n"), 0o644); err != nil {
-		t.Fatalf("write api yaml: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(repoDir, "data"), 0o755); err != nil {
-		t.Fatalf("mkdir data dir: %v", err)
-	}
-	if err := os.MkdirAll(filepath.Join(repoDir, "env"), 0o755); err != nil {
-		t.Fatalf("mkdir env dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "env", "app.env"), []byte("FROM_FILE=true\nSHARED=env-file\n"), 0o644); err != nil {
-		t.Fatalf("write env file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "api.yaml"), []byte("providers: []\n"), 0o644))
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "data"), 0o755))
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "env"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "env", "app.env"), []byte("FROM_FILE=true\nSHARED=env-file\n"), 0o644))
 	compose := `services:
   app:
     build: .
@@ -241,14 +217,10 @@ func TestInspectComposeStackFromRepoParsesEnvFilesAndIgnoredFields(t *testing.T)
       - ./api.yaml:/home/api.yaml
       - ./data:/home/data
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "compose.yaml"), []byte(compose), 0o644); err != nil {
-		t.Fatalf("write compose file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "compose.yaml"), []byte(compose), 0o644))
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
-	if err != nil {
-		t.Fatalf("inspect compose stack: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(stack.Services) != 1 {
 		t.Fatalf("expected 1 service, got %d", len(stack.Services))
 	}
@@ -311,14 +283,10 @@ func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testin
     ports:
       - "23000:3000"
 `, user, password, database, user, password, database)
-	if err := os.WriteFile(filepath.Join(repoDir, "docker-compose.yaml"), []byte(compose), 0o644); err != nil {
-		t.Fatalf("write compose file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yaml"), []byte(compose), 0o644))
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
-	if err != nil {
-		t.Fatalf("inspect compose stack: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(stack.Services) != 2 {
 		t.Fatalf("expected 2 services, got %d", len(stack.Services))
 	}
@@ -356,15 +324,9 @@ func TestInspectComposeStackFromRepoIgnoresMissingEnvFilesDuringImport(t *testin
 
 func TestInspectComposeStackFromRepoSupportsOptionalEnvFileEntries(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "env"), 0o755); err != nil {
-		t.Fatalf("mkdir env dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "env", "app.env"), []byte("FROM_FILE=true\n"), 0o644); err != nil {
-		t.Fatalf("write env file: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "env"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "env", "app.env"), []byte("FROM_FILE=true\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644))
 	compose := `services:
   app:
     build: .
@@ -375,14 +337,10 @@ func TestInspectComposeStackFromRepoSupportsOptionalEnvFileEntries(t *testing.T)
     environment:
       SHARED: inline
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "compose.yaml"), []byte(compose), 0o644); err != nil {
-		t.Fatalf("write compose file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "compose.yaml"), []byte(compose), 0o644))
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{RepoDir: repoDir, DefaultAppName: "demo"})
-	if err != nil {
-		t.Fatalf("inspect compose stack: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(stack.Services) != 1 {
 		t.Fatalf("expected 1 service, got %d", len(stack.Services))
 	}
@@ -409,9 +367,7 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
       - ./data:/home/data
       - ./Dockerfile:/workspace/Dockerfile
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644); err != nil {
-		t.Fatalf("write compose file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "docker-compose.yml"), []byte(compose), 0o644))
 
 	stack, err := inspectComposeStackFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -421,9 +377,7 @@ func TestInspectComposeStackFromRepoInfersMissingBindMountsAsEmptyPersistentStor
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect compose stack: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(stack.Services) != 1 {
 		t.Fatalf("expected 1 service, got %d", len(stack.Services))
 	}

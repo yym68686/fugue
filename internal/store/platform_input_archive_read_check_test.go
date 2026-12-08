@@ -44,9 +44,7 @@ func TestArchiveReadCheckPostgresVerifiedReceiptAndFullNativeRead(t *testing.T) 
 	manifest, err := inputarchive.Copy(t.Context(), objects, bytes.NewReader(raw), inputarchive.Manifest{
 		Format: inputarchive.Format, Digest: digest, RawBytes: int64(len(raw)), SegmentBytes: 64 << 10, Prefix: "neutral-read-check",
 	}, func(inputarchive.Segment) error { return nil })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	backend := "sha256:" + strings.Repeat("b", 64)
 	if _, err = db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at)
  VALUES($1,$2,$3,$4,$5,now())`, digest, inputFormatV1, len(raw), inputChunkBytes, (len(raw)+inputChunkBytes-1)/inputChunkBytes); err != nil {
@@ -64,9 +62,7 @@ func TestArchiveReadCheckPostgresVerifiedReceiptAndFullNativeRead(t *testing.T) 
 	}
 	options := CompilerInputArchiveReadCheckOptions{Digest: digest, MaxRawBytes: int64(len(raw))}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := compilerInputArchiveReadCheckManifest(t.Context(), tx, backend, options)
 	if err != nil || !reflect.DeepEqual(got, manifest) {
 		t.Fatal("read-only receipt lookup changed the exact immutable manifest", got, err)

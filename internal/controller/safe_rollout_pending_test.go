@@ -37,12 +37,8 @@ func TestCanonicalAlignmentRetryKeepsPublicationTimestamp(t *testing.T) {
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
 	ctx := context.Background()
 	state, err := s.prepareSafeZeroDowntimeRollout(ctx, op, previous, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.completeSafeZeroDowntimeRollout(ctx, op, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.completeSafeZeroDowntimeRollout(ctx, op, state))
 	o := &canonicalAlignmentRetryObserver{}
 	s.safeRolloutEdgeBundleObserver = o
 	if ready, err := s.alignSafeRolloutPromotedStableRelease(ctx, op, state); err != nil || ready {
@@ -67,9 +63,7 @@ func TestSafeRolloutChildDeadlineRemainsPendingAndResumesSameRelease(t *testing.
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
 	s.safeRolloutEdgeBundleObserver = deadlineEdgeObserver{}
 	state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) || state.ServingVerified || state.StableAlignmentAllowed {
 		t.Fatal("child timeout claimed success", err, state)
 	}
@@ -126,19 +120,13 @@ func TestSafeRolloutCanonicalWaitRemainsNonterminal(t *testing.T) {
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
 	ctx := context.Background()
 	state, err := s.prepareSafeZeroDowntimeRollout(ctx, op, previous, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.completeSafeZeroDowntimeRollout(ctx, op, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.completeSafeZeroDowntimeRollout(ctx, op, state))
 	wait := s.waitForSafeRolloutCanonicalHandoff(ctx, op, candidate, state.Candidate.ID, errSafeCanonicalHandoffPending)
 	if !errors.Is(wait, errSafeRolloutCanonicalPending) {
 		t.Fatalf("missing canonical wait: %v", wait)
 	}
-	if err := s.deferSafeRolloutPending(ctx, op, safeRolloutPendingResult(wait)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.deferSafeRolloutPending(ctx, op, safeRolloutPendingResult(wait)))
 	pending, err := st.GetOperation(op.ID)
 	if err != nil || !model.OperationWaitingForCanonicalHandoff(pending) || pending.CompletedAt != nil ||
 		operationqueue.RetryReady(pending, pending.UpdatedAt) || !operationqueue.RetryReady(pending, pending.UpdatedAt.Add(30*time.Second)) {
@@ -173,9 +161,7 @@ func TestSafeRolloutPendingDoesNotOverrideCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := &Service{Store: st}
-	if err := s.deferSafeRolloutPending(context.Background(), op, model.OperationResultCanonicalHandoffPending); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, model.OperationResultCanonicalHandoffPending))
 	after, _ := st.GetOperation(op.ID)
 	if after.Status != model.OperationStatusCanceled {
 		t.Fatal("concurrent cancellation overwritten", after)
@@ -215,15 +201,11 @@ func TestSafeRolloutCanaryChildDeadlineResumesBeforeHealthGate(t *testing.T) {
 			s := newService()
 			s.safeRolloutEdgeBundleObserver = deadlineEdgeObserver{}
 			state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if err := s.completeSafeZeroDowntimeRollout(context.Background(), op, state); !errors.Is(err, errSafeRolloutTrafficPending) {
 				t.Fatal("canary timeout must remain pending", err)
 			}
-			if err := s.deferSafeRolloutPending(context.Background(), op, model.OperationResultTrafficConfirmationPending); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.deferSafeRolloutPending(context.Background(), op, model.OperationResultTrafficConfirmationPending))
 			op, claimed, err = st.TryClaimPendingOperation(op.ID)
 			if err != nil || !claimed {
 				t.Fatal("reclaim", err)

@@ -12,29 +12,11 @@ func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	owner, err := stateStore.CreateTenant("Owner Tenant")
-	if err != nil {
-		t.Fatalf("create owner tenant: %v", err)
-	}
-	grantee, err := stateStore.CreateTenant("Grantee Tenant")
-	if err != nil {
-		t.Fatalf("create grantee tenant: %v", err)
-	}
-	_, adminKey, err := stateStore.CreateAPIKey(owner.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create admin key: %v", err)
-	}
-	_, readerKey, err := stateStore.CreateAPIKey(grantee.ID, "reader", []string{"data.read", "data.write"})
-	if err != nil {
-		t.Fatalf("create reader key: %v", err)
-	}
-	_, secondReaderKey, err := stateStore.CreateAPIKey(grantee.ID, "second-reader", []string{"data.read"})
-	if err != nil {
-		t.Fatalf("create second reader key: %v", err)
-	}
+	owner := mustCreateTenant(t, stateStore, "Owner Tenant")
+	grantee := mustCreateTenant(t, stateStore, "Grantee Tenant")
+	_, adminKey := mustCreateAPIKey(t, stateStore, owner.ID, "platform-admin", []string{"platform.admin"})
+	_, readerKey := mustCreateAPIKey(t, stateStore, grantee.ID, "reader", []string{"data.read", "data.write"})
+	_, secondReaderKey := mustCreateAPIKey(t, stateStore, grantee.ID, "second-reader", []string{"data.read"})
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		Name: "global weights",
 		Assets: []model.DataAsset{{
@@ -45,9 +27,7 @@ func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
 			Required:        true,
 		}},
 	})
-	if err != nil {
-		t.Fatalf("create global workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CreateDataSnapshot(model.DataSnapshot{
 		WorkspaceID: workspace.ID,
 		Version:     "v1",
@@ -59,24 +39,16 @@ func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
 	}
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, readerKey, nil)
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("expected shared workspace to be hidden before grant, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, readerKey, nil, http.StatusNotFound)
 
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/access", adminKey, map[string]any{
 		"tenant_id": grantee.ID,
 		"role":      "reader",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected access grant, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	for _, secret := range []string{readerKey, secondReaderKey} {
-		recorder = performJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, secret, nil)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("expected tenant key to read shared workspace, got %d body=%s", recorder.Code, recorder.Body.String())
-		}
+		recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, secret, nil, http.StatusOK)
 	}
 
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/snapshots", readerKey, map[string]any{
@@ -85,16 +57,12 @@ func TestDataWorkspaceTenantAccessGrantExposesGlobalWorkspace(t *testing.T) {
 			"entries": []any{},
 		},
 	})
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("expected reader role to block writes, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusForbidden)
 
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/transfers/plan-download", readerKey, map[string]any{
 		"version": "v1",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected reader role to plan download, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var plan struct {
 		Transfer model.DataTransfer `json:"transfer"`
 	}
@@ -108,50 +76,22 @@ func TestDataWorkspaceAPIKeyAccessGrantIsTokenScoped(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	owner, err := stateStore.CreateTenant("Owner Tenant")
-	if err != nil {
-		t.Fatalf("create owner tenant: %v", err)
-	}
-	grantee, err := stateStore.CreateTenant("Grantee Tenant")
-	if err != nil {
-		t.Fatalf("create grantee tenant: %v", err)
-	}
-	_, adminKey, err := stateStore.CreateAPIKey(owner.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create admin key: %v", err)
-	}
-	targetKey, targetSecret, err := stateStore.CreateAPIKey(grantee.ID, "target-token", []string{"data.read"})
-	if err != nil {
-		t.Fatalf("create target key: %v", err)
-	}
-	_, otherSecret, err := stateStore.CreateAPIKey(grantee.ID, "other-token", []string{"data.read"})
-	if err != nil {
-		t.Fatalf("create other key: %v", err)
-	}
+	owner := mustCreateTenant(t, stateStore, "Owner Tenant")
+	grantee := mustCreateTenant(t, stateStore, "Grantee Tenant")
+	_, adminKey := mustCreateAPIKey(t, stateStore, owner.ID, "platform-admin", []string{"platform.admin"})
+	targetKey, targetSecret := mustCreateAPIKey(t, stateStore, grantee.ID, "target-token", []string{"data.read"})
+	_, otherSecret := mustCreateAPIKey(t, stateStore, grantee.ID, "other-token", []string{"data.read"})
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{Name: "token scoped weights"})
-	if err != nil {
-		t.Fatalf("create global workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/data/workspaces/"+workspace.ID+"/access", adminKey, map[string]any{
 		"api_key_id": targetKey.ID,
 		"role":       "reader",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected api-key access grant, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, targetSecret, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected target token to read shared workspace, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, targetSecret, nil, http.StatusOK)
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, otherSecret, nil)
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("expected other token in same tenant to remain unauthorized, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/data/workspaces/"+workspace.ID, otherSecret, nil, http.StatusNotFound)
 }

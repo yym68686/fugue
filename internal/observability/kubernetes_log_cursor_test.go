@@ -130,9 +130,7 @@ func TestCursorReadsFrontOfBacklogAndEqualTimestampOccurrences(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: 2, KubernetesLogMaxLinesPerCycle: 2, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod"}}, container: "app"}
@@ -178,9 +176,7 @@ func TestCursorOpenFailurePreservesStartAndRecoveryEvidence(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "sample", Name: "pod"}}, container: "app"}
@@ -219,9 +215,7 @@ func TestCursorOpenFailurePreservesExistingProgressAndPendingBoundary(t *testing
 				}))
 				defer server.Close()
 				client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				p := NewPipeline(Config{Enabled: true}, nil)
 				c := newKubernetesLogCollectorWithClient(p, client)
 				target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "sample", Name: "pod"}}, container: "app"}
@@ -348,9 +342,7 @@ func TestMovingRetentionFloorReportsOneContinuousGapUntilRecovery(t *testing.T) 
 	}))
 	defer server.Close()
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 100, Burst: 100})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(Config{Enabled: true, Retention: time.Hour}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	c.clock = func() time.Time { return now }

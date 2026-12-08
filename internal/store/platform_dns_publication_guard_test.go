@@ -31,9 +31,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 		if err == nil {
 			a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	candidate := func(name string) model.PlatformArtifact {
@@ -43,9 +41,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 		in.Policy.Generation += "-" + name
 		in.RuntimeSnapshot.IntentGeneration, in.RuntimeSnapshot.PolicyGeneration = "", ""
 		compiled, err := platformconfig.Compile(in)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		prepareCompiledInputPin(t, s, compiled)
 		save(compiled.PolicyArtifact)
 		child := save(compiled.DNSArtifact)
@@ -56,13 +52,9 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 		t.Helper()
 		raw, _ := json.Marshal(base)
 		var req model.PlatformArtifactReleaseRequest
-		if err := json.Unmarshal(raw, &req); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &req))
 		req.IdempotencyKey, err = dnsPublicationKey(a, req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return req
 	}
 	preserve := func() {
@@ -128,9 +120,7 @@ func testDNSPublicationSuccessorGuard(t *testing.T, s *Store, input platformconf
 	}
 	req := request(next)
 	_, successor, _, _, err := s.ReleasePlatformArtifact(next.ID, req, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal("valid successor rejected", err)
-	}
+	mustNoErr(t, err)
 	_, retry, _, _, err := s.ReleasePlatformArtifact(next.ID, req, testPlatformPrincipal())
 	if err != nil || retry.ID != successor.ID {
 		t.Fatal("current exact retry not idempotent", err)

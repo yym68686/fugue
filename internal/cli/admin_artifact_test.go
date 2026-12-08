@@ -22,9 +22,7 @@ func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/admin/artifacts/artifact-1/release" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			t.Fatalf("decode release request: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&got))
 		writeJSONResponse(t, w, platformArtifactReleaseEnvelope{
 			Artifact: model.PlatformArtifact{ID: "artifact-1", Generation: "generation-1"},
 			Release: model.PlatformArtifactRelease{
@@ -56,9 +54,7 @@ func TestAdminArtifactReleaseSerializesKernelBreakGlassAuthorization(t *testing.
 		"--reason", "emergency recovery test",
 	}, &stdout, &stderr)
 	after := time.Now().UTC()
-	if err != nil {
-		t.Fatalf("run kernel break-glass release: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if got.KernelBreakGlass == nil ||
 		got.KernelBreakGlass.Confirmation != platformsafety.KernelBreakGlassConfirmation ||
 		got.KernelBreakGlass.TargetConfirmation != "artifact-1" ||
@@ -77,9 +73,7 @@ func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 
 	var got model.PlatformArtifactReleaseRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
-			t.Fatalf("decode release request: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&got))
 		writeJSONResponse(t, w, platformArtifactReleaseEnvelope{
 			Artifact: model.PlatformArtifact{ID: "artifact-1", Generation: "generation-1"},
 			Release: model.PlatformArtifactRelease{
@@ -105,9 +99,7 @@ func TestAdminArtifactReleaseUsesSoftOverride(t *testing.T) {
 		"--soft-override",
 		"--reason", "legacy compatibility",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run legacy force publish: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if !got.SoftOverride || got.ForcePublish || got.KernelBreakGlass != nil {
 		t.Fatalf("legacy force publish was not normalized to canonical soft override: %+v", got)
 	}

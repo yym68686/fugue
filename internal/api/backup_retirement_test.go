@@ -50,24 +50,15 @@ func TestRecoveredBackupRetirementAPI(t *testing.T) {
 	}))
 	defer r2.Close()
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	backend, err := db.CreateBackupBackend(model.BackupBackend{Name: "fixture", Provider: model.DataBackendProviderCloudflareR2, Bucket: "fixture", Prefix: "backups", Endpoint: r2.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "secret"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}
 	policy, err := db.UpsertBackupPolicy(model.BackupPolicy{Name: "fixture", Target: target, BackendID: backend.ID, Enabled: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	create := func(suffix, status, provenance string, age time.Duration) {
 		t.Helper()
 		run, err := db.CreateBackupRun(model.BackupRun{ID: "run-" + suffix, PolicyID: policy.ID, BackendID: backend.ID, Target: target, Status: status})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		m := model.BackupManifest{RunID: run.ID, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", Metadata: map[string]string{
 			"reconciliation_source": provenance, "volume_name": "fixture-volume", "snapshot_name": "snapshot-" + suffix,
 			"longhorn_backup_name": "backup-" + suffix, "backup_target_name": "default", "backup_target_url": repo,
@@ -102,9 +93,7 @@ func TestRecoveredBackupRetirementAPI(t *testing.T) {
 			return model.RecoveredBackupRetirement{}
 		}
 		var result model.RecoveredBackupRetirement
-		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &result))
 		return result
 	}
 	req := model.RecoveredBackupRetirementRequest{ReplacementArtifactID: "new", Reason: "retire historical point"}

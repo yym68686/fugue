@@ -72,9 +72,7 @@ func TestArtifactStateConsistencySafety(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "stable-authoritative-failure" {
 				if view.ConsumersConverged || convergences != 1 || !view.VerifiedLKG {
 					t.Fatal("stable negative evidence was retried away or conflated with LKG", view)

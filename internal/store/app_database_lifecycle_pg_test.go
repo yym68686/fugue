@@ -25,9 +25,7 @@ func TestPGCreateAppDatabaseImportJobRejectsUnavailableManagedPostgresUnderAppLo
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("create sqlmock db: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			now := time.Date(2026, time.July, 15, 8, 9, 10, 0, time.UTC)
@@ -76,9 +74,7 @@ func TestPGCreateAppDatabaseImportJobRejectsUnavailableManagedPostgresUnderAppLo
 			if !errors.Is(err, ErrManagedPostgresDatabaseImportConflict) {
 				t.Fatalf("CreateAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatalf("sqlmock expectations: %v", err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -87,9 +83,7 @@ func TestPGClaimAppDatabaseImportJobCommitsTerminalFailureWhenSuspendWins(t *tes
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.July, 15, 9, 10, 11, 0, time.UTC)
@@ -181,18 +175,14 @@ WHERE id = $1
 	if !errors.Is(err, ErrManagedPostgresDatabaseImportConflict) {
 		t.Fatalf("ClaimAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImport(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -227,18 +217,14 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImpor
 	if !errors.Is(err, ErrManagedPostgresImportInProgressConflict) {
 		t.Fatalf("CreateOperation error = %v, want actionable import-in-progress conflict", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseBackup(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -279,9 +265,7 @@ func TestPGManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseBacku
 	if !errors.Is(err, ErrManagedPostgresBackupInProgressConflict) {
 		t.Fatalf("CreateOperation error = %v, want actionable backup-in-progress conflict", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func appDatabaseImportPGTestRows() *sqlmock.Rows {

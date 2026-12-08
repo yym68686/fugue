@@ -31,29 +31,21 @@ func TestSharedInputReaderBatchesPackBodies(t *testing.T) {
 	}
 	snapshot.Facts = map[string]any{"bounded_payload": payload.String()}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	var packs int
 	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_shared_refs WHERE content_hash=$1`, digest).Scan(&packs); err != nil || packs < 8 {
 		t.Fatal("fixture did not exercise multiple packs", packs, err)
 	}
 	config, err := pgx.ParseConfig(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tracer := &inputProfileTracer{}
 	config.Tracer = tracer
 	s.db.Close()
 	s.db = stdlib.OpenDB(*config)
 	t.Cleanup(func() { s.db.Close() })
 	got, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 		t.Fatal("batched read changed bytes", err)
 	}
@@ -64,9 +56,7 @@ func TestSharedInputReaderBatchesPackBodies(t *testing.T) {
 
 func separatedTestStore(t testing.TB) *Store {
 	s := sharedInputTestStore(t)
-	if err := schemamigrate.MigrateCompilerInputSeparated(t.Context(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputSeparated(t.Context(), s.databaseURL))
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Shared.Policy.Enabled = false
 		settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
@@ -113,9 +103,7 @@ func TestSeparatedInputDetachesCurrentAndRetainedEvidenceWithoutChangingBytes(t 
 		}
 		snapshot.DNSSelections = append(snapshot.DNSSelections, fact)
 	}
-	if err := platformconfig.WriteRuntimeSnapshot(w, snapshot); err != nil {
-		t.Fatal("audit evidence overflowed the configuration frame", err)
-	}
+	mustNoErr(t, platformconfig.WriteRuntimeSnapshot(w, snapshot))
 	if len(w.frame) > 64<<10 || w.depth != 0 || w.quoted {
 		t.Fatal("large audit bodies leaked into frame or changed JSON boundary tracking")
 	}
@@ -141,29 +129,21 @@ func TestSeparatedInputDetachesCurrentAndRetainedEvidenceWithoutChangingBytes(t 
 func assertSeparatedEquivalent(t *testing.T, s *Store, snapshot platformconfig.RuntimeSnapshot, digest string) {
 	t.Helper()
 	raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	rebuilt, _ := platformconfig.EncodeRuntimeSnapshot(got)
 	if !bytes.Equal(raw, rebuilt) {
 		t.Fatal("original canonical bytes changed")
 	}
 	content, err := s.GetPlatformArtifactContent(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if d, err := platformconfig.RuntimeSnapshotContentDigest(content.Content); err != nil || d != digest {
 		t.Fatal("public content/replay changed", err)
 	}
 	for _, needed := range []func(CompilerDNSSelectionSummary) bool{nil, func(f CompilerDNSSelectionSummary) bool { return false }, func(f CompilerDNSSelectionSummary) bool { return f.NodeID == "node-2" }} {
 		selected, err := s.GetPlatformCompilerInputDNSSelections(digest, needed)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		expected := selectCompilerDNSObservations(got, needed)
 		a, _ := json.Marshal(selected)
 		b, _ := json.Marshal(expected)
@@ -177,9 +157,7 @@ func TestSeparatedInputPostgresRoundtripSharingAndRollback(t *testing.T) {
 	s := separatedTestStore(t)
 	snapshot := separatedFixture(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	readback, err := RunCompilerInputLocalReadback(t.Context(), s.databaseURL, CompilerInputLocalReadbackOptions{Digest: digest, MaxRawBytes: inputMaxBytes})
 	if err != nil || !readback.Verified || readback.RetirementAuthorized || readback.Format != inputFormatSeparatedV4 {
 		t.Fatal("separated local full-stream readback did not verify", readback, err)
@@ -221,25 +199,17 @@ func TestSeparatedInputMigrationKeepsConcurrentReaderSnapshot(t *testing.T) {
 	})
 	snapshot := separatedFixture(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	reader, err := s.db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer reader.Rollback()
 	m, err := readInputManifest(t.Context(), reader, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.maintainCompilerInput(t.Context(), CompilerInputMaintenanceOptions{Action: "migrate", Digest: digest, ExpectedFormat: m.Format, MaxInputBytes: 128 << 20, Apply: true}); err != nil {
 		t.Fatal(err)
 	}
 	r, err := openInputChunks(t.Context(), reader, m)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer r.Close()
 	h := sha256.New()
 	if _, err = io.Copy(h, r); err != nil || sharedHashBytes(h.Sum(nil)) != digest {
@@ -254,14 +224,10 @@ func TestSeparatedInputCorruptionCannotAuthorizeOmittedEvidence(t *testing.T) {
 			s := separatedTestStore(t)
 			snapshot := separatedFixture(t)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-			if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 			if mutation == "evidence" {
 				rows, err := s.db.Query(`SELECT pack_id,data FROM fugue_platform_input_shared_packs WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_component_refs WHERE content_hash IN(SELECT component_hash FROM fugue_platform_input_separated_refs WHERE content_hash=$1))`, digest)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				original := map[int64][]byte{}
 				for rows.Next() {
 					var id int64
@@ -304,9 +270,7 @@ func TestSeparatedInputCorruptionCannotAuthorizeOmittedEvidence(t *testing.T) {
 func TestSeparatedLayoutRejectsMalformedInventory(t *testing.T) {
 	parts := []separatedPart{{Size: 3}, {Evidence: true, Digest: sharedHash(sha256.Sum256([]byte("{}"))), Size: 2}}
 	raw, err := encodeSeparatedLayout(parts)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = decodeSeparatedLayout(raw); err != nil {
 		t.Fatal(err)
 	}
@@ -328,9 +292,7 @@ func TestSeparatedMigrationRehearsalGuardsAndPhysicalCollection(t *testing.T) {
 			})
 			snapshot := separatedFixture(t)
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-			if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 			m, err := readInputManifest(t.Context(), s.db, digest)
 			if err != nil || m.Format != old {
 				t.Fatal(m, err)
@@ -372,9 +334,7 @@ func TestSeparatedMigrationRehearsalGuardsAndPhysicalCollection(t *testing.T) {
 func TestSeparatedCollectorYieldsToWriterFenceAndRejectsMissingBarrier(t *testing.T) {
 	s := separatedTestStore(t)
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.Exec(`SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 		t.Fatal(err)
@@ -440,9 +400,7 @@ func TestSeparatedInputSyntheticVolume(t *testing.T) {
 	}
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	started := time.Now()
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	wrote := time.Since(started)
 	started = time.Now()
 	if _, err := s.GetPlatformCompilerInput(digest); err != nil {
@@ -454,15 +412,9 @@ func TestSeparatedInputSyntheticVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	var logical, components, packs int64
-	if err := s.db.QueryRow(`SELECT size_bytes FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&logical); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_separated_refs WHERE content_hash=$1`, digest).Scan(&components); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_component_refs WHERE content_hash IN(SELECT component_hash FROM fugue_platform_input_separated_refs WHERE content_hash=$1))`, digest).Scan(&packs); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT size_bytes FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&logical))
+	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_separated_refs WHERE content_hash=$1`, digest).Scan(&components))
+	mustNoErr(t, s.db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_component_refs WHERE content_hash IN(SELECT component_hash FROM fugue_platform_input_separated_refs WHERE content_hash=$1))`, digest).Scan(&packs))
 	t.Logf("synthetic logical=%d component_count=%d referenced_pack_bytes=%d write=%s read=%s omitted=%s cache=%t", logical, components, packs, wrote, read, time.Since(started), s.compilerDNSInputs.Get(digest) != nil)
 	if components != 2 {
 		t.Fatal("repeated evidence not shared", components)
@@ -477,9 +429,7 @@ func TestSeparatedInputDistinctEvidenceProfile(t *testing.T) {
 	snapshot := separatedFixture(t)
 	base := snapshot.DNSSelections[0]
 	var evidence map[string]any
-	if err := json.Unmarshal(base.PhysicalEvidence, &evidence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(base.PhysicalEvidence, &evidence))
 	samples := evidence["snapshot"].(map[string]any)["network_samples"].([]any)
 	for i := 0; i < 3; i++ {
 		samples = append(samples, samples...)
@@ -495,9 +445,7 @@ func TestSeparatedInputDistinctEvidenceProfile(t *testing.T) {
 	}
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	started := time.Now()
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	wrote := time.Since(started)
 	started = time.Now()
 	if _, err := s.GetPlatformCompilerInput(digest); err != nil {
@@ -521,12 +469,8 @@ func TestSeparatedWriterBudgetFallbackIsAtomic(t *testing.T) {
 	snapshot.Facts["large_config"] = strings.Repeat("config", separatedFrameLimit/6+1)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	var before, after int
-	if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_components`).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_input_components`).Scan(&before))
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	m, err := readInputManifest(t.Context(), s.db, digest)
 	if err != nil || m.Format != inputFormatCodecV2 {
 		t.Fatal("budget fallback failed", m, err)
@@ -542,9 +486,7 @@ func TestSeparatedWriterBudgetFallbackIsAtomic(t *testing.T) {
 func TestSeparatedFrameDoesNotClassifyConfigurationByFieldName(t *testing.T) {
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "dns_selections", PolicyGeneration: "policy", Facts: map[string]any{"looks_like_evidence": map[string]any{"physical_evidence": map[string]any{"configuration": "retained"}}, "array": []any{map[string]any{"physical_evidence": true}}}}
 	w := &separatedInputWriter{hash: sha256.New(), verified: map[string]bool{}}
-	if err := platformconfig.WriteRuntimeSnapshot(w, snapshot); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, platformconfig.WriteRuntimeSnapshot(w, snapshot))
 	raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
 	if err != nil || !bytes.Equal(raw, w.frame) || len(w.verified) != 0 || w.depth != 0 || w.quoted || w.dnsArray {
 		t.Fatal("configuration field was reclassified", err)
@@ -554,9 +496,7 @@ func TestSeparatedFrameDoesNotClassifyConfigurationByFieldName(t *testing.T) {
 func TestSeparatedMaintenanceUsesOrdinaryDatabaseRole(t *testing.T) {
 	s := separatedTestStore(t)
 	var super bool
-	if err := s.db.QueryRow(`SELECT rolsuper FROM pg_roles WHERE rolname=current_user`).Scan(&super); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT rolsuper FROM pg_roles WHERE rolname=current_user`).Scan(&super))
 	if !super {
 		t.Skip("fixture role creation requires a disposable database administrator")
 	}
@@ -581,9 +521,7 @@ func TestSeparatedMaintenanceUsesOrdinaryDatabaseRole(t *testing.T) {
 	})
 	snapshot := separatedFixture(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	s.db.SetMaxOpenConns(1)
 	s.db.SetMaxIdleConns(1)
 	if _, err := s.db.Exec(`SET ROLE ` + role); err != nil {
@@ -608,22 +546,16 @@ func TestSeparatedReaderBatchesDistinctComponentMetadata(t *testing.T) {
 		snapshot.DNSSelections = append(snapshot.DNSSelections, v)
 	}
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	config, err := pgx.ParseConfig(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tracer := &inputProfileTracer{}
 	config.Tracer = tracer
 	db := stdlib.OpenDB(*config)
 	defer db.Close()
 	reader := &Store{db: db, databaseURL: s.databaseURL, dbReady: true}
 	got, err := reader.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if actual, e := platformconfig.RuntimeSnapshotDigest(got); e != nil || actual != digest {
 		t.Fatal("bytes changed", e)
 	}
@@ -674,18 +606,14 @@ func TestSeparatedWriterBatchesDistinctComponentManifests(t *testing.T) {
 		snapshot.DNSSelections = append(snapshot.DNSSelections, v)
 	}
 	config, err := pgx.ParseConfig(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tracer := &inputProfileTracer{}
 	config.Tracer = tracer
 	s.db.Close()
 	s.db = stdlib.OpenDB(*config)
 	t.Cleanup(func() { s.db.Close() })
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	if n := tracer.componentManifests.Load(); n > 18 {
 		t.Fatalf("per-component manifest round trips returned: %d", n)
 	}
@@ -697,18 +625,14 @@ func TestSeparatedFailureObservationSurvivesSuccessfulWrite(t *testing.T) {
 	snapshot := separatedFixture(t)
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := s.pgWriteSeparatedInput(ctx, tx, snapshot, digest, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled write not rejected", err)
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Rollback())
 	before := separatedInputObservation().(map[string]any)
 	if before["last_failure_phase"] != "encode_components" || before["last_failure_category"] != "canceled" {
 		t.Fatal("failure phase/category unavailable", before)
@@ -717,9 +641,7 @@ func TestSeparatedFailureObservationSurvivesSuccessfulWrite(t *testing.T) {
 	if !ok || failureProfile["snapshot_bytes"] == 0 || failureProfile["evidence_occurrences"] != int64(len(snapshot.DNSSelections)) || failureProfile["evidence_bytes"] == 0 {
 		t.Fatal("failure did not retain bounded snapshot/evidence progress", before["last_failure_profile"])
 	}
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	after := separatedInputObservation().(map[string]any)
 	if fmt.Sprint(before["last_failure_timings_ms"]) != fmt.Sprint(after["last_failure_timings_ms"]) || before["last_failure_at"] != after["last_failure_at"] || before["last_failure_phase"] != after["last_failure_phase"] {
 		t.Fatal("successful write erased failure evidence")

@@ -136,9 +136,7 @@ func testProxyHandlerOriginEOFWithoutReplay(t *testing.T, routeKind string) {
 			continue
 		}
 		var summary map[string]any
-		if err := json.Unmarshal([]byte(fact["summary_json"].(string)), &summary); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal([]byte(fact["summary_json"].(string)), &summary))
 		summaries = append(summaries, summary)
 	}
 	if len(summaries) != 2 {

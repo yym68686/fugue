@@ -74,9 +74,7 @@ func TestS3DeletePreviewAndConfirmedResumableBatches(t *testing.T) {
 			}
 			if !wantError {
 				var out model.ObjectStoreDeleteResponse
-				if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(stdout.Bytes(), &out))
 				if out.Deleted != (scenario == "wait") {
 					t.Fatal("incorrect completion")
 				}

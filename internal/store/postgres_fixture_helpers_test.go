@@ -15,14 +15,10 @@ import (
 func mutatePostgresResizeService(t *testing.T, f managedPostgresResizeFixture, change func(*model.BackingService)) {
 	t.Helper()
 	service, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	change(&service)
 	raw, err := json.Marshal(service.Spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := f.store.db.ExecContext(t.Context(), `UPDATE fugue_backing_services SET owner_app_id=NULLIF($2,''), spec_json=$3 WHERE id=$1`, service.ID, service.OwnerAppID, raw); err != nil {
 		t.Fatal(err)
 	}
@@ -31,9 +27,7 @@ func mutatePostgresResizeService(t *testing.T, f managedPostgresResizeFixture, c
 func createPostgresResizePeer(t *testing.T, f managedPostgresResizeFixture) model.App {
 	t.Helper()
 	app, err := f.store.CreateApp(f.tenant.ID, f.project.ID, "second-client", "", model.AppSpec{Image: "registry.invalid/second:v1", RuntimeID: f.app.Spec.RuntimeID, Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return app
 }
 
@@ -94,13 +88,9 @@ func seedResizeRestorePlan(t *testing.T, f managedPostgresResizeFixture) model.B
 	t.Helper()
 	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: f.tenant.ID, ProjectID: f.project.ID, AppID: f.app.ID, ServiceName: f.service.Name}
 	a, err := f.store.CreateBackupArtifact(model.BackupArtifact{Target: target, Kind: model.BackupArtifactKindAppPGDump, Status: model.BackupArtifactStatusActive})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p, err := f.store.CreateBackupRestorePlan(model.BackupRestorePlan{ArtifactID: a.ID, TenantID: f.tenant.ID, ProjectID: f.project.ID, AppID: f.app.ID, Target: target, Mode: model.BackupRestoreModeReplace, Status: model.BackupRestoreStatusPlanned})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return p
 }
 

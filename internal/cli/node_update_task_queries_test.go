@@ -16,7 +16,5 @@ func TestNodeUpdateTaskShowUsesExactBoundedLookup(t *testing.T) {
 	}))
 	defer server.Close()
 	var out, errout bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "admin", "node-updater", "task", "show", "task-sample", "--json"}, &out, &errout); err != nil {
-		t.Fatalf("%v %s", err, errout.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "test", "admin", "node-updater", "task", "show", "task-sample", "--json"}, &out, &errout))
 }

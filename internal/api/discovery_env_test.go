@@ -71,12 +71,8 @@ func TestInstallersRenderSharedDiscoveryEnv(t *testing.T) {
 				t.Run(tc.name, func(t *testing.T) {
 					path := filepath.Join(t.TempDir(), "bundle.json")
 					data, err := json.Marshal(tc.bundle)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(path, data, 0600); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
+					mustNoErr(t, os.WriteFile(path, data, 0600))
 					cmd := exec.Command("bash", "-eu", "-c", start+body+"\n}\nrender_discovery_env \"$1\"\n", "bash", path)
 					cmd.Env = []string{
 						"PATH=" + os.Getenv("PATH"),
@@ -122,9 +118,7 @@ func signInstallerDiscoveryFixture(t *testing.T, b model.DiscoveryBundle, keyID,
 		b.SchemaVersion, b.Generation, b.GeneratedAt, b.ValidUntil, b.Issuer, keyID, b.APIEndpoints, b.Kubernetes,
 	}
 	data, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	mac := hmac.New(sha256.New, []byte(key))
 	_, _ = mac.Write(data)
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))

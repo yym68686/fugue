@@ -277,9 +277,7 @@ func TestPersistentVolumeProbeUsesReadyNodeJanitor(t *testing.T) {
 	source := persistentVolumeUsageSource{server: server, client: client}
 	const script = "chroot /host /bin/sh -lc example"
 	usage, err := source.RunDirectoryProbe(context.Background(), "node-a", script)
-	if err != nil {
-		t.Fatalf("measure persistent volume directory: %v", err)
-	}
+	mustNoErr(t, err)
 	if string(usage) != "0\t26900922368\n" {
 		t.Fatalf("unexpected probe result: %q", usage)
 	}

@@ -30,33 +30,23 @@ func TestLogCheckpointSkipsOnlyVerifiedUnchangedDiskUpdates(t *testing.T) {
 	}
 	owner.directory = t.TempDir()
 	owner.preReadBudget = 20 * time.Second
-	if err := owner.save(ctx, state, now, false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, owner.save(ctx, state, now, false))
 	first := api.revision
 	if err := owner.save(ctx, state, now.Add(5*time.Second), false); err != nil ||
 		api.revision != first || owner.unchangedDiskSaves != 1 {
 		t.Fatalf("identical bytes rewrote a valid Lease: revision=%d err=%v", api.revision, err)
 	}
 	slot, _, err := logCheckpointSlot(api.lease.Annotations[logCheckpointPointerAnnotation])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	filename := filepath.Join(owner.directory, "positions-"+slot+".json")
-	if err := os.WriteFile(filename, []byte("broken"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filename, []byte("broken"), 0600))
 	if err := owner.save(ctx, state, now.Add(7*time.Second), false); err == nil ||
 		api.revision != first || owner.unchangedDiskSaves != 1 {
 		t.Fatal("a missing or corrupt committed file must not be hidden by skip")
 	}
 	raw, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filename, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(filename, raw, 0600))
 	if err := owner.save(ctx, state, now.Add(41*time.Second), false); err != nil || api.revision != first+1 {
 		t.Fatalf("due renewal did not perform CAS: revision=%d err=%v", api.revision, err)
 	}
@@ -74,9 +64,7 @@ func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T
 	state.Sources[key] = position
 	position.Boundary[logCheckpointKey("first")] = 1
 	base, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	const encodedEntryBytes = 48 // comma, quoted 43-byte hash, colon and single digit.
 	for i := 0; i < (logCheckpointLimit-len(base))/encodedEntryBytes; i++ {
 		position.Boundary[logCheckpointKey(strconv.Itoa(i))] = 1
@@ -92,9 +80,7 @@ func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T
 	}
 	state.Version, state.Cohorts = 2, map[string]logCheckpointCohort{c.NodeName: c}
 	proposed, err := owner.stageCheckpointState(api.lease, binding.Pointer, state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	v2, err := owner.readDiskCheckpoint(proposed.Annotations[logCheckpointPointerAnnotation])
 	if err != nil || len(v2) <= logCheckpointLimit {
 		t.Fatalf("fixture did not exceed the legacy limit: bytes=%d err=%v", len(v2), err)
@@ -114,12 +100,8 @@ func TestLogCheckpointV2RetainsFullLegacyProgressWithCohortMetadata(t *testing.T
 func TestLogCheckpointVolumeProbePreservesLiveFiles(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "positions-a.json")
-	if err := os.WriteFile(name, []byte("already-committed"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyLogCheckpointDirectory(dir); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(name, []byte("already-committed"), 0600))
+	mustNoErr(t, VerifyLogCheckpointDirectory(dir))
 	if raw, err := os.ReadFile(name); err != nil || string(raw) != "already-committed" {
 		t.Fatalf("probe changed live data: %s %v", raw, err)
 	}
@@ -138,9 +120,7 @@ func TestLogCheckpointCompatiblePredecessorRecoversFromActivatedSuccessor(t *tes
 	if !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	if err := legacy.save(ctx, state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, legacy.save(ctx, state, now, true))
 	dir := t.TempDir()
 	compatible := checkpointStore(t, api)
 	compatible.directory, compatible.writeLease = dir, true
@@ -156,9 +136,7 @@ func TestLogCheckpointCompatiblePredecessorRecoversFromActivatedSuccessor(t *tes
 		t.Fatal(ok, err)
 	}
 	state.Sources[logCheckpointKey("acknowledged-after-activation")] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
-	if err := disk.save(ctx, state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, disk.save(ctx, state, now, true))
 	rollback := checkpointStore(t, api)
 	rollback.directory, rollback.writeLease = dir, true
 	got, ok, err := rollback.acquire(ctx, now)
@@ -171,9 +149,7 @@ func TestLogCheckpointCompatiblePredecessorRecoversFromActivatedSuccessor(t *tes
 		t.Fatalf("failed handoff changed durable position: %v", err)
 	}
 	rollback.client = api
-	if err := rollback.save(ctx, got, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, rollback.save(ctx, got, now, true))
 	got, ok, err = checkpointStore(t, api).acquire(ctx, now)
 	if !ok || err != nil || !reflect.DeepEqual(got, state) {
 		t.Fatalf("legacy collector did not receive exact progress: %v %v %v", got, ok, err)
@@ -203,9 +179,7 @@ func TestLogCheckpointExternalizesWithoutLosingPriorProgress(t *testing.T) {
 		t.Fatalf("acquire legacy: %v %v", ok, err)
 	}
 	state.Sources[key] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
-	if err := legacy.save(ctx, state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, legacy.save(ctx, state, now, true))
 	directory := t.TempDir()
 	owner := checkpointStore(t, api)
 	owner.directory = directory
@@ -213,9 +187,7 @@ func TestLogCheckpointExternalizesWithoutLosingPriorProgress(t *testing.T) {
 	if err != nil || !ok || restored.Sources[key].Time != now.UnixNano() {
 		t.Fatalf("read exact predecessor position, got %v %v %v", restored, ok, err)
 	}
-	if err := owner.save(ctx, restored, now.Add(time.Second), false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, owner.save(ctx, restored, now.Add(time.Second), false))
 	committed, _ := api.Get(ctx, owner.name, metav1.GetOptions{})
 	if committed.Annotations[logCheckpointAnnotation] != "" || committed.Annotations[logCheckpointPointerAnnotation] == "" {
 		t.Fatalf("active Lease must refer to disk without the legacy payload: %v", committed.Annotations)
@@ -240,17 +212,11 @@ func TestLogCheckpointExternalizesWithoutLosingPriorProgress(t *testing.T) {
 	if err := owner.save(ctx, restored, now.Add(71*time.Second), false); !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatalf("stale writer was not fenced before touching disk: %v", err)
 	}
-	if err := successor.save(ctx, restored, now.Add(71*time.Second), true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, successor.save(ctx, restored, now.Add(71*time.Second), true))
 	latest, _ := api.Get(ctx, successor.name, metav1.GetOptions{})
 	slot, _, err := logCheckpointSlot(latest.Annotations[logCheckpointPointerAnnotation])
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(directory, "positions-"+slot+".json"), []byte("corrupt"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(filepath.Join(directory, "positions-"+slot+".json"), []byte("corrupt"), 0600))
 	newOwner := checkpointStore(t, api)
 	newOwner.directory = directory
 	if _, acquired, err := newOwner.acquire(ctx, now.Add(72*time.Second)); acquired || err == nil {
@@ -272,16 +238,12 @@ func TestLogCheckpointExternalizedRequiresExistingLeaseAndExactVolume(t *testing
 	if !ok || err != nil {
 		t.Fatalf("legacy acquire: %v %v", ok, err)
 	}
-	if err := legacy.save(ctx, state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, legacy.save(ctx, state, now, true))
 	state, ok, err = newOwner.acquire(ctx, now)
 	if !ok || err != nil {
 		t.Fatalf("migration acquire: %v %v", ok, err)
 	}
-	if err := newOwner.save(ctx, state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, newOwner.save(ctx, state, now, true))
 	wrongVolume := checkpointStore(t, api)
 	wrongVolume.directory = t.TempDir()
 	if _, ok, err := wrongVolume.acquire(ctx, now); ok || err == nil {
@@ -298,9 +260,7 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if err := legacy.save(ctx, state, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, legacy.save(ctx, state, now, true))
 	owner := checkpointStore(t, api)
 	owner.directory = t.TempDir()
 	state, ok, err = owner.acquire(ctx, now)
@@ -309,9 +269,7 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 	}
 	key := logCheckpointKey("new-progress")
 	state.Sources[key] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
-	if err := owner.save(ctx, state, now, false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, owner.save(ctx, state, now, false))
 	restore := checkpointStore(t, api)
 	restore.directory = owner.directory
 	if err := restore.restoreToLease(ctx, now.Add(time.Second)); err == nil {
@@ -329,12 +287,8 @@ func TestLogCheckpointRestoreFencesWriterAndHandsExactProgressToLegacy(t *testin
 		t.Fatal("a rejected rollback changed the committed format")
 	}
 	restore.client = api
-	if err := restore.restoreToLease(ctx, later); err != nil {
-		t.Fatal(err)
-	}
-	if err := restore.restoreToLease(ctx, later); err != nil {
-		t.Fatalf("already restored rollback did not verify: %v", err)
-	}
+	mustNoErr(t, restore.restoreToLease(ctx, later))
+	mustNoErr(t, restore.restoreToLease(ctx, later))
 	if err := owner.save(ctx, state, later, false); !errors.Is(err, errLogCheckpointOwnership) {
 		t.Fatalf("paused predecessor was not fenced: %v", err)
 	}

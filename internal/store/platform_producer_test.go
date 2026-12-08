@@ -69,13 +69,9 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				json.Unmarshal(raw, &content)
 				var err error
 				static, err = s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: gen, Content: content})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				static, err = s.ValidatePlatformArtifact(static.ID, []model.PlatformArtifactValidationResult{{Name: "static", Pass: true}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			if dnsCase {
 				gen := model.NewID("dns-policy")
@@ -107,13 +103,9 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				json.Unmarshal(raw, &content)
 				var err error
 				dnsInput, err = s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: gen, Content: content})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				dnsInput, err = s.ValidatePlatformArtifact(dnsInput.ID, []model.PlatformArtifactValidationResult{{Name: "dns", Pass: true}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			makePolicy := func(mode string) model.PlatformArtifactRelease {
 				gen := model.NewID("producer-policy")
@@ -138,17 +130,11 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				var content map[string]any
 				json.Unmarshal(raw, &content)
 				a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: gen, Content: content})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "policy", Pass: true}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				_, r, _, _, err := s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return r
 			}
 			authority := makePolicy("shadow")
@@ -159,9 +145,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 			// phase and its real PostgreSQL history-phase tests.
 			gen := model.NewID("producer-input")
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: gen, Scope: "global"}, Policy: platformconfig.PolicySnapshot{Generation: gen, Scope: "global"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			prepareCompiledInputPin(t, s, compiled)
 			if _, _, err := s.EnsurePlatformArtifact(compiled.PolicyArtifact); err != nil {
 				t.Fatal(err)
@@ -172,13 +156,9 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 					child.Metadata["intent_digest"] = "sha256:wrong"
 				}
 				stored, err := s.CreatePlatformArtifact(child)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				stored, err = s.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				ids = append(ids, stored.ID)
 			}
 			// An older shadow is already active; the producer publishes a new
@@ -187,17 +167,11 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 			base.Generation = model.NewID("baseline")
 			base.Content["generation"] = base.Generation
 			base, err = s.CreatePlatformArtifact(base)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			base, err = s.ValidatePlatformArtifact(base.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			_, baseline, _, _, err := s.ReleasePlatformArtifact(base.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			parent := platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, ids, time.Now().UTC())
 			parent.Metadata[platformproducer.PolicyReleaseMetadata] = authority.ID
 			parent.Metadata[platformproducer.SourceDigestMetadata] = "sha256:source"
@@ -214,13 +188,9 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				}
 			}
 			parent, err = s.CreatePlatformArtifact(parent)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			parent, err = s.ValidatePlatformArtifact(parent.ID, []model.PlatformArtifactValidationResult{{Name: "compiler", Pass: true}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			freeze := func(scope string) {
 				key := platformsafety.ReleaseLaneKey(model.PlatformArtifactKindReleaseSet, scope, "shadow")
 				if scope == platformproducer.Scope {
@@ -275,9 +245,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 				principal.ActorID = "another-producer"
 			}
 			before, err := s.ListPlatformReleaseMessages(model.PlatformArtifactKindReleaseSet, "global", since, 200)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			publish := func() error {
 				_, _, _, _, err := s.ReleaseProducedPlatformArtifact(parent.ID, authority.ID, baseline.ID, principal)
 				return err
@@ -292,9 +260,7 @@ func testPlatformProducerGuard(t *testing.T, dsn string) {
 					scope = platformproducer.Scope
 				}
 				tx, err := s.db.BeginTx(context.Background(), nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer tx.Rollback()
 				if err = pgLockPromotionScope(context.Background(), tx, scope, true); err != nil {
 					t.Fatal(err)
@@ -387,14 +353,10 @@ func testProducerPublicationSessionReplacement(t *testing.T, s *Store, parent mo
 		if held, err := s.WithAdvisoryLock(ctx, platformproducer.Actor, nil); held || err != nil {
 			t.Fatalf("compatibility lock failed to exclude a previous binary: held=%t err=%v", held, err)
 		}
-		if err := check(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, check())
 		session := old.Value(producerPublicationSessionKey{}).(producerPublicationSession)
 		var pid int
-		if err := session.conn.QueryRowContext(old, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, session.conn.QueryRowContext(old, `SELECT pg_backend_pid()`).Scan(&pid))
 		var ended bool
 		if err := s.db.QueryRowContext(ctx, `SELECT pg_terminate_backend($1,5000)`, pid).Scan(&ended); err != nil || !ended {
 			t.Fatalf("terminate old lock session: terminated=%t err=%v", ended, err)

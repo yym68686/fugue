@@ -34,9 +34,7 @@ func TestImageCacheGraphEvidencePostgresIntegration(t *testing.T) {
 	quotedSchema := quotePostgresIntegrationIdentifier(t, schemaName)
 	schemaURL := postgresIntegrationURLWithSearchPath(t, databaseURL, schemaName)
 	baseDB, err := sql.Open("pgx", databaseURL)
-	if err != nil {
-		t.Fatalf("open disposable Postgres database: %v", err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := baseDB.PingContext(ctx); err != nil {
@@ -59,9 +57,7 @@ func TestImageCacheGraphEvidencePostgresIntegration(t *testing.T) {
 	})
 
 	legacyDB, err := sql.Open("pgx", schemaURL)
-	if err != nil {
-		t.Fatalf("open legacy-schema Postgres connection: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = legacyDB.Close() })
 	if err := legacyDB.PingContext(ctx); err != nil {
 		_ = legacyDB.Close()
@@ -122,20 +118,14 @@ INSERT INTO fugue_image_cache_manifests (
 	// Install its required markers before testing the additive legacy upgrade.
 	bootstrap := &Store{db: legacyDB, databaseURL: schemaURL}
 	tx, err := legacyDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := bootstrap.applyPostgresSchemaTx(ctx, tx); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
-		if err := migrate(ctx, schemaURL); err != nil {
-			t.Fatal("install disposable production schema", err)
-		}
+		mustNoErr(t, migrate(ctx, schemaURL))
 	}
 	stateStore := New(schemaURL)
 	if err := stateStore.Init(); err != nil {
@@ -234,9 +224,7 @@ WHERE id = $1
 		_ = legacyDB.Close()
 		t.Fatalf("close reopened Postgres store: %v", err)
 	}
-	if err := legacyDB.Close(); err != nil {
-		t.Fatalf("close legacy-schema Postgres connection: %v", err)
-	}
+	mustNoErr(t, legacyDB.Close())
 }
 
 func assertPostgresIncompleteGraphEvidence(t *testing.T, stateStore *Store, nodeID string) {
@@ -247,9 +235,7 @@ func assertPostgresIncompleteGraphEvidence(t *testing.T, stateStore *Store, node
 		PresentOnly:       true,
 		IncludeIncomplete: true,
 	})
-	if err != nil {
-		t.Fatalf("list Postgres incomplete image-cache graph evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(manifests) != 1 {
 		t.Fatalf("Postgres incomplete graph evidence count = %d, want 1: %+v", len(manifests), manifests)
 	}

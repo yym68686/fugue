@@ -17,30 +17,14 @@ import (
 
 func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Cluster Nodes Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Cluster Nodes Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "cluster-node")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "worker-1", "https://worker-1.example.com", map[string]string{"zone": "test-a"}, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	raiseManagedTestCap(t, s, tenant.ID)
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -53,13 +37,9 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected one backing service, got %d", len(app.BackingServices))
 	}
@@ -242,10 +222,7 @@ func TestListClusterNodesIncludesMetricsConditionsAndWorkloads(t *testing.T) {
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
@@ -371,32 +348,14 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Shared Cluster Nodes Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	otherTenant, err := s.CreateTenant("Other Shared Cluster Nodes Tenant")
-	if err != nil {
-		t.Fatalf("create other tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Shared Cluster Nodes Tenant")
+	otherTenant := mustCreateTenant(t, s, "Other Shared Cluster Nodes Tenant")
 
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	otherProject, err := s.CreateProject(otherTenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create other project: %v", err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
+	otherProject := mustCreateProject(t, s, otherTenant.ID, "apps", "")
 
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	raiseManagedTestCap(t, s, tenant.ID)
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
@@ -410,13 +369,9 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected one backing service, got %d", len(app.BackingServices))
 	}
@@ -428,9 +383,7 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create other app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	namespace := runtime.NamespaceForTenant(tenant.ID)
 	otherNamespace := runtime.NamespaceForTenant(otherTenant.ID)
@@ -587,10 +540,7 @@ func TestListClusterNodesIncludesSharedNodesHostingTenantWorkloads(t *testing.T)
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
@@ -636,26 +586,12 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("CNPG Cluster Nodes Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "CNPG Cluster Nodes Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -667,13 +603,9 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected one backing service, got %d", len(app.BackingServices))
 	}
@@ -841,10 +773,7 @@ func TestListClusterNodesIncludesCNPGBackingServiceWorkloads(t *testing.T) {
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
@@ -875,18 +804,9 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Shared Cluster Inventory Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Shared Cluster Inventory Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -960,10 +880,7 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
@@ -989,16 +906,12 @@ func TestListClusterNodesIncludesAggregatedSharedClusterWithoutVisibleTenantWork
 	}
 
 	runtimeObj, err := s.GetRuntime(tenantSharedRuntimeID)
-	if err != nil {
-		t.Fatalf("get managed shared runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := runtimeObj.Labels[runtime.LocationCountryCodeLabelKey]; got != "" {
 		t.Fatalf("expected managed shared runtime to stay unconstrained, got country code %q", got)
 	}
 	runtimes, err := s.ListRuntimes(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list runtimes: %v", err)
-	}
+	mustNoErr(t, err)
 	foundJapanTarget := false
 	for _, candidate := range runtimes {
 		if candidate.ID == tenantSharedRuntimeID {
@@ -1018,30 +931,14 @@ func TestListClusterNodesDoesNotAggregateForeignDedicatedNodesIntoSharedCluster(
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Viewer Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	otherTenant, err := s.CreateTenant("Dedicated Node Tenant")
-	if err != nil {
-		t.Fatalf("create other tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Viewer Tenant")
+	otherTenant := mustCreateTenant(t, s, "Dedicated Node Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	_, otherNodeSecret, err := s.CreateNodeKey(otherTenant.ID, "worker")
-	if err != nil {
-		t.Fatalf("create other tenant node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, otherRuntime, err := s.BootstrapClusterNode(otherNodeSecret, "other-worker", "https://other-worker.example.com", nil, "other-worker", "machine-foreign")
-	if err != nil {
-		t.Fatalf("bootstrap other tenant cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1093,10 +990,7 @@ func TestListClusterNodesDoesNotAggregateForeignDedicatedNodesIntoSharedCluster(
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
@@ -1112,18 +1006,9 @@ func TestListRuntimesSyncsManagedSharedLocationTargetsFromClusterInventory(t *te
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Runtime Viewer")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Runtime Viewer")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
@@ -1178,10 +1063,7 @@ func TestListRuntimesSyncsManagedSharedLocationTargetsFromClusterInventory(t *te
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/runtimes", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/runtimes", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Runtimes []model.Runtime `json:"runtimes"`
@@ -1219,30 +1101,15 @@ func TestListClusterNodesCollapsesDuplicateManagedOwnedNodesForSameMachine(t *te
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Duplicate Cluster Nodes Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Duplicate Cluster Nodes Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "cluster-node")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, staleRuntime, err := s.BootstrapClusterNode(nodeSecret, "alicehk2", "https://alicehk2.example.com", nil, "alicehk2", "stale-store-fingerprint")
-	if err != nil {
-		t.Fatalf("bootstrap stale cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 	_, currentRuntime, err := s.BootstrapClusterNode(nodeSecret, "fortedrape8", "https://fortedrape8.example.com", nil, "fortedrape8", "machine-123")
-	if err != nil {
-		t.Fatalf("bootstrap current cluster node: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1308,10 +1175,7 @@ func TestListClusterNodesCollapsesDuplicateManagedOwnedNodesForSameMachine(t *te
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
@@ -1373,18 +1237,9 @@ func TestListClusterNodesAllowsSkippingManagedLocationSync(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Cluster Nodes Sync Skip Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiSecret, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Cluster Nodes Sync Skip Tenant")
+	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1451,9 +1306,7 @@ func TestListClusterNodesAllowsSkippingManagedLocationSync(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	serverTiming := recorder.Header().Get("Server-Timing")
 	if !strings.Contains(serverTiming, "cluster_inventory;dur=") {
@@ -1579,9 +1432,6 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	var summaryCalls atomic.Int32
 	kubeServer := newClusterNodeInventoryTestServer("fresh-node", &summaryCalls)
@@ -1608,9 +1458,7 @@ func TestLoadClusterNodeInventoryReturnsStaleSnapshotWhileBackgroundRefreshUpdat
 	cacheClock.Store(time.Now().UnixNano())
 
 	snapshots, err := server.loadClusterNodeInventory(context.Background())
-	if err != nil {
-		t.Fatalf("load cluster node inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(snapshots) != 1 || snapshots[0].node.Name != "stale-node" {
 		t.Fatalf("expected stale snapshot immediately, got %#v", snapshots)
 	}
@@ -1634,9 +1482,6 @@ func TestStartBackgroundWarmersPreloadsClusterNodeInventory(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := newClusterNodeInventoryTestServer("warm-node", nil)
 	defer kubeServer.Close()
@@ -1671,9 +1516,6 @@ func TestFetchClusterNodeInventoryClosesIdleKubeConnections(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := newClusterNodeInventoryTestServer("close-idle-node", nil)
 	defer kubeServer.Close()
@@ -1692,9 +1534,7 @@ func TestFetchClusterNodeInventoryClosesIdleKubeConnections(t *testing.T) {
 	}
 
 	snapshots, err := server.fetchClusterNodeInventory(context.Background())
-	if err != nil {
-		t.Fatalf("fetch cluster node inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(snapshots) != 1 || snapshots[0].node.Name != "close-idle-node" {
 		t.Fatalf("expected fetched node snapshot, got %#v", snapshots)
 	}

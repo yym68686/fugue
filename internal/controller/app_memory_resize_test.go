@@ -12,9 +12,7 @@ func TestAppMemoryResizeRejectsUnsafeEnvelopeAndChecksActualAllocation(t *testin
 		t.Run(scenario, func(t *testing.T) {
 			pod := appResizeTestPod(t)
 			ob, err := observeAppRequestResizePod(pod, "service")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			target := appRequestResizeTarget{"memory", 96}
 			switch scenario {
 			case "init-floor":
@@ -88,13 +86,9 @@ func TestAppMemoryResizeReadinessUsesVerifiedRequestAndImmutableTemplate(t *test
 				app.Spec.MemoryRequestTemplateMebibytes = nil
 			}
 			raw, err := json.Marshal(resizePod)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var pod kubePod
-			if err := json.Unmarshal(raw, &pod); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &pod))
 			if podMatchesManagedAppDeploymentTemplate(pod, deployment, app) != (scenario == "converged" || scenario == "both-markers") {
 				t.Fatal("readiness mismatched verified memory/template")
 			}

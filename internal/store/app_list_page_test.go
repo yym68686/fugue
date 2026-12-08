@@ -18,9 +18,7 @@ WHERE id IN ('deleted','deleting')`); err != nil {
 		t.Fatal(err)
 	}
 	page, err := s.ListAppsPage(AppListPageOptions{Limit: 50, PrincipalProjectID: "project-a", Sort: AppListSortCreatedAtDesc, TenantID: "tenant-a"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(page.Apps) != 1 || page.Apps[0].ID != "visible" || page.TotalItems != 1 {
 		t.Fatalf("permission or soft-delete filter drifted: %+v", page)
 	}
@@ -52,9 +50,7 @@ func TestListAppsPageBoundsTenThousandStoredApps(t *testing.T) {
 			options := AppListPageOptions{Limit: limit, PlatformAdmin: true, Sort: sort}
 			for {
 				page, err := s.ListAppsPage(options)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if len(page.Apps) > limit || page.TotalItems != count || (options.Cursor == nil && (len(page.Apps) != limit || !page.HasNextPage)) {
 					t.Fatalf("unexpected page: length=%d total=%d next=%t", len(page.Apps), page.TotalItems, page.HasNextPage)
 				}

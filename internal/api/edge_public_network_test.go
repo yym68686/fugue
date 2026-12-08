@@ -160,9 +160,7 @@ func TestPublicFrontObservationSelectsRuntimeTransportNotLegacyName(t *testing.T
 func mustObservationPeer(t *testing.T, remote string) netip.Addr {
 	t.Helper()
 	peer, err := frontnetwork.ParseRemote(remote)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return peer.Addr()
 }
 
@@ -254,21 +252,10 @@ func TestPassiveFrontBindsOnlyToCurrentServingRuntime(t *testing.T) {
 
 func TestPublicFrontObservationRejectsForeignNodeCredential(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	_, token, err := state.CreateEdgeNodeToken(model.EdgeNode{ID: "edge-a", EdgeGroupID: "group-a"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(state, auth.New(state, "admin"), nil, ServerConfig{})
 	query := frontnetwork.Request{Schema: frontnetwork.Schema, Nonce: strings.Repeat("b", 32), EdgeID: "edge-b", GroupID: "group-a", Slot: "b", RemoteAddr: "198.51.100.1:40000"}
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/edge/network-observation", token, query)
-	if response.Code != http.StatusForbidden {
-		t.Fatal(response.Code, response.Body.String())
-	}
-	response = performJSONRequest(t, server, http.MethodPost, "/v1/edge/network-observation", "admin", query)
-	if response.Code != http.StatusForbidden {
-		t.Fatal("unscoped credential accepted", response.Code)
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/edge/network-observation", token, query, http.StatusForbidden)
+	mustJSONRequest(t, server, http.MethodPost, "/v1/edge/network-observation", "admin", query, http.StatusForbidden)
 }

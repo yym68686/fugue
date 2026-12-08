@@ -21,9 +21,7 @@ func TestDemoteLegacyImageLocationPostgresIdentityCollisionIntegration(t *testin
 	}
 
 	stateStore := New(databaseURL)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init Postgres store: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
 	t.Cleanup(func() { _ = stateStore.db.Close() })
 
 	const digest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -118,9 +116,7 @@ WHERE id = $1
 		observedAt,
 		reason,
 	)
-	if err != nil {
-		t.Fatalf("demote Postgres legacy location beside canonical identity: %v", err)
-	}
+	mustNoErr(t, err)
 	if demoted.ID != legacyID || demoted.AppID != legacyAppID || demoted.ImageRef != imageRef || demoted.Digest != "" ||
 		demoted.Status != model.ImageLocationStatusMissing || demoted.LastError != reason {
 		t.Fatalf("unexpected Postgres demoted location: %+v", demoted)

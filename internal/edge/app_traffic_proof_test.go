@@ -55,9 +55,7 @@ func TestAppTrafficProofRequiresExactAppliedServingBundle(t *testing.T) {
 				return
 			}
 			want, err := routeproof.AppTrafficDigest(bundle.Routes[0])
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			proof, err := routeprobe.ParseResponse(rec.Result(), nonce, now)
 			if err != nil || proof.AppTrafficDigest != want || proof.Version != bundle.Version || !proof.ValidUntil.Equal(bundle.ValidUntil) || rec.Body.Len() != 0 {
 				t.Fatalf("proof=%+v error=%v", proof, err)

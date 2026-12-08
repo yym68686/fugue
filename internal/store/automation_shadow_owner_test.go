@@ -16,9 +16,7 @@ func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	intent := testObservedAutomationIntentFrom(t, policy, app, now, model.AutomationIntentSourceControlLoop)
 	intent, _, err := db.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	writeCursor := func([]byte) ([]byte, error) { return []byte("{}"), nil }
 	if updated, err := db.UpdateObservationCheckpoint(ctx, AutomationShadowCursorKey, writeCursor); err != nil || !updated {
 		t.Fatalf("default API owner cannot advance cursor: updated=%t err=%v", updated, err)
@@ -28,9 +26,7 @@ func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {
 	}
 
 	tx, err := db.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, AutomationShadowOwnerKey); err != nil {
 		t.Fatal(err)
@@ -38,9 +34,7 @@ func TestAutomationShadowWriteFencesAfterTransfer(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_meta(key,value) VALUES($1,'worker')`, AutomationShadowOwnerKey); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 
 	if owns, err := db.APIOwnsAutomationShadow(ctx); err != nil || owns {
 		t.Fatalf("API still owns evaluation: owns=%t err=%v", owns, err)

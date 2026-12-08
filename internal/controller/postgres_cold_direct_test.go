@@ -24,32 +24,22 @@ func TestColdDirectTransportEndToEnd(t *testing.T) {
 	grant, certificate, key, err := makeColdDirectGrant(coldFileEvidence{
 		DataPath: "/data/pgdata", ControlDigest: strings.Repeat("a", 64), Bytes: 256 * 1024, Files: 1, MetadataEntries: []coldMetadataEntry{{Path: "PG_VERSION"}},
 	}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	files["cert.pem"], files["key.pem"], files["grant.json"] = certificate, key, grant
 	for name, data := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), data, 0600))
 	}
-	out, err := exec.CommandContext(t.Context(), python, "-B", "-c", coldDirectTestProgram, dir).CombinedOutput()
-	if err != nil {
-		t.Fatalf("cold transfer fixture failed: %v: %s", err, out)
-	}
+	_, err = exec.CommandContext(t.Context(), python, "-B", "-c", coldDirectTestProgram, dir).CombinedOutput()
+	mustNoErr(t, err)
 }
 
 func TestColdDirectGrantIsUniqueAndBounded(t *testing.T) {
 	ev := coldFileEvidence{DataPath: "/test/pgdata", ControlDigest: strings.Repeat("a", 64), Bytes: 12, Files: 1, MetadataEntries: []coldMetadataEntry{{Path: "file"}}}
 	now := time.Now()
 	a, _, _, err := makeColdDirectGrant(ev, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	b, _, _, err := makeColdDirectGrant(ev, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var x, y coldDirectGrant
 	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil ||
 		x.Token == y.Token || x.Certificate == y.Certificate || x.Directory != "pgdata" ||
@@ -86,19 +76,13 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		t.Skip("requires GNU tar")
 	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(tar, filepath.Join(dir, "tar")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.Symlink(tar, filepath.Join(dir, "tar")))
 	database := filepath.Join(dir, "pgdata")
 	if runtime.GOOS == "linux" {
 		// Kubelet gives the parent of PGDATA the setgid bit when applying
 		// fsGroup. initdb creates its directories under that same group.
-		if err := os.Chmod(dir, 0700|os.ModeSetgid); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.Chmod(dir, 0700|os.ModeSetgid))
 	}
 	if out, err := exec.CommandContext(t.Context(), initdb, "-D", database, "-A", "trust", "--no-locale").CombinedOutput(); err != nil {
 		t.Fatalf("initdb: %v: %s", err, out)
@@ -109,12 +93,8 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		cmd := exec.CommandContext(t.Context(), python, "-B", "-c", coldProbeProgram, mode, path)
 		cmd.Env = append(os.Environ(), "PATH="+filepath.Dir(initdb)+string(os.PathListSeparator)+os.Getenv("PATH"))
 		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("physical file evidence: %v: %s", err, err.(*exec.ExitError).Stderr)
-		}
-		if err := json.Unmarshal(out, &result); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
+		mustNoErr(t, json.Unmarshal(out, &result))
 		return result
 	}
 	before := probe("offline", database)
@@ -125,14 +105,10 @@ func TestColdDirectCopiesStoppedPostgresWithActualSender(t *testing.T) {
 		}
 	}
 	grant, certificate, key, err := makeColdDirectGrant(before, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	files := map[string][]byte{"transport.py": []byte(coldDirectProgram), "grant.json": grant, "cert.pem": certificate, "key.pem": key}
 	for name, data := range files {
-		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), data, 0600))
 	}
 	cmd := exec.CommandContext(t.Context(), python, "-B", "-c", coldRealPostgresTest, dir, runtime.GOOS)
 	cmd.Env = append(os.Environ(), "PATH="+strings.Join([]string{dir, filepath.Dir(initdb), os.Getenv("PATH")}, string(os.PathListSeparator)))

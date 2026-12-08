@@ -20,17 +20,11 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 		}
 	}
 	old, err := s.capturePlatformIntent(context.Background(), platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	imported, err := s.importPlatformEnvironment(map[string]string{}, "domains")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: imported.Intent.Generation, Content: mustPlatformIntentContent(imported.Intent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	response := performJSONRequest(t, s, http.MethodPost, "/v1/admin/artifacts/"+base.ID+"/validate", admin, model.PlatformArtifactValidateRequest{})
 	if response.Code != 200 {
 		t.Fatal(response.Body.String())
@@ -39,9 +33,7 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 	s.appBaseDomain, s.customDomainBaseDomain, s.dnsBundleTTL = "changed.test", "changed-dns.test", 1
 	s.reservedAppHosts = map[string]struct{}{"alias.customer.test": {}}
 	pinned, err := s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(old.Intent, pinned.Intent) || !reflect.DeepEqual(old.Policy, pinned.Policy) || !reflect.DeepEqual(old.DNSExclusions, pinned.DNSExclusions) {
 		t.Fatal("ambient domain configuration changed pinned projection")
 	}
@@ -53,14 +45,10 @@ func TestPinnedApplicationDomainsIgnoreAmbientConfiguration(t *testing.T) {
 		t.Fatal("explicit namespace not respected", kinds)
 	}
 	input, err := s.loadStaticPlatformIntent(base.ID, base.ContentHash)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	input.ApplicationDomains.DefaultDNSTTL = 180
 	changed, err := s.capturePlatformIntentWithStatic(context.Background(), platformProducerPrincipal(), input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	count := 0
 	for _, r := range changed.Intent.DNS {
 		if r.Route != nil {

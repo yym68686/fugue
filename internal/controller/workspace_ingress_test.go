@@ -19,9 +19,7 @@ func TestWorkspaceApplicationIngress(t *testing.T) {
 	app := model.App{ID: "app_demo", TenantID: "tenant_demo", Spec: model.AppSpec{Ports: []int{8080}}}
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.UID = "app-uid"
 	owner := runtime.ManagedAppOwnerReference(managed)
 	const controlNamespace = "platform-system"
@@ -71,9 +69,7 @@ func TestWorkspaceApplicationIngress(t *testing.T) {
 	service := &Service{Config: config.ControllerConfig{ControlPlaneNamespace: controlNamespace}}
 	reconcile := func() {
 		t.Helper()
-		if err := service.reconcileWorkspaceAppIngress(context.Background(), client, namespace, managed, app); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, service.reconcileWorkspaceAppIngress(context.Background(), client, namespace, managed, app))
 	}
 	reconcile()
 	reconcile()
@@ -82,9 +78,7 @@ func TestWorkspaceApplicationIngress(t *testing.T) {
 	}
 	var policy networkingv1.NetworkPolicy
 	wire, _ := json.Marshal(latest)
-	if err := json.Unmarshal(wire, &policy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(wire, &policy))
 	if len(policy.Spec.Ingress) != 2 {
 		t.Fatalf("expected platform and workspace ingress, got %#v", policy.Spec.Ingress)
 	}

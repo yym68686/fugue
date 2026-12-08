@@ -19,9 +19,7 @@ func TestBoundaryStatusHasNoAuthorityOrMutationCapability(t *testing.T) {
 			t.Fatalf("GET %s status = %d body=%s", path, recorder.Code, recorder.Body.String())
 		}
 		var status BoundaryStatus
-		if err := json.Unmarshal(recorder.Body.Bytes(), &status); err != nil {
-			t.Fatalf("decode GET %s: %v", path, err)
-		}
+		mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &status))
 		if status.Schema != BoundarySchemaV1 || status.Mode != "boundary-only" || status.Authority != "none" ||
 			!status.Enabled || status.PublicationEnabled || status.DataPlaneDependency || status.DatabaseCapability ||
 			status.KubernetesCapability || status.BundleSignerCapability {

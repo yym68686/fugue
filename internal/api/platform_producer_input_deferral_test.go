@@ -29,9 +29,7 @@ func TestSignedInputDeferralHTTPValidationAndPublication(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			raw, _ := json.Marshal(p)
 			var content map[string]any
-			if err := json.Unmarshal(raw, &content); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &content))
 			binding := content["request"].(map[string]any)["authorities"].([]any)[0].(map[string]any)["policy"].(map[string]any)
 			scope, kind := platformproducer.InputDeferralScope, model.PlatformArtifactKindPolicySnapshot
 			switch scenario {
@@ -56,10 +54,7 @@ func TestSignedInputDeferralHTTPValidationAndPublication(t *testing.T) {
 				generation += "-" + strings.ReplaceAll(scenario, " ", "-")
 				content["generation"] = generation
 			}
-			created := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", admin, model.PlatformArtifactCreateRequest{ArtifactKind: kind, Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation, Content: content})
-			if created.Code != http.StatusCreated {
-				t.Fatal("draft create", created.Code, created.Body.String())
-			}
+			created := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts", admin, model.PlatformArtifactCreateRequest{ArtifactKind: kind, Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation, Content: content}, http.StatusCreated)
 			var draft model.PlatformArtifactResponse
 			mustDecodeJSON(t, created, &draft)
 			validated := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+draft.Artifact.ID+"/validate", admin, model.PlatformArtifactValidateRequest{DryRun: false})
@@ -79,23 +74,14 @@ func TestSignedInputDeferralHTTPValidationAndPublication(t *testing.T) {
 			if scenario != "valid" {
 				return
 			}
-			_, adminOnly, err := state.CreateAPIKey("", "synthetic-admin", []string{"platform.admin"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, explicit, err := state.CreateAPIKey("", "synthetic-control", []string{"platform.admin", "producer_capture.control"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			_, adminOnly := mustCreateAPIKey(t, state, "", "synthetic-admin", []string{"platform.admin"})
+			_, explicit := mustCreateAPIKey(t, state, "", "synthetic-control", []string{"platform.admin", "producer_capture.control"})
 			req := model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: p.IdempotencyKey()}
 			denied := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+draft.Artifact.ID+"/release", adminOnly, req)
 			if denied.Code < 400 || strings.Contains(denied.Body.String(), `"release":`) {
 				t.Fatal("admin-only caller selected restriction", denied.Code)
 			}
-			selected := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+draft.Artifact.ID+"/release", explicit, req)
-			if selected.Code != http.StatusOK {
-				t.Fatal("explicit signed selection", selected.Code, selected.Body.String())
-			}
+			mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+draft.Artifact.ID+"/release", explicit, req, http.StatusOK)
 			b := p.Request.Authorities[0]
 			if deferred, err := state.ProducerInputDeferred(t.Context(), b.Scope, b.Policy); err != nil || !deferred {
 				t.Fatal("HTTP selection not effective", deferred, err)
@@ -117,20 +103,12 @@ func TestSignedInputDeferralDoesNotCancelAlreadyAdmittedWork(t *testing.T) {
 	p := platformproducer.InputDeferral{SchemaVersion: platformproducer.InputDeferralSchema, Generation: request.OperationID, Action: "defer", Request: request, RequestDigest: digest}
 	raw, _ := json.Marshal(p)
 	var content map[string]any
-	if err := json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &content))
 	control, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: platformproducer.InputDeferralScope}, Generation: p.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := validatePlatformPolicyArtifact(control); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, validatePlatformPolicyArtifact(control))
 	control, err = state.ValidatePlatformArtifact(control.ID, []model.PlatformArtifactValidationResult{{Name: "signed finite control", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	returned := errors.New("synthetic capture returned without publication")
 	called := 0
 	_, err = server.reconcilePlatformConfigurationWithCapture(t.Context(), func(ctx context.Context, _ model.Principal) (platformIntentProjectionResponse, error) {

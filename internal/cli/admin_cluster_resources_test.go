@@ -22,13 +22,9 @@ func TestClusterResourcesCommandLimitsAfterSortingAndKeepsFullTotals(t *testing.
 	for _, limit := range []string{"1", "0"} {
 		var out, stderr bytes.Buffer
 		err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "admin", "cluster", "resources", "--node", "node-a", "--limit", limit, "--window-hours", "24", "--json"}, &out, &stderr)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var report model.ClusterResourceReport
-		if err := json.Unmarshal(out.Bytes(), &report); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(out.Bytes(), &report))
 		want := 1
 		if limit == "0" {
 			want = 2
@@ -53,15 +49,11 @@ func TestSortClusterServiceResourcesSortsUnknownLastAndUsesStableTieBreaks(t *te
 		{Name: "a", Namespace: "ns", CPURequestMilliCores: 200},
 		{Name: "c", Namespace: "ns", CPURequestMilliCores: 100},
 	}
-	if err := sortClusterServiceResources(rows, "cpu-request", "desc"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, sortClusterServiceResources(rows, "cpu-request", "desc"))
 	if rows[0].Name != "a" || rows[1].Name != "b" || rows[2].Name != "c" {
 		t.Fatalf("unexpected descending order: %+v", rows)
 	}
-	if err := sortClusterServiceResources(rows, "cpu-usage", "desc"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, sortClusterServiceResources(rows, "cpu-usage", "desc"))
 	if rows[0].Name != "b" || rows[1].Name != "a" || rows[2].Name != "c" {
 		t.Fatalf("unknown metrics should sort last: %+v", rows)
 	}
@@ -77,9 +69,7 @@ func TestWriteClusterResourceTableIncludesActualAndRecommendationColumns(t *test
 		Node: "worker-a", TotalServices: 1, TotalPods: 2, WindowHours: 168, MinSamples: 12,
 		Services: []model.ClusterServiceResources{{Namespace: "app", Name: "web", Kind: "app", PodCount: 2, MeasuredPods: 2, CPURequestMilliCores: 100, CPUUsageMilliCores: &usage, CPURecommendedMilliCores: &recommendation, CPUCapacityMilliCores: &capacity, MemoryUsageBytes: &memoryUsage, MemoryRecommendedBytes: &memoryRecommendation}},
 	}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, value := range []string{"CPU-USED(m)", "CPU-REC(m)", "MEM-USED(MiB)", "MEM-REC(MiB)", "12.50", "45", "80"} {
 		if !strings.Contains(out.String(), value) {
 			t.Fatalf("expected output to contain %q, got %s", value, out.String())
@@ -94,16 +84,12 @@ func TestClusterResourceTableMarksPartialDimensionsAndKeepsUsageSortable(t *test
 		{Name: "partial", PodCount: 2, MeasuredPods: 1, ContainerCount: 4, CPUMeasuredContainers: 3, MemoryMeasuredContainers: 4, UsageStatus: "partial", CPUUsageMilliCores: &partialCPU, MemoryUsageBytes: &memory},
 		{Name: "missing", PodCount: 1, ContainerCount: 1, UsageStatus: "unavailable"},
 	}
-	if err := sortClusterServiceResources(rows, "cpu-usage", "desc"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, sortClusterServiceResources(rows, "cpu-usage", "desc"))
 	if rows[0].Name != "partial" || rows[2].Name != "missing" {
 		t.Fatalf("partial observations must participate in numeric sorting: %+v", rows)
 	}
 	var out bytes.Buffer
-	if err := writeClusterResourceTable(&out, model.ClusterResourceReport{Services: rows}, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{Services: rows}, true))
 	text := out.String()
 	for _, want := range []string{"25.50*", "partial", "1/2", "unavailable", "USAGE", "* = partial observed sum"} {
 		if !strings.Contains(text, want) {
@@ -115,9 +101,7 @@ func TestClusterResourceTableMarksPartialDimensionsAndKeepsUsageSortable(t *test
 	}
 	rows[0].MemoryMeasuredContainers = 3
 	out.Reset()
-	if err := writeClusterResourceTable(&out, model.ClusterResourceReport{Services: rows}, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, writeClusterResourceTable(&out, model.ClusterResourceReport{Services: rows}, true))
 	if !strings.Contains(out.String(), "20.0*") {
 		t.Fatalf("partial memory must be marked: %s", out.String())
 	}

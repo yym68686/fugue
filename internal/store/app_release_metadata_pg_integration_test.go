@@ -10,18 +10,11 @@ import (
 func TestReleaseMetadataPostgresPreservesFactsAndFullConfig(t *testing.T) {
 	s := billingBatchPGStore(t)
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "release", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "release", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "release", "", model.AppSpec{Image: "registry.example/release:v1", RuntimeID: model.DefaultManagedRuntimeID, Ports: []int{8080}, Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release, err := s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, ResolvedImageRef: app.Spec.Image, DeploymentName: "release", SpecSnapshot: &model.AppSpec{Env: map[string]string{"PRIVATE": "config"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	filter := model.AppReleaseFilter{TenantID: tenant.ID, AppID: app.ID, ActiveOnly: true}
 	full, err := s.ListAppReleases(filter)
 	if err != nil || len(full) != 1 {

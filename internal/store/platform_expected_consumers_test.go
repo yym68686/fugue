@@ -28,14 +28,10 @@ func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
 		a.Status = model.PlatformArtifactStatusValidated
 		a.CreatedAt = at
 		a, err := normalizePlatformArtifactForStore(a)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a.GenerationSequence = 1
 		a, err = platformsafety.SignPlatformArtifact(a, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	for _, scenario := range []string{"signed", "missing_grant", "foreign_group", "foreign_enrollment", "foreign_creator", "tampered_policy", "recovered"} {
@@ -49,9 +45,7 @@ func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
 			if scenario == "recovered" {
 				o := platformproducer.OfflineRecoveryObservation{EdgeID: h.EdgeID, DeclarationDigest: platformproducer.OfflineRecoveryDigest(h), LastAttempt: at, LastSuccess: at, ProofValidUntil: at.Add(time.Minute), Successes: 3, Admitted: true}
 				raw, err := json.Marshal(map[string]any{"captured_at": at, "observations": []platformproducer.OfflineRecoveryObservation{o}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				metadata[platformproducer.OfflineRecoveryMetadata] = string(raw)
 			}
 			actor := platformproducer.Actor
@@ -70,9 +64,7 @@ func TestPlatformHostedOnlyConsumerNeedsSignedHeldIdentity(t *testing.T) {
 				top.WorkerEnrollments = map[string]string{h.EdgeID: "0123456789abcdef0123456789abcdef"}
 			}
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: parent.ID, ArtifactReleaseID: "release", ArtifactKind: model.PlatformArtifactKindCaddyRouteConfig, ScopeKey: "global", Generation: "gen", Revision: 1, PreparedAt: at, Topology: top})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			err = s.validateHostedRouteTLSExpectations(stateDNSRouteSourceReader(&storeProjection{PlatformArtifacts: []model.PlatformArtifact{parent, policy}}), set)
 			if (err == nil) != (scenario == "signed") {
 				t.Fatalf("unexpected registration result: %v", err)
@@ -86,39 +78,27 @@ func TestPlatformExpectedConsumerSetPersistsAndCannotMutateRevision(t *testing.T
 
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	set := expectedConsumerSetFixture(t, 1)
 	created, err := s.CreatePlatformExpectedConsumerSet(set)
-	if err != nil {
-		t.Fatalf("create expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	if created.ScopeKey != "global" || created.Scope.Key != "global" || len(created.Consumers) != 1 {
 		t.Fatalf("unexpected normalized expected consumer set: %+v", created)
 	}
 
 	created.Consumers[0].AcceptedProtocolVersions[0] = "mutated"
 	got, err := s.GetPlatformExpectedConsumerSet(set.ID)
-	if err != nil {
-		t.Fatalf("get expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.Consumers[0].AcceptedProtocolVersions[0] != model.PlatformConsumerProtocolVersionV1 {
 		t.Fatalf("stored expected consumer set was mutated through returned data: %+v", got.Consumers[0])
 	}
 
 	reopened := newStoreTestDatabase(t, path)
-	if err := reopened.Init(); err != nil {
-		t.Fatalf("reopen store: %v", err)
-	}
 	listed, err := reopened.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{
 		ReleaseSetID: set.ReleaseSetID,
 		ArtifactKind: set.ArtifactKind,
 		ScopeKey:     "GLOBAL",
 	})
-	if err != nil {
-		t.Fatalf("list expected consumer sets: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 1 || !reflect.DeepEqual(listed[0], got) {
 		t.Fatalf("unexpected persisted expected consumer sets: %+v", listed)
 	}
@@ -137,9 +117,6 @@ func TestPlatformExpectedConsumerSetRejectsInvalidCardinality(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	set := expectedConsumerSetFixture(t, 1)
 	set.RequiredCardinality++
 	if _, err := s.CreatePlatformExpectedConsumerSet(set); !errors.Is(err, ErrInvalidInput) {
@@ -167,8 +144,6 @@ func expectedConsumerSetFixture(t *testing.T, revision int64) model.PlatformExpe
 			}},
 		},
 	})
-	if err != nil {
-		t.Fatalf("build expected consumer set fixture: %v", err)
-	}
+	mustNoErr(t, err)
 	return set
 }

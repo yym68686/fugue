@@ -30,9 +30,7 @@ func TestDNSReadinessPlanMatchesSharedRouteProjectionWithoutRenewingValues(t *te
 	r := dnsReadinessFixture()
 	raw, _ := json.Marshal(r)
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var plan DNSReadinessPlan
 	b, _ := json.Marshal(compiled.DNSArtifact.Content["readiness_plan"])
 	json.Unmarshal(b, &plan)
@@ -40,9 +38,7 @@ func TestDNSReadinessPlanMatchesSharedRouteProjectionWithoutRenewingValues(t *te
 		t.Fatalf("missing endpoint requirements: %+v", plan)
 	}
 	projected, err := ProjectRouteArtifact(compiled.RouteArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, p := range plan.Probes {
 		route := projected.Routes[0]
 		digest, err := routeproof.Digest(routebinding.FromIntent(route, p.EdgeGroupID))
@@ -67,9 +63,7 @@ func TestDNSReadinessPlanMatchesSharedRouteProjectionWithoutRenewingValues(t *te
 	}
 	r.RuntimeSnapshot.DNSEdgeEndpoints[0].ObservedAt = r.RuntimeSnapshot.DNSEdgeEndpoints[0].ObservedAt.Add(-time.Hour)
 	changed, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if compiled.Lineage.IntentDigest != changed.Lineage.IntentDigest || compiled.Lineage.PolicyDigest != changed.Lineage.PolicyDigest || compiled.Lineage.InputSnapshotDigest == changed.Lineage.InputSnapshotDigest || !reflect.DeepEqual(compiled.DNSArtifact.Content["readiness_plan"], changed.DNSArtifact.Content["readiness_plan"]) {
 		t.Fatal("endpoint observation became readiness or altered stable requirements")
 	}
@@ -81,13 +75,9 @@ func TestDNSReadinessRejectsAmbiguityAndBindsAllDependencyPaths(t *testing.T) {
 	route.PathPrefix = "/api"
 	r.Intent.Routes = append(r.Intent.Routes, route)
 	routes, err := ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan, err := CompileDNSReadiness(r.Intent, routes, r.RuntimeSnapshot, r.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Probes) != 8 {
 		t.Fatal("missing shared-host dependency")
 	}
@@ -131,9 +121,7 @@ func TestDNSReadinessRequirementsRetainExplicitInactiveState(t *testing.T) {
 	r.Policy.DNSRouteStateConstraints = []DNSRouteStateConstraint{{RecordKind: model.EdgeDNSRecordKindCustomDomainTarget, InactiveBehavior: "serve_error_page"}}
 	routes := []CompiledRoute{{RouteIntent: r.Intent.Routes[0]}}
 	plan, err := CompileDNSReadiness(r.Intent, routes, r.RuntimeSnapshot, r.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Probes) == 0 {
 		t.Fatal("inactive error-page proof missing")
 	}

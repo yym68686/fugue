@@ -17,21 +17,13 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 	create := func(kind, scope, generation string, value any) model.PlatformArtifact {
 		t.Helper()
 		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var content map[string]any
-		if err := json.Unmarshal(raw, &content); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &content))
 		artifact, err := server.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		artifact, err = server.store.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "isolated-fixture", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return artifact
 	}
 	policy, consumers, dns := pinnedDNSFixture()
@@ -44,9 +36,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 	producer.RequireApplicationDomains, producer.RequireRouteDefaults = true, true
 	authority := create(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, producer.Generation, producer)
 	_, release, _, _, err := server.store.ReleasePlatformArtifact(authority.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	observedIntent, observedHolds := server.observeGlobalDNSAdmission(time.Now().UTC())
 	if observedIntent.State != "allowed" || observedIntent.ProducerPolicyID != authority.ID || observedIntent.ProducerReleaseID != release.ID || observedIntent.InputArtifactID != input.ID || observedIntent.ServingEvidence != "not_evaluated" || !reflect.DeepEqual(observedHolds, policy.OfflineEdges) {
 		t.Fatal("observed offline intent lost its exact signed configuration source", observedIntent, observedHolds)
@@ -117,9 +107,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		nextProducer.Generation, nextProducer.DNSPolicyArtifactID, nextProducer.DNSPolicyDigest = "retained-producer", source.ID, source.ContentHash
 		authority := create(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, nextProducer.Generation, nextProducer)
 		_, release, _, _, err := server.store.ReleasePlatformArtifact(authority.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		candidate := parent
 		candidate.Provenance.SignedAt = at
 		candidate.Metadata = map[string]string{platformproducer.DNSPolicyIDMetadata: source.ID, platformproducer.DNSPolicyDigestMetadata: source.ContentHash,
@@ -133,18 +121,14 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		prior := server.workerFrontBindings
 		t.Cleanup(func() { server.workerFrontBindings = prior })
 		server.workerFrontBindings, err = ParseWorkerFrontBindings(`[{"node":"edge-a","service_uid":"11111111-1111-1111-1111-111111111111"}]`)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		selected, err := server.applyGlobalOfflineConsumerIntent(candidate, inventory)
 		if err != nil || !reflect.DeepEqual(selected.EdgeNodes, inventory.EdgeNodes[1:]) || !reflect.DeepEqual(selected.HostedRouteTLSOnly, inventory.EdgeNodes[:1]) || !reflect.DeepEqual(selected.DNSNodes, inventory.DNSNodes) {
 			t.Fatalf("hosted-only registration changed DNS or ordinary Worker membership: %+v, %v", selected, err)
 		}
 		for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig, model.PlatformArtifactKindDNSAnswerBundle, model.PlatformArtifactKindEdgeRankingPolicy} {
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: kind, ScopeKey: "global", Generation: "generation", Revision: 1, PreparedAt: at, Topology: selected})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var marked int
 			for _, member := range set.Consumers {
 				if member.HostedRouteTLSOnly {
@@ -192,9 +176,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		producer.Generation, producer.DNSPolicyArtifactID, producer.DNSPolicyDigest = "replacement-producer", source.ID, source.ContentHash
 		newPolicy := create(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, producer.Generation, producer)
 		_, newRelease, _, _, err := server.store.ReleasePlatformArtifact(newPolicy.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		withRecoveredEdge := plan
 		withRecoveredEdge.Probes = append(append([]platformconfig.DNSReadinessProbe(nil), plan.Probes...), platformconfig.DNSReadinessProbe{EdgeID: hold.EdgeID, Address: "1.1.1.1:443"})
 		child := create(model.PlatformArtifactKindDNSAnswerBundle, "global", "replacement-dns", map[string]any{"readiness_plan": withRecoveredEdge})
@@ -215,9 +197,7 @@ func TestGlobalOfflineMembershipUsesPinnedInputAndPreservesRequiredSurvivors(t *
 		}
 		for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "parent", ArtifactReleaseID: "full", ArtifactKind: kind, ScopeKey: "global", Generation: "generation", PreparedAt: at, Topology: selected})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			legacy := platformcontrol.ProjectExpectedConsumerSetToTopology(set, topology)
 			current := platformcontrol.ProjectExpectedConsumerSetToTopology(set, selected)
 			if legacy.RequiredCardinality != 1 || current.RequiredCardinality != 2 || !reflect.DeepEqual(current.Consumers, platformcontrol.ProjectExpectedConsumerOwners(set).Consumers) {

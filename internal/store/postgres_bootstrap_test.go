@@ -35,18 +35,14 @@ func TestApplyPostgresSchemaTxSkipsDDLWhenFingerprintMatches(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
+	mustNoErr(t, err)
 
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
@@ -55,33 +51,23 @@ func TestApplyPostgresSchemaTxSkipsDDLWhenFingerprintMatches(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"value"}).AddRow(postgresSchemaFingerprint()))
 
 	applied, err := s.applyPostgresSchemaTx(context.Background(), tx)
-	if err != nil {
-		t.Fatalf("applyPostgresSchemaTx: %v", err)
-	}
+	mustNoErr(t, err)
 	if applied {
 		t.Fatal("expected schema bootstrap to skip DDL when fingerprint matches")
 	}
 
 	mock.ExpectRollback()
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback tx: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, tx.Rollback())
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestSchemaBatchFailureDoesNotAdvanceFingerprint(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT value FROM fugue_meta WHERE key = $1`)).
 		WithArgs(postgresSchemaFingerprintMetaKey).
@@ -94,27 +80,21 @@ func TestSchemaBatchFailureDoesNotAdvanceFingerprint(t *testing.T) {
 	}
 	mock.ExpectRollback()
 	_ = tx.Rollback()
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestApplyPostgresSchemaTxAppliesDDLAndStoresFingerprintWhenMissing(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
+	mustNoErr(t, err)
 
 	mock.ExpectExec(regexp.QuoteMeta(postgresMetaSchemaStatement)).
 		WillReturnResult(sqlmock.NewResult(0, 0))
@@ -136,20 +116,14 @@ SET value = EXCLUDED.value, updated_at = NOW()
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	applied, err := s.applyPostgresSchemaTx(context.Background(), tx)
-	if err != nil {
-		t.Fatalf("applyPostgresSchemaTx: %v", err)
-	}
+	mustNoErr(t, err)
 	if !applied {
 		t.Fatal("expected schema bootstrap to apply DDL when fingerprint is missing")
 	}
 
 	mock.ExpectRollback()
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback tx: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, tx.Rollback())
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresSchemaIncludesOperationLookupIndexes(t *testing.T) {
@@ -265,7 +239,5 @@ func TestPostgresSchemaAppliesToLiveTestDatabase(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store against live test database: %v", err)
-	}
+	mustNoErr(t, s.Init())
 }

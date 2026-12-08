@@ -16,9 +16,7 @@ import (
 func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.September, 1, 0, 0, 0, 0, time.UTC)
@@ -38,24 +36,18 @@ func TestPGFailOperationReplacesProgressMessageAtomically(t *testing.T) {
 	mock.ExpectExec("(?s)UPDATE fugue_apps.*").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	op, err := s.FailOperation("op-demo", "  capacity exhausted  ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if op.Status != model.OperationStatusFailed || op.ResultMessage != "capacity exhausted" || op.ErrorMessage != "capacity exhausted" || op.CompletedAt == nil {
 		t.Fatalf("unexpected terminal operation: %+v", op)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.July, 28, 9, 0, 0, 0, time.UTC)
@@ -76,9 +68,7 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
+	mustNoErr(t, err)
 	mock.ExpectQuery("(?s)SELECT .* FROM fugue_release_attempts ra .* FOR UPDATE").
 		WithArgs(op.ID).
 		WillReturnRows(sqlmock.NewRows(strings.Split(releaseAttemptSelectColumns, ", ")).AddRow(attemptValues...))
@@ -113,24 +103,16 @@ func TestPGFinalizeAssignedAgentReleaseFailureTxIsAtomic(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	if err := s.pgFinalizeAssignedAgentReleaseFailureTx(context.Background(), tx, op, now, "zero-downtime deploy refused"); err != nil {
-		t.Fatalf("finalize assigned agent release failure: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatalf("commit tx: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, s.pgFinalizeAssignedAgentReleaseFailureTx(context.Background(), tx, op, now, "zero-downtime deploy refused"))
+	mustNoErr(t, tx.Commit())
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGGetAppTxHydratesBackingServicesWithinTransaction(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	s := &Store{
@@ -156,9 +138,7 @@ func TestPGGetAppTxHydratesBackingServicesWithinTransaction(t *testing.T) {
 
 	mock.ExpectBegin()
 	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatalf("begin tx: %v", err)
-	}
+	mustNoErr(t, err)
 
 	mock.ExpectQuery(regexp.QuoteMeta(`
 SELECT id, tenant_id, project_id, name, description, source_json, route_json, spec_json, status_json, created_at, updated_at
@@ -250,9 +230,7 @@ ORDER BY b.created_at ASC, s.created_at ASC
 		))
 
 	app, err := s.pgGetAppTx(context.Background(), tx, appID, true)
-	if err != nil {
-		t.Fatalf("pgGetAppTx: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if app.Spec.Postgres != nil {
 		t.Fatalf("expected tx-loaded app spec postgres to remain externalized, got %+v", app.Spec.Postgres)
@@ -276,21 +254,15 @@ ORDER BY b.created_at ASC, s.created_at ASC
 	}
 
 	mock.ExpectRollback()
-	if err := tx.Rollback(); err != nil {
-		t.Fatalf("rollback tx: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, tx.Rollback())
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGSyncManagedAppRuntimeStatusUsesNarrowUpdates(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	s := &Store{
@@ -456,10 +428,6 @@ WHERE id = $1
 			},
 		},
 	)
-	if err != nil {
-		t.Fatalf("pgSyncManagedAppRuntimeStatus: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

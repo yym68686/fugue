@@ -14,9 +14,7 @@ func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -67,33 +65,19 @@ func TestPGAdoptOrphanManagedAppExactRepeatUsesHydratedResources(t *testing.T) {
 		UpdatedAt: createdAt,
 	}
 	prepared, err := prepareOrphanManagedAppAdoption(snapshot, createdAt.Add(time.Minute))
-	if err != nil {
-		t.Fatalf("prepare orphan snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	sourceJSON, err := marshalAppSourceState(prepared.App)
-	if err != nil {
-		t.Fatalf("marshal source: %v", err)
-	}
+	mustNoErr(t, err)
 	routeJSON, err := marshalNullableJSON(prepared.App.Route)
-	if err != nil {
-		t.Fatalf("marshal route: %v", err)
-	}
+	mustNoErr(t, err)
 	specJSON, err := marshalJSON(prepared.App.Spec)
-	if err != nil {
-		t.Fatalf("marshal app spec: %v", err)
-	}
+	mustNoErr(t, err)
 	statusJSON, err := marshalJSON(prepared.App.Status)
-	if err != nil {
-		t.Fatalf("marshal app status: %v", err)
-	}
+	mustNoErr(t, err)
 	serviceSpecJSON, err := marshalJSON(prepared.Services[0].Spec)
-	if err != nil {
-		t.Fatalf("marshal service spec: %v", err)
-	}
+	mustNoErr(t, err)
 	bindingEnvJSON, err := marshalNullableJSON(prepared.Bindings[0].Env)
-	if err != nil {
-		t.Fatalf("marshal binding env: %v", err)
-	}
+	mustNoErr(t, err)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT EXISTS (SELECT 1 FROM fugue_tenants WHERE id = $1)`)).
@@ -191,13 +175,9 @@ ORDER BY b.created_at ASC, s.created_at ASC
 	mock.ExpectRollback()
 
 	adopted, already, err := s.AdoptOrphanManagedApp(snapshot)
-	if err != nil {
-		t.Fatalf("repeat postgres adoption: %v", err)
-	}
+	mustNoErr(t, err)
 	if !already || adopted.ID != snapshot.ID || len(adopted.BackingServices) != 1 || len(adopted.Bindings) != 1 {
 		t.Fatalf("expected hydrated exact repeat to be idempotent, already=%v app=%+v", already, adopted)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

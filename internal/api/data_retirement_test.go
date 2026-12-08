@@ -33,21 +33,10 @@ func retirementAPIFixture(t *testing.T) (*Server, *store.Store, model.DataWorksp
 	t.Helper()
 	clearDefaultDataBackendEnv(t)
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("retirement-fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "retirement-fixture")
 	w, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, key, err := s.CreateAPIKey(tenant.ID, "owner", []string{"data.read", "data.write", "data.delete"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	_, key := mustCreateAPIKey(t, s, tenant.ID, "owner", []string{"data.read", "data.write", "data.delete"})
 	return NewServer(s, auth.New(s, ""), nil, ServerConfig{}), s, w, key
 }
 
@@ -65,25 +54,14 @@ func TestRetirementAPIIsPreviewByDefaultAndTenantAuthorized(t *testing.T) {
 		t.Fatal(resp.Code, resp.Body.String())
 	}
 	var j model.StorageMaintenanceJob
-	if err := json.Unmarshal(resp.Body.Bytes(), &j); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("other-tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, other, err := st.CreateAPIKey(tenant.ID, "other", []string{"data.read", "data.delete"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(resp.Body.Bytes(), &j))
+	tenant := mustCreateTenant(t, st, "other-tenant")
+	_, other := mustCreateAPIKey(t, st, tenant.ID, "other", []string{"data.read", "data.delete"})
 	resp = performJSONRequest(t, s, http.MethodGet, "/v1/data/workspace-retirements/"+j.ID, other, nil)
 	if resp.Code != 404 {
 		t.Fatal("task crossed tenant boundary", resp.Code, resp.Body.String())
 	}
-	_, reader, err := st.CreateAPIKey(w.TenantID, "reader", []string{"data.read"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, reader := mustCreateAPIKey(t, st, w.TenantID, "reader", []string{"data.read"})
 	resp = performJSONRequest(t, s, http.MethodPost, "/v1/data/workspaces/"+w.ID+"/retirement", reader, map[string]any{"execute": true})
 	if resp.Code != 403 {
 		t.Fatal("missing delete scope accepted", resp.Code)
@@ -131,16 +109,12 @@ func TestRetirementReclaimsOnlyExclusiveObjectsAndSurvivesMetadataDeletion(t *te
 		t.Fatal(err)
 	}
 	other, err := st.CreateDataWorkspace(model.DataWorkspace{TenantID: w.TenantID, Name: "other"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: other.ID, Version: "one", Manifest: manifest(shared)}); err != nil {
 		t.Fatal(err)
 	}
 	j, err := st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.runWorkspaceRetirement(context.Background(), &j); !errors.Is(err, errWorkspaceRetirementPending) {
 		t.Fatal(err)
 	}
@@ -175,14 +149,10 @@ func TestRetirementReclaimsOnlyExclusiveObjectsAndSurvivesMetadataDeletion(t *te
 func TestRetirementWorkerDoesNotFailOrdinaryGraceWaiting(t *testing.T) {
 	s, st, w, _ := retirementAPIFixture(t)
 	j, err := st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.sweepStorageMaintenance(context.Background())
 	j, err = st.GetStorageMaintenanceJob(j.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if j.Status != "retrying" || j.Error != "" || j.Attempts != 0 || j.WorkspaceRetirement.Phase != "grace" || j.RetryAt == nil {
 		t.Fatal(j)
 	}
@@ -203,9 +173,7 @@ func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testi
 		t.Fatal(err)
 	}
 	j, err := st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.runWorkspaceRetirement(context.Background(), &j); !errors.Is(err, errWorkspaceRetirementPending) {
 		t.Fatal(err)
 	}
@@ -221,9 +189,7 @@ func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testi
 		t.Fatal(err)
 	}
 	j, err = st.GetStorageMaintenanceJob(j.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	restarted := NewServer(st, auth.New(st, ""), nil, ServerConfig{})
 	if _, err = restarted.runWorkspaceRetirement(context.Background(), &j); err != nil {
 		t.Fatal(err)
@@ -244,9 +210,7 @@ func TestRetirementCheckpointSurvivesRestartAndLastWorkspaceIsCollected(t *testi
 	// delayed object or a former shared object remains discoverable by GC.
 	s.sweepStorageMaintenance(context.Background())
 	jobs, err := st.ListStorageMaintenanceJobs()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	found := false
 	for _, job := range jobs {
 		if job.Kind == "data-gc" && strings.HasPrefix(job.ScopeID, "retired-backend:") {
@@ -307,20 +271,14 @@ func TestRetirementRemoteDeleteReceiptsAndFreshObjectGrace(t *testing.T) {
 			}))
 			defer remote.Close()
 			b, err := st.CreateDataBackend(model.DataBackend{TenantID: w.TenantID, Name: "archive", Provider: model.DataBackendProviderS3, Bucket: "bucket", Prefix: "archive", Endpoint: remote.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "fixture", SecretAccessKey: "fixture"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			w, err = st.UpdateDataWorkspace(w.ID, w.TenantID, false, store.DataWorkspaceUpdate{StorageBackendID: &b.ID})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = st.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: w.ID, Version: "one", Manifest: model.DataManifest{Entries: []model.DataManifestEntry{{Kind: "file", SHA256: digest, Size: 6, AssetName: "data", RelativePath: "sample"}}}}); err != nil {
 				t.Fatal(err)
 			}
 			j, err := st.BeginDataWorkspaceRetirement(w, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = s.runWorkspaceRetirement(context.Background(), &j); !errors.Is(err, errWorkspaceRetirementPending) {
 				t.Fatal(err)
 			}

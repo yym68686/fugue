@@ -14,16 +14,11 @@ func runtimeReadFixture(t *testing.T, postgres bool) (*Store, model.App, model.A
 	s := newStoreTestDatabase(t, "")
 	if postgres {
 		s = billingBatchPGStore(t)
-		if err := s.ensureDatabaseReady(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.ensureDatabaseReady())
 	} else if err := s.Init(); err != nil {
 		t.Fatal(err)
 	}
-	tenant, err := s.CreateTenant(model.NewID("runtime_read_test"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, model.NewID("runtime_read_test"))
 	if postgres {
 		t.Cleanup(func() {
 			if _, err := s.db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, tenant.ID); err != nil {
@@ -31,15 +26,10 @@ func runtimeReadFixture(t *testing.T, postgres bool) (*Store, model.App, model.A
 			}
 		})
 	}
-	project, err := s.CreateProject(tenant.ID, "runtime-read-test", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "runtime-read-test", "")
 	create := func(name string) model.App {
 		app, err := s.CreateApp(tenant.ID, project.ID, name, "", model.AppSpec{Image: "registry.example/runtime:latest", Ports: []int{8080}, RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return app
 	}
 	return s, create("first"), create("second")
@@ -51,9 +41,7 @@ func TestAppReleasesByIDsMatchFilteredFullList(t *testing.T) {
 			s, app, other := runtimeReadFixture(t, backend == "postgres")
 			makeRelease := func(appID, role, status string) model.AppRelease {
 				r, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: appID, Role: role, Status: status, SpecSnapshot: &model.AppSpec{Image: "registry.example/immutable", Env: map[string]string{"PROBE": "synthetic"}}, ServiceName: "service-test"})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return r
 			}
 			first := makeRelease(app.ID, model.AppReleaseRoleStable, model.AppReleaseStatusServing)
@@ -76,9 +64,7 @@ func TestAppReleasesByIDsMatchFilteredFullList(t *testing.T) {
 				t.Helper()
 				for _, filter := range filters {
 					full, err := s.ListAppReleases(filter)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					want := []model.AppRelease{}
 					for _, r := range full {
 						if _, ok := membership[r.ID]; ok {

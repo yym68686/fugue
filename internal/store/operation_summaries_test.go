@@ -24,44 +24,27 @@ func TestPGActiveOperationSummariesFilterBeforeReadingHistory(t *testing.T) {
 		}
 		return nil
 	})))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	mock.ExpectQuery("active summaries").WithArgs("tenant", "app", model.OperationTypeMigrate, model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent).WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	_, err = s.ListOperationSummariesFiltered("tenant", false, OperationListFilter{AppID: "app", Types: []string{model.OperationTypeMigrate}, Statuses: []string{model.OperationStatusPending, model.OperationStatusRunning, model.OperationStatusWaitingAgent}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestListOperationSummariesOmitsDesiredState(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Summary Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "ops", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Summary Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "ops", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:old",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "ghcr.io/example/demo:new"
@@ -81,14 +64,10 @@ func TestListOperationSummariesOmitsDesiredState(t *testing.T) {
 		ConfigBaseSpec: &desiredSpec,
 		DesiredSource:  &desiredSource,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	summaries, err := s.ListOperationSummariesByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operation summaries by app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(summaries) != 1 || summaries[0].ID != op.ID {
 		t.Fatalf("unexpected summaries: %+v", summaries)
 	}
@@ -97,9 +76,7 @@ func TestListOperationSummariesOmitsDesiredState(t *testing.T) {
 	}
 
 	fullOps, err := s.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations by app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(fullOps) != 1 || fullOps[0].DesiredSpec == nil || fullOps[0].DesiredSource == nil {
 		t.Fatalf("expected full operation list to keep desired state, got %+v", fullOps)
 	}
@@ -109,9 +86,7 @@ func TestPGListOperationSummariesByAppDoesNotSelectDesiredJSON(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 
 	s := &Store{
@@ -173,9 +148,7 @@ ORDER BY o.created_at ASC, o.id ASC`)).
 		))
 
 	ops, err := s.ListOperationSummariesByApp("tenant_123", false, "app_123")
-	if err != nil {
-		t.Fatalf("list operation summaries by app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected one operation summary, got %+v", ops)
 	}
@@ -185,7 +158,5 @@ ORDER BY o.created_at ASC, o.id ASC`)).
 	if ops[0].DesiredReplicas == nil || *ops[0].DesiredReplicas != 2 {
 		t.Fatalf("expected desired replicas summary scalar to be retained, got %+v", ops[0].DesiredReplicas)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("unmet sql expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

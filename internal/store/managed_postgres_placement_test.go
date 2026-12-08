@@ -21,30 +21,17 @@ func newManagedPostgresPlacementFixture(t *testing.T, bound bool) managedPostgre
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init placement store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Postgres Placement")
-	if err != nil {
-		t.Fatalf("create placement tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "placement", "")
-	if err != nil {
-		t.Fatalf("create placement project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Postgres Placement")
+	project := mustCreateProject(t, s, tenant.ID, "placement", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20,
 	}); err != nil {
 		t.Fatalf("raise placement billing cap: %v", err)
 	}
 	sourceRuntime, _, err := s.CreateRuntime(tenant.ID, "placement-source", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create placement source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	targetRuntime, _, err := s.CreateRuntime(tenant.ID, "placement-target", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create placement target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appSpec := model.AppSpec{
 		Image: "ghcr.io/example/placement:1", Replicas: 1, RuntimeID: sourceRuntime.ID,
@@ -59,25 +46,19 @@ func newManagedPostgresPlacementFixture(t *testing.T, bound bool) managedPostgre
 		appSpec.Postgres = model.CloneAppPostgresSpec(&postgres)
 	}
 	app, err := s.CreateApp(tenant.ID, project.ID, "placement-app", "", appSpec)
-	if err != nil {
-		t.Fatalf("create placement app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var service model.BackingService
 	if bound {
 		service, err = s.CreateBackingService(tenant.ID, project.ID, "placement-postgres", "", model.BackingServiceSpec{
 			Postgres: model.CloneAppPostgresSpec(&postgres),
 		})
-		if err != nil {
-			t.Fatalf("create bound placement service: %v", err)
-		}
+		mustNoErr(t, err)
 		if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil); err != nil {
 			t.Fatalf("bind placement service: %v", err)
 		}
 		app, err = s.GetApp(app.ID)
-		if err != nil {
-			t.Fatalf("reload bound placement app: %v", err)
-		}
+		mustNoErr(t, err)
 	} else {
 		if len(app.BackingServices) != 1 {
 			t.Fatalf("expected one owned placement service, got %+v", app.BackingServices)
@@ -117,16 +98,12 @@ func TestSyncObservedManagedPostgresPlacementCorrectsBoundSameRuntimeNode(t *tes
 	mutation := managedPostgresPlacementMutationFor(f, current, desired, current.RuntimeID, desired.PrimaryNodeName)
 
 	updated, err := f.store.SyncObservedManagedPostgresPlacement(mutation)
-	if err != nil {
-		t.Fatalf("sync bound placement: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.Spec.Postgres != nil {
 		t.Fatalf("bound placement leaked postgres into app spec: %+v", updated.Spec.Postgres)
 	}
 	stored, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatalf("get corrected bound service: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := stored.Spec.Postgres.PrimaryNodeName; got != desired.PrimaryNodeName {
 		t.Fatalf("bound primary node = %q, want %q", got, desired.PrimaryNodeName)
 	}
@@ -193,14 +170,10 @@ func TestSyncObservedManagedPostgresPlacementRejectsFailoverConsumptionWhileSour
 	current.Instances = 2
 	current.SynchronousReplicas = 1
 	updatedService, err := f.store.UpdateBackingServiceSpec(f.service.ID, model.BackingServiceSpec{Postgres: &current})
-	if err != nil {
-		t.Fatalf("configure placement failover target: %v", err)
-	}
+	mustNoErr(t, err)
 	f.service = updatedService
 	f.app, err = f.store.GetApp(f.app.ID)
-	if err != nil {
-		t.Fatalf("reload placement failover app: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := *model.CloneAppPostgresSpec(&current)
 	desired.RuntimeID = f.targetRuntime.ID
 	desired.FailoverTargetRuntimeID = ""
@@ -269,9 +242,7 @@ func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(
 				TenantID: f.tenant.ID, Type: model.OperationTypeDatabaseSwitchover,
 				AppID: f.app.ID, ServiceID: operationServiceID, TargetRuntimeID: f.targetRuntime.ID,
 			})
-			if err != nil {
-				t.Fatalf("create switchover operation: %v", err)
-			}
+			mustNoErr(t, err)
 			current := *model.CloneAppPostgresSpec(f.service.Spec.Postgres)
 			desired := *model.CloneAppPostgresSpec(&current)
 			desired.RuntimeID = f.targetRuntime.ID
@@ -284,16 +255,12 @@ func TestCompleteManagedPostgresSwitchoverWithPlacementAtomicallyPersistsTarget(
 			completed, err := f.store.CompleteManagedPostgresSwitchoverWithPlacement(
 				created.ID, "/tmp/placement.yaml", "switchover complete", mutation,
 			)
-			if err != nil {
-				t.Fatalf("complete switchover with placement: %v", err)
-			}
+			mustNoErr(t, err)
 			if completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil {
 				t.Fatalf("operation not completed atomically: %+v", completed)
 			}
 			stored, err := f.store.GetBackingService(f.service.ID)
-			if err != nil {
-				t.Fatalf("get switched service: %v", err)
-			}
+			mustNoErr(t, err)
 			if got := stored.Spec.Postgres.RuntimeID; got != desired.RuntimeID {
 				t.Fatalf("stored runtime = %q, want %q", got, desired.RuntimeID)
 			}

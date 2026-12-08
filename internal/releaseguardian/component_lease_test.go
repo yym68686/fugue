@@ -42,15 +42,11 @@ func TestNodeWorkerComponentLeaseExcludesAnAlreadyRunningGroupWriter(t *testing.
 	}
 	now = now.Add(ComponentLeaseDurationSeconds * time.Second)
 	held, err := AcquireNodeWorkerComponent(ctx, client, component, "pilot-pod", j.Digest, now)
-	if err != nil {
-		t.Fatalf("exact expired Lease was not recoverable: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := AcquireNodeWorkerComponent(ctx, client, component, "other-pod", j.Digest, now.Add(time.Second)); err == nil {
 		t.Fatal("a second node writer entered while the first held the Lease")
 	}
-	if err := held.Release(ctx, now.Add(time.Second)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, held.Release(ctx, now.Add(time.Second)))
 	l, err = client.CoordinationV1().Leases(component.Namespace).Get(ctx, component.LeaseName, metav1.GetOptions{})
 	holder, _, _, parseErr := ReadComponentLease(l)
 	if err != nil || parseErr != nil || holder != "" || l.ResourceVersion != "25" {

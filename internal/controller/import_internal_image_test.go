@@ -19,27 +19,14 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := state.CreateTenant("Tenant")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := state.CreateProject(tenant.ID, "project", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, state, "Tenant")
+			project := mustCreateProject(t, state, tenant.ID, "project", "")
 			_, secret, err := state.CreateNodeKey(tenant.ID, "default")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var updaters []model.NodeUpdater
 			for i, node := range []string{"worker-a", "worker-b"} {
 				updater, _, err := state.EnrollNodeUpdater(secret, node, []string{"https://203.0.113.10:9443", "https://203.0.113.20:9443"}[i], nil, node, "machine-"+node, "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				updaters = append(updaters, updater)
 			}
 			const ref = "registry.fugue.internal:5000/fugue-apps/demo:build-example"
@@ -48,21 +35,14 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 			const digest = imageCacheVerifyTestDigest
 			imageTenant := tenant.ID
 			if scenario == "foreign-source" {
-				other, err := state.CreateTenant("Other tenant")
-				if err != nil {
-					t.Fatal(err)
-				}
+				other := mustCreateTenant(t, state, "Other tenant")
 				imageTenant = other.ID
 			}
 			_, err = state.UpsertImage(model.Image{TenantID: imageTenant, AppID: "template", ImageRef: ref, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleAvailable})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			for i := 0; i < 2; i++ { // Duplicate physical evidence must not repeat graph hashing.
 				_, err := state.UpsertImageLocation(model.ImageLocation{TenantID: imageTenant, ImageRef: ref, Digest: digest, NodeID: []string{"", "machine-worker-a"}[i], RuntimeID: updaters[0].RuntimeID, ClusterNodeName: "worker-a", CacheEndpoint: sourceEndpoint, Status: model.ImageLocationStatusPresent})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			queuedRef, pullBase := ref, "registry.fugue.internal:5000"
 			if scenario == "pull-base" {
@@ -74,14 +54,10 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 				runtimeID = model.DefaultManagedRuntimeID
 			}
 			app, err := state.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Replicas: 1, RuntimeID: runtimeID, Ports: []int{7777}, Env: map[string]string{"EXAMPLE": "preserved"}}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: queuedRef}, model.AppRoute{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			spec, source := app.Spec, *app.Source
 			op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: &spec, DesiredSource: &source})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			importer := &recordingImporter{}
 			targetReady := scenario == "target-present"
 			var calls []string
@@ -125,9 +101,7 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 				t.Fatal("internal reference sent to external importer")
 			}
 			ops, err := state.ListOperationsByApp(tenant.ID, false, app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var deploy model.Operation
 			for _, candidate := range ops {
 				if candidate.Type == model.OperationTypeDeploy {
@@ -165,9 +139,7 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 				return
 			}
 			evidence, err := state.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var failedTarget, verifiedSource bool
 			for _, fact := range evidence {
 				if fact.Type == "image_cache_verification" && fact.Payload["outcome"] == "failed" && fact.NodeName == "worker-b" {
@@ -181,9 +153,7 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 				t.Fatalf("missing durable cache evidence: %+v", evidence)
 			}
 			replicas, err := state.ListImageReplicas(model.ImageReplicaFilter{TenantID: tenant.ID, Status: model.ImageReplicaStatusPresent})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			for _, replica := range replicas {
 				if replica.ClusterNodeName == "worker-b" {
 					t.Fatal("missing target falsely recorded present")
@@ -199,9 +169,7 @@ func TestInternalImageImportVerifiesSourceAndPreparesDeployTarget(t *testing.T) 
 				}
 			}
 			tasks, err := state.ListImageReplicationTasks(model.ImageReplicationTaskFilter{TenantID: tenant.ID})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != "worker-b" || tasks[0].ImageID == "" {
 				t.Fatalf("replication not deduplicated or wrong target: %+v", tasks)
 			}

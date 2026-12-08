@@ -34,9 +34,7 @@ func TestBoundedCompilerInputMemoryExperiment(t *testing.T) {
 				settings.Policy.CompilerInputChunks = chunks
 			})
 			var pid int
-			if err := s.db.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.db.QueryRow(`SELECT pg_backend_pid()`).Scan(&pid))
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("memory-%d-%t-%d", mib, chunks, time.Now().UnixNano()), PolicyGeneration: "policy"}
 			row := platformconfig.OriginObservation{Ref: strings.Repeat("synthetic-origin-", 8), RuntimeID: strings.Repeat("synthetic-runtime-", 8), Status: "active", ObservedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 			one, _ := json.Marshal(row)
@@ -44,14 +42,10 @@ func TestBoundedCompilerInputMemoryExperiment(t *testing.T) {
 				snapshot.Origins = append(snapshot.Origins, row)
 			}
 			digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			command := exec.Command("docker", "exec", container, "sh", "-c", fmt.Sprintf("while test -r /proc/%d/status; do awk '/^VmRSS:/{rss=$2} /^RssAnon:/{print rss,$2}' /proc/%d/status; sleep 0.02; done", pid, pid))
 			stdout, err := command.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if err = command.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -102,9 +96,7 @@ func TestBoundedCompilerInputMemoryExperiment(t *testing.T) {
 			}
 			raw, _ := json.Marshal(result)
 			t.Log(string(raw))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		}
 	}
 }

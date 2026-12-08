@@ -13,13 +13,9 @@ func TestOfflineConfigurationIsFencedAndPreservesServingLKG(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			fixture := physicalDNSFixtureWithQuery(t, "", func(query map[string]any) {})
 			previous, err := platformproducer.Decode(fixture.old)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			source, err := fixture.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			holds := []platformproducer.OfflineEdge{{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "quota_exhausted", ExpectedRecoveryDate: "2020-01-01"}}
 			if scenario == "two_holds" {
 				holds = append(holds, platformproducer.OfflineEdge{EdgeID: "edge-b", EdgeGroupID: "edge-group-a", PublicIPv4: "9.9.9.9", Reason: "maintenance"})

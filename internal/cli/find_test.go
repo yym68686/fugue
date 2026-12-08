@@ -61,9 +61,7 @@ func TestRunFindRendersResultsAndFollowupCommands(t *testing.T) {
 		"--type", "app,project",
 		"--limit", "10",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run find: %v", err)
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"sample-api-web-api", "https://sample-api.example.com", "http://app-123.tenant-123.svc.cluster.local:8000", "next_commands", "fugue --tenant 'Ming Workspace' --project 'sample-api-web' app overview 'sample-api-web-api'"} {
 		if !strings.Contains(out, want) {
@@ -113,9 +111,7 @@ func TestRunAppListSearchSendsServerSideFilters(t *testing.T) {
 		"--domain", "uni.example.com",
 		"--source-ref", "github.com/example/uni",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app ls: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stdout.String(), "sample-api-web-api") {
 		t.Fatalf("expected app list output, got %q", stdout.String())
 	}
@@ -153,9 +149,7 @@ func TestRunProjectOverviewSearchesAllProjectsWhenTenantIsAmbiguous(t *testing.T
 		"--with-domains=false",
 		"--with-db=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run project overview: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stdout.String(), "project=sample-api-web") {
 		t.Fatalf("expected project overview output, got %q", stdout.String())
 	}
@@ -173,9 +167,7 @@ func TestRunAppDatabaseTablesBuildsCatalogQuery(t *testing.T) {
 			var request struct {
 				SQL string `json:"sql"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Fatalf("decode query request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 			querySQL = request.SQL
 			_, _ = w.Write([]byte(`{"database":"app","host":"db","user":"app","columns":[{"name":"table_schema"},{"name":"table_name"},{"name":"table_type"}],"rows":[{"table_schema":"public","table_name":"users","table_type":"BASE TABLE"}],"row_count":1,"max_rows":250,"read_only":true,"duration_ms":1}`))
 		default:
@@ -191,9 +183,7 @@ func TestRunAppDatabaseTablesBuildsCatalogQuery(t *testing.T) {
 		"--token", "token",
 		"app", "db", "tables", "demo", "users",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db tables: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(querySQL, "information_schema.tables") || !strings.Contains(querySQL, "users") {
 		t.Fatalf("expected catalog query with users filter, got %q", querySQL)
 	}

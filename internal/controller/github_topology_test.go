@@ -49,9 +49,7 @@ func githubTopologyApp(id, dockerfile, directory string, port int) model.App {
 func TestExistingGitHubTopologyMatchesCurrentAppsAndPreservesPort(t *testing.T) {
 	topology := githubTopologyFixture()
 	plan, err := sourceimport.AnalyzeNormalizedTopology(topology, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	web := githubTopologyApp("site-id", "./Dockerfile", "", 80)
 	api := githubTopologyApp("upstream-id", "server/Dockerfile", "./server", 8081)
 	existing := []model.App{web, api}
@@ -97,9 +95,7 @@ func TestExistingGitHubTopologyDoesNotMatchAcrossFamilyOrCreateBacking(t *testin
 		Healthcheck: &sourceimport.ServiceHealthcheck{Test: []string{"CMD", "true"}},
 	})
 	plan, err := sourceimport.AnalyzeNormalizedTopology(topology, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	site := githubTopologyApp("site-id", "Dockerfile", ".", 80)
 	api := githubTopologyApp("api-id", "server/Dockerfile", "server", 8080)
 	results := planExistingGitHubTopology(plan, []model.App{site}, "target")
@@ -124,17 +120,8 @@ func TestExistingGitHubTopologyDoesNotMatchAcrossFamilyOrCreateBacking(t *testin
 
 func TestGitHubTopologySyncQueuesBothBuildsAtOneHeadAndSavesPreview(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("Fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "fixture", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "Fixture")
+	project := mustCreateProject(t, st, tenant.ID, "fixture", "")
 	create := func(fixture model.App) model.App {
 		t.Helper()
 		app, createErr := st.CreateImportedApp(tenant.ID, project.ID, fixture.Name, "", fixture.Spec, *fixture.Source, model.AppRoute{})
@@ -159,9 +146,7 @@ func TestGitHubTopologySyncQueuesBothBuildsAtOneHeadAndSavesPreview(t *testing.T
 			return githubTopologyFixture(), nil
 		},
 	}
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	if headRequests != 1 || inspectionRequests != 1 {
 		t.Fatalf("head requests=%d, topology requests=%d", headRequests, inspectionRequests)
 	}

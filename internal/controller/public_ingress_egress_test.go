@@ -36,14 +36,10 @@ func TestPublicIngressEgressAllowsOnlyPublishedFrontPortsAndNamespace(t *testing
 	app, managed := publicIngressTestApp()
 	service := publicIngressTestService()
 	object, err := publicIngressEgressPolicy(runtime.NamespaceForTenant(app.TenantID), "platform-system", managed, app, []map[string]any{service, service})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(object)
 	var policy networkingv1.NetworkPolicy
-	if err := json.Unmarshal(raw, &policy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &policy))
 	if len(policy.Spec.Egress) != 1 || len(policy.Spec.Egress[0].To) != 1 || len(policy.Spec.Egress[0].Ports) != 2 || len(policy.Spec.Ingress) != 0 {
 		t.Fatalf("unexpected permissions: %+v", policy.Spec)
 	}
@@ -179,9 +175,7 @@ func TestPublicIngressReconcileReadsRawServiceListAndOnlyCreatesNetworkPolicy(t 
 	client := &kubeClient{client: server.Client(), baseURL: server.URL}
 	s := &Service{Config: config.ControllerConfig{ControlPlaneNamespace: "platform-system"}}
 	for i := 0; i < 2; i++ {
-		if err := s.reconcilePublicIngressEgress(context.Background(), client, namespace, managed, app); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.reconcilePublicIngressEgress(context.Background(), client, namespace, managed, app))
 	}
 	if writes != 1 || created["kind"] != "NetworkPolicy" {
 		t.Fatalf("reconcile did not converge without workload writes: writes=%d object=%+v", writes, created)
@@ -200,9 +194,7 @@ func TestPublicProbeEgressAllowsOnlyItsPublishedTLSBackend(t *testing.T) {
 	digest := sha256.Sum256(raw)
 	annotations["transport.fugue.dev/digest"] = "sha256:" + hex.EncodeToString(digest[:])
 	rule, err := publicIngressServiceRule(service, "platform-system")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ports := rule["ports"].([]map[string]any)
 	if len(ports) != 1 || ports[0]["port"] != 443 {
 		t.Fatalf("probe widened its backend ports: %+v", ports)

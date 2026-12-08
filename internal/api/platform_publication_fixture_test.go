@@ -22,9 +22,7 @@ type platformPublicationFixture struct {
 func (f platformPublicationFixture) seed(t *testing.T, db *sql.DB) {
 	t.Helper()
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -35,9 +33,7 @@ func (f platformPublicationFixture) seed(t *testing.T, db *sql.DB) {
 	encode := func(value any) []byte {
 		t.Helper()
 		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return raw
 	}
 	now := time.Now().UTC()
@@ -88,7 +84,5 @@ VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14,$15,$16::js
 			s.ContentHash, encode(s.ArtifactProvenance), s.ExpiresAt, s.CreatedAt, s.UpdatedAt,
 			s.VerifiedByReleaseID, s.VerificationEvidenceHash, encode(s.SnapshotProvenance))
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 }

@@ -16,14 +16,10 @@ import (
 
 func TestObservationPolicyAuthenticatesTheExactServingCheckpoint(t *testing.T) {
 	service, state, now := runtimeFactsFixture(t)
-	if err := service.signDNSCheckpoint(&state.record); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.signDNSCheckpoint(&state.record))
 	raw, _ := json.Marshal(state.record)
 	snapshot, err := dnsRuntimeFacts(state, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	queries := []dnsobservation.Query{{Hostname: "app.example.test", Type: "A"}}
 	before, _ := json.Marshal([]any{state.record, snapshot})
 	policy, err := VerifiedObservationPolicy(service.Config, raw, snapshot, queries, now)
@@ -80,14 +76,10 @@ func TestObservationPolicyAuthenticatesTheExactServingCheckpoint(t *testing.T) {
 
 func TestObservationPolicyRejectionIdentifiesTheExactUnchangedGate(t *testing.T) {
 	service, state, now := runtimeFactsFixture(t)
-	if err := service.signDNSCheckpoint(&state.record); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.signDNSCheckpoint(&state.record))
 	raw, _ := json.Marshal(state.record)
 	snapshot, err := dnsRuntimeFacts(state, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	queries := []dnsobservation.Query{{Hostname: "app.example.test", Type: "A"}}
 	type testCase struct {
 		reason string
@@ -167,9 +159,7 @@ func TestObservationPolicyRejectionIdentifiesTheExactUnchangedGate(t *testing.T)
 		t.Run(tc.reason, func(t *testing.T) {
 			checkpoint, changed, qs, at := state.record, snapshot, slices.Clone(queries), now
 			tc.change(&checkpoint, &changed, &qs, &at)
-			if err := service.signDNSCheckpoint(&checkpoint); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, service.signDNSCheckpoint(&checkpoint))
 			encoded, _ := json.Marshal(checkpoint)
 			before, _ := json.Marshal([]any{checkpoint, changed, qs})
 			policy, err := VerifiedObservationPolicy(service.Config, encoded, changed, qs, at)

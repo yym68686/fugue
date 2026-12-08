@@ -21,9 +21,7 @@ func TestRunWorkflowExecutesMultiStepHTTPFlow(t *testing.T) {
 				t.Fatalf("expected trace header, got %q", got)
 			}
 			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Fatalf("read request body: %v", err)
-			}
+			mustNoErr(t, err)
 			if !strings.Contains(string(body), `"email":"user@example.com"`) {
 				t.Fatalf("expected workflow body to include email, got %q", string(body))
 			}
@@ -72,9 +70,7 @@ steps:
     cookie: "session={{session_value}}"
     expect_status: [200]
 `
-	if err := os.WriteFile(workflowPath, []byte(workflowYAML), 0o644); err != nil {
-		t.Fatalf("write workflow file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(workflowPath, []byte(workflowYAML), 0o644))
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
@@ -84,9 +80,7 @@ steps:
 		"-o", "json",
 		"workflow", "run", workflowPath,
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run workflow: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -181,14 +175,10 @@ func TestGlobalOutputFileMirrorsCommandOutput(t *testing.T) {
 		"-o", "json",
 		"tenant", "ls",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run tenant ls with output file: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fileBytes, err := os.ReadFile(outputPath)
-	if err != nil {
-		t.Fatalf("read output file: %v", err)
-	}
+	mustNoErr(t, err)
 	if got, want := string(fileBytes), stdout.String(); got != want {
 		t.Fatalf("expected mirrored output file contents, got %q want %q", got, want)
 	}
@@ -209,9 +199,7 @@ func TestRunLogsCollectAggregatesRelatedSources(t *testing.T) {
 		"logs", "collect", "demo",
 		"--request-id", "req-123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run logs collect: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -244,9 +232,7 @@ func TestRunDebugBundleCreatesArchive(t *testing.T) {
 		"--request-id", "req-123",
 		"--archive", archivePath,
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run debug bundle: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -260,9 +246,7 @@ func TestRunDebugBundleCreatesArchive(t *testing.T) {
 	}
 
 	reader, err := zip.OpenReader(archivePath)
-	if err != nil {
-		t.Fatalf("open archive: %v", err)
-	}
+	mustNoErr(t, err)
 	defer reader.Close()
 
 	found := map[string]bool{}

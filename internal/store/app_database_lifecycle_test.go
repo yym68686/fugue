@@ -39,9 +39,7 @@ func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing
 					AppID:     app.ID,
 					ServiceID: service.ID,
 				})
-				if err != nil {
-					t.Fatalf("create suspend: %v", err)
-				}
+				mustNoErr(t, err)
 				if _, err := stateStore.CompleteManagedOperation(op.ID, "", "database suspended"); err != nil {
 					t.Fatalf("complete suspend: %v", err)
 				}
@@ -61,9 +59,7 @@ func TestAppDatabaseImportRejectsSuspendedOrSuspendingManagedPostgres(t *testing
 				t.Fatalf("CreateAppDatabaseImportJob error = %v, want managed postgres import conflict", err)
 			}
 			jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
-			if err != nil {
-				t.Fatalf("list database import jobs: %v", err)
-			}
+			mustNoErr(t, err)
 			if len(jobs) != 0 {
 				t.Fatalf("blocked create persisted jobs: %+v", jobs)
 			}
@@ -83,9 +79,7 @@ func TestManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImport(
 			t.Parallel()
 			stateStore, app, service, upload := appDatabaseImportLifecycleFixture(t)
 			job, err := stateStore.CreateAppDatabaseImportJob(appDatabaseImportLifecycleJob(app, upload))
-			if err != nil {
-				t.Fatalf("create database import job: %v", err)
-			}
+			mustNoErr(t, err)
 			if claim {
 				if _, err := stateStore.ClaimAppDatabaseImportJob(job.ID); err != nil {
 					t.Fatalf("claim database import job: %v", err)
@@ -110,13 +104,7 @@ func TestManagedPostgresSuspendReturnsActionableConflictForActiveDatabaseImport(
 func appDatabaseImportLifecycleFixture(t *testing.T) (*Store, model.App, model.BackingService, model.SourceUpload) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Database Import Lifecycle")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Database Import Lifecycle")
 	if _, err := stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    4000,
 		MemoryMebibytes:  8192,
@@ -124,10 +112,7 @@ func appDatabaseImportLifecycleFixture(t *testing.T) (*Store, model.App, model.B
 	}); err != nil {
 		t.Fatalf("raise tenant billing cap: %v", err)
 	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "database-import", "", model.AppSpec{
 		Image:     "ghcr.io/example/database-import:latest",
 		Replicas:  1,
@@ -139,9 +124,7 @@ func appDatabaseImportLifecycleFixture(t *testing.T) (*Store, model.App, model.B
 			StorageSize: "1Gi",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected one owned managed postgres, got %+v", app.BackingServices)
 	}
@@ -152,20 +135,14 @@ func appDatabaseImportLifecycleFixture(t *testing.T) (*Store, model.App, model.B
 		AppID:           app.ID,
 		DesiredReplicas: &zero,
 	})
-	if err != nil {
-		t.Fatalf("create app disable: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CompleteManagedOperation(scale.ID, "", "disabled for database import lifecycle test"); err != nil {
 		t.Fatalf("complete app disable: %v", err)
 	}
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get disabled app: %v", err)
-	}
+	mustNoErr(t, err)
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "dump.sql", "application/sql", []byte("select 1;"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	return stateStore, app, app.BackingServices[0], upload
 }
 

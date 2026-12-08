@@ -84,12 +84,8 @@ func newReplicaProtectionSet() imageCacheProtectedSet {
 func TestImageCacheReplicaProtectionKeepsEligibilityAndNodeBindings(t *testing.T) {
 	server, images, _ := replicaProtectionFixture(t, 3)
 	protected := newReplicaProtectionSet()
-	if err := server.populateImageCacheReplicaCandidateRefs(&protected, images); err != nil {
-		t.Fatal(err)
-	}
-	if err := server.populateImageCacheMinimumReplicaRefs(&protected, images); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.populateImageCacheReplicaCandidateRefs(&protected, images))
+	mustNoErr(t, server.populateImageCacheMinimumReplicaRefs(&protected, images))
 	for i, image := range images {
 		keys := exactImageReferenceKeys(image.ImageRef, image.CanonicalDigest)
 		for _, key := range keys {
@@ -118,9 +114,7 @@ func TestImageCacheReplicaProtectionKeepsEligibilityAndNodeBindings(t *testing.T
 		t.Fatal(err)
 	}
 	fresh := newReplicaProtectionSet()
-	if err := server.populateImageCacheMinimumReplicaRefs(&fresh, images); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.populateImageCacheMinimumReplicaRefs(&fresh, images))
 	if !keySetContainsAny(fresh.minReplicaRefs, exactImageReferenceKeys(images[0].ImageRef, images[0].CanonicalDigest)...) {
 		t.Fatal("minimum-replica check reused stale replicas")
 	}
@@ -128,9 +122,7 @@ func TestImageCacheReplicaProtectionKeepsEligibilityAndNodeBindings(t *testing.T
 
 func TestImageCacheReplicaProtectionPropagatesReadErrors(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, state.Close())
 	server := &Server{store: state}
 	images := []model.Image{{ID: "image", LifecycleState: model.ImageLifecycleAvailable}}
 	for _, run := range []func(*imageCacheProtectedSet, []model.Image) error{server.populateImageCacheReplicaCandidateRefs, server.populateImageCacheMinimumReplicaRefs} {
@@ -138,9 +130,7 @@ func TestImageCacheReplicaProtectionPropagatesReadErrors(t *testing.T) {
 		if err := run(&protected, images); err == nil {
 			t.Fatal("read failure became an empty, unprotected replica set")
 		}
-		if err := run(&protected, nil); err != nil {
-			t.Fatal("empty image list unexpectedly reads storage", err)
-		}
+		mustNoErr(t, run(&protected, nil))
 	}
 }
 

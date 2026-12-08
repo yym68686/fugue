@@ -46,9 +46,7 @@ func TestNodeLogModeRequiresAnExplicitSourceAndDurableDelivery(t *testing.T) {
 		LogCheckpointNamespace: "fixture-system", LogCheckpointName: "node-checkpoint",
 		LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test/loki/api/v1/push",
 	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cfg.Validate())
 	for name, change := range map[string]func(*Config){
 		"no node":       func(c *Config) { c.KubernetesLogNodeName = "" },
 		"no root":       func(c *Config) { c.KubernetesLogNodeRoot = "" },
@@ -83,19 +81,13 @@ func TestNodeLogSpoolConfigurationRequiresLogBackendAndSeparateStorage(t *testin
 		LogCheckpointDirectory: "/fixture/checkpoints", LokiURL: "https://logs.example.test",
 		KubernetesLogSpoolDirectory: "/fixture/checkpoints/spool", KubernetesLogSpoolMaxBytes: 16 << 20,
 	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cfg.Validate())
 	draining := cfg
 	draining.KubernetesLogSpoolDrainOnly = true
-	if err := draining.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, draining.Validate())
 	incumbent := draining
 	incumbent.KubernetesLogOtherNodesViaAPI = true
-	if err := incumbent.Validate(); err != nil {
-		t.Fatalf("hybrid incumbent must be able to drain before a checkpoint handoff: %v", err)
-	}
+	mustNoErr(t, incumbent.Validate())
 	for _, mutate := range []func(*Config){
 		func(c *Config) { c.KubernetesLogSpoolWrite = true },
 		func(c *Config) { c.KubernetesLogSpoolDirectory, c.KubernetesLogSpoolMaxBytes = "", 0 },

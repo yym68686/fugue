@@ -86,9 +86,7 @@ func TestPatchManagedAppStorageExpansionErrorStatusPreservesReadyDeployment(t *t
 					var body struct {
 						Status runtime.ManagedAppStatus `json:"status"`
 					}
-					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-						t.Fatalf("decode status patch: %v", err)
-					}
+					mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 					patched = body.Status
 					return okJSONResponse(`{}`), nil
 				default:
@@ -213,9 +211,7 @@ func TestPrepareManagedPostgresExpansionSkipsLegacyStorageClassWhenCapacityConve
 			StorageSize:      "1Gi",
 		},
 	)
-	if err != nil {
-		t.Fatalf("converged legacy PVC should not require storage-class validation: %v", err)
-	}
+	mustNoErr(t, err)
 	if storageClassRequests != 0 {
 		t.Fatalf("expected no storage-class lookup for a converged PVC, got %d", storageClassRequests)
 	}

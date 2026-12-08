@@ -10,9 +10,7 @@ func deployBillingTestApp(t *testing.T, s *Store, tenantID, projectID, name stri
 	t.Helper()
 
 	app, err := s.CreateApp(tenantID, projectID, name, "", spec)
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deploySpec := app.Spec
 	op, err := s.CreateOperation(model.Operation{
@@ -21,18 +19,14 @@ func deployBillingTestApp(t *testing.T, s *Store, tenantID, projectID, name stri
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/"+name+".yaml", "done"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
 
 	deployed, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get deployed app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	return deployed
 }
@@ -41,22 +35,11 @@ func TestManagedOwnedAppRuntimeDoesNotConsumeBillingOrBlockScale(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("BYO Runtime Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "BYO Runtime Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "tenant-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create managed-owned runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appResources := model.DefaultManagedAppResources()
 	app := deployBillingTestApp(t, s, tenant.ID, project.ID, "demo", model.AppSpec{
@@ -72,9 +55,7 @@ func TestManagedOwnedAppRuntimeDoesNotConsumeBillingOrBlockScale(t *testing.T) {
 	})
 
 	summary, err := s.GetTenantBillingSummary(tenant.ID)
-	if err != nil {
-		t.Fatalf("get billing summary: %v", err)
-	}
+	mustNoErr(t, err)
 	if summary.ManagedCommitted != (model.BillingResourceSpec{}) {
 		t.Fatalf("expected managed-owned deployment to stay outside billing, got %+v", summary.ManagedCommitted)
 	}
@@ -98,22 +79,11 @@ func TestManagedOwnedBackingServiceDoesNotConsumeManagedBilling(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Mixed Runtime Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Mixed Runtime Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "tenant-db-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create managed-owned runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appResources := model.DefaultManagedAppResources()
 	deployBillingTestApp(t, s, tenant.ID, project.ID, "internal-app", model.AppSpec{
@@ -129,9 +99,7 @@ func TestManagedOwnedBackingServiceDoesNotConsumeManagedBilling(t *testing.T) {
 	})
 
 	summary, err := s.GetTenantBillingSummary(tenant.ID)
-	if err != nil {
-		t.Fatalf("get billing summary: %v", err)
-	}
+	mustNoErr(t, err)
 
 	want := model.BillingResourceSpecFromResourceSpec(appResources)
 	if summary.ManagedCommitted != want {
@@ -143,22 +111,11 @@ func TestManagedSharedBackingServiceStillCountsWhenAppRunsOnManagedOwned(t *test
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Mixed Service Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Mixed Service Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "tenant-app-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create managed-owned runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.DefaultManagedPostgresBillingResources()); err != nil {
 		t.Fatalf("raise billing cap: %v", err)
 	}
@@ -175,9 +132,7 @@ func TestManagedSharedBackingServiceStillCountsWhenAppRunsOnManagedOwned(t *test
 	})
 
 	summary, err := s.GetTenantBillingSummary(tenant.ID)
-	if err != nil {
-		t.Fatalf("get billing summary: %v", err)
-	}
+	mustNoErr(t, err)
 
 	want := model.DefaultManagedPostgresBillingResources()
 	if summary.ManagedCommitted != want {

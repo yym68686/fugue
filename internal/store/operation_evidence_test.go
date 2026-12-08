@@ -32,26 +32,13 @@ func TestOperationStartedTimelineDoesNotBackdateLaterProgress(t *testing.T) {
 func setupOperationEvidenceStore(t *testing.T) (*Store, model.Tenant, model.Project, model.App, model.Operation) {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Evidence Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "ops", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Evidence Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "ops", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{Image: "ghcr.io/example/api", Replicas: 1})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	spec := app.Spec
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	return s, tenant, project, app, op
 }
 
@@ -77,9 +64,7 @@ func TestOperationEvidenceStoreRecordsListsTimelinePayloadLimitAndMetrics(t *tes
 			"log_tail": strings.Repeat("x", maxOperationEvidencePayloadBytes+4096),
 		},
 	})
-	if err != nil {
-		t.Fatalf("record evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if first.Payload["payload_truncated"] != true {
 		t.Fatalf("expected oversized payload to be marked truncated, got %#v", first.Payload)
 	}
@@ -95,9 +80,7 @@ func TestOperationEvidenceStoreRecordsListsTimelinePayloadLimitAndMetrics(t *tes
 		Summary:         "captured deployment snapshot",
 		RedactionStatus: model.OperationEvidenceRedactionRedacted,
 	})
-	if err != nil {
-		t.Fatalf("record snapshot evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	third, err := s.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        tenant.ID,
 		ProjectID:       project.ID,
@@ -110,29 +93,21 @@ func TestOperationEvidenceStoreRecordsListsTimelinePayloadLimitAndMetrics(t *tes
 		Summary:         "container exited",
 		RedactionStatus: model.OperationEvidenceRedactionNone,
 	})
-	if err != nil {
-		t.Fatalf("record container evidence: %v", err)
-	}
+	mustNoErr(t, err)
 
 	listed, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Limit: 1})
-	if err != nil {
-		t.Fatalf("list evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 1 || listed[0].ID != third.ID {
 		t.Fatalf("expected limit to return newest evidence %s, got %+v", third.ID, listed)
 	}
 	logsOnly, err := s.ListOperationEvidence(model.OperationEvidenceFilter{TenantID: tenant.ID, OperationID: op.ID, Types: []string{model.OperationEvidenceTypeRolloutPreviousLogs}})
-	if err != nil {
-		t.Fatalf("list logs evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(logsOnly) != 1 || logsOnly[0].ID != first.ID {
 		t.Fatalf("expected logs evidence, got %+v", logsOnly)
 	}
 
 	timeline, err := s.ListOperationTimeline(tenant.ID, false, op.ID, false)
-	if err != nil {
-		t.Fatalf("list timeline: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(timeline) < 3 || timeline[0].Type != model.OperationEvidenceTypeOperationCreated {
 		t.Fatalf("expected operation-created timeline plus evidence, got %+v", timeline)
 	}
@@ -140,17 +115,13 @@ func TestOperationEvidenceStoreRecordsListsTimelinePayloadLimitAndMetrics(t *tes
 		t.Fatalf("expected payload omitted from timeline when includePayload=false: %+v", timeline)
 	}
 	timeline, err = s.ListOperationTimeline(tenant.ID, false, op.ID, true)
-	if err != nil {
-		t.Fatalf("list timeline with payload: %v", err)
-	}
+	mustNoErr(t, err)
 	if !timelineHasPayload(timeline) {
 		t.Fatalf("expected payload in timeline when includePayload=true: %+v", timeline)
 	}
 
 	records, captures, rollouts, err := s.CountOperationEvidenceMetricGroups()
-	if err != nil {
-		t.Fatalf("count evidence metrics: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(records) == 0 || len(captures) == 0 || len(rollouts) == 0 {
 		t.Fatalf("expected evidence metric counts, records=%+v captures=%+v rollouts=%+v", records, captures, rollouts)
 	}
@@ -172,9 +143,7 @@ func TestReleaseAttemptStoreRecordsTimelineAndMetrics(t *testing.T) {
 		Status:            model.ReleaseAttemptStatusImporting,
 		Confidence:        model.OperationEvidenceConfidenceEvidenceBacked,
 	})
-	if err != nil {
-		t.Fatalf("create release attempt: %v", err)
-	}
+	mustNoErr(t, err)
 	step, err := s.RecordReleaseStep(model.ReleaseStep{
 		TenantID:         tenant.ID,
 		ReleaseAttemptID: attempt.ID,
@@ -183,9 +152,7 @@ func TestReleaseAttemptStoreRecordsTimelineAndMetrics(t *testing.T) {
 		Status:           model.ReleaseStepStatusRunning,
 		Summary:          "image import running",
 	})
-	if err != nil {
-		t.Fatalf("record release step: %v", err)
-	}
+	mustNoErr(t, err)
 	found, ok, err := s.FindReleaseAttemptForOperation(op.ID)
 	if err != nil || !ok {
 		t.Fatalf("find release attempt found=%v err=%v", ok, err)
@@ -194,16 +161,12 @@ func TestReleaseAttemptStoreRecordsTimelineAndMetrics(t *testing.T) {
 		t.Fatalf("expected attempt %s, got %+v", attempt.ID, found)
 	}
 	timeline, err := s.ListReleaseTimeline(tenant.ID, false, attempt.ID)
-	if err != nil {
-		t.Fatalf("list release timeline: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(timeline) != 1 || timeline[0].ID != step.ID {
 		t.Fatalf("expected release step in timeline, got %+v", timeline)
 	}
 	counts, err := s.CountReleaseAttemptMetricGroups()
-	if err != nil {
-		t.Fatalf("count release attempts: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(counts) != 1 || counts[0].TriggerType != model.ReleaseAttemptTriggerImageTrackingManualSync || counts[0].Status != model.ReleaseAttemptStatusImporting || counts[0].Count != 1 {
 		t.Fatalf("unexpected release attempt metrics: %+v", counts)
 	}
@@ -226,9 +189,7 @@ func TestOperationEvidenceRetentionKeepsRecentBoundedHistory(t *testing.T) {
 		CollectedAt: now.Add(-operationEvidenceRetentionWindow - time.Hour),
 		Summary:     "old progress sample",
 	})
-	if err != nil {
-		t.Fatalf("record old evidence: %v", err)
-	}
+	mustNoErr(t, err)
 
 	for i := 0; i < operationEvidenceRetentionLimitPerOperation+5; i++ {
 		if _, err := s.RecordOperationEvidence(model.OperationEvidence{
@@ -252,9 +213,7 @@ func TestOperationEvidenceRetentionKeepsRecentBoundedHistory(t *testing.T) {
 		OperationID: op.ID,
 		Limit:       maxOperationEvidenceLimit,
 	})
-	if err != nil {
-		t.Fatalf("list evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != operationEvidenceRetentionLimitPerOperation {
 		t.Fatalf("expected %d retained evidence records, got %d", operationEvidenceRetentionLimitPerOperation, len(listed))
 	}
@@ -286,9 +245,7 @@ func TestReleaseEvidenceResearchCountsEnvPatchTrackingSyncAndMigrationSignals(t 
 		Confidence:        model.OperationEvidenceConfidenceEvidenceBacked,
 		StartedAt:         now,
 	})
-	if err != nil {
-		t.Fatalf("create env patch attempt: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = s.CreateReleaseAttempt(model.ReleaseAttempt{
 		TenantID:          tenant.ID,
 		ProjectID:         project.ID,
@@ -302,9 +259,7 @@ func TestReleaseEvidenceResearchCountsEnvPatchTrackingSyncAndMigrationSignals(t 
 		Confidence:        model.OperationEvidenceConfidenceEvidenceBacked,
 		StartedAt:         envAttempt.StartedAt.Add(5 * time.Minute),
 	})
-	if err != nil {
-		t.Fatalf("create tracking sync attempt: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:    tenant.ID,
 		ProjectID:   project.ID,
@@ -324,9 +279,7 @@ func TestReleaseEvidenceResearchCountsEnvPatchTrackingSyncAndMigrationSignals(t 
 	}
 
 	releaseResearch, migrationCounts, err := s.CountReleaseEvidenceResearchGroups()
-	if err != nil {
-		t.Fatalf("count release research: %v", err)
-	}
+	mustNoErr(t, err)
 	if releaseResearch.EnvPatchAttempts != 1 || releaseResearch.TrackingSyncAttempts != 1 || releaseResearch.EnvPatchThenTrackingSyncAttempts != 1 {
 		t.Fatalf("unexpected release research summary: %+v", releaseResearch)
 	}

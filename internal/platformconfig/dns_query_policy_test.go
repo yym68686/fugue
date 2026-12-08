@@ -44,8 +44,6 @@ func TestDNSQueryPolicyRequiresExplicitBoundedStrategy(t *testing.T) {
 		valid["ranking_mode"] = mode
 		raw, _ := json.Marshal(valid)
 		var p DNSQueryPolicy
-		if err := json.Unmarshal(raw, &p); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &p))
 	}
 }

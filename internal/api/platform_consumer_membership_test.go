@@ -25,21 +25,15 @@ func TestConsumerMembershipRetainsSilentEdgesAndBlocksPartialConvergence(t *test
 		}
 	}
 	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "membership-release", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Generation: "generation", ScopeKey: "global", Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: nodes}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = state.CreatePlatformExpectedConsumerSet(set); err != nil {
 		t.Fatal(err)
 	}
 	claims := platformcontrol.PlatformComponentIdentityClaims{Version: "v1", CredentialID: "credential", TokenID: "token", IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(), Component: "edge-worker", NodeID: "edge-current", ScopeKey: "global", ArtifactKinds: []string{set.ArtifactKind}}
 	heartbeat, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{Sequence: 1, GenerationSequence: 1, FencingToken: 1, IssuedAt: now, Nonce: strings.Repeat("a", 32), ProtocolVersion: "v1", SchemaVersion: "v1", ActualGeneration: "generation", LKGGeneration: "lkg", ApplyStatus: "applied", ProbeStatus: "passed"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = state.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
 		t.Fatal(err)
 	}

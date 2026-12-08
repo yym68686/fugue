@@ -31,9 +31,7 @@ func TestDiscoverySummaryPreservesStaticSemanticsAndExcludesPrivateRoutes(t *tes
 		{Hostname: "owned.example.test", UpstreamURL: "http://overridden:8080", Enabled: true, AppID: "synthetic-app", TenantID: "synthetic-tenant"},
 	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "summary", Routes: routes}, Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	declared := []model.PlatformRoute{{Hostname: "platform.example.test"}, {Hostname: "disabled.example.test"}, {Hostname: "owned.example.test"}}
 	result, err := discoveryPlatformRouteSummary(compiled.RouteArtifact, declared)
 	if err != nil || len(result) != 2 {
@@ -48,9 +46,7 @@ func TestDiscoverySummaryPreservesStaticSemanticsAndExcludesPrivateRoutes(t *tes
 	weighted := routes[0]
 	weighted.Upstreams = []platformconfig.UpstreamIntent{{UpstreamURL: "http://first:8080", Weight: 60}, {UpstreamURL: "http://second:8080", Weight: 40}}
 	compiled, err = platformconfig.Compile(platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "weighted", Routes: []platformconfig.RouteIntent{weighted}}, Policy: platformconfig.PolicySnapshot{Scope: "global", Generation: "policy"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := discoveryPlatformRouteSummary(compiled.RouteArtifact, declared); err == nil {
 		t.Fatal("weighted route collapsed to arbitrary origin")
 	}

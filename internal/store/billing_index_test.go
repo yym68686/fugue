@@ -22,9 +22,7 @@ func TestTenantBillingSummaryUsesIndexedRelationships(t *testing.T) {
 		},
 		ReferenceMonthlyPriceMicroCents: 400 * microCentsPerCent,
 	})
-	if err != nil {
-		t.Fatalf("normalize public offer: %v", err)
-	}
+	mustNoErr(t, err)
 
 	publicRuntime := model.Runtime{
 		ID:          "runtime_public",

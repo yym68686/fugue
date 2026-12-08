@@ -35,9 +35,7 @@ func checkDNSChildValidationView(t testing.TB, content map[string]any) {
 		return
 	}
 	subset, err := marshalDNSChildValidationFields(content, full, native)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var old, next dnsChildValidationView
 	a, b := json.Unmarshal(full, &old), json.Unmarshal(subset, &next)
 	if dnsChildViewError(a) != dnsChildViewError(b) || !reflect.DeepEqual(old, next) {
@@ -74,9 +72,7 @@ func TestDNSChildValidationFieldsMatchFullEncoding(t *testing.T) {
 	for _, content := range []map[string]any{p.Parent.Content, p.Route.Content, p.TLS.Content} {
 		checkDNSChildValidationView(t, content)
 	}
-	if err := ValidateCellRoutePublication(p); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidateCellRoutePublication(p))
 	p.Route.Content["padding"] = "changed without updating full SHA"
 	if ValidateCellRoutePublication(p) == nil {
 		t.Fatal("subset decoding bypassed full actual content digest")

@@ -110,10 +110,7 @@ func TestAppFilesystemFailsClosedWithoutIsolationCapability(t *testing.T) {
 			if strings.Contains(response.Body.String(), "private-request-content") {
 				t.Fatal("filesystem response disclosed request file content")
 			}
-			lookup := performJSONRequest(t, server, http.MethodGet, "/v1/audit-events?request_id="+url.QueryEscape(requestID), apiKey, nil)
-			if lookup.Code != http.StatusOK {
-				t.Fatalf("audit lookup failed: %d %s", lookup.Code, lookup.Body.String())
-			}
+			lookup := mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?request_id="+url.QueryEscape(requestID), apiKey, nil, http.StatusOK)
 			var result struct {
 				Events []model.AuditEvent `json:"audit_events"`
 			}
@@ -160,10 +157,7 @@ func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 	}
 	server.filesystemExecRunner = runner
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/tree?path=/workspace", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/tree?path=/workspace", apiKey, nil, http.StatusOK)
 
 	var treeResponse struct {
 		Pod     string               `json:"pod"`
@@ -187,10 +181,7 @@ func TestAppFilesystemTreeAndReadUseWorkspaceSidecar(t *testing.T) {
 		t.Fatalf("unexpected second tree entry: %+v", treeResponse.Entries[1])
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusOK)
 
 	var fileResponse struct {
 		Pod      string `json:"pod"`
@@ -240,10 +231,7 @@ func TestAppFilesystemAllowsWorkspaceOnManagedSharedRuntime(t *testing.T) {
 	}
 	server.filesystemExecRunner = runner
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusOK)
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected 1 filesystem exec call, got %d", len(runner.calls))
 	}
@@ -281,9 +269,7 @@ func TestAppFilesystemWriteDirectoryAndDelete(t *testing.T) {
 		"mode":          0o640,
 		"mkdir_parents": true,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var writeResponse struct {
 		Path string `json:"path"`
@@ -302,14 +288,9 @@ func TestAppFilesystemWriteDirectoryAndDelete(t *testing.T) {
 		"parents": true,
 		"mode":    0o755,
 	})
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusCreated)
 
-	recorder = performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/filesystem?path=/workspace/assets&recursive=true", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/filesystem?path=/workspace/assets&recursive=true", apiKey, nil, http.StatusOK)
 
 	if len(runner.calls) != 3 {
 		t.Fatalf("expected 3 filesystem exec calls, got %d", len(runner.calls))
@@ -345,10 +326,7 @@ func TestAppFilesystemMutationAuditLookupAndFailure(t *testing.T) {
 		if !validAuditRequestID(id) {
 			t.Fatal("response did not include a valid audit request ID")
 		}
-		result := performJSONRequest(t, server, http.MethodGet, "/v1/audit-events?request_id="+url.QueryEscape(id), apiKey, nil)
-		if result.Code != http.StatusOK {
-			t.Fatalf("audit lookup failed: %d %s", result.Code, result.Body.String())
-		}
+		result := mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?request_id="+url.QueryEscape(id), apiKey, nil, http.StatusOK)
 		if strings.Contains(result.Body.String(), body["content"]) || strings.Contains(result.Body.String(), apiKey) {
 			t.Fatal("sensitive content written to audit")
 		}
@@ -396,10 +374,7 @@ func TestAppFilesystemMutationAuditLookupAndFailure(t *testing.T) {
 	}
 	server.filesystemAuditAppend = nil
 	runner.outputs = [][]byte{[]byte("1\t644\t1700000000")}
-	response = performJSONRequest(t, server, http.MethodPut, endpoint, apiKey, body)
-	if response.Code != http.StatusOK {
-		t.Fatalf("write response: %d %s", response.Code, response.Body.String())
-	}
+	response = mustJSONRequest(t, server, http.MethodPut, endpoint, apiKey, body, http.StatusOK)
 	if events := lookup(response); len(events) != 2 || events[0].Metadata["outcome"] != "succeeded" || events[1].Metadata["outcome"] != "pending" {
 		t.Fatalf("missing correlated audit events: %+v", events)
 	}
@@ -425,10 +400,7 @@ func TestAppFilesystemUsesAppContainerOutsideWorkspace(t *testing.T) {
 	}
 	server.filesystemExecRunner = runner
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/etc/passwd", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/etc/passwd", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Content       string `json:"content"`
@@ -449,9 +421,7 @@ func TestAppFilesystemUsesAppContainerOutsideWorkspace(t *testing.T) {
 		t.Fatalf("expected 1 filesystem exec call, got %d", len(runner.calls))
 	}
 	_, appContainerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 	if runner.calls[0].container != appContainerName {
 		t.Fatalf("expected app container %q, got %q", appContainerName, runner.calls[0].container)
 	}
@@ -477,10 +447,7 @@ func TestAppFilesystemSupportsAppsWithoutPersistentWorkspace(t *testing.T) {
 	}
 	server.filesystemExecRunner = runner
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/tree", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/tree", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Path          string               `json:"path"`
@@ -501,9 +468,7 @@ func TestAppFilesystemSupportsAppsWithoutPersistentWorkspace(t *testing.T) {
 		t.Fatalf("expected 1 filesystem exec call, got %d", len(runner.calls))
 	}
 	_, appContainerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 	if runner.calls[0].container != appContainerName {
 		t.Fatalf("expected app container %q, got %q", appContainerName, runner.calls[0].container)
 	}
@@ -525,10 +490,7 @@ func TestAppFilesystemRejectsReservedWorkspaceMetadata(t *testing.T) {
 	runner := &fakeFilesystemExecRunner{}
 	server.filesystemExecRunner = runner
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/.fugue-workspace-state/token", apiKey, nil)
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/.fugue-workspace-state/token", apiKey, nil, http.StatusBadRequest)
 	if len(runner.calls) != 0 {
 		t.Fatalf("expected no filesystem exec calls, got %d", len(runner.calls))
 	}
@@ -551,10 +513,7 @@ func TestAppFilesystemExecUnavailableReturnsServiceUnavailable(t *testing.T) {
 		errs: []error{errKubeFilesystemExecUnavailable},
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil)
-	if recorder.Code != http.StatusServiceUnavailable {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusServiceUnavailable, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusServiceUnavailable)
 
 	var response struct {
 		Error string `json:"error"`
@@ -600,10 +559,7 @@ func TestAppFilesystemPrefersReadyFilesystemContainer(t *testing.T) {
 	}
 	server.filesystemExecRunner = runner
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusOK)
 	if len(runner.calls) != 1 {
 		t.Fatalf("expected 1 filesystem exec call, got %d", len(runner.calls))
 	}
@@ -632,10 +588,7 @@ func TestAppFilesystemReturnsConflictWhenFilesystemContainerIsNotReady(t *testin
 	}
 	server.filesystemExecRunner = &fakeFilesystemExecRunner{}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil)
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusConflict, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/workspace/file.txt", apiKey, nil, http.StatusConflict)
 
 	var response struct {
 		Error string `json:"error"`
@@ -693,13 +646,9 @@ func TestFilesystemMutationTransportDoesNotFollowRedirect(t *testing.T) {
 	}))
 	defer server.Close()
 	dest, err := url.Parse(server.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stream, err := newKubeFilesystemExecExecutor(&rest.Config{Host: server.URL}, dest, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := stream.StreamWithContext(t.Context(), remotecommand.StreamOptions{}); err == nil {
 		t.Fatal("redirect must not be accepted")
 	}
@@ -734,9 +683,7 @@ func TestRunAppFilesystemCommandRetriesTransientErrors(t *testing.T) {
 		"-lc",
 		"echo ok",
 	)
-	if err != nil {
-		t.Fatalf("expected filesystem command to succeed, got %v", err)
-	}
+	mustNoErr(t, err)
 	if string(out) != "ok" {
 		t.Fatalf("expected output ok, got %q", string(out))
 	}
@@ -801,10 +748,7 @@ func TestAppFilesystemReadsPersistentStorageFileMountViaSidecar(t *testing.T) {
 	}
 	server.filesystemExecRunner = runner
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/home/api.yaml", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/filesystem/file?path=/home/api.yaml", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Path          string `json:"path"`
@@ -836,21 +780,10 @@ func TestCreateAppRejectsDirectSharedPersistentStorage(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Filesystem Direct Shared Persistent Storage Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Filesystem Direct Shared Persistent Storage Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -880,26 +813,12 @@ func setupAppFilesystemPersistentStorageTestServer(t *testing.T) (*store.Store, 
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Filesystem Persistent Storage Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Filesystem Persistent Storage Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -915,9 +834,7 @@ func setupAppFilesystemPersistentStorageTestServer(t *testing.T) (*store.Store, 
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create persistent storage app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, apiKey, app
@@ -927,29 +844,15 @@ func setupAppFilesystemTestServerForRuntime(t *testing.T, withWorkspace bool, ru
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Filesystem Test Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Filesystem Test Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	if strings.TrimSpace(runtimeID) == "" {
 		runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil)
-		if err != nil {
-			t.Fatalf("create runtime: %v", err)
-		}
+		mustNoErr(t, err)
 		runtimeID = runtimeObj.ID
 	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 	spec := model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -960,9 +863,7 @@ func setupAppFilesystemTestServerForRuntime(t *testing.T, withWorkspace bool, ru
 		spec.Workspace = &model.AppWorkspaceSpec{}
 	}
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", spec)
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, apiKey, app

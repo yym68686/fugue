@@ -17,9 +17,7 @@ import (
 func installHostedDNSWorkerFunctions(t *testing.T, api *Store) {
 	t.Helper()
 	script, err := os.ReadFile("../schemamigrate/hosted_dns_flatten_worker.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := api.db.ExecContext(t.Context(), string(script)); err != nil {
 		t.Fatalf("install hosted DNS capability: %v", err)
 	}
@@ -31,9 +29,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 	api := newHostedDNSTestStore(t)
 	installHostedDNSWorkerFunctions(t, api)
 	dsn, err := url.Parse(api.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	roleName := "dns_refresh_" + dsn.Path[1:]
 	role := pgx.Identifier{roleName}.Sanitize()
 	if _, err := api.db.ExecContext(ctx, "CREATE ROLE "+role+" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD 'disposable-testing-only'"); err != nil {
@@ -52,9 +48,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 	}
 	dsn.User = url.UserPassword(roleName, "disposable-testing-only")
 	restricted, err := openPostgresDatabase(dsn.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer restricted.Close()
 	for _, query := range []string{
 		"SELECT id FROM public.fugue_dns_records LIMIT 1",
@@ -81,9 +75,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 			family = 6
 		}
 		answer, err := json.Marshal([]string{raw})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var allowed bool
 		if err := api.db.QueryRowContext(ctx, "SELECT fugue_hosted_dns_maintenance.public_answers_v1($1::jsonb,$2)", string(answer), family).Scan(&allowed); err != nil || allowed != expected {
 			t.Fatalf("SQL address boundary disagrees with resolver for %q: allowed=%t expected=%t err=%v", raw, allowed, expected, err)
@@ -98,9 +90,7 @@ func TestHostedDNSWorkerUsesBoundedDatabaseRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker, err := hosteddns.OpenPostgresWorker(ctx, dsn.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer worker.Close()
 	if more, err := worker.Reconcile(ctx); err != nil || more {
 		t.Fatalf("standby advanced the cursor: more=%t err=%v", more, err)
@@ -165,17 +155,13 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 	// A second Pod may be Ready before the first has drained. Hold the
 	// same session lock as an old in-flight pass, then disconnect it.
 	old, err := restricted.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer old.Close()
 	if _, err := old.ExecContext(ctx, `SELECT pg_advisory_lock(hashtextextended('hosted-dns-flatten/v1/run',0))`); err != nil {
 		t.Fatal(err)
 	}
 	replacement, err := hosteddns.OpenPostgresWorker(ctx, dsn.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer replacement.Close()
 	if more, err := replacement.Reconcile(ctx); err != nil || more {
 		t.Fatalf("replacement did not defer to the old pass: more=%t err=%v", more, err)
@@ -188,9 +174,7 @@ EXECUTE FUNCTION hosted_dns_test_reject_checkpoint();
 	// Closing a pooled Conn alone would return the locked session to its
 	// pool. Terminate the simulated old process's connection explicitly.
 	var oldPID int
-	if err := old.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&oldPID); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, old.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&oldPID))
 	var terminated bool
 	if err := api.db.QueryRowContext(ctx, "SELECT pg_terminate_backend($1, 2000)", oldPID).Scan(&terminated); err != nil || !terminated {
 		t.Fatalf("could not terminate fixture's old DNS session: terminated=%t err=%v", terminated, err)

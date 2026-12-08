@@ -39,13 +39,9 @@ func TestValidatePlatformCandidateIndexIsDeterministicAndRejectsEmpty(t *testing
 		Intent: platformconfig.PlatformIntent{Generation: "candidate", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", PathPrefix: "/api", UpstreamURL: "http://origin.example.test:8080", Enabled: true}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	first, err := validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	second, err := validatePlatformCandidateIndex(compiled.RouteArtifact, "edge-group-test")
 	if err != nil || first != second {
 		t.Fatalf("non-deterministic index: %s %s %v", first, second, err)
@@ -168,17 +164,11 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		request.Policy.DNSReadiness = &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 120, MaxConcurrency: 2, MaxProbes: 16}
 		request.Policy.EdgeSelectionConstraints = []platformconfig.EdgeSelectionConstraint{{TenantID: "tenant", Hostname: route.Hostname, AllowedPoolIDs: []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 2, FactMaxAgeSeconds: 60}}
 		compiledRoutes, err := platformconfig.ResolveRouteOrigins(request.Intent.Routes, request.RuntimeSnapshot, request.Policy)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		compiledRoutes, err = platformconfig.ApplyRoutePolicyConstraints(compiledRoutes, request.Policy, request.RuntimeSnapshot.CapturedAt)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		digest, err := platformconfig.DNSPlacementInputDigest(request.Intent.DNS[0], compiledRoutes, request.Policy)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		captured := *request.RuntimeSnapshot.CapturedAt
 		request.RuntimeSnapshot.DNSPlacements = []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: captured, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{
 			{EdgeID: "edge-a", EdgeGroupID: "edge-group-test", ServingGeneration: "serving", ObservedAt: captured, ValidUntil: captured.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.8.8"}},
@@ -192,51 +182,35 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		request.Policy.TrafficConstraints = []platformconfig.TrafficPolicyConstraint{{ID: "traffic-a", AppID: "app-a", TenantID: "tenant-a", Mode: "single", StableReleaseID: "release-a", StableWeight: 100}}
 		request.RuntimeSnapshot.Releases = []platformconfig.ReleaseObservation{{ID: "release-a", AppID: "app-a", TenantID: "tenant-a", ObservedAt: *request.RuntimeSnapshot.CapturedAt, Status: model.EdgeRouteStatusActive, UpstreamURL: route.UpstreamURL}}
 		old, err := platformconfig.Compile(request)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var previous []platformconfig.CompiledRoute
 		raw, _ := json.Marshal(old.RouteArtifact.Content["routes"])
-		if err := json.Unmarshal(raw, &previous); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &previous))
 		digest, err := platformconfig.TrafficPartitionInputDigest(request.Intent, request.Policy, route.TenantID, route.AppID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		request.RuntimeSnapshot.RetainedTrafficPartitions = []platformconfig.RetainedTrafficPartition{{AppID: route.AppID, TenantID: route.TenantID, InputDigest: digest, Source: model.PlatformPublicationPrecondition{ArtifactID: "parent-old", ContentHash: "sha256:" + strings.Repeat("a", 64), ReleaseID: "full-old", FencingToken: 1}, RouteArtifactID: "routes-old", RouteArtifactDigest: "sha256:" + strings.Repeat("b", 64), ObservedAt: *request.RuntimeSnapshot.CapturedAt, ExpiresAt: request.RuntimeSnapshot.CapturedAt.Add(time.Hour), Routes: previous}}
 		request.RuntimeSnapshot.Releases[0].Status = model.EdgeRouteStatusUnavailable
 	}
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a := compiled.RouteArtifact
 	a.ID, a.ScopeKey, a.Status, a.GenerationSequence = "route-candidate", "global", model.PlatformArtifactStatusValidated, 1
 	a.ContentHash, err = platformconfig.Digest(a.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = platformsafety.SignPlatformArtifact(a, keyring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	assignment := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "route-set", ArtifactReleaseID: "release-1", ReleaseSetID: "release-set-1", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: "global", Revision: 1, ExpectedGeneration: a.Generation, ContentHash: a.ContentHash, GenerationSequence: 1, FencingToken: 1, ReleaseChannel: "shadow"}
 	original := edgePlatformCandidate{Artifact: a, Assignment: assignment, Release: model.PlatformArtifactRelease{ID: "release-1", ArtifactID: "release-set-1", ArtifactKind: model.PlatformArtifactKindReleaseSet, Generation: a.Metadata["release_set_generation"], ScopeKey: "global", ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1}}
 	parent := platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{a.ID, "dns-candidate", "tls-candidate"}, time.Now().UTC())
 	parent.ID, parent.ScopeKey, parent.Status, parent.GenerationSequence = "release-set-1", "global", model.PlatformArtifactStatusValidated, 1
 	parent.ContentHash, _ = platformconfig.Digest(parent.Content)
 	parent, err = platformsafety.SignPlatformArtifact(parent, keyring)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var candidate edgePlatformCandidate
 	reset := func() {
 		raw, _ := json.Marshal(original)
 		candidate = edgePlatformCandidate{}
-		if err := json.Unmarshal(raw, &candidate); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &candidate))
 	}
 	reset()
 	reports := 0
@@ -303,13 +277,9 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	dir := t.TempDir()
 	tokenFile := filepath.Join(dir, "token")
 	cache := filepath.Join(dir, "routes.json")
-	if err := os.WriteFile(tokenFile, []byte("pod-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte("pod-token"), 0600))
 	servingBytes := []byte("existing-serving-cache")
-	if err := os.WriteFile(cache, servingBytes, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(cache, servingBytes, 0600))
 	create := func() *Service {
 		s := NewService(config.EdgeConfig{APIURL: server.URL, EdgeID: "edge-node", EdgeGroupID: "edge-group-test", CachePath: cache, BundleSigningKey: "synthetic-platform-key", BundleSigningKeyID: "signer"}, log.New(io.Discard, "", 0))
 		s.PlatformTokenFile = tokenFile
@@ -319,9 +289,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	s := create()
 	if scenario == "unassigned member" || scenario == "serving unavailable" {
 		projection, err := routeartifact.ProjectRelease(parent, a, assignment, original.Release, keyring)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		bundle, _ := s.Bundle()
 		bundle.TrafficRelease = projection.TrafficRelease
 		bundle.TrafficRelease.ReleaseChannel = model.PlatformArtifactReleaseChannelFull
@@ -348,9 +316,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	}
 	servingIndex := s.currentRouteIndex()
 	ctx := context.Background()
-	if err := s.SyncPlatformShadowOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
 	if s.Status().PlatformCandidate.State != "shadow_verified" {
 		t.Fatal(s.Status().PlatformCandidate)
 	}
@@ -359,9 +325,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	}
 	staged, _ := os.ReadFile(cache + ".platform-shadow.json")
 	var persisted edgePlatformCandidate
-	if err := json.Unmarshal(staged, &persisted); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(staged, &persisted))
 	gotContent, _ := json.Marshal(persisted.Artifact.Content)
 	wantContent, _ := json.Marshal(candidate.Artifact.Content)
 	if !bytes.Equal(gotContent, wantContent) {
@@ -374,13 +338,9 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		t.Helper()
 		var err error
 		candidate.Artifact.ContentHash, err = platformconfig.Digest(candidate.Artifact.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		candidate.Artifact, err = platformsafety.SignPlatformArtifact(candidate.Artifact, keyring)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		assignment.ContentHash = candidate.Artifact.ContentHash
 		candidate.Assignment = assignment
 	}
@@ -455,9 +415,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	first := lastSequence
 	s = create()
 	servingIndex = s.currentRouteIndex()
-	if err := s.SyncPlatformShadowOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
 	if lastSequence <= first || reports != 3 {
 		t.Fatal("restart replayed cursor")
 	}
@@ -472,12 +430,8 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 		t.Fatal("unknown activation authorized reporting")
 	}
 	_, err = edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: "edge-group-test", ExpectedSlot: "b", TargetSlot: "b", Reason: "platform shadow activation test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SyncPlatformShadowOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.SyncPlatformShadowOnce(ctx))
 	if reports != 3 {
 		t.Fatal("inactive worker reported")
 	}
@@ -495,9 +449,7 @@ func testEdgePlatformShadowPreservesServingAndChecksBindings(t *testing.T, scena
 	}
 	onDownload = nil
 	s.RouteBundleSource = RouteBundleSourceConfig{}
-	if err := os.WriteFile(cache+".platform-shadow.json", []byte("corrupt"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(cache+".platform-shadow.json", []byte("corrupt"), 0600))
 	if err := s.SyncPlatformShadowOnce(ctx); err == nil {
 		t.Fatal("corrupt cursor reset")
 	}

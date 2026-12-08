@@ -51,13 +51,9 @@ func testPromotedTerminalReleaseRetirement(t *testing.T, terminalStatus string) 
 				previous.RetentionUntil = &future
 			}
 			previous, err = s.Store.UpdateAppRelease(previous)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			policy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
 			switch scenario {
 			case "busy":
@@ -90,9 +86,7 @@ func testPromotedTerminalReleaseRetirement(t *testing.T, terminalStatus string) 
 				t.Fatal(err)
 			}
 			got, err := s.Store.GetAppRelease(app.TenantID, true, previous.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "idle" {
 				if got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4 {
 					t.Fatalf("promoted revision from %s operation was not retired: status=%s deletes=%d observations=%d", terminalStatus, got.Status, fixture.deleteCalls, fixture.proxyCalls)

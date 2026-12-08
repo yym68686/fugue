@@ -14,9 +14,7 @@ import (
 func TestInventoryServingEpochRejectsUnboundOrMutatedObservations(t *testing.T) {
 	now, group := time.Now().UTC().Truncate(time.Second), "cell-provenance-test"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	storeInventoryEpoch(t, store, group, "node-a", strings.Repeat("a", 40), 7, 2, now)
 	snapshot := storeInventoryEpoch(t, store, group, "node-b", strings.Repeat("b", 40), 7, 2, now)
 	for name, change := range map[string]func(*GroupInventorySnapshot){
@@ -61,9 +59,7 @@ func TestInventoryMissingPersistedEpochWaitsForFreshProducersAndPreservesLKG(t *
 	ctx, now, group := context.Background(), time.Now().UTC().Truncate(time.Second), "cell-upgrade-test"
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	codeA, codeB := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	storeInventoryEpoch(t, store, group, "node-a", codeA, 7, 2, now)
 	storeInventoryEpoch(t, store, group, "node-b", codeB, 7, 2, now)
@@ -94,9 +90,7 @@ func TestInventoryMissingPersistedEpochWaitsForFreshProducersAndPreservesLKG(t *
 		t.Fatal(err)
 	}
 	store, err = OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal("old state no longer opens", err)
-	}
+	mustNoErr(t, err)
 	compiler.Inventory, compiler.Ledger, publisher.Store = store, store, store
 	for reports := 0; reports < 2; reports++ {
 		if reports == 1 {
@@ -145,13 +139,9 @@ func storeInventoryEpoch(t *testing.T, store *PersistentGroupStore, group, node,
 	h.Inventory.Instances[0].FaultDomainID, h.Inventory.Instances[0].EdgePoolID = h.FaultDomainID, h.EdgePoolID
 	id := GroupInventoryProducerIdentity{CredentialID: "credential-" + node, TokenID: "token-" + node, NodeID: node, GroupID: group}
 	stored, err := store.StoreGroupInventoryProducerHeartbeat(ctx, id, h, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot, err := store.ReadGroupInventory(ctx, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if groupInventorySemanticDigest(stored) != groupInventorySemanticDigest(snapshot) {
 		t.Fatal("heartbeat receipt and compiler disagree about authenticated inventory")
 	}
@@ -162,9 +152,7 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 	ctx, now, group := context.Background(), time.Now().UTC().Truncate(time.Second), "cell-epoch-test"
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	codeA, codeB := strings.Repeat("a", 40), strings.Repeat("b", 40)
 	storeInventoryEpoch(t, store, group, "node-a", codeA, 7, 2, now)
 	snapshot := storeInventoryEpoch(t, store, group, "node-b", codeB, 7, 2, now)
@@ -196,13 +184,9 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 		}
 	}
 	restarted, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot, err = restarted.ReadGroupInventory(ctx, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if view, err := validateGroupInventory(group, snapshot, false, now.Add(2*time.Second)); err != nil || len(view.servingEdgeIDs) != 2 || groupInventorySemanticDigest(snapshot) != digest {
 		t.Fatal("restart lost authenticated original epochs", view, err)
 	}
@@ -216,9 +200,7 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 	}
 	raw, _ := json.Marshal(snapshot)
 	var network GroupInventorySnapshot
-	if err := json.Unmarshal(raw, &network); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &network))
 	if _, err := validateGroupInventory(group, network, false, now.Add(2*time.Second)); err == nil {
 		t.Fatal("network copy supplied mixed-code quorum without local provenance")
 	}
@@ -235,9 +217,7 @@ func TestInventoryServingEpochCountsMixedCodeWithoutHeartbeatOrderChurn(t *testi
 func TestInventoryServingEpochRejectsOtherMembersOriginalFence(t *testing.T) {
 	now, group := time.Now().UTC().Truncate(time.Second), "cell-fence-test"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	code := strings.Repeat("a", 40)
 	storeInventoryEpoch(t, store, group, "node-a", code, 7, 2, now)
 	snapshot := storeInventoryEpoch(t, store, group, "node-b", code, 8, 2, now.Add(time.Second))

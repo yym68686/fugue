@@ -27,9 +27,7 @@ func boundedContentTestStore(t testing.TB) *Store {
 		t.Fatal("requires disposable loopback database")
 	}
 	db, err := openPostgresDatabase(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { db.Close() })
 	if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS fugue_platform_artifact_contents(content_hash TEXT PRIMARY KEY,content_json JSONB NOT NULL,size_bytes BIGINT NOT NULL,created_at TIMESTAMPTZ NOT NULL,updated_at TIMESTAMPTZ NOT NULL);CREATE TABLE IF NOT EXISTS fugue_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`); err != nil {
 		t.Fatal(err)
@@ -38,9 +36,7 @@ func boundedContentTestStore(t testing.TB) *Store {
 		t.Fatal(err)
 	}
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated, schemamigrate.MigrateCompilerInputArchive} {
-		if err := migrate(t.Context(), dsn); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, migrate(t.Context(), dsn))
 	}
 	s := &Store{databaseURL: dsn, db: db, dbReady: true}
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
@@ -55,21 +51,15 @@ func chunkedInputFixture(t testing.TB) (platformconfig.RuntimeSnapshot, string) 
 		s.Origins = append(s.Origins, platformconfig.OriginObservation{Ref: fmt.Sprintf("origin-%d", i), RuntimeID: strings.Repeat("nested-evidence-", 22000)})
 	}
 	d, err := platformconfig.RuntimeSnapshotDigest(s)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s, d
 }
 func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testing.T) {
 	s := boundedContentTestStore(t)
 	snapshot, digest := chunkedInputFixture(t)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	got, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	actual, _ := platformconfig.RuntimeSnapshotDigest(got)
 	if actual != digest {
 		t.Fatal("digest changed")
@@ -79,9 +69,7 @@ func TestChunkedCompilerInputPostgresCompatibilityCorruptionAndRollback(t *testi
 		t.Fatal("reader with writers disabled cannot read new format", err)
 	}
 	content, err := legacyReader.GetPlatformArtifactContent(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	actual, err = platformconfig.RuntimeSnapshotContentDigest(content.Content)
 	if err != nil || actual != digest {
 		t.Fatal("legacy API shape changed", err)
@@ -181,9 +169,7 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 		}
 		return ObservationPages{Metadata: []byte(`{"cursor":"page2"}`), Pages: map[string][]byte{"a": []byte("page-a"), "b": []byte("page-b")}}, nil
 	}, legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	read, _, err := checkpoint.Read(t.Context(), digest)
 	if err != nil || string(read.Metadata) != `{"cursor":"page2"}` {
 		t.Fatal(err)
@@ -216,9 +202,7 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 		p.Pages["a"] = []byte("changed")
 		return p, nil
 	}, legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var unchanged string
 	s.db.QueryRow(`SELECT xmin::text FROM fugue_observation_checkpoint_entries WHERE checkpoint_key=$1 AND entry_key='b'`, observationCheckpointKey(key)).Scan(&unchanged)
 	if before != unchanged {
@@ -234,9 +218,7 @@ func TestObservationPagesPostgresAtomicCursorAndReplicaLock(t *testing.T) {
 		p.Pages["empty"] = nil
 		return p, nil
 	}, legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	read, _, err = checkpoint.Read(t.Context(), digest)
 	_, deletedPresent := read.Pages["b"]
 	empty, emptyPresent := read.Pages["empty"]
@@ -264,9 +246,7 @@ func TestChunkedCompilerInputDistinctConcurrentWriters(t *testing.T) {
 	}
 	close(start)
 	for i := 0; i < 2; i++ {
-		if err := <-results; err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, <-results)
 	}
 	for _, digest := range []string{ad, bd} {
 		if _, err := s.GetPlatformCompilerInput(digest); err != nil {

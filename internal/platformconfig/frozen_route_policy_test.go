@@ -117,9 +117,7 @@ func TestFrozenRoutePolicyOwnsSnapshotAndRejectsMixedPolicy(t *testing.T) {
 func TestFrozenRoutePolicySnapshotsCustomJSONOnce(t *testing.T) {
 	artifact, policy := frozenRouteFixture()
 	raw, err := json.Marshal(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	project := NewFrozenPolicyRouteProjector(json.RawMessage(raw))
 	for i := range raw {
 		raw[i] = ' '
@@ -150,9 +148,7 @@ func TestOrdinaryRouteProjectionPreservesPolicyLookupAfterRouteEncoding(t *testi
 		t.Run(mode, func(t *testing.T) {
 			artifact, policy := frozenRouteFixture()
 			raw, err := json.Marshal(artifact.Content["routes"])
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			invalid := policy
 			invalid.CanaryWeights = []int{101}
 			if mode == "replace" {
@@ -172,9 +168,7 @@ func TestOrdinaryRouteProjectionPreservesPolicyLookupAfterRouteEncoding(t *testi
 func TestFrozenRoutePolicyRejectsPolicyAddedDuringRouteEncoding(t *testing.T) {
 	artifact, policy := frozenRouteFixture()
 	raw, err := json.Marshal(artifact.Content["routes"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	artifact.Content["routes"] = policyChangingRouteJSON{content: artifact.Content, policy: policy, raw: raw}
 	if _, err := NewFrozenPolicyRouteProjector(policy)(artifact); err == nil {
 		t.Fatal("custom route encoder introduced a second policy")

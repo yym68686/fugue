@@ -110,9 +110,7 @@ func TestRetainedReleaseSecretsSurvivePruning(t *testing.T) {
 			st, app, _, _ := newSafeRolloutTestState(t)
 			release, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status,
 				DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			name := runtime.RuntimeAppResourceNameWithOptions(app, runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)})
 			// Include each Kubernetes Secret reference form, including old file
 			// chunks and SSH configuration which are absent from today's App.
@@ -169,17 +167,13 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 			}
 			release, err := st.CreateAppRelease(model.AppRelease{ID: "revision", TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating,
 				RuntimeID: app.Spec.RuntimeID, ResolvedImageRef: app.Spec.Image, SpecSnapshot: cloneControllerAppSpec(&app.Spec)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			revision := safeRolloutCandidateRevision(release.ID)
 			options := runtime.RenderOptions{Revision: revision}
 			release.DeploymentName = runtime.RuntimeAppResourceNameWithOptions(app, options)
 			release.ServiceName = runtime.RuntimeAppServiceNameWithOptions(app, options)
 			release, err = st.UpdateAppRelease(release)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var dep map[string]any
 			for _, obj := range (runtime.Renderer{}).BuildManagedAppRevisionChildObjects(app, runtime.SchedulingConstraints{}, nil, nil, revision) {
 				if obj["kind"] == "Deployment" {
@@ -192,9 +186,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 				release, err = st.BindAppReleaseWorkload(context.Background(), release, model.AppReleaseWorkload{OperationID: op.ID, Namespace: runtime.NamespaceForTenant(app.TenantID),
 					DeploymentName: release.DeploymentName, DeploymentUID: "revision-uid", DeploymentGeneration: 1, ServiceName: release.ServiceName, ServiceUID: "service-uid",
 					ReleaseKey: objectStringMapValue(meta["annotations"])[runtime.FugueAnnotationReleaseKey], RuntimeID: release.RuntimeID, ImageRef: release.ResolvedImageRef})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			name := release.DeploymentName
 			release.Role, release.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing
@@ -232,9 +224,7 @@ func TestReleaseFileSecretRecoveryUsesImmutableBinding(t *testing.T) {
 			} else {
 				release, err = st.UpdateAppRelease(release)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			cluster := &releaseSecretTestCluster{deployments: map[string]map[string]any{name: dep}, secrets: map[string]map[string]any{}, conflict: scenario == "create_conflict"}
 			expected := runtime.BuildAppFilesSecretObjects(app, name)
 			if scenario == "existing" || scenario == "retired_existing" {

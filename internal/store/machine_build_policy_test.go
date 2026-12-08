@@ -26,34 +26,21 @@ func testMachineSharedPoolPreservesDisabledBuilds(t *testing.T, address string) 
 	t.Helper()
 
 	s := New(address)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	if s.db != nil {
 		defer s.db.Close()
 	}
-	tenant, err := s.CreateTenant(model.NewID("tenant"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, model.NewID("tenant"))
 	_, secret, err := s.CreateNodeKey(tenant.ID, "worker")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	labels := map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue}
 	clusterNode := strings.ReplaceAll(model.NewID("worker"), "_", "-")
 	_, runtime, err := s.BootstrapClusterNode(secret, clusterNode, "https://worker.example.test", labels, clusterNode, clusterNode)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	runtime, err = s.SetRuntimePoolMode(runtime.ID, model.RuntimePoolModeInternalShared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	machine, err := s.GetMachineByClusterNodeName(runtime.ClusterNodeName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy := machine.Policy
 	policy.AllowBuilds = false
 	if _, err := s.SetMachinePolicyByClusterNodeName(runtime.ClusterNodeName, policy); err != nil {
@@ -68,16 +55,12 @@ func testMachineSharedPoolPreservesDisabledBuilds(t *testing.T, address string) 
 		t.Fatal(err)
 	}
 	reopened := New(address)
-	if err := reopened.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, reopened.Init())
 	if reopened.db != nil {
 		defer reopened.db.Close()
 	}
 	machine, err = reopened.GetMachineByClusterNodeName(runtime.ClusterNodeName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if machine.Policy.AllowBuilds || !machine.Policy.AllowAppRuntime || !machine.Policy.AllowSharedPool || machine.RuntimeID != runtime.ID || machine.TenantID != tenant.ID {
 		t.Fatalf("shared runtime overwrote build isolation or ownership: %+v", machine)
 	}

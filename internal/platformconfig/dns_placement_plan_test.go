@@ -23,9 +23,7 @@ func TestDNSConsumerPlacementCompilesNewRouteWithoutServingAndReplays(t *testing
 	r := consumerPlacementFixture()
 	r.Intent.Routes[0].UpstreamURL = "http://new-origin:8080"
 	first, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	before, _ := json.Marshal(r)
 	if len(flattenedRecords(t, first)) != 1 || len(compiledQueryViews(t, first)) != 1 {
 		t.Fatal("candidate not complete")

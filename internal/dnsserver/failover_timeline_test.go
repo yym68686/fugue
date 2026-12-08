@@ -28,13 +28,9 @@ func TestDNSFailoverTimelineBoundsLastPrimaryAnswerByOriginalProofExpiry(t *test
 	retained := retainValidDNSReadinessFacts(&plan, &policy, initial, failed, failedAt)
 	answerAt := func(at time.Time) []dns.RR {
 		materialized, err := materializeDNSQueries(view, &plan, &policy, retained, at)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		answers, err := executeDNSQueryRecord(materialized[0], dnsGeoHint{}, at)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return answers
 	}
 	lastPrimary := answerAt(failedAt)

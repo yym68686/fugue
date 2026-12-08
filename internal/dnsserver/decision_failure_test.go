@@ -91,9 +91,7 @@ func TestDNSFailureReceiptDiskBoundAndRestartRotation(t *testing.T) {
 	if len(receipts) != 4 || !receipts[0].ObservedAt.Equal(now.Add(3*time.Second)) {
 		t.Fatal("restart overwrote recent evidence instead of oldest")
 	}
-	if err := os.WriteFile(filepath.Join(restarted.directory, "00.json"), []byte("corrupt"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(restarted.directory, "00.json"), []byte("corrupt"), 0600))
 	restarted.recover()
 	if restarted.recoveryErrors.Load() != 1 || len(*restarted.records.Load()) != 3 {
 		t.Fatal("corrupt evidence accepted")

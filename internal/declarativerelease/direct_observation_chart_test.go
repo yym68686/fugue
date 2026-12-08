@@ -45,9 +45,7 @@ func TestDirectObservationChart(t *testing.T) {
 		})
 	}
 	out, err := render(fixture...)
-	if err != nil {
-		t.Fatalf("%s: %v", out, err)
-	}
+	mustNoErr(t, err)
 	var config struct {
 		Jobs []struct {
 			Name        string           `yaml:"job_name"`
@@ -95,9 +93,7 @@ func TestDirectObservationChart(t *testing.T) {
 		}
 		switch object.Kind {
 		case "ConfigMap":
-			if err := yaml.Unmarshal([]byte(object.Data["prometheus.yml"]), &config); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, yaml.Unmarshal([]byte(object.Data["prometheus.yml"]), &config))
 		case "Deployment":
 			pod := object.Spec.Template.Spec
 			if object.Spec.Replicas != 1 || len(pod.Containers) != 1 || pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken {
@@ -151,9 +147,7 @@ func TestDirectObservationChart(t *testing.T) {
 	}
 	worker, err := render(append(append([]string(nil), fixture...), "--set", "relay.kubeletOnly=true,relay.kubeletMetrics=true",
 		"--set-string", "relay.node=test-worker,relay.kubeletNodeUID=00000000-0000-0000-0000-000000000002")...)
-	if err != nil {
-		t.Fatalf("render kubelet-only release: %v: %s", err, worker)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{"--kubelet-only", "fugue-kubernetes-nodes-direct-canary", "fugue-kubernetes-cadvisor-direct-canary", "body_size_limit: 16MB", "sample_limit: 36000", `kubernetes.io/hostname: "test-worker"`} {
 		if !bytes.Contains(worker, []byte(want)) {
 			t.Errorf("kubelet-only release not restricted to the worker: missing %s", want)
@@ -166,9 +160,7 @@ func TestDirectObservationChart(t *testing.T) {
 	}
 	out, err = render(append(append([]string(nil), fixture...), "--set", "relay.kubeletMetrics=true",
 		"--set-string", "relay.kubeletNodeUID=00000000-0000-0000-0000-000000000001")...)
-	if err != nil {
-		t.Fatalf("%s: %v", out, err)
-	}
+	mustNoErr(t, err)
 	docs := yaml.NewDecoder(bytes.NewReader(out))
 	seen := make(map[string]int)
 	for {
@@ -214,9 +206,7 @@ func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
 	const release = "../../deploy/releases/direct-observation/"
 	out, err := exec.CommandContext(t.Context(), helm, "template", "fugue", "../../deploy/helm/fugue-direct-observation",
 		"--namespace", "fugue-system", "-f", release+"values.json").CombinedOutput()
-	if err != nil {
-		t.Fatalf("render: %v: %s", err, out)
-	}
+	mustNoErr(t, err)
 	var rendered []map[string]any
 	d := yaml.NewDecoder(bytes.NewReader(out))
 	for {
@@ -241,29 +231,17 @@ func TestProductionDirectObservationManifestMatchesChart(t *testing.T) {
 		return a.key() < b.key()
 	})
 	manifest, err := os.Open(release + "resources.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer manifest.Close()
 	set, err := DecodeResourceSet(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want, err := json.Marshal(rendered)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := json.Marshal(set.Items)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var a, b []any
-	if err := json.Unmarshal(want, &a); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(got, &b); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(want, &a))
+	mustNoErr(t, json.Unmarshal(got, &b))
 	if !reflect.DeepEqual(a, b) {
 		t.Fatal("the immutable production input no longer matches the chart")
 	}

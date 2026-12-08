@@ -32,30 +32,20 @@ func TestCompilerDNSRecordsSurviveServingWireContract(t *testing.T) {
 	records := make([]model.EdgeDNSRecord, 0, len(cases))
 	for _, c := range cases {
 		name := c.name + "." + zone
-		if err := platformconfig.ValidateDNSIntents([]platformconfig.DNSIntent{{Hostname: name, Type: c.kind, Values: []string{c.value}, TTL: 60}}); err != nil {
-			t.Fatalf("compiler rejected %s: %v", c.kind, err)
-		}
+		mustNoErr(t, platformconfig.ValidateDNSIntents([]platformconfig.DNSIntent{{Hostname: name, Type: c.kind, Values: []string{c.value}, TTL: 60}}))
 		records = append(records, model.EdgeDNSRecord{Name: name, Type: c.kind, Values: []string{c.value}, TTL: 60})
 	}
 	s := NewService(config.DNSConfig{Zone: zone, TTL: 60, CachePath: filepath.Join(t.TempDir(), "cache.json"), BundleSigningKey: key, BundleSigningKeyID: "test", MaxStale: time.Hour}, log.New(io.Discard, "", 0))
 	bundle := bundleauth.SignEdgeDNSBundle(model.EdgeDNSBundle{Version: "wire-1", Generation: "wire-1", Zone: zone, GeneratedAt: time.Now(), Records: records}, key, "test", time.Hour)
-	if err := s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: bundle, CachedAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.LoadCache(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: bundle, CachedAt: time.Now()}))
+	mustNoErr(t, s.LoadCache())
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			reply := dnsQuery(t, s, c.name+"."+zone+".", dns.StringToType[c.kind])
 			raw, err := reply.Pack()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			wire := new(dns.Msg)
-			if err := wire.Unpack(raw); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, wire.Unpack(raw))
 			if wire.Rcode != dns.RcodeSuccess || !wire.Authoritative || len(wire.Answer) != 1 {
 				t.Fatalf("compiler-approved record lost by executor: %s", wire)
 			}
@@ -68,9 +58,7 @@ func TestCompilerDNSRecordsSurviveServingWireContract(t *testing.T) {
 				}
 			} else {
 				want, err := dns.NewRR(c.name + "." + zone + ". 60 IN " + c.kind + " " + c.value)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if wire.Answer[0].String() != want.String() {
 					t.Fatalf("wire value changed: got %s want %s", wire.Answer[0], want)
 				}

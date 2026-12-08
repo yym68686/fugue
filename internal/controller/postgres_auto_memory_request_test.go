@@ -110,9 +110,7 @@ func TestManagedPostgresAutoMemoryFencesIdentityAndEnvelope(t *testing.T) {
 	actor := managedPostgresMemoryActor(f.snapshot, 1024)
 	target := cloneKubeResourceRequirements(f.snapshot.Observation.DesiredResources)
 	target.Requests["memory"] = "768Mi"
-	if err := validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, target); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, target))
 	for _, mutate := range []func(*managedPostgresResizeSnapshot){
 		func(s *managedPostgresResizeSnapshot) { s.Cluster.Spec.Instances = 2 },
 		func(s *managedPostgresResizeSnapshot) { s.Cluster.Metadata.UID = "replacement" },
@@ -142,12 +140,8 @@ func TestManagedPostgresAutoMemoryFencesIdentityAndEnvelope(t *testing.T) {
 		}
 	}
 	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := validateManagedPostgresAutomaticMemoryTarget(actor, final, target); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, validateManagedPostgresAutomaticMemoryTarget(actor, final, target))
 	if f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount || final.Observation.ContainerStartedAt != f.initialStartedAt {
 		t.Fatal("memory resize changed Pod/process identity")
 	}
@@ -162,13 +156,9 @@ func TestManagedPostgresAutoMemoryPreservesUnlimitedCPU(t *testing.T) {
 	actor := managedPostgresMemoryActor(f.snapshot, 1024)
 	target := cloneKubeResourceRequirements(f.snapshot.Observation.DesiredResources)
 	target.Requests["memory"] = "768Mi"
-	if err := validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, target); err != nil {
-		t.Fatalf("unchanged absent CPU limits must remain unlimited: %v", err)
-	}
+	mustNoErr(t, validateManagedPostgresAutomaticMemoryTarget(actor, f.snapshot, target))
 	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, MemoryRequestDownscaleEnabled: true}, time.Second, time.Millisecond, f.hooks())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, set := final.Observation.DesiredResources.Limits["cpu"]; set {
 		t.Fatal("memory resize synthesized a CPU limit")
 	}
@@ -201,15 +191,11 @@ func TestManagedPostgresAutoMemoryRecoveryWaitsWithoutRepatch(t *testing.T) {
 		o.ObservedGeneration = o.Generation
 		return o
 	}())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	hooks := f.hooks()
 	hooks.AcceptedBaseline = &baseline
 	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, RecoveryEnabled: true, MemoryRequestUpscaleEnabled: true}, time.Second, time.Millisecond, hooks)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if f.patchCalls != 0 || f.waitCalls == 0 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount {
 		t.Fatal("recovery replayed resize or changed process identity")
 	}
@@ -222,9 +208,7 @@ func TestManagedPostgresAutoMemoryRecoveryFencesAcceptedIdentity(t *testing.T) {
 			target := cloneKubeResourceRequirements(f.snapshot.Observation.DesiredResources)
 			target.Requests["memory"] = "1280Mi"
 			baseline, err := captureManagedPostgresResizeInvariantBaseline(f.snapshot.Observation.Namespace, f.snapshot.Cluster.Metadata.Name, f.snapshot.Cluster, f.snapshot.Observation)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			f.snapshot.Observation.DesiredResources = cloneKubeResourceRequirements(target)
 			f.snapshot.Observation.Conditions = []managedPostgresResizeCondition{{Type: "PodResizePending", Status: "True", Reason: "Deferred"}}
 			hooks := f.hooks()
@@ -263,19 +247,11 @@ func TestManagedPostgresResizeAcceptedBaseline(t *testing.T) {
 	}
 	// Round-trip through generic JSON exactly as the evidence store does.
 	encoded, err := json.Marshal(evidence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(encoded, &evidence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, json.Unmarshal(encoded, &evidence))
 	baseline, err := managedPostgresResizeAcceptedBaseline(evidence)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := validateManagedPostgresResizeInvariantDuringResize(baseline, f.snapshot.Cluster, o); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, validateManagedPostgresResizeInvariantDuringResize(baseline, f.snapshot.Cluster, o))
 	delete(evidence.Payload, "pod_generation")
 	if _, err := managedPostgresResizeAcceptedBaseline(evidence); err == nil {
 		t.Fatal("incomplete evidence accepted")
@@ -310,9 +286,7 @@ func TestManagedPostgresAutoMemoryNodePressure(t *testing.T) {
 		t.Fatal("pressure guard did not distinguish downscale from upscale")
 	}
 	node.Status.Conditions[1].Status = "False"
-	if err := validateManagedPostgresAutoMemoryNode(node, true, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateManagedPostgresAutoMemoryNode(node, true, true))
 	node.Status.Conditions = node.Status.Conditions[:1]
 	if validateManagedPostgresAutoMemoryNode(node, true, true) == nil {
 		t.Fatal("unknown pressure admitted")
@@ -332,24 +306,13 @@ func TestManagedPostgresAutoMemoryInitFloorNeverMutates(t *testing.T) {
 
 func TestReconcileManagedPostgresAutoMemoryQueuesIndependentlyOfAppMode(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("memory policy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "database", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "memory policy")
+	project := mustCreateProject(t, st, tenant.ID, "database", "")
 	if _, err := st.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20}); err != nil {
 		t.Fatal(err)
 	}
 	app, err := st.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeDisabled}, Postgres: &model.AppPostgresSpec{Database: "app", User: "app", Password: "test", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1024, CPULimitMilliCores: 200, MemoryLimitMebibytes: 1536}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	service := app.BackingServices[0]
 	original := model.CloneAppPostgresSpec(service.Spec.Postgres)
 	f := newManagedPostgresResizeExecutorFixture(t)
@@ -368,9 +331,7 @@ func TestReconcileManagedPostgresAutoMemoryQueuesIndependentlyOfAppMode(t *testi
 		samples[i].TargetKind = managedPostgresCPUUsageSampleKind
 		samples[i].TargetID = service.ID
 	}
-	if err := st.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, st.RecordResourceUsageSamples(samples, time.Time{}))
 	reads := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads++

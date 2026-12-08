@@ -135,9 +135,7 @@ func TestStrictDistributedResolveImportedManagedImageRefUsesBuilderEvidenceWitho
 		imageRef,
 		true,
 	)
-	if err != nil {
-		t.Fatalf("resolve imported managed image ref: %v", err)
-	}
+	mustNoErr(t, err)
 	if managedRef != imageRef || runtimeRef != imageRef {
 		t.Fatalf("expected builder evidence image ref, got managed=%q runtime=%q", managedRef, runtimeRef)
 	}
@@ -156,13 +154,9 @@ func resolveManagedImageDigestRefStub(digests map[string]string) func(context.Co
 func mustRewriteImportedDigestRef(t *testing.T, imageRef, pushBase, pullBase, digest string) string {
 	t.Helper()
 	digestRef, err := sourceimport.DigestReferenceFromImageRef(imageRef, digest)
-	if err != nil {
-		t.Fatalf("digest reference from image ref: %v", err)
-	}
+	mustNoErr(t, err)
 	runtimeImageRef, err := rewriteImportedImageRef(digestRef, pushBase, pullBase)
-	if err != nil {
-		t.Fatalf("rewrite imported image ref: %v", err)
-	}
+	mustNoErr(t, err)
 	return runtimeImageRef
 }
 
@@ -170,18 +164,9 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -194,9 +179,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 		BaseDomain: "example.com",
 		PublicURL:  "https://demo.example.com",
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -209,9 +192,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	const managedImageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	expectedRuntimeImageRef := mustRewriteImportedDigestRef(
 		t,
@@ -232,9 +213,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 		resolveManagedImageDigestRef: resolveManagedImageDigestRefStub(map[string]string{"registry.push.example/fugue-apps/demo:image-abc123": managedImageDigest}),
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq == nil {
 		t.Fatal("expected importer to receive docker image request")
 	}
@@ -243,9 +222,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 	}
 
 	ops, err := stateStore.ListOperations(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -275,9 +252,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSource(t *testing.T) {
 	}
 
 	completedImport, err := stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get completed import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if completedImport.DesiredSpec == nil {
 		t.Fatal("expected completed import operation to persist desired spec")
 	}
@@ -290,22 +265,11 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -317,9 +281,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -328,9 +290,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: "nginx:1.27",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -343,16 +303,12 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	const managedImageRef = "registry.push.example/fugue-apps/demo:image-abc123"
 	const destinationImageRef = "203.0.113.10:5000/fugue-apps/demo:image-abc123"
 	expectedRuntimeImageRef, err := rewriteImportedImageRef(managedImageRef, "registry.push.example", "registry.pull.example")
-	if err != nil {
-		t.Fatalf("rewrite imported image ref: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		dockerImageOutput: &sourceimport.GitHubSourceImportOutput{
@@ -386,9 +342,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq == nil {
 		t.Fatal("expected importer to receive docker image request")
 	}
@@ -397,9 +351,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -422,9 +374,7 @@ func TestExecuteManagedImportOperationImportsDockerImageSourceThroughRuntimeCach
 		RuntimeID: updater.RuntimeID,
 		Status:    model.ImageLocationStatusPresent,
 	})
-	if err != nil {
-		t.Fatalf("list image locations: %v", err)
-	}
+	mustNoErr(t, err)
 	wantRefs := map[string]bool{
 		managedImageRef:         false,
 		expectedRuntimeImageRef: false,
@@ -459,22 +409,11 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -486,9 +425,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	const managedImageRef = "registry.push.example/fugue-apps/runtime:upload-abc123"
 	const runtimeImageRef = "registry.pull.example/fugue-apps/runtime:upload-abc123"
@@ -512,9 +449,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: runtimeImageRef,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -527,9 +462,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{}
 	svc := &Service{
@@ -553,17 +486,13 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationForDockerImageSo
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq != nil {
 		t.Fatalf("expected managed image location reuse to skip docker importer, got request %+v", importer.dockerImageReq)
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -588,22 +517,11 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	sourceUpdater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -615,9 +533,7 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll source node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	targetUpdater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-2",
@@ -629,9 +545,7 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll target node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	const imageRef = "registry.fugue.internal:5000/fugue-apps/runtime:git-abc123"
 	const imageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -665,9 +579,7 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: imageRef,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -680,9 +592,7 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{}
 	svc := &Service{
@@ -702,17 +612,13 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq != nil {
 		t.Fatalf("expected distributed image location reuse to skip docker importer, got request %+v", importer.dockerImageReq)
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -734,9 +640,7 @@ func TestExecuteManagedImportOperationReusesDistributedImageLocationWithoutBuild
 		RuntimeID: sourceUpdater.RuntimeID,
 		Status:    model.ImageLocationStatusPresent,
 	})
-	if err != nil {
-		t.Fatalf("list reused image locations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(locations) == 0 {
 		t.Fatal("expected reused source cache location to be recorded for imported app")
 	}
@@ -746,18 +650,9 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	const managedImageRef = "registry.push.example/fugue-apps/runtime:git-abc123"
 	const runtimeImageRef = "registry.pull.example/fugue-apps/runtime:git-abc123"
@@ -781,9 +676,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: runtimeImageRef,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -796,9 +689,7 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{}
 	svc := &Service{
@@ -823,17 +714,13 @@ func TestExecuteManagedImportOperationReusesManagedImageLocationWithoutResolvedT
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq != nil {
 		t.Fatalf("expected managed image location reuse to skip docker importer, got request %+v", importer.dockerImageReq)
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -858,22 +745,11 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -885,9 +761,7 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -898,9 +772,7 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -913,9 +785,7 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	const managedImageRef = "registry.push.example/fugue-apps/demo:git-abc123"
 	importer := &recordingImporter{
@@ -952,9 +822,7 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.githubReq == nil {
 		t.Fatal("expected importer to receive github request")
 	}
@@ -968,9 +836,7 @@ func TestExecuteManagedImportOperationImportsGitHubSourceThroughRuntimeCache(t *
 		RuntimeID: updater.RuntimeID,
 		Status:    model.ImageLocationStatusPresent,
 	})
-	if err != nil {
-		t.Fatalf("list image locations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(locations) == 0 {
 		t.Fatal("expected target image location records")
 	}
@@ -985,22 +851,11 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -1012,13 +867,9 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -1033,9 +884,7 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 		DockerfilePath:   "Dockerfile",
 		BuildContextDir:  ".",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -1048,9 +897,7 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	managedImageRef := "registry.push.example/fugue-apps/demo:upload-" + upload.SHA256[:12]
 	importer := &recordingImporter{
@@ -1090,9 +937,7 @@ func TestExecuteManagedImportOperationImportsUploadSourceThroughRuntimeCache(t *
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.uploadReq == nil {
 		t.Fatal("expected importer to receive upload request")
 	}
@@ -1105,22 +950,11 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -1132,9 +966,7 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.SetRuntimePoolMode(updater.RuntimeID, model.RuntimePoolModeInternalShared); err != nil {
 		t.Fatalf("set runtime pool mode: %v", err)
 	}
@@ -1154,9 +986,7 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: "nginx:1.27",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -1169,9 +999,7 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	nodeName := updater.ClusterNodeName
 	kubeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1201,9 +1029,7 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 	const managedImageRef = "registry.push.example/fugue-apps/demo:image-abc123"
 	const destinationImageRef = "203.0.113.20:5000/fugue-apps/demo:image-abc123"
 	expectedRuntimeImageRef, err := rewriteImportedImageRef(managedImageRef, "registry.push.example", "registry.pull.example")
-	if err != nil {
-		t.Fatalf("rewrite imported image ref: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		dockerImageOutput: &sourceimport.GitHubSourceImportOutput{
@@ -1245,9 +1071,7 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq == nil {
 		t.Fatal("expected importer to receive docker image request")
 	}
@@ -1256,9 +1080,7 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -1281,9 +1103,7 @@ func TestExecuteManagedImportOperationResolvesManagedSharedPersistentImageImport
 		RuntimeID: updater.RuntimeID,
 		Status:    model.ImageLocationStatusPresent,
 	})
-	if err != nil {
-		t.Fatalf("list image locations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(locations) == 0 {
 		t.Fatal("expected image locations on selected shared node cache")
 	}
@@ -1316,18 +1136,9 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	const originalRuntimeImageRef = "registry.pull.example/fugue-apps/template-runtime@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
@@ -1337,9 +1148,7 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: originalRuntimeImageRef,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -1352,9 +1161,7 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	const managedImageDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	expectedRuntimeImageRef := mustRewriteImportedDigestRef(
@@ -1376,9 +1183,7 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 		resolveManagedImageDigestRef: resolveManagedImageDigestRefStub(map[string]string{"registry.push.example/fugue-apps/demo:image-abc123": managedImageDigest}),
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.dockerImageReq == nil {
 		t.Fatal("expected importer to receive docker image request")
 	}
@@ -1387,9 +1192,7 @@ func TestExecuteManagedImportOperationUsesPushBaseForPullBaseDockerImageSource(t
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -1414,18 +1217,9 @@ func TestExecuteManagedImportOperationRefreshesExistingRestartToken(t *testing.T
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:        "registry.pull.example/fugue-apps/demo:git-abc123",
@@ -1438,9 +1232,7 @@ func TestExecuteManagedImportOperationRefreshesExistingRestartToken(t *testing.T
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -1453,9 +1245,7 @@ func TestExecuteManagedImportOperationRefreshesExistingRestartToken(t *testing.T
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{}
 	svc := &Service{
@@ -1467,14 +1257,10 @@ func TestExecuteManagedImportOperationRefreshesExistingRestartToken(t *testing.T
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -1496,23 +1282,12 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	expectedManagedImageRef := "registry.push.example/fugue-apps/demo:upload-" + upload.SHA256[:12]
 	expectedRuntimeImageRef := mustRewriteImportedDigestRef(
 		t,
@@ -1535,9 +1310,7 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 		DockerfilePath:   "Dockerfile",
 		BuildContextDir:  ".",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -1550,9 +1323,7 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
@@ -1586,17 +1357,13 @@ func TestExecuteManagedImportOperationRecoversUploadManagedImageRefFromImportRes
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.uploadReq == nil {
 		t.Fatal("expected importer to receive upload request")
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -1627,23 +1394,12 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	expectedManagedImageRef := "registry.push.example/fugue-apps/demo:upload-" + upload.SHA256[:12]
 	expectedRuntimeImageRef := mustRewriteImportedDigestRef(
 		t,
@@ -1675,9 +1431,7 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 		ComposeService:   "gateway",
 		ComposeDependsOn: []string{"runtime"},
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	overrideSource := model.AppSource{
@@ -1703,9 +1457,7 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 		DesiredSource:       &overrideSource,
 		DesiredOriginSource: model.AppOriginSource(app),
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
@@ -1743,14 +1495,10 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -1798,9 +1546,7 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 	}
 
 	completedImport, err := stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get completed import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if completedImport.DesiredSource == nil || completedImport.DesiredSource.Type != model.AppSourceTypeUpload {
 		t.Fatalf("expected import operation to retain upload source history, got %+v", completedImport.DesiredSource)
 	}
@@ -1812,9 +1558,7 @@ func TestExecuteManagedImportOperationPreservesGitHubSourceAfterUploadOverride(t
 		t.Fatalf("complete deploy operation: %v", err)
 	}
 	persistedApp, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after deploy: %v", err)
-	}
+	mustNoErr(t, err)
 	if persistedApp.Source == nil {
 		t.Fatal("expected app source after deploy")
 	}
@@ -1848,23 +1592,12 @@ func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -1879,9 +1612,7 @@ func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.
 		DockerfilePath:   "Dockerfile",
 		BuildContextDir:  ".",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -1894,9 +1625,7 @@ func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importerErr := errors.New("select builder placement: no eligible builder nodes for profile heavy")
 	importer := &recordingImporter{uploadErr: importerErr}
@@ -1919,9 +1648,7 @@ func TestExecuteManagedImportOperationPropagatesUploadImporterErrors(t *testing.
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
 			t.Fatalf("did not expect deploy op when upload import fails, got %+v", candidate)
@@ -1933,23 +1660,12 @@ func TestExecuteManagedImportOperationFailsWhenUploadBuildLacksBuilderEvidence(t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	expectedManagedImageRef := "registry.push.example/fugue-apps/demo:upload-" + upload.SHA256[:12]
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
@@ -1965,9 +1681,7 @@ func TestExecuteManagedImportOperationFailsWhenUploadBuildLacksBuilderEvidence(t
 		DockerfilePath:   "Dockerfile",
 		BuildContextDir:  ".",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -1980,9 +1694,7 @@ func TestExecuteManagedImportOperationFailsWhenUploadBuildLacksBuilderEvidence(t
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
@@ -2026,18 +1738,9 @@ func TestExecuteManagedImportOperationFailsWhenDirectManagedImageStaysMissing(t 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -2046,9 +1749,7 @@ func TestExecuteManagedImportOperationFailsWhenDirectManagedImageStaysMissing(t 
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: "nginx:1.27",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -2061,9 +1762,7 @@ func TestExecuteManagedImportOperationFailsWhenDirectManagedImageStaysMissing(t 
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	inspectCalls := 0
 	svc := &Service{
@@ -2095,9 +1794,7 @@ func TestExecuteManagedImportOperationFailsWhenDirectManagedImageStaysMissing(t 
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
 			t.Fatalf("expected no deploy operation after missing direct image, got %+v", candidate)
@@ -2109,23 +1806,12 @@ func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("archive-bytes"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -2140,9 +1826,7 @@ func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(
 		DockerfilePath:   "Dockerfile",
 		BuildContextDir:  ".",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -2155,9 +1839,7 @@ func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		uploadOutput: &sourceimport.GitHubSourceImportOutput{
@@ -2198,9 +1880,7 @@ func TestExecuteManagedImportOperationFailsWhenUploadImportOmitsManagedImageRef(
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
 			t.Fatalf("expected no deploy operation after inferred image confirmation failure, got %+v", candidate)
@@ -2212,18 +1892,9 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -2233,9 +1904,7 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 		RepoURL:    "https://github.com/example/demo",
 		RepoBranch: "main",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -2248,9 +1917,7 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := newControlledImporter()
 	svc := &Service{
@@ -2283,9 +1950,7 @@ func TestExecuteManagedImportOperationStopsAfterForceDelete(t *testing.T) {
 	}
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
 			t.Fatalf("expected no deploy operation after force delete, got %+v", candidate)
@@ -2297,18 +1962,9 @@ func TestExecuteManagedImportOperationSyncsBillingImageStorage(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -2317,9 +1973,7 @@ func TestExecuteManagedImportOperationSyncsBillingImageStorage(t *testing.T) {
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: "nginx:1.27",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -2332,9 +1986,7 @@ func TestExecuteManagedImportOperationSyncsBillingImageStorage(t *testing.T) {
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store:                   stateStore,
@@ -2354,16 +2006,12 @@ func TestExecuteManagedImportOperationSyncsBillingImageStorage(t *testing.T) {
 		},
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	deadline := time.After(2 * time.Second)
 	for {
 		summary, err := stateStore.GetTenantBillingSummary(tenant.ID)
-		if err != nil {
-			t.Fatalf("get billing summary: %v", err)
-		}
+		mustNoErr(t, err)
 		if got := summary.ManagedCommitted.StorageGibibytes; got == 1 {
 			break
 		}
@@ -2379,25 +2027,14 @@ func TestExecuteManagedImportOperationPreservesExplicitPortsAndBuildPlacement(t 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	runtimeObj, _, err := stateStore.CreateRuntime("", "internal-cluster-tokyo", model.RuntimeTypeManagedShared, "in-cluster", map[string]string{
 		"region":       "ap-northeast-1",
 		"country_code": "JP",
 	})
-	if err != nil {
-		t.Fatalf("create shared runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Ports:     []int{80, 2525},
@@ -2414,9 +2051,7 @@ func TestExecuteManagedImportOperationPreservesExplicitPortsAndBuildPlacement(t 
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -2429,9 +2064,7 @@ func TestExecuteManagedImportOperationPreservesExplicitPortsAndBuildPlacement(t 
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{}
 	svc := &Service{
@@ -2442,9 +2075,7 @@ func TestExecuteManagedImportOperationPreservesExplicitPortsAndBuildPlacement(t 
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.githubReq == nil {
 		t.Fatal("expected importer to receive github request")
 	}
@@ -2454,9 +2085,7 @@ func TestExecuteManagedImportOperationPreservesExplicitPortsAndBuildPlacement(t 
 		t.Fatalf("expected source build to use the builder pool without app runtime placement selector, got %v", selector)
 	}
 	ops, err := stateStore.ListOperations(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, queued := range ops {
 		if queued.Type == model.OperationTypeDeploy && queued.AppID == app.ID {
 			if queued.DesiredSpec == nil || !reflect.DeepEqual(queued.DesiredSpec.Ports, []int{80, 2525}) {
@@ -2472,13 +2101,7 @@ func TestImportBuilderMemoryCeilingUsesPoolCapInsteadOfTenantQuota(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Builder Budget Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Builder Budget Tenant")
 	if _, err := stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    4_000,
 		MemoryMebibytes:  4 * 1024,
@@ -2504,18 +2127,9 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	if _, err := stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    1000,
 		MemoryMebibytes:  2048,
@@ -2551,9 +2165,7 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create primary app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-web", "", model.AppSpec{
 		Ports:     []int{3000},
@@ -2579,9 +2191,7 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		githubComposeEnv: map[string]string{
@@ -2598,9 +2208,7 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, primaryApp); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, primaryApp))
 	if importer.githubComposeEnvReq == nil {
 		t.Fatal("expected compose env refresh request")
 	}
@@ -2617,9 +2225,7 @@ func TestExecuteManagedImportOperationRefreshesComposeEnvWithoutOverwritingCusto
 	}
 
 	ops, err := stateStore.ListOperations(tenant.ID, false)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -2656,17 +2262,8 @@ func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *t
 	t.Parallel()
 
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := db.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := db.CreateProject(tenant.ID, "site", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, db, "Tenant")
+	project := mustCreateProject(t, db, tenant.ID, "site", "")
 	fixture := githubTopologyApp("site", "Dockerfile", ".", 80)
 	fixture.Source.ComposeService = "frontend"
 	fixture.Source.ComposeDependsOn = []string{"backend"}
@@ -2676,9 +2273,7 @@ func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *t
 		HealthyServices:      []string{"backend"},
 	}
 	app, err := db.CreateImportedApp(tenant.ID, project.ID, fixture.Name, "", fixture.Spec, *fixture.Source, model.AppRoute{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source := *app.Source
 	source.CommitSHA = ""
 	op, err := db.CreateOperation(model.Operation{
@@ -2686,24 +2281,18 @@ func TestExecuteManagedImportOperationPreservesBoundTopologyOnManualRebuild(t *t
 		RequestedByType: model.ActorTypeAPIKey, RequestedByID: "test-key",
 		DesiredSpec: &app.Spec, DesiredSource: &source, DesiredOriginSource: &source,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	importer := &recordingImporter{}
 	svc := &Service{
 		Store: db, Logger: log.New(io.Discard, "", 0), importer: importer,
 		registryPushBase: "registry.push.example", inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 	if importer.githubComposeEnvReq != nil {
 		t.Fatal("manual rebuild should retain the stored dependency bindings")
 	}
 	ops, err := db.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, deploy := range ops {
 		if deploy.Type == model.OperationTypeDeploy {
 			if !reflect.DeepEqual(deploy.DesiredSpec.ComposeRuntime, app.Spec.ComposeRuntime) ||
@@ -2720,18 +2309,9 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Replicas:  1,
@@ -2742,9 +2322,7 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -2757,9 +2335,7 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
@@ -2790,14 +2366,10 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -2815,9 +2387,7 @@ func TestExecuteManagedImportOperationAppliesSuggestedStartupCommandWhenMissing(
 	}
 
 	completedImport, err := stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get completed import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if completedImport.DesiredSpec == nil {
 		t.Fatal("expected completed import operation to persist desired spec")
 	}
@@ -2830,18 +2400,9 @@ func TestExecuteManagedImportOperationDoesNotOverrideExplicitStartupCommand(t *t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Command:   []string{"sh", "-lc", "python -m custom"},
@@ -2853,9 +2414,7 @@ func TestExecuteManagedImportOperationDoesNotOverrideExplicitStartupCommand(t *t
 		RepoBranch:    "main",
 		BuildStrategy: model.AppBuildStrategyBuildpacks,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -2868,9 +2427,7 @@ func TestExecuteManagedImportOperationDoesNotOverrideExplicitStartupCommand(t *t
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
@@ -2900,14 +2457,10 @@ func TestExecuteManagedImportOperationDoesNotOverrideExplicitStartupCommand(t *t
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -2926,18 +2479,9 @@ func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "workers", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "workers", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
 		NetworkMode: model.AppNetworkModeBackground,
@@ -2948,9 +2492,7 @@ func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) 
 		ImageRef:      "ghcr.io/example/worker:latest",
 		BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -2963,9 +2505,7 @@ func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) 
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{}
 	svc := &Service{
@@ -2977,14 +2517,10 @@ func TestExecuteManagedImportOperationKeepsBackgroundAppsPortless(t *testing.T) 
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -3006,18 +2542,9 @@ func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicSer
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "workers", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "workers", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
 		Replicas:  1,
@@ -3026,9 +2553,7 @@ func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicSer
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: "ghcr.io/example/worker:latest",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -3041,9 +2566,7 @@ func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicSer
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		dockerImageOutput: &sourceimport.GitHubSourceImportOutput{
@@ -3072,14 +2595,10 @@ func TestExecuteManagedImportOperationAutoBackgroundsDockerImageWithoutPublicSer
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -3101,18 +2620,9 @@ func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "workers", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "workers", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
 		Replicas:  1,
@@ -3127,9 +2637,7 @@ func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServi
 		BaseDomain: "example.com",
 		PublicURL:  "https://worker.example.com",
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -3142,9 +2650,7 @@ func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServi
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
@@ -3173,14 +2679,10 @@ func TestExecuteManagedImportOperationAutoBackgroundsSingleAppWithoutPublicServi
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {
@@ -3202,18 +2704,9 @@ func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicSe
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "stack", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "stack", "")
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo-web", "", model.AppSpec{
 		Replicas:  1,
@@ -3229,9 +2722,7 @@ func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicSe
 		BaseDomain: "example.com",
 		PublicURL:  "https://demo-web.example.com",
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	specCopy := app.Spec
 	sourceCopy := *app.Source
@@ -3244,9 +2735,7 @@ func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicSe
 		DesiredSpec:     &specCopy,
 		DesiredSource:   &sourceCopy,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	importer := &recordingImporter{
 		githubOutput: &sourceimport.GitHubSourceImportOutput{
@@ -3276,14 +2765,10 @@ func TestExecuteManagedImportOperationKeepsTopologyServicesPublicWithoutPublicSe
 		inspectManagedImage: inspectManagedImageAlwaysExists,
 	}
 
-	if err := svc.executeManagedImportOperation(context.Background(), op, app); err != nil {
-		t.Fatalf("execute managed import operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedImportOperation(context.Background(), op, app))
 
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployOp model.Operation
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeDeploy {

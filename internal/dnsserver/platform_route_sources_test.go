@@ -48,13 +48,9 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 			assignment := model.PlatformConsumerAssignment{ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ArtifactReleaseID: release.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: "dns-expected", Revision: 1, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: 1, ReleaseChannel: "full"}
 			candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
 			payload, routeID, err := s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var beforeRace map[string]dnsProbeHistory
 			if scenario == "selection-race" {
 				recoveryKeys, err := dnsRouteRecoveryKeys(compiled.DNSArtifact, plans)
@@ -122,9 +118,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				json.Unmarshal(raw, &newer)
 				newer.Scopes[0].Lanes[0].Version++
 				newer.Scopes[0].Lanes[0].FencingToken++
-				if err := s.advanceDNSRouteCursor(newer); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.advanceDNSRouteCursor(newer))
 			}
 			effective, facts, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, nil, probe, func(p dnsServingPayload, f []dnsReadinessFact) error {
 				if reads.Load() != 2 || p.routeSources == nil || len(f) == 0 {
@@ -152,9 +146,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "success" {
 				for _, fact := range facts {
 					if fact.Ready && len(fact.ProbeHistory) != 1 {
@@ -162,9 +154,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 					}
 				}
 				next, repeated, err := s.observeDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, payload, effective.routeSources, probe)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				for _, fact := range repeated {
 					if fact.Ready && len(fact.ProbeHistory) != 2 {
 						t.Fatal("source projection did not retain distinct probe continuity", fact.ProbeID, fact.ProbeHistory)
@@ -190,9 +180,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 					func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 						return routeprobe.Proof{}, refreshError
 					})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				for _, f := range refreshed {
 					if len(f.ProbeHistory) != 0 {
 						t.Fatal("failed source refresh retained recovery progress", f.ProbeID)
@@ -212,13 +200,9 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				return
 			}
 			record := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: compiled.ReleaseArtifact, Candidate: candidate, AppliedAt: now, Positive: true, RouteSources: effective.routeSources}
-			if err := s.signDNSCheckpoint(&record); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.signDNSCheckpoint(&record))
 			st, err := buildDNSServingState(record, effective, routeID, "dns-a", "cell-dns", facts, time.Now())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			question := new(dns.Msg)
 			question.SetQuestion("app.example.test.", dns.TypeA)
 			answer := st.answer(question, "", time.Now())
@@ -242,17 +226,11 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			restored, _, err := s.verifiedDNSCheckpointPayload(decoded)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			restarted, err := buildDNSServingState(decoded, restored, "", "dns-a", "cell-dns", nil, time.Now())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if restarted.answer(question, "", time.Now()).Rcode != dns.RcodeServerFailure {
 				t.Fatal("restart fabricated positive proofs")
 			}
@@ -260,9 +238,7 @@ func TestDynamicDNSRouteSourcesObserveRecheckAndRecover(t *testing.T) {
 			if dnsServingReady(st, deadline.Add(time.Second)) {
 				t.Fatal("source context renewed checkpoint deadline")
 			}
-			if err := s.checkDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, effective.routeSources); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.checkDNSRouteSources(context.Background(), client, platformconsumer.Identity{Token: "test"}, candidate, effective.routeSources))
 		})
 	}
 }

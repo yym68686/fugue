@@ -83,9 +83,7 @@ func TestCompilerInputArchiveHotRestoreAfterRetirementPreservesImmutableLedger(t
 			}
 			objects.failGet = true
 			got, err := s.GetPlatformCompilerInput(digest)
-			if err != nil {
-				t.Fatal("restored hot input still depended on R2", err)
-			}
+			mustNoErr(t, err)
 			if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 				t.Fatal("restore changed the original canonical bytes", actual, err)
 			}
@@ -172,23 +170,15 @@ func TestCompilerInputArchiveHotRestoreResumesAcrossCompressionChanges(t *testin
 	})
 	digest, objects, backend := prepareVerifiedRoutedArchive(t, s)
 	var original []byte
-	if err := s.db.QueryRow(`SELECT data FROM fugue_platform_input_chunks WHERE content_hash=$1 AND ordinal=0`, digest).Scan(&original); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT data FROM fugue_platform_input_chunks WHERE content_hash=$1 AND ordinal=0`, digest).Scan(&original))
 	m, _, err := verifiedArchiveSource(t.Context(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := decodeInputChunk(m.Format, original, m.ChunkSize)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var alternate bytes.Buffer
 	alternate.Write([]byte{1, 0, 0, 0, 0})
 	z, err := zlib.NewWriterLevel(&alternate, zlib.BestCompression)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = z.Write(raw); err != nil {
 		t.Fatal(err)
 	}
@@ -216,22 +206,14 @@ func TestCompilerInputArchiveHotRestoreRequiresOriginalWholeDigest(t *testing.T)
 	s := archiveTestStore(t)
 	digest, objects, backend := prepareVerifiedRoutedArchive(t, s)
 	m, _, err := verifiedArchiveSource(t.Context(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	archive, err := compilerInputArchiveManifest(t.Context(), s.db, m, backend, "routed")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	first := archive.Segments[0]
 	z, err := gzip.NewReader(bytes.NewReader(objects.objects[first.Key]))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := io.ReadAll(z)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = z.Close(); err != nil {
 		t.Fatal(err)
 	}

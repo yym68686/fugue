@@ -35,16 +35,12 @@ func TestBufferedPolicyLimitsReturn413And408InsteadOfClientCancel(t *testing.T) 
 	edge := httptest.NewServer(s.ProxyHandler())
 	defer edge.Close()
 	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(edge.URL, "http://"), time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(4 * time.Second))
 	io.WriteString(conn, "POST /v1/tasks HTTP/1.1\r\nHost: app.example.test\r\nContent-Type: application/json\r\nAccept: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n1\r\nx\r\n")
 	response, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "POST"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer response.Body.Close()
 	if response.StatusCode != 408 || hits.Load() != 0 {
 		t.Fatalf("status=%d hits=%d", response.StatusCode, hits.Load())
@@ -92,9 +88,7 @@ func TestBodyBufferSetupFailureStreamsBeforeReading(t *testing.T) {
 	cfg := recoveryConfig(t)
 	cfg.RequestBodyBufferTotalMaxBytes = 1024
 	cfg.RequestBodyBufferPath = filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(cfg.RequestBodyBufferPath, []byte("existing"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(cfg.RequestBodyBufferPath, []byte("existing"), 0600))
 	s, l := recoveryService(t, cfg, origin.URL)
 	r, _ := recoveryRequest([]byte("body"), "text/event-stream", "application/json")
 	w := httptest.NewRecorder()

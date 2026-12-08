@@ -19,9 +19,7 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	state, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	app = deployAppForEdgeRouteTest(t, state, app)
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 3
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 3}
 	proof := edgeRouteObservationTestProvenance()
@@ -40,15 +38,11 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents", nil)
 	server.log = nil
 	before, err := server.deriveEdgeRouteIntentSnapshot(req, state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var logs bytes.Buffer
 	server.log = log.New(&logs, "", 0)
 	after, err := server.deriveEdgeRouteIntentSnapshot(req, state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies) {
 		t.Fatal("diagnostic logging changed route intent")
 	}
@@ -75,16 +69,12 @@ func TestEdgeRouteIntentDerivationPersistsGenerationDriftWithoutChangingRoutes(t
 	if len(entries) != 1 {
 		t.Fatalf("expected one observation, got %d", len(entries))
 	}
-	if err := json.Unmarshal([]byte(entries[0]), &event); err != nil {
-		t.Fatalf("decode single observation: %v (%s)", err, logs.String())
-	}
+	mustNoErr(t, json.Unmarshal([]byte(entries[0]), &event))
 	if event.Type != "edge_route_intent_observation" || event.Table != "app_events" || event.AppID != app.ID || event.IntentGeneration != after.Generation {
 		t.Fatalf("missing projection identity: %+v", event)
 	}
 	var material edgeRouteDecisionMaterial
-	if err := json.Unmarshal([]byte(event.Material), &material); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(event.Material), &material))
 	if material.DeploymentKubernetesGeneration != 9 || material.DeploymentObservedGeneration != 8 || material.DeploymentReadyReplicas != 1 || material.EndpointReady == nil || !*material.EndpointReady || !material.ObservationFresh {
 		t.Fatalf("generation/serving evidence was lost: %+v", material)
 	}

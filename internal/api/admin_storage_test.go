@@ -13,9 +13,6 @@ import (
 func TestAdminStorageRequiresPlatformAdminAndReportsUnknowns(t *testing.T) {
 	t.Setenv("KUBERNETES_SERVICE_HOST", "")
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := db.CreateTenant("Storage owner")
 	_, admin, _ := db.CreateAPIKey(tenant.ID, "admin", []string{"platform.admin"})
 	_, reader, _ := db.CreateAPIKey(tenant.ID, "reader", []string{"storage.admin"})
@@ -33,9 +30,7 @@ func TestAdminStorageRequiresPlatformAdminAndReportsUnknowns(t *testing.T) {
 		}
 		if tc.status == 200 {
 			var out adminStorageOverview
-			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &out))
 			if out.BucketsComplete || out.LonghornComplete || len(out.Warnings) == 0 || !strings.HasPrefix(out.BillingStatus, "unavailable") {
 				t.Fatalf("unknown sources reported as complete: %+v", out)
 			}
@@ -45,9 +40,6 @@ func TestAdminStorageRequiresPlatformAdminAndReportsUnknowns(t *testing.T) {
 
 func TestAdminStorageObservesUntrackedRemoteWithoutDeleting(t *testing.T) {
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Fatalf("mutating inventory request: %s", r.Method)

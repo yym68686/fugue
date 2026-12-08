@@ -31,9 +31,7 @@ func TestDirectDNSQueriesMatchLegacyFixedObservationsWithoutBundle(t *testing.T)
 	sourcePolicy := edgeDNSAnswerPolicy(edgeDNSBundleOptions{EdgeGroupID: "edge-group-a"}, "edge-group-b", "", ips, candidateByIP, profiles.globalProfile("app.example.test"), 60, true)
 	sourceCandidates := edgeDNSCandidatesForAnswerIPs(ips, candidateByIP, nil, "edge-group-b", "", profiles.globalProfile("app.example.test"), true)
 	before, _ := json.Marshal(result.Intent)
-	if err := projectLegacyDNSQueries(&result, p, nodes, profiles, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectLegacyDNSQueries(&result, p, nodes, profiles, now))
 	if len(result.Policy.DNSAnswerRules) != 1 || len(result.RuntimeSnapshot.DNSSelections) != 1 {
 		t.Fatal("missing direct query")
 	}
@@ -58,9 +56,7 @@ func TestDirectDNSQueriesMatchLegacyFixedObservationsWithoutBundle(t *testing.T)
 	// runtime inventory cannot authorize candidates, so downstream compilation fails.
 	empty, _, disabled, _ := directQueryFixture()
 	disabled.RankingMode = "disabled"
-	if err := server.captureLegacyDirectDNSQueries(context.Background(), &empty, disabled); err != nil {
-		t.Fatal("collector consulted missing legacy DNS source", err)
-	}
+	mustNoErr(t, server.captureLegacyDirectDNSQueries(context.Background(), &empty, disabled))
 	if len(empty.RuntimeSnapshot.DNSSelections) != 0 {
 		t.Fatal("missing inventory created candidates")
 	}
@@ -79,15 +75,9 @@ func TestConsumerPlacementCaptureDoesNotNeedAnyServingBundle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := projectPinnedDNSInputs(&r, consumers, input, nil, dnsNodes, nil, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	if err := projectDNSReadinessWithPolicy(&r, edges, time.Now().UTC(), &input); err != nil {
-		t.Fatal(err)
-	}
-	if err := server.captureLegacyDirectDNSQueries(context.Background(), &r, strategy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectPinnedDNSInputs(&r, consumers, input, nil, dnsNodes, nil, time.Now().UTC()))
+	mustNoErr(t, projectDNSReadinessWithPolicy(&r, edges, time.Now().UTC(), &input))
+	mustNoErr(t, server.captureLegacyDirectDNSQueries(context.Background(), &r, strategy))
 	// A server with no store cannot perform the old network/inventory capture.
 	r.Issues = []platformProjectionIssue{{Code: "dns_app_placement_not_projected"}, {Code: "dns_output_equivalence_not_verified"}}
 	(&Server{}).capturePlatformPlacements(context.Background(), &r)
@@ -95,9 +85,7 @@ func TestConsumerPlacementCaptureDoesNotNeedAnyServingBundle(t *testing.T) {
 		t.Fatal("consumer planning retained the obsolete capture warning or lost an execution diagnostic")
 	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal("new route depends on old serving proof", err)
-	}
+	mustNoErr(t, err)
 	if len(r.RuntimeSnapshot.DNSPlacements) != 0 || len(r.RuntimeSnapshot.DNSSelections) != 1 || len(compiled.DNSArtifact.Content) == 0 {
 		t.Fatal("planning fabricated placement facts or omitted candidates")
 	}
@@ -114,9 +102,7 @@ func TestDirectDNSQueriesPolicyChangesAndNewNames(t *testing.T) {
 	p.ExplorationPercent = 0
 	p.MinimumTTLSeconds = 180
 	p.MaximumTTLSeconds = 300
-	if err := projectLegacyDNSQueries(&r, p, nodes, edgeDNSLatencyProfileCatalog{}, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectLegacyDNSQueries(&r, p, nodes, edgeDNSLatencyProfileCatalog{}, now))
 	if len(r.Policy.DNSAnswerRules) != 2 {
 		t.Fatal("new name or nested zone duplicated or lost")
 	}
@@ -174,30 +160,22 @@ func TestDirectDNSQueriesCompileReplayAndRequireIndependentReadiness(t *testing.
 	r, nodes, p, now := directQueryFixture()
 	r.Policy.DNSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxConcurrency: 8, MaxProbes: 4096}
 	r.RuntimeSnapshot.DNSConsumers = []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"1.1.1.1"}}}
-	if err := projectLegacyDNSQueries(&r, p, nodes, edgeDNSLatencyProfileCatalog{}, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectLegacyDNSQueries(&r, p, nodes, edgeDNSLatencyProfileCatalog{}, now))
 	request := platformconfig.CompileRequest{Intent: r.Intent, Policy: r.Policy, RuntimeSnapshot: r.RuntimeSnapshot}
 	if _, err := platformconfig.Compile(request); err == nil {
 		t.Fatal("selection observation became readiness")
 	}
 	owners, _, err := placementRecordRoutes(r, r.Intent.DNS[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, err := platformconfig.DNSPlacementInputDigest(r.Intent.DNS[0], owners, r.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fact := platformconfig.DNSPlacementObservation{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 60}
 	for _, n := range nodes {
 		fact.Candidates = append(fact.Candidates, platformconfig.DNSPlacementCandidate{EdgeID: n.ID, EdgeGroupID: n.EdgeGroupID, ServingGeneration: "verified-route", ObservedAt: now, ValidUntil: now.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{n.PublicIPv4}})
 	}
 	request.RuntimeSnapshot.DNSPlacements = []platformconfig.DNSPlacementObservation{fact}
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var views []platformconfig.DNSQueryView
 	raw, _ := json.Marshal(compiled.DNSArtifact.Content["query_views"])
 	if err = json.Unmarshal(raw, &views); err != nil {
@@ -231,9 +209,7 @@ func TestDirectDNSQueriesSingleTargetPreservesPreferredGroupsAndOwnerRanking(t *
 	profiles := edgeDNSLatencyProfileCatalog{Global: map[string]*edgeDNSLatencyProfile{"app.example.test": {Hostname: "app.example.test", Enabled: true, BestEdgeGroupID: "edge-group-b", Candidates: map[string]edgeDNSLatencyCandidateProfile{"edge-group-a": {Weight: 20, Score: 200}, "edge-group-b": {Weight: 200, Score: 100}}}}}
 	r.Intent.DNS[0].Hostname = "target.example.test"
 	r.Intent.DNS[0].RecordKind = model.EdgeDNSRecordKindCustomDomainTarget
-	if err := projectLegacyDNSQueries(&r, p, nodes, profiles, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectLegacyDNSQueries(&r, p, nodes, profiles, now))
 	rule := r.Policy.DNSAnswerRules[0]
 	fact := r.RuntimeSnapshot.DNSSelections[0]
 	if !reflect.DeepEqual(rule.PreferredEdgeGroups, []string{"edge-group-a", "edge-group-b"}) || len(fact.Candidates) != 1 || fact.Candidates[0].EdgeGroupID != "edge-group-b" {
@@ -284,9 +260,7 @@ func TestDirectDNSSharedTargetChoosesMemberBeforeIntersectingAddresses(t *testin
 		"app.example.test":   {Hostname: "app.example.test", Enabled: true, BestEdgeGroupID: "edge-group-b", Candidates: map[string]edgeDNSLatencyCandidateProfile{"edge-group-a": {Weight: 20, Score: 200, TrafficClass: "small_api"}, "edge-group-b": {Weight: 200, Score: 100, TrafficClass: "static_cacheable"}}},
 		"alias.example.test": {Hostname: "alias.example.test", Enabled: true, BestEdgeGroupID: "edge-group-b", Candidates: map[string]edgeDNSLatencyCandidateProfile{"edge-group-b": {Weight: 200, Score: 300, TrafficClass: "static_cacheable"}}},
 	}}
-	if err := projectLegacyDNSQueries(&r, p, nodes, catalog, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectLegacyDNSQueries(&r, p, nodes, catalog, now))
 	if len(r.RuntimeSnapshot.DNSSelections) != 1 {
 		t.Fatal("shared query missing")
 	}

@@ -74,9 +74,7 @@ func TestPlatformReleaseBackupContractAndCorruption(t *testing.T) {
 func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	s := boundedContentTestStore(t)
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err = s.applyPostgresSchemaTx(t.Context(), tx); err != nil {
 		t.Fatal(err)
@@ -90,15 +88,11 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	now := time.Date(2026, 1, 1, 1, 2, 3, 456789000, time.FixedZone("test", 3600))
 	identity := model.NewID("artifact")
 	a, err := pgInsertPlatformArtifact(t.Context(), s.db, model.PlatformArtifact{ID: identity, ArtifactKind: "neutral", ScopeKey: "global", Generation: "generation-" + identity, Content: map[string]any{}, CreatedAt: now, UpdatedAt: now})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verified := now.Add(time.Minute)
 	release := model.PlatformArtifactRelease{ID: model.NewID("release"), ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: a.ScopeKey, Scope: model.PlatformArtifactScope{Region: "region-neutral"}, Generation: a.Generation, ReleaseChannel: "shadow", Status: "superseded", LaneKey: "neutral|global|shadow", FencingToken: 9007199254740993, Version: 7, IdempotencyKey: model.NewID("operation"), CandidateGeneration: "candidate-neutral", ServingUnverifiedGeneration: "unverified-neutral", VerifiedLKGGeneration: "lkg-neutral", PinnedRollbackGeneration: "pinned-neutral", VerificationState: "verified", VerificationEvidence: map[string]string{"evidence": "<中文>"}, VerifiedAt: &verified, RollbackTargetGeneration: "rollback-neutral", CanaryRuleRef: "rule-neutral", OverrideMode: "neutral", OverrideExpiresAt: &verified, BypassedInvariants: []string{"invariant-neutral"}, Reason: "original reason", ReleasedByType: "system", ReleasedByID: "actor-neutral", ReleasedAt: now, CreatedAt: now.Add(-time.Minute), UpdatedAt: verified}
 	want, err := pgInsertPlatformArtifactRelease(t.Context(), s.db, release)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// Unknown nested scope fields must be retained by the raw-column backup.
 	if _, err = s.db.Exec(`UPDATE fugue_platform_artifact_releases SET scope_json=scope_json || '{"future_field":"retain-me"}'::jsonb WHERE id=$1`, release.ID); err != nil {
 		t.Fatal(err)
@@ -179,9 +173,7 @@ func TestPlatformReleaseBackupReadOnlyPostgres(t *testing.T) {
 	<-blocked.entered
 	// The entire DB lease must already be gone while the receiver is blocked.
 	conn, err := s.db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var acquired bool
 	if err = conn.QueryRowContext(t.Context(), `SELECT pg_try_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID).Scan(&acquired); err != nil || !acquired {
 		t.Fatal("blocked output retained DB reader barrier", err)

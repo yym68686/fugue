@@ -9,9 +9,7 @@ func TestKubeletFilesystemPressureUsesPhysicalAvailability(t *testing.T) {
 	// Decode the kubelet wire shape. A hand-built summary previously hid the
 	// misplaced runtime field and silently discarded all image filesystem data.
 	var summary kubeNodeSummary
-	if err := json.Unmarshal([]byte(`{"node":{"fs":{"capacityBytes":1000,"usedBytes":650,"availableBytes":280},"runtime":{"imageFs":{"capacityBytes":1000,"usedBytes":250,"availableBytes":280}}}}`), &summary); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(`{"node":{"fs":{"capacityBytes":1000,"usedBytes":650,"availableBytes":280},"runtime":{"imageFs":{"capacityBytes":1000,"usedBytes":250,"availableBytes":280}}}}`), &summary))
 	node := kubeNode{}
 	node.Status.Capacity = map[string]string{"ephemeral-storage": "1000"}
 	node.Status.Allocatable = map[string]string{"ephemeral-storage": "700"}
@@ -53,9 +51,7 @@ func TestFilesystemUsageMissingAndInvalidAvailability(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var summary kubeNodeSummary
-			if err := json.Unmarshal([]byte(tc.wire), &summary); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal([]byte(tc.wire), &summary))
 			node := kubeNode{}
 			node.Status.Capacity = map[string]string{"ephemeral-storage": "1000"}
 			node.Status.Allocatable = map[string]string{"ephemeral-storage": "700"}

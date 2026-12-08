@@ -30,9 +30,7 @@ func TestInvalidLogRecordKeepsActualReadWithoutPayloadOrCursorChanges(t *testing
 			}))
 			defer server.Close()
 			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			p := NewPipeline(Config{Enabled: true, QueueSize: 32}, nil)
 			c := newKubernetesLogCollectorWithClient(p, client)
 			target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod"}}, container: "app"}
@@ -43,9 +41,7 @@ func TestInvalidLogRecordKeepsActualReadWithoutPayloadOrCursorChanges(t *testing
 			budget.Store(5)
 			c.collectCursorTarget(t.Context(), target, &budget)
 			value, err := p.DiagnosticSources(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			result := value.(map[string]any)
 			row := result["sources"].([]logSourceObservation)[0]
 			fact := row.InvalidRecord

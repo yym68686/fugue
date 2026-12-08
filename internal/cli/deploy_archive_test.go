@@ -33,9 +33,7 @@ tests
 	mustWriteArchiveTestFile(t, root, "demo.egg-info/PKG-INFO", "Metadata-Version: 2.4\n")
 
 	archiveBytes, archiveName, err := createSourceArchive(root, "demo")
-	if err != nil {
-		t.Fatalf("create source archive: %v", err)
-	}
+	mustNoErr(t, err)
 	if archiveName != "demo.tgz" {
 		t.Fatalf("expected archive name demo.tgz, got %q", archiveName)
 	}
@@ -80,28 +78,20 @@ func TestValidateSourceArchiveSizeExplainsUploadLimit(t *testing.T) {
 			t.Fatalf("expected error %q to contain %q", message, want)
 		}
 	}
-	if err := validateSourceArchiveSize("demo.tgz", 128, 128); err != nil {
-		t.Fatalf("expected archive at limit to pass, got %v", err)
-	}
+	mustNoErr(t, validateSourceArchiveSize("demo.tgz", 128, 128))
 }
 
 func mustWriteArchiveTestFile(t *testing.T, root, relPath, content string) {
 	t.Helper()
 	fullPath := filepath.Join(root, filepath.FromSlash(relPath))
-	if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
-		t.Fatalf("mkdir parent for %s: %v", relPath, err)
-	}
-	if err := os.WriteFile(fullPath, []byte(content), 0o644); err != nil {
-		t.Fatalf("write %s: %v", relPath, err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
+	mustNoErr(t, os.WriteFile(fullPath, []byte(content), 0o644))
 }
 
 func listArchiveTestEntries(t *testing.T, archiveBytes []byte) map[string]bool {
 	t.Helper()
 	gzipReader, err := gzip.NewReader(bytes.NewReader(archiveBytes))
-	if err != nil {
-		t.Fatalf("open gzip: %v", err)
-	}
+	mustNoErr(t, err)
 	defer func() {
 		_ = gzipReader.Close()
 	}()
@@ -113,9 +103,7 @@ func listArchiveTestEntries(t *testing.T, archiveBytes []byte) map[string]bool {
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
-			t.Fatalf("read tar entry: %v", err)
-		}
+		mustNoErr(t, err)
 		entries[header.Name] = true
 	}
 	return entries

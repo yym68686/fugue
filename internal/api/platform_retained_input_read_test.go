@@ -9,9 +9,7 @@ import (
 func TestRetainedTrafficCompleteInputProof(t *testing.T) {
 	s, _, _, _ := retainedTrafficAPIFixture(t)
 	source, err := s.observeRetainedTrafficSource(t.Context(), "global")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, read := range []store.PlatformInputReadSelection{
 		{ArtifactID: source.parent.ID, ContentHash: source.parent.ContentHash},
 		{ArtifactID: source.route.ID, ContentHash: source.route.ContentHash},

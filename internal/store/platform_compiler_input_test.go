@@ -30,15 +30,11 @@ func testCompilerPhysicalEvidence(t *testing.T, dsn string) {
 	t.Helper()
 	if dsn != "" {
 		for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
-			if err := migrate(context.Background(), dsn); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, migrate(context.Background(), dsn))
 		}
 	}
 	state := New(dsn)
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, state.Init())
 	if dsn != "" {
 		defer state.db.Close()
 	}
@@ -46,16 +42,10 @@ func testCompilerPhysicalEvidence(t *testing.T, dsn string) {
 		NodeID: "dns-a", Hostname: "app.example.test", PhysicalEvidence: json.RawMessage(`{"snapshot":{"z":1,"a":{"z":2,"a":3}},"result":{"z":4,"a":5}}`),
 	}}}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal("JSON object ordering prevented retaining physical input", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 	stored, err := state.GetPlatformArtifactContent(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if actual, err := platformconfig.RuntimeSnapshotContentDigest(stored.Content); err != nil || actual != digest {
 		t.Fatal("stored physical input digest changed", actual, err)
 	}
@@ -78,25 +68,19 @@ func TestCompilerInputRetentionPostgres(t *testing.T) {
 
 func testCompilerInputRetention(t *testing.T, dsn string) {
 	s := New(dsn)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 
 	defer s.db.Close()
 
 	now := time.Now().UTC()
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: model.NewID("intent"), PolicyGeneration: "policy", CapturedAt: &now, Facts: map[string]any{"source": "fixed", "weight": 0.25}}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
 		t.Fatal(err)
 	}
 	before, err := s.GetPlatformArtifactContent(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := platformconfig.DecodeRuntimeSnapshotContent(before.Content)
 	if err != nil || got.CapturedAt == nil || !got.CapturedAt.Equal(now) || got.Facts["source"] != "fixed" {
 		t.Fatal("stored input differs", err)
@@ -113,9 +97,7 @@ func testCompilerInputRetention(t *testing.T, dsn string) {
 	}
 
 	result, err := s.db.Exec(`UPDATE fugue_platform_input_hot_chunks SET data=data || ' '::bytea WHERE content_hash=$1`, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if rows, err := result.RowsAffected(); err != nil || rows == 0 {
 		t.Fatal("corruption fixture did not change current stored input", rows, err)
 	}

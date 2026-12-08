@@ -24,13 +24,9 @@ func isolatedTestBundle() model.EdgeRouteBundle {
 
 func TestCandidateHTTPConfigIsIsolated(t *testing.T) {
 	raw, err := candidateHTTPConfig(isolatedTestBundle(), "127.0.0.1:12345", "127.0.0.1:23456")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document map[string]any
-	if err := json.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &document))
 	admin := document["admin"].(map[string]any)
 	if admin["disabled"] != true || admin["config"].(map[string]any)["persist"] != false {
 		t.Fatal("candidate admin or config persistence enabled")
@@ -98,9 +94,7 @@ func TestCandidateExecutionFailuresAreBoundedAndCleaned(t *testing.T) {
 			dir := t.TempDir()
 			binary := filepath.Join(t.TempDir(), "caddy-test")
 			if tc.script != "" {
-				if err := os.WriteFile(binary, []byte(tc.script), 0700); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(binary, []byte(tc.script), 0700))
 			}
 			ctx := context.Background()
 			cancel := func() {}

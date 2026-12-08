@@ -15,9 +15,7 @@ func TestPostgresOperationLifecyclesFailClosedOnIncompleteRows(t *testing.T) {
 	for _, activeOnly := range []bool{false, true} {
 		t.Run(map[bool]string{false: "retention", true: "active"}[activeOnly], func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{db: db, databaseURL: "postgres://example", dbReady: true}
 			query := "SELECT id, app_id, type, status, created_at, started_at, completed_at\nFROM fugue_operations"
@@ -37,9 +35,7 @@ func TestPostgresOperationLifecyclesFailClosedOnIncompleteRows(t *testing.T) {
 			if !errors.Is(err, streamErr) || ops != nil {
 				t.Fatalf("partial inventory escaped on failure: %v %v", ops, err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

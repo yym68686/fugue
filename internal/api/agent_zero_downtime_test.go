@@ -15,30 +15,17 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Agent API")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Agent API")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example/demo:v1",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	runtimeObj, runtimeKey, err := s.CreateRuntime(tenant.ID, "external", model.RuntimeTypeExternalOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.RuntimeID = runtimeObj.ID
 	op, err := s.CreateOperation(model.Operation{
@@ -48,9 +35,7 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 		TargetRuntimeID: runtimeObj.ID,
 		DesiredSpec:     &desired,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim operation: found=%v err=%v", found, err)
 	}
@@ -64,9 +49,7 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 		RootOperationID:   op.ID,
 		Status:            model.ReleaseAttemptStatusDeploying,
 	})
-	if err != nil {
-		t.Fatalf("create release attempt: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	call := func() *httptest.ResponseRecorder {
@@ -80,23 +63,17 @@ func TestAgentFailOperationClosesReleaseAttemptAndIsIdempotent(t *testing.T) {
 		t.Fatalf("expected first refusal to succeed, got %d body=%s", recorder.Code, recorder.Body.String())
 	}
 	duplicate := call()
-	if duplicate.Code != http.StatusOK {
-		t.Fatalf("expected duplicate refusal to be idempotent, got %d body=%s", duplicate.Code, duplicate.Body.String())
-	}
+	mustStatus(t, duplicate, http.StatusOK)
 	var duplicateResponse struct {
 		Claimed bool `json:"claimed"`
 	}
-	if err := json.NewDecoder(duplicate.Body).Decode(&duplicateResponse); err != nil {
-		t.Fatalf("decode duplicate refusal response: %v", err)
-	}
+	mustNoErr(t, json.NewDecoder(duplicate.Body).Decode(&duplicateResponse))
 	if duplicateResponse.Claimed {
 		t.Fatal("duplicate refusal must not win the operation CAS")
 	}
 
 	updated, err := s.GetReleaseAttempt(attempt.ID)
-	if err != nil {
-		t.Fatalf("get release attempt: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.Status != model.ReleaseAttemptStatusFailed || updated.FailureEvidenceID == "" {
 		t.Fatalf("expected failed release attempt with evidence, got %+v", updated)
 	}

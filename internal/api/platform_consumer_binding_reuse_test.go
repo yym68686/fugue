@@ -24,9 +24,7 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 			Intent: platformconfig.PlatformIntent{Generation: generation, Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "binding.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}},
 			Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "global", TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "first", EdgeGroupIDs: []string{"edge-group-test-a"}}}},
 		})
-		if response.Code != http.StatusCreated {
-			t.Fatal(response.Code, response.Body.String())
-		}
+		mustStatus(t, response, http.StatusCreated)
 		var compiled platformConfigCompileResponse
 		mustDecodeJSON(t, response, &compiled)
 		return compiled
@@ -35,9 +33,7 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 	publish := func(compiled platformConfigCompileResponse) model.PlatformArtifactRelease {
 		t.Helper()
 		_, release, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first", IdempotencyKey: compiled.ReleaseArtifact.ID}, principal)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return release
 	}
 	var revision int64
@@ -47,9 +43,7 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 		for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 			revision++
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision, Topology: topology})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := state.CreatePlatformExpectedConsumerSet(set); err != nil {
 				t.Fatal(err)
 			}
@@ -76,9 +70,7 @@ func TestConsumerBindingReuseRetainsFreshTopologyTrustAndPublication(t *testing.
 	load := state.NewPlatformArtifactReadSession()
 	sharedRead := newConsumerArtifactReader(load)
 	selected, err := server.resolvePlatformConsumerAssignmentsWithReader(claims, sharedRead)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	freshLoads := 0
 	fresh := func(id string) (model.PlatformArtifact, error) { freshLoads++; return load(id) }
 	if err := server.checkConsumerInputReadsWithLoader(context.Background(), claims, selected, sharedRead, true, fresh); err != nil || freshLoads == 0 {

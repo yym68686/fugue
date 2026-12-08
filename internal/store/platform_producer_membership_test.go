@@ -21,21 +21,13 @@ import (
 func membershipInput(t *testing.T, s *Store, kind, scope string, value any) model.PlatformArtifact {
 	t.Helper()
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var content map[string]any
-	if err := json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &content))
 	a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: content["generation"].(string), Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return a
 }
 
@@ -58,9 +50,7 @@ func membershipFixture(t *testing.T, address string) reconfigurationFixture {
 	intent := platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Generation: "members-before", Scope: p.TargetScope, PublicationRole: p.PublicationRole, AuthorityCellID: p.AuthorityCellID, ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", ReservedHostnames: []string{}, DefaultDNSTTL: 60}, EdgeTopology: &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: p.AuthorityCellID}}, Pools: p.RoutePlacementTransition.NextTopology.Pools, Edges: []edgetopology.Edge{edge}}}
 	oldStatic := membershipInput(t, f.s, model.PlatformArtifactKindPlatformIntent, p.TargetScope, intent)
 	topology, err := platformconfig.TrafficConsumerTopologyFromIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, _ := platformconfig.Digest(topology)
 	minimum, stale := 1, 3600
 	rules := []platformconfig.RoutePolicyConstraint{}
@@ -75,18 +65,14 @@ func membershipFixture(t *testing.T, address string) reconfigurationFixture {
 		t.Fatal("membership fixture predecessor", err)
 	}
 	_, r, _, _, err := f.s.ReleasePlatformArtifact(f.old.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.request.ProducerReconfiguration.PreviousPolicy = model.PlatformPublicationPrecondition{ArtifactID: f.old.ID, ContentHash: f.old.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	f.seedCompletedPublication(t, r.ID, platformproducer.Actor)
 	intent.Generation = "members-after"
 	intent.EdgeTopology.Edges = append(intent.EdgeTopology.Edges, added)
 	newStatic := membershipInput(t, f.s, model.PlatformArtifactKindPlatformIntent, p.TargetScope, intent)
 	topology, err = platformconfig.TrafficConsumerTopologyFromIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projection.Generation = "projection-after"
 	projection.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 	newProjection := membershipInput(t, f.s, model.PlatformArtifactKindPolicySnapshot, p.TargetScope, projection)
@@ -96,9 +82,7 @@ func membershipFixture(t *testing.T, address string) reconfigurationFixture {
 	f.next = f.save(t, f.policy)
 	for _, id := range []string{p.StaticIntentArtifactID, f.policy.StaticIntentArtifactID} {
 		a, err := f.s.GetPlatformArtifact(id)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err := platformproducer.DecodeStaticIntent(a); err != nil {
 			t.Fatalf("fixture input %s: %v; kind=%s content=%v", id, err, a.ArtifactKind, a.Content)
 		}
@@ -115,9 +99,7 @@ func testProducerMembershipExpansion(t *testing.T, address string) {
 			f := membershipFixture(t, address)
 			p := f.policy
 			oldPolicy, err := platformproducer.Decode(f.old)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			switch scenario {
 			case "failed gray", "pending gray", "frozen gray":
 				seedMembershipGray(t, f, scenario == "failed gray", scenario == "frozen gray")
@@ -147,28 +129,20 @@ func testProducerMembershipExpansion(t *testing.T, address string) {
 				f.seedCompletedPublication(t, f.request.ProducerReconfiguration.PreviousPolicy.ReleaseID, platformproducer.Actor)
 			case "projection floor":
 				a, err := f.s.GetPlatformArtifact(p.DNSPolicyArtifactID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				var value platformproducer.ProjectionPolicyInput
 				raw, _ := json.Marshal(a.Content)
-				if err := json.Unmarshal(raw, &value); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &value))
 				value.Generation = "changed-floor"
 				*value.MinimumHealthyEdges = 2
 				a = membershipInput(t, f.s, a.ArtifactKind, a.ScopeKey, value)
 				p.DNSPolicyArtifactID, p.DNSPolicyDigest = a.ID, a.ContentHash
 			case "changed old member", "unknown added member", "two added members", "removed member", "route intent":
 				a, err := f.s.GetPlatformArtifact(p.StaticIntentArtifactID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				var intent platformconfig.PlatformIntent
 				raw, _ := json.Marshal(a.Content)
-				if err := json.Unmarshal(raw, &intent); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &intent))
 				intent.Generation = "changed-members"
 				switch scenario {
 				case "changed old member":
@@ -193,9 +167,7 @@ func testProducerMembershipExpansion(t *testing.T, address string) {
 			r, err := f.release()
 			wanted := f.old.ID
 			if scenario == "success" || scenario == "failed gray" {
-				if err != nil {
-					t.Fatal("membership expansion", err)
-				}
+				mustNoErr(t, err)
 				wanted = f.next.ID
 				if again, err := f.release(); err != nil || again.ID != r.ID {
 					t.Fatal("idempotent membership expansion", err)
@@ -234,9 +206,7 @@ func TestProducerMembershipExpansionPostgres(t *testing.T) {
 func seedMembershipGray(t *testing.T, f reconfigurationFixture, failed, frozen bool) {
 	t.Helper()
 	r, err := f.s.GetPlatformArtifactRelease(f.lkg.VerifiedByReleaseID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r.ID = model.NewID("operator-gray")
 	r.ReleaseChannel = "gray"
 	r.LaneKey = platformsafety.ReleaseLaneKey(r.ArtifactKind, r.ScopeKey, "gray")
@@ -266,7 +236,5 @@ func seedMembershipGray(t *testing.T, f reconfigurationFixture, failed, frozen b
 		err = tx.Commit()
 	}
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }

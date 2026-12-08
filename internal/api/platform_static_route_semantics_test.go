@@ -20,9 +20,7 @@ func TestStaticProducerProjectionRetainsPinnedGroupModeAndTTL(t *testing.T) {
 			snapshot := model.EdgeRouteIntentSnapshot{GeneratedAt: now, Routes: []model.EdgeRouteIntent{edgeRouteIntentFromPlatformRoute(static)}}
 			// The execution projection has intentionally lost region-aware and TTL.
 			first, err := projectBusinessRouteDraft(snapshot, nil, nil, []model.PlatformRoute{static}, nil, nil, nil, nil, nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if len(first.Intent.Routes) != 1 {
 				t.Fatal(first.Intent.Routes)
 			}
@@ -31,9 +29,7 @@ func TestStaticProducerProjectionRetainsPinnedGroupModeAndTTL(t *testing.T) {
 				t.Fatal("pinned intent semantics lost", desired)
 			}
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: first.Intent, Policy: first.Policy, RuntimeSnapshot: first.RuntimeSnapshot})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			actual, err := discoveryPlatformRouteSummary(compiled.RouteArtifact, []model.PlatformRoute{static})
 			if err != nil || len(actual) != 1 {
 				t.Fatal(actual, err)
@@ -50,9 +46,7 @@ func TestStaticProducerProjectionRetainsPinnedGroupModeAndTTL(t *testing.T) {
 			changed := static
 			changed.TTL = 300
 			next, err := projectBusinessRouteDraft(snapshot, nil, nil, []model.PlatformRoute{changed}, nil, nil, nil, nil, nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if next.Intent.Generation == first.Intent.Generation || next.Intent.Routes[0].TTL != 300 || !reflect.DeepEqual(first.Policy, next.Policy) {
 				t.Fatal("TTL update did not version intent independently", next.Intent)
 			}
@@ -67,9 +61,7 @@ func TestStaticProducerProjectionRetainsPinnedGroupModeAndTTL(t *testing.T) {
 			owned.Routes[0].PinnedEdgeGroupID = ""
 			apps := map[string]model.App{"app": {ID: "app", TenantID: "tenant", Spec: model.AppSpec{RuntimeID: "runtime", Replicas: 1}}}
 			business, err := projectBusinessRouteDraft(owned, apps, apps, []model.PlatformRoute{changed}, nil, nil, nil, nil, nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if business.Intent.Routes[0].TTL != 0 || business.Intent.Routes[0].EdgeGroupMode != "all_healthy" {
 				b, _ := json.Marshal(business.Intent.Routes[0])
 				t.Fatal("static fields leaked into business-owned intent", string(b))

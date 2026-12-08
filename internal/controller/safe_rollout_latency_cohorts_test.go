@@ -40,9 +40,7 @@ func TestMatchedSampleDeficitOnlyAdvancesToAnotherCanary(t *testing.T) {
 			svc := newSafeRolloutIntegrationService(stateStore, upstream.URL, safeRolloutDrainMetrics{Ready: true, ActiveConnections: 0, MaxActiveConnections: 1, FinalCount: 1, Summary: map[string]any{"active_connections": 0}})
 			svc.safeRolloutSleep = func(context.Context, time.Duration) error { return nil }
 			state, err := svc.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			q := &matchedLatencyGateQuerier{rawPreferredReleaseMetricsQuerier: rawPreferredReleaseMetricsQuerier{raw: map[string]map[string]any{
 				state.Candidate.ID:     {"request_count": 35., "p95_ttfb_ms": 10000., "p99_duration_ms": 500.},
 				state.StableRelease.ID: {"request_count": 100., "p95_ttfb_ms": 10000., "p99_duration_ms": 500.},
@@ -66,9 +64,7 @@ func TestMatchedSampleDeficitOnlyAdvancesToAnotherCanary(t *testing.T) {
 				t.Fatal("did not evaluate the bounded steps and final promotion", q.calls)
 			}
 			traffic, err := stateStore.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			expected := state.StableRelease.ID
 			if enoughAtFinal {
 				expected = state.Candidate.ID

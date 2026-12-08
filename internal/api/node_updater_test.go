@@ -27,25 +27,11 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Node Updater API Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Updater API Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
-	_, apiSecret, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"runtime.attach"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
-	_, platformAdminKey, err := s.CreateAPIKey(tenant.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create platform admin api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"runtime.attach"})
+	_, platformAdminKey := mustCreateAPIKey(t, s, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	enrollForm := url.Values{}
@@ -59,9 +45,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	enrollForm.Set("join_script_version", "join-v1")
 	enrollForm.Set("capabilities", "heartbeat,tasks,upgrade-k3s-agent")
 	enrollRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/enroll", "", enrollForm)
-	if enrollRecorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, enrollRecorder.Code, enrollRecorder.Body.String())
-	}
+	mustStatus(t, enrollRecorder, http.StatusCreated)
 	enrollEnv := parseEnvResponse(enrollRecorder.Body.String())
 	updaterID := enrollEnv["FUGUE_NODE_UPDATER_ID"]
 	updaterToken := enrollEnv["FUGUE_NODE_UPDATER_TOKEN"]
@@ -77,9 +61,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	heartbeatForm.Set("os", "linux")
 	heartbeatForm.Set("arch", "amd64")
 	heartbeatRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/heartbeat", updaterToken, heartbeatForm)
-	if heartbeatRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, heartbeatRecorder.Code, heartbeatRecorder.Body.String())
-	}
+	mustStatus(t, heartbeatRecorder, http.StatusOK)
 	deepHealthRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/heartbeat", updaterToken, map[string]any{
 		"updater_version": "v2",
 		"capabilities":    []string{"heartbeat", "tasks", "diagnose-node", "upgrade-k3s-agent"},
@@ -97,9 +79,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 			},
 		},
 	})
-	if deepHealthRecorder.Code != http.StatusOK {
-		t.Fatalf("expected deep health heartbeat status %d, got %d body=%s", http.StatusOK, deepHealthRecorder.Code, deepHealthRecorder.Body.String())
-	}
+	mustStatus(t, deepHealthRecorder, http.StatusOK)
 	var heartbeatResponse struct {
 		DeepHealth model.NodeDeepHealthResult `json:"deep_health"`
 	}
@@ -109,10 +89,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 		!heartbeatResponse.DeepHealth.ObservedOnly {
 		t.Fatalf("expected observe-only DNS failure to degrade without quarantine, got %+v", heartbeatResponse.DeepHealth)
 	}
-	healthRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/node-health/"+updaterID, platformAdminKey, nil)
-	if healthRecorder.Code != http.StatusOK {
-		t.Fatalf("expected admin health status %d, got %d body=%s", http.StatusOK, healthRecorder.Code, healthRecorder.Body.String())
-	}
+	healthRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/node-health/"+updaterID, platformAdminKey, nil, http.StatusOK)
 	var healthResponse model.NodeDeepHealthResponse
 	mustDecodeJSON(t, healthRecorder, &healthResponse)
 	if healthResponse.Result.QuarantineState != model.NodeQuarantineStateDegraded ||
@@ -121,9 +98,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	}
 
 	desiredRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/desired-state", updaterToken, nil)
-	if desiredRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, desiredRecorder.Code, desiredRecorder.Body.String())
-	}
+	mustStatus(t, desiredRecorder, http.StatusOK)
 	var desired struct {
 		DesiredState model.NodeUpdaterDesiredState `json:"desired_state"`
 	}
@@ -133,13 +108,9 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	}
 
 	forbiddenRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updaters", updaterToken, nil)
-	if forbiddenRecorder.Code != http.StatusForbidden {
-		t.Fatalf("expected node updater token to be forbidden on API endpoints, got %d body=%s", forbiddenRecorder.Code, forbiddenRecorder.Body.String())
-	}
+	mustStatus(t, forbiddenRecorder, http.StatusForbidden)
 	forbiddenRecorder = performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks", apiSecret, nil)
-	if forbiddenRecorder.Code != http.StatusForbidden {
-		t.Fatalf("expected api key to be forbidden on updater endpoints, got %d body=%s", forbiddenRecorder.Code, forbiddenRecorder.Body.String())
-	}
+	mustStatus(t, forbiddenRecorder, http.StatusForbidden)
 
 	createRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/node-update-tasks", apiSecret, map[string]any{
 		"node_updater_id": updaterID,
@@ -149,9 +120,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 			"target_k3s_version": "v1.32.0+k3s1",
 		},
 	})
-	if createRecorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, createRecorder.Code, createRecorder.Body.String())
-	}
+	mustStatus(t, createRecorder, http.StatusCreated)
 	var created struct {
 		Task model.NodeUpdateTask `json:"task"`
 	}
@@ -161,9 +130,7 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	}
 
 	pollRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks?format=env&limit=1", updaterToken, nil)
-	if pollRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, pollRecorder.Code, pollRecorder.Body.String())
-	}
+	mustStatus(t, pollRecorder, http.StatusOK)
 	taskEnv := parseEnvResponse(pollRecorder.Body.String())
 	if taskEnv["FUGUE_NODE_UPDATE_TASK_ID"] != created.Task.ID || taskEnv["FUGUE_NODE_UPDATE_TASK_TYPE"] != model.NodeUpdateTaskTypeUpgradeK3SAgent {
 		t.Fatalf("unexpected task env: %q", pollRecorder.Body.String())
@@ -173,27 +140,18 @@ func TestNodeUpdaterAPILifecycle(t *testing.T) {
 	}
 
 	claimRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+created.Task.ID+"/claim", updaterToken, nil)
-	if claimRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, claimRecorder.Code, claimRecorder.Body.String())
-	}
+	mustStatus(t, claimRecorder, http.StatusOK)
 	logForm := url.Values{}
 	logForm.Set("message", "k3s upgrade started")
 	logRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+created.Task.ID+"/log", updaterToken, logForm)
-	if logRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, logRecorder.Code, logRecorder.Body.String())
-	}
+	mustStatus(t, logRecorder, http.StatusOK)
 	completeForm := url.Values{}
 	completeForm.Set("status", model.NodeUpdateTaskStatusCompleted)
 	completeForm.Set("message", "k3s upgraded")
 	completeRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+created.Task.ID+"/complete", updaterToken, completeForm)
-	if completeRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, completeRecorder.Code, completeRecorder.Body.String())
-	}
+	mustStatus(t, completeRecorder, http.StatusOK)
 
-	listRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/node-update-tasks?status=completed", apiSecret, nil)
-	if listRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, listRecorder.Code, listRecorder.Body.String())
-	}
+	listRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/node-update-tasks?status=completed", apiSecret, nil, http.StatusOK)
 	var listed struct {
 		Tasks []model.NodeUpdateTask `json:"tasks"`
 	}
@@ -207,9 +165,6 @@ func TestNodeUpdaterTaskCreateConflictDoesNotQueueDependency(t *testing.T) {
 	t.Parallel()
 	const fixture = "task-admission"
 	s := newStoreTestDatabase(t, fixture)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	// Dependency checks are enforced only after history admission cutover.
 	// Exercise the real PostgreSQL contract in that phase.
 	db := openStoreTestSQL(t, fixture)
@@ -217,31 +172,19 @@ func TestNodeUpdaterTaskCreateConflictDoesNotQueueDependency(t *testing.T) {
  SET phase='enforced', plan_sha256=repeat('a',64), enforced_at=now() WHERE singleton`); err != nil {
 		t.Fatal(err)
 	}
-	tenant, err := s.CreateTenant("Neutral Task Admission")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "Neutral Task Admission")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "neutral")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := s.EnrollNodeUpdater(nodeSecret, "worker-neutral", "https://worker.invalid", nil,
 		"worker-neutral", "neutral-fingerprint", "v1", "v1", []string{model.NodeUpdateTaskTypeDiagnoseNode})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, apiSecret, err := s.CreateAPIKey(tenant.ID, "neutral-task-key", []string{"runtime.attach"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "neutral-task-key", []string{"runtime.attach"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/node-update-tasks", apiSecret, map[string]any{
 		"node_updater_id": updater.ID, "type": model.NodeUpdateTaskTypeDiagnoseNode,
 		"payload": map[string]string{"arguments_json": `{"artifact_id":"unavailable-artifact"}`},
 	})
-	if response.Code != http.StatusConflict {
-		t.Fatalf("dependency admission status=%d body=%s", response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusConflict)
 	var failure struct {
 		Error string `json:"error"`
 	}
@@ -257,16 +200,11 @@ func TestNodeUpdaterTaskCreateConflictDoesNotQueueDependency(t *testing.T) {
 		"node_updater_id": updater.ID, "type": model.NodeUpdateTaskTypeDiagnoseNode,
 		"payload": map[string]string{"targets_json": `[]`},
 	})
-	if response.Code != http.StatusCreated {
-		t.Fatalf("unrelated maintenance blocked: status=%d body=%s", response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusCreated)
 }
 
 func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	req := httptest.NewRequest(http.MethodGet, "https://api.fugue.pro/v1/node-updater/desired-state", nil)
@@ -292,9 +230,7 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
 		},
 	})
-	if err != nil {
-		t.Fatalf("issue edge credential: %v", err)
-	}
+	mustNoErr(t, err)
 	if credential == nil {
 		t.Fatalf("expected edge credential, warnings=%v", warnings)
 	}
@@ -327,9 +263,7 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
 		},
 	})
-	if err != nil {
-		t.Fatalf("issue reported edge credential: %v", err)
-	}
+	mustNoErr(t, err)
 	if reportedCredential == nil || reportedCredential.Token != "" || reportedCredential.TokenPrefix != credential.TokenPrefix {
 		t.Fatalf("expected installed token prefix to avoid reissue, got %+v", reportedCredential)
 	}
@@ -356,9 +290,7 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 			runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
 		},
 	})
-	if err != nil {
-		t.Fatalf("reissue edge credential: %v", err)
-	}
+	mustNoErr(t, err)
 	if reissuedCredential == nil || reissuedCredential.Token == "" || reissuedCredential.TokenPrefix == credential.TokenPrefix {
 		t.Fatalf("expected missing token prefix to reissue credential, got %+v", reissuedCredential)
 	}
@@ -388,9 +320,7 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 		}
 	}
 	node, _, err := s.GetEdgeNode("dmit")
-	if err != nil {
-		t.Fatalf("get created edge node: %v", err)
-	}
+	mustNoErr(t, err)
 	if node.EdgeGroupID != "edge-group-public-a" || node.Country != "us" || node.WorkloadMode != "dynamic" {
 		t.Fatalf("unexpected stored edge node: %+v", node)
 	}
@@ -398,9 +328,6 @@ func TestNodeUpdaterEdgeCredentialRequiresExplicitGroupIdentity(t *testing.T) {
 
 func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	existingNode, _, err := s.CreateEdgeNodeToken(model.EdgeNode{
@@ -413,9 +340,7 @@ func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 		PublicIPv4:   "15.204.94.71",
 		Status:       model.EdgeHealthUnknown,
 	})
-	if err != nil {
-		t.Fatalf("seed legacy static edge node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	req := httptest.NewRequest(http.MethodGet, "https://api.fugue.pro/v1/node-updater/desired-state", nil)
 	legacyLabels := map[string]string{
@@ -437,9 +362,7 @@ func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 		},
 		Labels: legacyLabels,
 	})
-	if err != nil {
-		t.Fatalf("issue legacy edge credential: %v", err)
-	}
+	mustNoErr(t, err)
 	if credential == nil {
 		t.Fatalf("expected edge credential, warnings=%v", warnings)
 	}
@@ -470,9 +393,7 @@ func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 		t.Fatalf("expected legacy node policy to be augmented as static, got %+v", policy)
 	}
 	node, _, err := s.GetEdgeNode("vps-591f4447")
-	if err != nil {
-		t.Fatalf("get stored legacy edge node: %v", err)
-	}
+	mustNoErr(t, err)
 	if node.WorkloadMode != "static" {
 		t.Fatalf("expected stored legacy edge node to be static, got %+v", node)
 	}
@@ -480,9 +401,7 @@ func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 		t.Fatalf("expected stored legacy edge token to be preserved, got %+v", node)
 	}
 	metrics := httptest.NewRecorder()
-	if err := server.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if !strings.Contains(metrics.Body.String(), `fugue_node_updater_edge_identity_lookup_total{outcome="matched"} 1.000000`) {
 		t.Fatalf("expected exact edge identity lookup metric, got:\n%s", metrics.Body.String())
@@ -491,9 +410,6 @@ func TestNodeUpdaterEdgeCredentialDefaultsLegacyDNSNodeToStatic(t *testing.T) {
 
 func TestNodeUpdaterEdgeCredentialFailsClosedWhenIdentityIsMissing(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	if _, _, err := s.CreateEdgeNodeToken(model.EdgeNode{ID: "legacy-edge", EdgeGroupID: "edge-group-country-us", PublicIPv4: "15.204.94.71", WorkloadMode: "static"}); err != nil {
 		t.Fatalf("seed edge node: %v", err)
 	}
@@ -507,16 +423,12 @@ func TestNodeUpdaterEdgeCredentialFailsClosedWhenIdentityIsMissing(t *testing.T)
 	}
 	credential, warnings, err := server.nodeUpdaterEdgeCredential(req, model.NodeUpdater{ClusterNodeName: "missing-edge", Labels: labels},
 		&model.ClusterNodePolicyStatus{Policy: &model.ClusterNodePolicy{AllowEdge: true}, Labels: labels})
-	if err != nil {
-		t.Fatalf("issue edge credential: %v", err)
-	}
+	mustNoErr(t, err)
 	if credential != nil || !strings.Contains(strings.Join(warnings, "\n"), "identity not found") {
 		t.Fatalf("expected missing edge identity to fail closed, credential=%+v warnings=%v", credential, warnings)
 	}
 	metrics := httptest.NewRecorder()
-	if err := server.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(metrics, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := metrics.Body.String()
 	if !strings.Contains(body, `fugue_node_updater_edge_identity_lookup_total{outcome="missing"} 1.000000`) {
@@ -529,9 +441,7 @@ func TestNodeUpdaterClaimRefusesProtectedImageCacheDeleteTask(t *testing.T) {
 
 	stateStore, _, updaterToken, server := newImageCacheAdminAPITest(t, "Node Updater Image Cache Claim Tenant")
 	updaters, err := stateStore.ListNodeUpdaters("", true)
-	if err != nil {
-		t.Fatalf("list updaters: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(updaters) != 1 {
 		t.Fatalf("expected one updater, got %+v", updaters)
 	}
@@ -552,9 +462,7 @@ func TestNodeUpdaterClaimRefusesProtectedImageCacheDeleteTask(t *testing.T) {
 		"target": "old",
 		"digest": digest,
 	}})
-	if err != nil {
-		t.Fatalf("marshal targets: %v", err)
-	}
+	mustNoErr(t, err)
 	task, err := stateStore.CreateNodeUpdateTask(model.Principal{
 		ActorType: model.ActorTypeSystem,
 		ActorID:   "test",
@@ -567,20 +475,14 @@ func TestNodeUpdaterClaimRefusesProtectedImageCacheDeleteTask(t *testing.T) {
 		"targets_json":     string(rawTargets),
 		"min_manifest_age": "24h",
 	})
-	if err != nil {
-		t.Fatalf("create prune task: %v", err)
-	}
+	mustNoErr(t, err)
 	claim := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+task.ID+"/claim", updaterToken, nil)
-	if claim.Code != http.StatusConflict {
-		t.Fatalf("expected conflict, got %d body=%s", claim.Code, claim.Body.String())
-	}
+	mustStatus(t, claim, http.StatusConflict)
 	if !strings.Contains(claim.Body.String(), "not present in the latest prune plan") {
 		t.Fatalf("expected latest plan refusal, got %s", claim.Body.String())
 	}
 	failed, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusCanceled)
-	if err != nil {
-		t.Fatalf("list failed tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(failed) != 1 || failed[0].ID != task.ID || !strings.Contains(failed[0].ResultMessage, "latest prune plan") {
 		t.Fatalf("expected task to be deferred by claim guard, got %+v", failed)
 	}
@@ -601,17 +503,9 @@ func TestNodeUpdaterLocalPVDecommissionCompletionWritesAudit(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Node Updater LocalPV Audit Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Updater LocalPV Audit Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, updaterToken, err := s.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -623,9 +517,7 @@ func TestNodeUpdaterLocalPVDecommissionCompletionWritesAudit(t *testing.T) {
 		"join-v10",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeDecommissionLocalPV},
 	)
-	if err != nil {
-		t.Fatalf("enroll updater: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	task, err := s.CreateNodeUpdateTask(model.Principal{
 		ActorType: model.ActorTypeSystem,
@@ -640,9 +532,7 @@ func TestNodeUpdaterLocalPVDecommissionCompletionWritesAudit(t *testing.T) {
 		"expected_lv_count":          "0",
 		"expected_bound_pv_count":    "0",
 	})
-	if err != nil {
-		t.Fatalf("create task: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.ClaimNodeUpdateTask(task.ID, updater.ID); err != nil {
 		t.Fatalf("claim task: %v", err)
 	}
@@ -650,13 +540,9 @@ func TestNodeUpdaterLocalPVDecommissionCompletionWritesAudit(t *testing.T) {
 	completeForm.Set("status", model.NodeUpdateTaskStatusCompleted)
 	completeForm.Set("message", `LocalPV decommission completed {"expected_freed_bytes":1024}`)
 	completeRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+task.ID+"/complete", updaterToken, completeForm)
-	if completeRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, completeRecorder.Code, completeRecorder.Body.String())
-	}
+	mustStatus(t, completeRecorder, http.StatusOK)
 	events, err := s.ListAuditEvents("", true, 10)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, event := range events {
 		if event.Action != "localpv_decommission_completed" {
 			continue
@@ -673,17 +559,9 @@ func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Node Repair Guard Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Repair Guard Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, updaterToken, err := s.EnrollNodeUpdater(
 		nodeSecret,
 		"repair-node-1",
@@ -701,9 +579,7 @@ func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 			model.NodeUpdateTaskTypeReconcileHostZRAM,
 		},
 	)
-	if err != nil {
-		t.Fatalf("enroll updater: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	requester := model.Principal{
 		ActorType: model.ActorTypeSystem,
@@ -716,9 +592,7 @@ func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 		"dry_run":      "false",
 		"allow_delete": "false",
 	})
-	if err != nil {
-		t.Fatalf("create unsafe repair task: %v", err)
-	}
+	mustNoErr(t, err)
 	claimUnsafe := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+unsafeRepair.ID+"/claim", updaterToken, nil)
 	if claimUnsafe.Code != http.StatusConflict || !strings.Contains(claimUnsafe.Body.String(), "allow_delete=true") {
 		t.Fatalf("expected unsafe repair refusal, code=%d body=%s", claimUnsafe.Code, claimUnsafe.Body.String())
@@ -727,9 +601,7 @@ func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 	unsafeRestart, err := s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeRestartStatelessNodeService, map[string]string{
 		"service": "postgresql.service",
 	})
-	if err != nil {
-		t.Fatalf("create unsafe restart task: %v", err)
-	}
+	mustNoErr(t, err)
 	claimRestart := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+unsafeRestart.ID+"/claim", updaterToken, nil)
 	if claimRestart.Code != http.StatusConflict || !strings.Contains(claimRestart.Body.String(), "allowlist") {
 		t.Fatalf("expected unsafe restart refusal, code=%d body=%s", claimRestart.Code, claimRestart.Body.String())
@@ -738,9 +610,7 @@ func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 	unsafeZRAM, err := s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeReconcileHostZRAM, map[string]string{
 		"allow_restart": "false",
 	})
-	if err != nil {
-		t.Fatalf("create unsafe host zram task: %v", err)
-	}
+	mustNoErr(t, err)
 	claimZRAM := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+unsafeZRAM.ID+"/claim", updaterToken, nil)
 	if claimZRAM.Code != http.StatusConflict || !strings.Contains(claimZRAM.Body.String(), "allow_restart=true") {
 		t.Fatalf("expected unsafe host zram refusal, code=%d body=%s", claimZRAM.Code, claimZRAM.Body.String())
@@ -753,31 +623,21 @@ func TestNodeRepairTaskGuardsUnsafeExecutionAndWritesAudit(t *testing.T) {
 		"safety_class":  model.NodeRepairSafetyDryRun,
 	}
 	safeRepair, err := s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeRepairManagedIPTables, safePayload)
-	if err != nil {
-		t.Fatalf("create safe repair task: %v", err)
-	}
+	mustNoErr(t, err)
 	duplicate, err := s.CreateNodeUpdateTask(requester, updater.ID, updater.ClusterNodeName, updater.RuntimeID, model.NodeUpdateTaskTypeRepairManagedIPTables, safePayload)
-	if err != nil {
-		t.Fatalf("create duplicate repair task: %v", err)
-	}
+	mustNoErr(t, err)
 	if duplicate.ID != safeRepair.ID {
 		t.Fatalf("expected duplicate pending repair task to reuse lock/lease task id, first=%s duplicate=%s", safeRepair.ID, duplicate.ID)
 	}
 	claimSafe := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+safeRepair.ID+"/claim", updaterToken, nil)
-	if claimSafe.Code != http.StatusOK {
-		t.Fatalf("expected safe repair claim status %d, got %d body=%s", http.StatusOK, claimSafe.Code, claimSafe.Body.String())
-	}
+	mustStatus(t, claimSafe, http.StatusOK)
 	completeForm := url.Values{}
 	completeForm.Set("status", model.NodeUpdateTaskStatusCompleted)
 	completeForm.Set("message", "dry-run managed iptables repair completed")
 	completeRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/tasks/"+safeRepair.ID+"/complete", updaterToken, completeForm)
-	if completeRecorder.Code != http.StatusOK {
-		t.Fatalf("expected safe repair completion status %d, got %d body=%s", http.StatusOK, completeRecorder.Code, completeRecorder.Body.String())
-	}
+	mustStatus(t, completeRecorder, http.StatusOK)
 	events, err := s.ListAuditEvents("", true, 20)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, event := range events {
 		if event.Action != "node_repair_dry_run_completed" {
 			continue
@@ -795,17 +655,9 @@ func TestNodeUpdaterTaskPollExpiresStaleRunningTasks(t *testing.T) {
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, storePath)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Node Updater Stale API Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Updater Stale API Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	enrollForm := url.Values{}
@@ -818,9 +670,7 @@ func TestNodeUpdaterTaskPollExpiresStaleRunningTasks(t *testing.T) {
 	enrollForm.Set("join_script_version", "join-v1")
 	enrollForm.Set("capabilities", "heartbeat,tasks,diagnose-node")
 	enrollRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/enroll", "", enrollForm)
-	if enrollRecorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, enrollRecorder.Code, enrollRecorder.Body.String())
-	}
+	mustStatus(t, enrollRecorder, http.StatusCreated)
 	enrollEnv := parseEnvResponse(enrollRecorder.Body.String())
 	updaterID := enrollEnv["FUGUE_NODE_UPDATER_ID"]
 	updaterToken := enrollEnv["FUGUE_NODE_UPDATER_TOKEN"]
@@ -830,30 +680,22 @@ func TestNodeUpdaterTaskPollExpiresStaleRunningTasks(t *testing.T) {
 		TenantID:  tenant.ID,
 	}
 	staleTask, err := s.CreateNodeUpdateTask(requester, updaterID, "", "", model.NodeUpdateTaskTypeDiagnoseNode, map[string]string{"reason": "stale"})
-	if err != nil {
-		t.Fatalf("create stale task: %v", err)
-	}
+	mustNoErr(t, err)
 	nextTask, err := s.CreateNodeUpdateTask(requester, updaterID, "", "", model.NodeUpdateTaskTypeDiagnoseNode, map[string]string{"reason": "next"})
-	if err != nil {
-		t.Fatalf("create next task: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.ClaimNodeUpdateTask(staleTask.ID, updaterID); err != nil {
 		t.Fatalf("claim stale task: %v", err)
 	}
 	ageNodeUpdateTask(t, storePath, staleTask.ID, time.Now().UTC().Add(-staleNodeUpdateTaskTimeout-time.Minute))
 
 	pollRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks?format=env&limit=1", updaterToken, nil)
-	if pollRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, pollRecorder.Code, pollRecorder.Body.String())
-	}
+	mustStatus(t, pollRecorder, http.StatusOK)
 	taskEnv := parseEnvResponse(pollRecorder.Body.String())
 	if taskEnv["FUGUE_NODE_UPDATE_TASK_ID"] != nextTask.ID {
 		t.Fatalf("expected next pending task after stale task cleanup, got %q", pollRecorder.Body.String())
 	}
 	tasks, err := s.ListNodeUpdateTasks(tenant.ID, false, updaterID, "")
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	byID := map[string]model.NodeUpdateTask{}
 	for _, task := range tasks {
 		byID[task.ID] = task
@@ -870,30 +712,16 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	nodeTenant, err := s.CreateTenant("Node Tenant")
-	if err != nil {
-		t.Fatalf("create node tenant: %v", err)
-	}
-	appTenant, err := s.CreateTenant("App Tenant")
-	if err != nil {
-		t.Fatalf("create app tenant: %v", err)
-	}
-	project, err := s.CreateProject(appTenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	nodeTenant := mustCreateTenant(t, s, "Node Tenant")
+	appTenant := mustCreateTenant(t, s, "App Tenant")
+	project := mustCreateProject(t, s, appTenant.ID, "apps", "")
 	app, err := s.CreateApp(appTenant.ID, project.ID, "web", "", model.AppSpec{
 		Image:     "registry.fugue.internal:5000/fugue-apps/web:test",
 		Ports:     []int{80},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpsertImage(model.Image{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
@@ -904,9 +732,7 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 		t.Fatalf("create verified image identity: %v", err)
 	}
 	_, nodeSecret, err := s.CreateNodeKey(nodeTenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{RegistryPullBase: "registry.fugue.internal:5000"})
 
 	enrollForm := url.Values{}
@@ -919,9 +745,7 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	enrollForm.Set("join_script_version", "join-v1")
 	enrollForm.Set("capabilities", "heartbeat,tasks,prepull-app-images")
 	enrollRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/enroll", "", enrollForm)
-	if enrollRecorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, enrollRecorder.Code, enrollRecorder.Body.String())
-	}
+	mustStatus(t, enrollRecorder, http.StatusCreated)
 	updaterToken := parseEnvResponse(enrollRecorder.Body.String())["FUGUE_NODE_UPDATER_TOKEN"]
 
 	reportForm := url.Values{}
@@ -930,9 +754,7 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	reportForm.Set("status", model.ImageLocationStatusPulling)
 	reportForm.Set("cache_endpoint", "http://127.0.0.1:5000")
 	reportRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/image-locations", updaterToken, reportForm)
-	if reportRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, reportRecorder.Code, reportRecorder.Body.String())
-	}
+	mustStatus(t, reportRecorder, http.StatusOK)
 	var response struct {
 		ImageLocation model.ImageLocation `json:"image_location"`
 	}
@@ -949,18 +771,14 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	presentForm.Set("image_ref", "registry.fugue.internal:5000/fugue-apps/web:test")
 	presentForm.Set("status", model.ImageLocationStatusPresent)
 	presentRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/image-locations", updaterToken, presentForm)
-	if presentRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, presentRecorder.Code, presentRecorder.Body.String())
-	}
+	mustStatus(t, presentRecorder, http.StatusOK)
 	mustDecodeJSON(t, presentRecorder, &response)
 	if response.ImageLocation.CacheEndpoint != "http://worker-image.example.com:5000" {
 		t.Fatalf("expected inferred cache endpoint, got %+v", response.ImageLocation)
 	}
 
 	listRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/image-locations?image_ref=registry.fugue.internal:5000/fugue-apps/web:test&status=present", updaterToken, nil)
-	if listRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, listRecorder.Code, listRecorder.Body.String())
-	}
+	mustStatus(t, listRecorder, http.StatusOK)
 	var listResponse struct {
 		ImageLocations []model.ImageLocation `json:"image_locations"`
 	}
@@ -970,9 +788,7 @@ func TestNodeUpdaterCanReportImageLocationForAppTenant(t *testing.T) {
 	}
 
 	unfilteredRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/image-locations", updaterToken, nil)
-	if unfilteredRecorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected unfiltered node updater list to be rejected, got %d body=%s", unfilteredRecorder.Code, unfilteredRecorder.Body.String())
-	}
+	mustStatus(t, unfilteredRecorder, http.StatusBadRequest)
 }
 
 func TestNodeUpdaterInstallScriptHasValidBashSyntax(t *testing.T) {
@@ -1132,9 +948,7 @@ func TestNodeUpdaterInstallScriptHasValidBashSyntax(t *testing.T) {
 		}
 	}
 	scriptPath := filepath.Join(t.TempDir(), "node-updater.sh")
-	if err := os.WriteFile(scriptPath, []byte(script), 0o700); err != nil {
-		t.Fatalf("write node-updater script: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(script), 0o700))
 
 	cmd := exec.Command("bash", "-n", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
@@ -1183,9 +997,7 @@ print(json.dumps({
 
 	tmpDir := t.TempDir()
 	binDir := filepath.Join(tmpDir, "bin")
-	if err := os.MkdirAll(binDir, 0o755); err != nil {
-		t.Fatalf("create fake bin dir: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(binDir, 0o755))
 	writeFakeNodeUpdaterCommand(t, binDir, "kubectl", "#!/bin/sh\nexit 0\n")
 	cmd := exec.Command(pythonPath, "-")
 	cmd.Stdin = strings.NewReader(pythonHarness)
@@ -1195,9 +1007,7 @@ print(json.dumps({
 		"FUGUE_HEARTBEAT_K3S_SERVER=https://203.0.113.10:7443/",
 	)
 	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("run deep-health transport harness: %v\n%s", err, output)
-	}
+	mustNoErr(t, err)
 	var got struct {
 		Direct          string   `json:"direct"`
 		Kubectl         []string `json:"kubectl"`
@@ -1211,9 +1021,7 @@ print(json.dumps({
 		ControlProxy    string   `json:"control_proxy"`
 		ListenerPresent bool     `json:"listener_present"`
 	}
-	if err := json.Unmarshal(output, &got); err != nil {
-		t.Fatalf("decode deep-health transport harness: %v\n%s", err, output)
-	}
+	mustNoErr(t, json.Unmarshal(output, &got))
 	if got.Direct != "https://203.0.113.10:7443" {
 		t.Fatalf("direct server = %q, want normalized non-loopback HTTPS endpoint", got.Direct)
 	}
@@ -1302,9 +1110,7 @@ fi
 `
 
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-deep-health-identity-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node updater deep health identity harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater deep health identity harness failed: %v\n%s", err, output)
@@ -1352,9 +1158,7 @@ fi
 `
 
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-lkg-cache-corruption.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node-updater harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("run node-updater LKG corruption harness: %v\n%s", err, output)
@@ -1390,9 +1194,7 @@ fi
 `
 
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-prefix.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node-updater harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("run node-updater prefix harness: %v\n%s", err, output)
@@ -1654,9 +1456,7 @@ fi
 test -e "${FUGUE_NODE_UPDATER_DNS_ESCAPE_HATCH_CONFIG_FILE}"
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-disable-dns-escape-hatch.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node-updater DNS escape hatch harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater DNS escape hatch harness failed: %v\n%s", err, output)
@@ -1665,9 +1465,7 @@ test -e "${FUGUE_NODE_UPDATER_DNS_ESCAPE_HATCH_CONFIG_FILE}"
 
 func writeFakeNodeUpdaterCommand(t *testing.T, dir, name, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700); err != nil {
-		t.Fatalf("write fake %s command: %v", name, err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o700))
 }
 
 func TestNodeUpdaterPrepullAppImagesFailsWhenAnyManifestIsMissing(t *testing.T) {
@@ -1731,9 +1529,7 @@ fi
 grep -q $'registry.example/app:retryable\tfailed' "${reports}"
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-prepull-missing-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node-updater prepull harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater prepull harness failed: %v\n%s", err, output)
@@ -1795,9 +1591,7 @@ fi
 grep -q $'image-image-integrity\tmissing' "${REPORTS}"
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-image-integrity-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node updater image integrity harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater image integrity harness failed: %v\n%s", err, output)
@@ -1875,9 +1669,7 @@ fi
 [ "${CACHE_CALLS}" -eq 1 ] || { echo "verify cache calls=${CACHE_CALLS}, want 1"; exit 1; }
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-image-report-ack-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node updater image report acknowledgement harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater image report acknowledgement harness failed: %v\n%s", err, output)
@@ -1923,9 +1715,7 @@ run_once
 	tmpDir := t.TempDir()
 	scriptPath := filepath.Join(tmpDir, "node-updater-run-once-failure-test.sh")
 	completionPath := filepath.Join(tmpDir, "completions")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node updater run-once harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	cmd.Env = append(os.Environ(),
 		"COMPLETIONS="+completionPath,
@@ -1937,9 +1727,7 @@ run_once
 		t.Fatalf("run-once failure status=%v, want 37\n%s", err, output)
 	}
 	completed, err := os.ReadFile(completionPath)
-	if err != nil {
-		t.Fatalf("failed task was not acknowledged: %v\n%s", err, output)
-	}
+	mustNoErr(t, err)
 	if !strings.HasPrefix(string(completed), "failed\tnode update task failed\t") {
 		t.Fatalf("unexpected failed task acknowledgement %q", completed)
 	}
@@ -1948,9 +1736,7 @@ run_once
 func ageNodeUpdateTask(t *testing.T, fixture, taskID string, updatedAt time.Time) {
 	t.Helper()
 	result, err := openStoreTestSQL(t, fixture).Exec(`UPDATE fugue_node_update_tasks SET updated_at = $2, claimed_at = $2 WHERE id = $1`, taskID, updatedAt)
-	if err != nil {
-		t.Fatalf("age node update task: %v", err)
-	}
+	mustNoErr(t, err)
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("age node update task: updated %d records: %v", n, err)
 	}
@@ -1960,21 +1746,10 @@ func TestNodeUpdaterTaskEnvNormalizesLegacyManagedPrepullImageRefs(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Node Updater API Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Node Updater API Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
-	_, apiSecret, err := stateStore.CreateAPIKey(tenant.ID, "tenant-admin", []string{"runtime.attach"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"runtime.attach"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
 		RegistryPushBase: "fugue-fugue-registry.fugue-system.svc.cluster.local:5000",
 		RegistryPullBase: "registry.fugue.internal:5000",
@@ -1988,9 +1763,7 @@ func TestNodeUpdaterTaskEnvNormalizesLegacyManagedPrepullImageRefs(t *testing.T)
 	enrollForm.Set("endpoint", "https://worker-1.example.com")
 	enrollForm.Set("capabilities", "heartbeat,tasks,prepull-app-images")
 	enrollRecorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/enroll", "", enrollForm)
-	if enrollRecorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, enrollRecorder.Code, enrollRecorder.Body.String())
-	}
+	mustStatus(t, enrollRecorder, http.StatusCreated)
 	enrollEnv := parseEnvResponse(enrollRecorder.Body.String())
 	updaterToken := enrollEnv["FUGUE_NODE_UPDATER_TOKEN"]
 	updaterID := enrollEnv["FUGUE_NODE_UPDATER_ID"]
@@ -2007,14 +1780,10 @@ func TestNodeUpdaterTaskEnvNormalizesLegacyManagedPrepullImageRefs(t *testing.T)
 			"image_ref": legacyRef,
 		},
 	})
-	if createRecorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, createRecorder.Code, createRecorder.Body.String())
-	}
+	mustStatus(t, createRecorder, http.StatusCreated)
 
 	pollRecorder := performFormRequest(t, server, http.MethodGet, "/v1/node-updater/tasks?format=env&limit=1", updaterToken, nil)
-	if pollRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, pollRecorder.Code, pollRecorder.Body.String())
-	}
+	mustStatus(t, pollRecorder, http.StatusOK)
 	taskEnv := parseEnvResponse(pollRecorder.Body.String())
 	wantRef := "registry.fugue.internal:5000/fugue-apps/demo:git-abc"
 	if taskEnv["FUGUE_NODE_UPDATE_TASK_IMAGES"] != wantRef || taskEnv["FUGUE_NODE_UPDATE_TASK_IMAGE_REF"] != wantRef {

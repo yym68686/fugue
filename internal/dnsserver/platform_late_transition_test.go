@@ -21,9 +21,7 @@ func TestDNSLateSuccessorFactsRequireExactFreshObservation(t *testing.T) {
 			view := bridge.payload.Queries[0]
 			next, err := buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload,
 				"next-route", view.NodeID, view.EdgeGroupID, nextFacts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			old.facts = nil
 			for index, requirement := range old.payload.Plan.Probes {
 				observation := nextFacts[index]
@@ -117,9 +115,7 @@ func TestDNSLateTransitionMustNotEraseEstablishedSuccessorRecovery(t *testing.T)
 	}
 	view := bridge.payload.Queries[0]
 	next, err := buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, nextFacts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	old.facts = nil
 	for i, requirement := range old.payload.Plan.Probes {
 		fact := nextFacts[i]
@@ -155,9 +151,7 @@ func TestDNSLateTransitionCannotBorrowOldHistoryOrCrossFailureBarrier(t *testing
 			}
 			view := bridge.payload.Queries[0]
 			next, err := buildDNSServingState(dnsServingCheckpoint{Parent: parent, Candidate: bridge.candidate}, bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, nextFacts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			old.facts = nil
 			for i, requirement := range old.payload.Plan.Probes {
 				fact := nextFacts[i]

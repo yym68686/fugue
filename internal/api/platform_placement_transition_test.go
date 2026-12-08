@@ -17,14 +17,10 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 	st, s, tenantKey, adminKey, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	p := cellProducerRoleFixture(t, s, "cell-a", platformconfig.PublicationRoleCellRoutes)
 	legacy, err := st.PutEdgeRoutePolicyCAS(model.EdgeRoutePolicy{ID: "source-policy", Hostname: app.Name + ".example.test", AppID: app.ID, TenantID: app.TenantID, EdgeGroupID: "edge-group-original", ExcludedEdgeIDs: []string{"edge-denied"}, ExclusionReason: "fixture placement", ExclusionOwnerDigest: "sha256:" + strings.Repeat("a", 64), RoutePolicy: model.EdgeRoutePolicyEnabled, Enabled: true, MinHealthyEdgeNodes: 2}, 0, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx := context.Background()
 	original, err := s.capturePlatformIntentForProducer(ctx, platformProducerPrincipal(), p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var source platformconfig.RoutePolicyConstraint
 	for _, rule := range original.Policy.RouteConstraints {
 		if rule.ID == legacy.ID {
@@ -37,30 +33,19 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 	previous := original.Intent.EdgeTopology.Clone()
 	previous.Cells[0].LegacyGroupID = legacy.EdgeGroupID
 	sourceDigest, err := platformproducer.RouteConstraintDigest(source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p.Generation = "explicit-placement-transition"
 	p.RoutePlacementTransition = &platformproducer.RoutePlacementTransition{PreviousTopology: previous, NextTopology: original.Intent.EdgeTopology.Clone(), Constraints: []platformproducer.RouteConstraintTransition{{Source: source, SourceDigest: sourceDigest}}}
 	scope, _ := platformproducer.PolicyScopeForTarget(p.TargetScope)
 	raw, _ := json.Marshal(p)
 	content := map[string]any{}
-	if err := json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &content))
 	policyArtifact, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: p.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policyArtifact, err = st.ValidatePlatformArtifact(policyArtifact.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := "/v1/admin/platform-config/routes/project?producer_policy_artifact_id=" + policyArtifact.ID + "&view=runtime"
-	response := performJSONRequest(t, s, http.MethodGet, path, adminKey, nil)
-	if response.Code != http.StatusOK {
-		t.Fatal(response.Body.String())
-	}
+	response := mustJSONRequest(t, s, http.MethodGet, path, adminKey, nil, http.StatusOK)
 	var captured platformIntentProjectionResponse
 	mustDecodeJSON(t, response, &captured)
 	if !reflect.DeepEqual(original.Intent, captured.Intent) || captured.RuntimeSnapshot.PolicyGeneration != captured.Policy.Generation || captured.Policy.Generation == original.Policy.Generation {
@@ -84,9 +69,7 @@ func TestCellProducerPlacementTransitionCapturesAndGuardsExactSource(t *testing.
 	}
 	for _, kind := range []string{model.PlatformArtifactKindEdgeRouteBundle, model.PlatformArtifactKindCaddyRouteConfig} {
 		child, err := s.consumerAssignmentChild(parent, kind)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var payload struct {
 			Policy platformconfig.PolicySnapshot `json:"policy"`
 		}

@@ -41,13 +41,9 @@ func testRegistry() Registry {
 
 func TestRegistryAndIntentAreStrict(t *testing.T) {
 	registry := testRegistry()
-	if err := registry.Validate(); err != nil {
-		t.Fatalf("valid registry: %v", err)
-	}
+	mustNoErr(t, registry.Validate())
 	intent := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
-	if err := intent.Validate(); err != nil {
-		t.Fatalf("valid intent: %v", err)
-	}
+	mustNoErr(t, intent.Validate())
 	if _, err := DecodeIntent(strings.NewReader(`{"apiVersion":"release.fugue.dev/v2","kind":"ProductionComponentIntent","component":"api","generation":1,"expectedPreviousConfigSha":"` + testSHA1 + `","expectedPreviousManifestSha":"` + testSHA1 + `","expectedPreviousOciRevision":"` + testSHA1 + `","expectedPreviousImageDigest":"` + testDigest + `","rollback":"previous-git-lkg","unknown":true}`)); err == nil {
 		t.Fatal("unknown intent field was accepted")
 	}
@@ -66,9 +62,7 @@ func TestIntentRuntimeResourceRollbackBindingsAreStrict(t *testing.T) {
 		ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1,
 		ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest,
 		RuntimeResourcesFromForward: []RuntimeResourceTarget{target}, Rollback: "previous-git-lkg"}
-	if err := intent.Validate(); err != nil {
-		t.Fatalf("valid runtime resource binding: %v", err)
-	}
+	mustNoErr(t, intent.Validate())
 	intent.RuntimeResourcesFromForward = []RuntimeResourceTarget{target, target}
 	if err := intent.Validate(); err == nil || !strings.Contains(err.Error(), "strictly identity ordered") {
 		t.Fatalf("duplicate runtime resource binding was accepted: %v", err)
@@ -91,9 +85,7 @@ func TestRegistryArtifactTargetsAreStrictAndContainPrimary(t *testing.T) {
 		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api", Container: "bootstrap", ContainerType: "init-container"},
 		{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api-worker", Container: "api-worker", ContainerType: "container"},
 	}
-	if err := registry.Validate(); err != nil {
-		t.Fatalf("valid multi-workload artifact targets: %v", err)
-	}
+	mustNoErr(t, registry.Validate())
 
 	registry.Components[0].ArtifactTargets[0], registry.Components[0].ArtifactTargets[1] = registry.Components[0].ArtifactTargets[1], registry.Components[0].ArtifactTargets[0]
 	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "strictly identity ordered") {
@@ -124,13 +116,9 @@ func TestEdgeGroupABTransitionIsStrictAndArtifactBound(t *testing.T) {
 		Health:     []HealthProbe{{Type: "daemonset", Name: "fugue-fugue-edge-country-us-front"}}, Concurrency: "fugue-production-edge-worker-us",
 	}
 	registry := Registry{APIVersion: RegistryAPIVersion, Kind: RegistryKind, Components: []Component{component}}
-	if err := registry.Validate(); err != nil {
-		t.Fatalf("valid edge group transition: %v", err)
-	}
+	mustNoErr(t, registry.Validate())
 	registry.Components[0].Transition.EdgeGroupAB.GroupID = "cell-public-a"
-	if err := registry.Validate(); err != nil {
-		t.Fatalf("neutral cell transition rejected: %v", err)
-	}
+	mustNoErr(t, registry.Validate())
 	registry.Components[0].Transition.EdgeGroupAB.WorkerBName = "another-worker"
 	if err := registry.Validate(); err == nil || !strings.Contains(err.Error(), "not artifact-bound") {
 		t.Fatalf("unbound edge worker was accepted: %v", err)
@@ -151,9 +139,7 @@ func TestBuildPlanRequiresSameCommitIntent(t *testing.T) {
 		"internal/api/server.go",
 		"deploy/releases/api/intent.json",
 	})
-	if err != nil {
-		t.Fatalf("build release plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" {
 		t.Fatalf("unexpected release plan: %+v", plan)
 	}
@@ -171,9 +157,7 @@ func TestGuardianDeliveryIsExplicitAndGroupScoped(t *testing.T) {
 		Health:   []HealthProbe{{Type: "deployment", Name: "edge-control-gamma"}}, Concurrency: "fugue-production-edge-control-gamma",
 		Delivery: &Delivery{Writer: "guardian", Group: "gamma", DependencyService: "fugue-fugue"},
 	}
-	if err := component.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, component.Validate())
 	component.Delivery.Group = ""
 	if err := component.Validate(); err == nil {
 		t.Fatal("Guardian delivery without a group was accepted")
@@ -191,9 +175,7 @@ func TestBuildPlanTreatsGoTestsAsNonRuntime(t *testing.T) {
 		"internal/api/server_test.go",
 		"cmd/fugue-api/main_test.go",
 	})
-	if err != nil {
-		t.Fatalf("test-only plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 0 {
 		t.Fatalf("Go tests selected runtime releases: %+v", plan.Releases)
 	}
@@ -215,9 +197,7 @@ func TestBuildPlanAllowsMultiArtifactProductionAtom(t *testing.T) {
 		"deploy/releases/api/intent.json",
 		"deploy/releases/telemetry/intent.json",
 	})
-	if err != nil {
-		t.Fatalf("multi-artifact runtime atom was rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry" {
 		t.Fatalf("unexpected multi-artifact release plan: %+v", plan.Releases)
 	}
@@ -237,9 +217,7 @@ func TestBuildPlanAllowsSharedArtifactIntentAtom(t *testing.T) {
 		"deploy/releases/api/intent.json",
 		"deploy/releases/telemetry/intent.json",
 	})
-	if err != nil {
-		t.Fatalf("shared artifact intents were rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 2 || plan.Releases[0].ComponentID != "api" || plan.Releases[1].ComponentID != "telemetry" {
 		t.Fatalf("unexpected shared artifact release plan: %+v", plan.Releases)
 	}
@@ -255,17 +233,13 @@ func TestBuildPlanSerializesGroupsThatShareOneArtifact(t *testing.T) {
 		"internal/shared-runtime/runtime.go",
 		"deploy/releases/api/intent.json",
 	})
-	if err != nil {
-		t.Fatalf("select first shared-artifact group: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" {
 		t.Fatalf("shared artifact was not serialized to API: %+v", plan.Releases)
 	}
 
 	plan, err = BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/telemetry/intent.json"})
-	if err != nil {
-		t.Fatalf("select successor shared-artifact group: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "telemetry" || len(plan.Releases[0].ChangedPaths) != 0 {
 		t.Fatalf("intent-only successor was not isolated: %+v", plan.Releases)
 	}
@@ -279,9 +253,7 @@ func TestBuildPlanSerializesSharedCodeAcrossDistinctArtifacts(t *testing.T) {
 		"internal/shared-runtime/runtime.go",
 		"deploy/releases/api/intent.json",
 	})
-	if err != nil {
-		t.Fatalf("select first shared-source component: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "api" ||
 		!reflect.DeepEqual(plan.Releases[0].ChangedPaths, []string{"internal/shared-runtime/runtime.go"}) {
 		t.Fatalf("shared source was not serialized to the selected intent: %+v", plan.Releases)
@@ -301,9 +273,7 @@ func TestBindIntentsLocksPlanAndConsecutiveProductionAtom(t *testing.T) {
 		"cmd/fugue-api/main.go",
 		"deploy/releases/api/intent.json",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 	previous := current
 	previous.Generation = 1
@@ -311,9 +281,7 @@ func TestBindIntentsLocksPlanAndConsecutiveProductionAtom(t *testing.T) {
 	previous.ExpectedPreviousManifestSHA = previous.ExpectedPreviousConfigSHA
 	previous.ExpectedPreviousOCIRevision = previous.ExpectedPreviousConfigSHA
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})
-	if err != nil {
-		t.Fatalf("bind intents: %v", err)
-	}
+	mustNoErr(t, err)
 	if !digestPattern.MatchString(bound.PlanDigest) || !digestPattern.MatchString(bound.Releases[0].IntentDigest) {
 		t.Fatalf("bound plan is missing canonical digests: %+v", bound)
 	}
@@ -329,9 +297,7 @@ func TestBindIntentsLocksPlanAndConsecutiveProductionAtom(t *testing.T) {
 func TestBindIntentsUsesPriorComponentAtomAcrossUnrelatedCommits(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "deploy/releases/api/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	priorComponentSHA := "3333333333333333333333333333333333333333"
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"}
 	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: priorComponentSHA, ExpectedPreviousManifestSHA: priorComponentSHA, ExpectedPreviousOCIRevision: priorComponentSHA, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
@@ -346,16 +312,12 @@ func TestBindIntentsUsesPriorComponentAtomAcrossUnrelatedCommits(t *testing.T) {
 func TestBindIntentsAllowsOneConsecutiveAttemptAgainstTheSameLKG(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 	current := previous
 	current.Generation = 2
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "3333333333333333333333333333333333333333"})
-	if err != nil {
-		t.Fatalf("consecutive attempt against the same LKG was rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(bound.Releases) != 1 || !bound.Releases[0].RetrySameLKG {
 		t.Fatalf("same-LKG attempt was not bound explicitly: %+v", bound.Releases)
 	}
@@ -368,16 +330,12 @@ func TestBindIntentsAllowsOneConsecutiveAttemptAgainstTheSameLKG(t *testing.T) {
 func TestBindIntentsAllowsExplicitFailedAtomSupersession(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failedSHA := "3333333333333333333333333333333333333333"
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 	current := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 3, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": "4444444444444444444444444444444444444444"}, SupersededIntents{"api": {failedSHA: previous}})
-	if err != nil {
-		t.Fatalf("explicit failed atom supersession was rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := bound.Releases[0]; got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("failed atom supersession was not bound exactly: %+v", got)
 	}
@@ -393,9 +351,7 @@ func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 		"deploy/releases/api/intent.json",
 		"deploy/releases/telemetry/intent.json",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failedSHA := "3333333333333333333333333333333333333333"
 	staleSHA := "4444444444444444444444444444444444444444"
 	current := make(map[string]Intent, 2)
@@ -418,9 +374,7 @@ func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 		superseded[component] = map[string]Intent{failedSHA: prior}
 	}
 	bound, err := BindIntents(registry, plan, current, previous, previousConfigSHA, superseded)
-	if err != nil {
-		t.Fatalf("shared failed atom intent recovery was rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(bound.Releases) != 2 {
 		t.Fatalf("shared failed atom lost a component release: %+v", bound.Releases)
 	}
@@ -434,9 +388,7 @@ func TestBindIntentsKeepsSharedFailedAtomIntentsComponentScoped(t *testing.T) {
 func TestBindIntentsAllowsImmediateFailedPreflightPredecessorCorrection(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failedSHA := "3333333333333333333333333333333333333333"
 	staleSHA := "4444444444444444444444444444444444444444"
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
@@ -448,9 +400,7 @@ func TestBindIntentsAllowsImmediateFailedPreflightPredecessorCorrection(t *testi
 		SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
 		map[string]string{"api": failedSHA}, SupersededIntents{"api": {failedSHA: previous}})
-	if err != nil {
-		t.Fatalf("failed preflight predecessor correction was rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.ExpectedPreviousImageDigest != testDigest ||
 		got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("failed preflight predecessor correction was not bound exactly: %+v", got)
@@ -472,9 +422,7 @@ func TestBindIntentsAllowsImmediateFailedPreflightPredecessorCorrection(t *testi
 func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failedSHA := "3333333333333333333333333333333333333333"
 	staleSHA := "4444444444444444444444444444444444444444"
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
@@ -486,9 +434,7 @@ func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing
 		SupersedesFailedConfigSHA: failedSHA, Rollback: "previous-git-lkg"}
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
 		map[string]string{"api": staleSHA}, SupersededIntents{"api": {failedSHA: previous}})
-	if err != nil {
-		t.Fatalf("live Guardian LKG repair was rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.ExpectedPreviousImageDigest != testDigest ||
 		got.SupersedesFailedConfigSHA != failedSHA || got.RetrySameLKG {
 		t.Fatalf("live Guardian LKG repair was not bound exactly: %+v", got)
@@ -505,9 +451,7 @@ func TestBindIntentsAllowsFailedPreflightRepairAgainstLiveGuardianLKG(t *testing
 func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	liveSHA := "3333333333333333333333333333333333333333"
 	previousRepairSHA := "4444444444444444444444444444444444444444"
 	stable := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 2,
@@ -522,9 +466,7 @@ func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.
 	current.SupersedesFailedConfigSHA = liveSHA
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous},
 		map[string]string{"api": previousRepairSHA}, SupersededIntents{"api": {liveSHA: stable}})
-	if err != nil {
-		t.Fatalf("chained live workload repair was rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := bound.Releases[0]; got.ExpectedPreviousConfigSHA != testSHA1 || got.SupersedesFailedConfigSHA != liveSHA || got.RetrySameLKG {
 		t.Fatalf("chained live workload repair was not bound exactly: %+v", got)
 	}
@@ -548,16 +490,12 @@ func TestBindIntentsAllowsChainedRepairFromLiveWorkloadToGuardianLKG(t *testing.
 func TestBindIntentsAllowsAbsentLKGRetry(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"deploy/releases/api/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	previous := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: false, Rollback: "previous-git-lkg"}
 	current := previous
 	current.Generation = 2
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": current}, map[string]Intent{"api": previous}, map[string]string{"api": testSHA1})
-	if err != nil {
-		t.Fatalf("absent-LKG retry was rejected: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(bound.Releases) != 1 || !bound.Releases[0].RetrySameLKG || bound.Releases[0].ExpectedPreviousPresent {
 		t.Fatalf("absent-LKG retry was not preserved: %+v", bound.Releases)
 	}
@@ -572,9 +510,7 @@ func TestPublicRouteHealthProbeIsExactAndDataDriven(t *testing.T) {
 		Type: "public-route-http", Name: "edge-group-metro-test", Address: "192.0.2.10:443",
 		Host: "platform.example.test", Path: "/healthz", Expected: "ok",
 	}
-	if err := valid.validate(); err != nil {
-		t.Fatalf("valid public route probe rejected: %v", err)
-	}
+	mustNoErr(t, valid.validate())
 	for name, mutate := range map[string]func(*HealthProbe){
 		"non-ip":       func(probe *HealthProbe) { probe.Address = "edge.example.test:443" },
 		"wrong-port":   func(probe *HealthProbe) { probe.Address = "192.0.2.10:8443" },
@@ -602,9 +538,7 @@ func TestWorkloadOriginatedServiceProbeRequiresExactSource(t *testing.T) {
 		Path: "/v1/authority/groups/edge-pool-a/readyz", Expected: "\"ready\":true",
 		SourceWorkload: "fugue-fugue-api", SourceContainer: "api",
 	}
-	if err := valid.validate(); err != nil {
-		t.Fatalf("valid workload-originated probe rejected: %v", err)
-	}
+	mustNoErr(t, valid.validate())
 	for name, mutate := range map[string]func(*HealthProbe){
 		"missing-workload":  func(probe *HealthProbe) { probe.SourceWorkload = "" },
 		"missing-container": func(probe *HealthProbe) { probe.SourceContainer = "" },

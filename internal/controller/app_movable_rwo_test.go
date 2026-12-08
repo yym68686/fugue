@@ -47,9 +47,7 @@ func TestBuildMovableRWOCopyPlanConvertsDirectSharedProjectMount(t *testing.T) {
 
 	svc := &Service{}
 	plan, prepared, changed, err := svc.buildMovableRWOCopyPlan(context.Background(), model.Operation{Type: model.OperationTypeDeploy, ID: "op_test"}, current, desired)
-	if err != nil {
-		t.Fatalf("build copy plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if changed {
 		t.Fatal("shared-project conversion should not need a generated claim name")
 	}
@@ -106,9 +104,7 @@ func TestBuildMovableRWOCopyPlanClearsStaleSharedSubPath(t *testing.T) {
 
 	svc := &Service{}
 	_, prepared, changed, err := svc.buildMovableRWOCopyPlan(context.Background(), model.Operation{Type: model.OperationTypeDeploy, ID: "op_test"}, current, desired)
-	if err != nil {
-		t.Fatalf("build copy plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if !changed {
 		t.Fatal("expected stale shared subpath cleanup to mark desired spec changed")
 	}
@@ -206,9 +202,7 @@ func TestBuildMovableRWOCopyPlanGeneratedClaimMatchesRenderedWorkload(t *testing
 	}
 
 	plan, prepared, changed, err := svc.buildMovableRWOCopyPlan(context.Background(), op, current, desired)
-	if err != nil {
-		t.Fatalf("build movable RWO copy plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if !changed {
 		t.Fatal("expected migration to generate a fresh target claim")
 	}
@@ -340,9 +334,7 @@ func TestMovableRWOTargetSchedulingPinsLonghornTransferToEligibleNode(t *testing
 
 	base := runtimepkg.SchedulingConstraints{NodeSelector: map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue}}
 	got, err := movableRWOTargetScheduling(context.Background(), f.client, "tenant", "data", f.class.Name, base)
-	if err != nil {
-		t.Fatalf("resolve Longhorn target scheduling: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.NodeSelector[kubeHostnameLabelKey] != "storage-ready" {
 		t.Fatalf("expected transfer pod pinned to the Ready Longhorn node, got %#v", got.NodeSelector)
 	}

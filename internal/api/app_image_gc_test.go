@@ -29,9 +29,7 @@ func TestRequestAppImageRegistryGarbageCollectUpdatesLease(t *testing.T) {
 				},
 			})
 		case http.MethodPut:
-			if err := json.NewDecoder(r.Body).Decode(&updated); err != nil {
-				t.Fatalf("decode updated lease: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&updated))
 			_ = json.NewEncoder(w).Encode(updated)
 		default:
 			t.Fatalf("unexpected Kubernetes API method %s", r.Method)
@@ -49,9 +47,7 @@ func TestRequestAppImageRegistryGarbageCollectUpdatesLease(t *testing.T) {
 			}, nil
 		},
 	}
-	if err := server.requestAppImageRegistryGarbageCollect(context.Background(), "stale app image deleted"); err != nil {
-		t.Fatalf("request registry GC: %v", err)
-	}
+	mustNoErr(t, server.requestAppImageRegistryGarbageCollect(context.Background(), "stale app image deleted"))
 	if updated.Annotations[appImageRegistryGCRequestReasonAnnotation] != "stale app image deleted" {
 		t.Fatalf("unexpected registry GC request annotations: %+v", updated.Annotations)
 	}

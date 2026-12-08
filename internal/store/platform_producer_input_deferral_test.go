@@ -18,15 +18,11 @@ func inputDeferralStoreFixture(t *testing.T) (*Store, platformproducer.InputDefe
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "policy-alpha", Mode: "shadow", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 120, StaticIntentArtifactID: "static-alpha", StaticIntentDigest: "sha256:" + strings.Repeat("a", 64)}
 	a := saveInputDeferralTestArtifact(t, s, platformproducer.Scope, p.Generation, p)
 	_, r, _, _, err := s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, captureDeferralTestPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	at := time.Now().UTC().Add(-time.Second)
 	request := platformproducer.CaptureDeferralRequest{SchemaVersion: platformproducer.CaptureDeferralSchema, OperationID: "finite-alpha", RequestedAt: at, ExpiresAt: at.Add(20 * time.Minute), Authorities: []platformproducer.CaptureDeferralAuthority{{Scope: platformproducer.Scope, Policy: model.PlatformPublicationPrecondition{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}}}}
 	digest, _ := request.Digest()
@@ -48,9 +44,7 @@ func TestInputDeferralPrivatePostgresNormalPublicationCost(t *testing.T) {
 	a := saveInputDeferralTestArtifact(t, s, platformproducer.Scope, p.Generation, p)
 	principal := captureDeferralTestPrincipal()
 	_, original, _, _, err := s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, principal)
-	if err != nil {
-		t.Fatal("ordinary producer policy publication", err)
-	}
+	mustNoErr(t, err)
 	b := platformproducer.CaptureDeferralAuthority{Scope: a.ScopeKey, Policy: model.PlatformPublicationPrecondition{ArtifactID: a.ID, ContentHash: a.ContentHash, ReleaseID: original.ID, FencingToken: original.FencingToken}}
 	at := time.Now().UTC().Add(-time.Second)
 	request := platformproducer.CaptureDeferralRequest{SchemaVersion: platformproducer.CaptureDeferralSchema, OperationID: "normal-alpha", RequestedAt: at, ExpiresAt: at.Add(20 * time.Minute), Authorities: []platformproducer.CaptureDeferralAuthority{b}}
@@ -59,17 +53,13 @@ func TestInputDeferralPrivatePostgresNormalPublicationCost(t *testing.T) {
 	lsn := func() string {
 		t.Helper()
 		var value string
-		if err := s.db.QueryRowContext(t.Context(), `SELECT pg_current_wal_insert_lsn()::text`).Scan(&value); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.db.QueryRowContext(t.Context(), `SELECT pg_current_wal_insert_lsn()::text`).Scan(&value))
 		return value
 	}
 	delta := func(before string) int64 {
 		t.Helper()
 		var value int64
-		if err := s.db.QueryRowContext(t.Context(), `SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)::bigint`, before).Scan(&value); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.db.QueryRowContext(t.Context(), `SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)::bigint`, before).Scan(&value))
 		return value
 	}
 	publish := func() {
@@ -88,17 +78,13 @@ func TestInputDeferralPrivatePostgresNormalPublicationCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	readerURL, err := url.Parse(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	query := readerURL.Query()
 	query.Del("temp_file_limit")
 	query.Set("options", "-c role=input_deferral_reader")
 	readerURL.RawQuery = query.Encode()
 	readerDB, err := sql.Open("pgx", readerURL.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer readerDB.Close()
 	reader := &Store{db: readerDB, databaseURL: readerURL.String()}
 	configureTestPlatformArtifactSigning(reader)
@@ -134,20 +120,12 @@ func TestInputDeferralPrivatePostgresNormalPublicationCost(t *testing.T) {
 func saveInputDeferralTestArtifact(t *testing.T, s *Store, scope, generation string, value any) model.PlatformArtifact {
 	t.Helper()
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var content map[string]any
-	if err := json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &content))
 	a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: scope}, Generation: generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "signed synthetic policy", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return a
 }

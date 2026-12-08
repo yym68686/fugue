@@ -34,9 +34,7 @@ func TestPostgresImageDrainPreservesConcurrentDatabaseSettings(t *testing.T) {
 			cluster := map[string]any{"spec": spec}
 			before := imagePreservedSpecHash(cluster)
 			var w postgresImageWitness
-			if err := configurePostgresImageDrain(&w, cluster, "op", 10); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, configurePostgresImageDrain(&w, cluster, "op", 10))
 			spec["smartShutdownTimeout"] = float64(10)
 			if spec["postgresql"] == nil {
 				spec["postgresql"] = map[string]any{}
@@ -63,20 +61,12 @@ func TestPostgresImageDrainPreservesConcurrentDatabaseSettings(t *testing.T) {
 func TestPostgresImageMigrationRecoveryReadFailurePreservesRunningOperation(t *testing.T) {
 	const fixture = "image-migration-recovery"
 	state := newStoreTestDatabase(t, fixture)
-	tenant, err := state.CreateTenant("image-migration")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := state.CreateProject(tenant.ID, "image-migration", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "image-migration")
+	project := mustCreateProject(t, state, tenant.ID, "image-migration", "")
 	app, err := state.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "client", "",
 		model.AppSpec{Image: "registry.example/client:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/client", RepoBranch: "main", BuildStrategy: model.AppBuildStrategyDockerfile})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	db := openStoreTestSQL(t, fixture)
 	const operationID = "migration"
 	if _, err = db.Exec(`
@@ -122,31 +112,18 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			t.Parallel()
 			const stateFixture = "image-migration-executor"
 			state := newStoreTestDatabase(t, stateFixture)
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := state.CreateTenant("Image Migration")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := state.CreateProject(tenant.ID, "database", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err = state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
+			tenant := mustCreateTenant(t, state, "Image Migration")
+			project := mustCreateProject(t, state, tenant.ID, "database", "")
+			if _, err := state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
 				t.Fatal(err)
 			}
 			appSpec := model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: &model.AppPostgresSpec{Database: "example", User: "example", Password: "test-secret", StorageSize: "1Gi", Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200, MemoryLimitMebibytes: 768}}}
 			shared := strings.HasPrefix(scenario, "shared-")
 			const country = "de"
 			if shared {
-				if err := state.SyncManagedSharedLocationRuntimes([]map[string]string{{runtime.LocationCountryCodeLabelKey: country}}); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, state.SyncManagedSharedLocationRuntimes([]map[string]string{{runtime.LocationCountryCodeLabelKey: country}}))
 				pool, err := state.ListRuntimes(tenant.ID, true)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				for _, placement := range pool {
 					if placement.Type == model.RuntimeTypeManagedShared && placement.Labels[runtime.LocationCountryCodeLabelKey] == country {
 						appSpec.Postgres.RuntimeID = placement.ID
@@ -158,9 +135,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				}
 			} else {
 				physical, _, err := state.CreateRuntime(tenant.ID, "dedicated", model.RuntimeTypeManagedOwned, "in-cluster", nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				appSpec.Postgres.RuntimeID = physical.ID
 			}
 			reverted := strings.HasPrefix(scenario, "reverted-")
@@ -173,35 +148,25 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				appSpec.Postgres = nil
 			}
 			app, err := state.CreateApp(tenant.ID, project.ID, "database-client", "", appSpec)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if independent {
 				service, err := state.CreateBackingService(tenant.ID, project.ID, "independent-postgres", "", model.BackingServiceSpec{Postgres: postgresSpec})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err := state.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil); err != nil {
 					t.Fatal(err)
 				}
 				app, err = state.GetApp(app.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			service := app.BackingServices[0]
 			if coldTarget {
 				persisted, err := state.GetBackingService(service.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				current := *persisted.Spec.Postgres
 				desired := app.Spec
 				desired.Postgres = model.CloneAppPostgresSpec(&current)
 				recovery, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: storagerecovery.OperationType, TargetRuntimeID: current.RuntimeID, DesiredSpec: &desired})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				claimedRecovery, claimed, err := state.TryClaimPendingOperation(recovery.ID)
 				if err != nil || !claimed {
 					t.Fatalf("claim cold recovery: %v", err)
@@ -217,9 +182,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 					t.Fatal(err)
 				}
 				app, err = state.GetApp(app.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				service = app.BackingServices[0]
 			}
 			resized := strings.HasPrefix(scenario, "resized-") || reverted
@@ -240,33 +203,25 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 					}
 				}
 				resize, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: model.OperationTypeDatabaseResize, RequestedByType: model.ActorTypeSystem, RequestedByID: actor, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: &target}}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err = state.CompleteManagedOperation(resize.ID, "", "verified synthetic resize"); err != nil {
 					t.Fatal(err)
 				}
 				app, err = state.GetApp(app.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				service = app.BackingServices[0]
 				resizeID = resize.ID
 			}
 			postgres := store.ManagedPostgresSpecForOperation(app, service.ID)
 			catalog, err := pgimage.ApprovedCatalog()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			fast := strings.HasPrefix(scenario, "fast-")
 			budget := 0
 			if fast {
 				budget = 15
 			}
 			op, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: service.ID, Type: pgimage.OperationType, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{Image: catalog.DefaultImage, ImageMigrationConfigHash: store.PostgresImageMigrationPlanHash(app, service, catalog.DefaultImage, budget), ImageMigrationDrainBudgetSeconds: budget}}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, found, err := state.TryClaimPendingOperation(op.ID)
 			if err != nil || !found {
 				t.Fatalf("claim: %v", err)
@@ -298,9 +253,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 			}
 			resourceMap := func(target model.ResourceSpec) map[string]any {
 				kube, err := managedPostgresKubeResources(target)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				b, _ := json.Marshal(kube)
 				var m map[string]any
 				json.Unmarshal(b, &m)
@@ -368,9 +321,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				imageObject(cluster["metadata"])["labels"] = map[string]any{runtime.FugueLabelBackingServiceID: service.ID}
 				imageObject(pod["status"])["podIP"] = "10.42.0.7"
 				coldStateJSON, err = json.Marshal(coldPostgresState{Version: 1, ServiceID: service.ID, SourceName: "previous", SourceUID: "previous-uid", TargetName: name, TargetUID: "cluster-uid", Endpoint: endpoint, SystemID: "123456", Phase: "complete"})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			bootstrapPatch := strings.Contains(scenario, "bootstrap-patch")
 			const retainedAnnotation = "fugue.io/test-retained"
@@ -653,9 +604,7 @@ func testPostgresImageMigrationExecutor(t *testing.T, independent bool) {
 				s.Store = newStoreTestDatabase(t, stateFixture)
 				err = s.executePostgresImageMigration(context.Background(), op, before)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			final, _ := state.GetOperation(op.ID)
 			current, _ := state.GetBackingService(service.ID)
 			after, _ := state.GetApp(app.ID)
@@ -702,9 +651,7 @@ func TestImageRestartWitnessRejectsPartialOrUnrelatedChanges(t *testing.T) {
 			w := postgresImageWitness{ClusterUID: "cluster", SpecHash: imagePreservedSpecHash(cluster), SourceImage: "source", TargetImage: "target", SystemID: "123", Pod: "database-1", PodUID: "old", Node: "node-a", ResourcesHash: pgimage.Hash(resources), RestartResources: resources, RestartSpecHash: imageRestartSpecHash(cluster, resources), RestartResourceTarget: &target}
 			pod := map[string]any{"spec": map[string]any{"containers": []any{map[string]any{"name": "postgres", "resources": resources}}}}
 			actual, err := managedPostgresKubeResources(target)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			snapshot := managedPostgresResizeSnapshot{Observation: managedPostgresResizeObservation{PodName: w.Pod, NodeName: w.Node, DesiredResources: actual, ActualResources: &actual}}
 			snapshot.Cluster.Status.SystemID = w.SystemID
 			spec := imageObject(cluster["spec"])

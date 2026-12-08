@@ -20,9 +20,7 @@ func consumerPreparationFixture(t *testing.T, mode string) (*Store, *archiveTest
 	release := lkgInputRelease(t, s, "activation-artifact-000")
 	set, claims, h := consumerInputEnvelope(t, s, release)
 	set, err := normalizePlatformExpectedConsumerSetForStore(set)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c := ConsumerInputPreparationContract{Version: 1, Mode: mode, ExpectedSetID: set.ID, OperationKey: "neutral-consumer-prepare", CompilerInputPreparationBudget: CompilerInputPreparationBudget{MaxInputs: 1, MaxRawBytes: 2048, MaxStoredBytes: 2048, MaxGetBytes: 65536, MaxGetRequests: 2, MaxSeconds: 30}}
 	if mode == "register" {
 		c.Registration = &set
@@ -60,9 +58,7 @@ func consumerPreparationFixture(t *testing.T, mode string) (*Store, *archiveTest
 		t.Fatal(err)
 	}
 	plan, err := s.planConsumerInputPreparation(t.Context(), c, backend)
-	if err != nil {
-		t.Fatal("cold consumer plan", err)
-	}
+	mustNoErr(t, err)
 	return s, objects, plan, claims
 }
 
@@ -95,15 +91,11 @@ func TestConsumerPreparationPostgresColdRestoreConfirmFreshBusiness(t *testing.T
 				t.Fatal("fresh trusted confirm", r, err)
 			}
 			db, err := openPostgresDatabase(s.databaseURL)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			fresh := &Store{db: db, databaseURL: s.databaseURL}
 			fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
-			if err := invoke(fresh); err != nil {
-				t.Fatal("original business fresh pool no chunks/GET", err)
-			}
+			mustNoErr(t, invoke(fresh))
 		})
 	}
 }
@@ -176,9 +168,7 @@ func TestConsumerPreparationPostgresTicketBindsRequestPurposeAndBudget(t *testin
 		}
 	}
 	publicationKey, err := s.platformArtifactTrust.Snapshot().PreparationVerificationKey(artifacttrust.PublicationPreparation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if p.Ticket.Validate(publicationKey, time.Now()) == nil {
 		t.Fatal("cross-purpose key accepted")
 	}

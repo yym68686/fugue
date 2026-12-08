@@ -135,9 +135,7 @@ func testSnapshot(t *testing.T, health HealthSnapshot, current string) Snapshot 
 	t.Helper()
 	key := Key{Component: "edge-control", Group: "edge-pool-a"}
 	record, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return Snapshot{
 		Key: key, Record: record,
 		Desired:             DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: record.RecordDigest, Generation: 1},
@@ -152,13 +150,9 @@ func TestShadowNeverExecutesProductionMutation(t *testing.T) {
 	store := &fakeStore{snapshot: testSnapshot(t, testHealth(HealthDegraded, HealthHealthy, HealthDegraded, now), "")}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeShadow, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), store.snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), store.snapshot.Key))
 	if executor.rollouts != 0 || executor.rollbacks != 0 {
 		t.Fatalf("shadow mutations rollout=%d rollback=%d", executor.rollouts, executor.rollbacks)
 	}
@@ -176,20 +170,14 @@ func TestWriteModeReconcilesUnprovenLKGBeforeRetryingCandidate(t *testing.T) {
 		LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven: service probe failed",
 		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
 		store.status.CurrentRecordDigest != otherDigest || store.status.TargetRecordDigest != otherDigest ||
 		store.status.RolloutReceiptDigest != testDigest {
@@ -207,13 +195,9 @@ func TestWriteModeRollsOutExactDegradedPredecessorRepair(t *testing.T) {
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 ||
 		store.status.State != StateVerifying || store.status.CurrentRecordDigest != snapshot.Record.RecordDigest {
 		t.Fatalf("degraded predecessor repair was not rolled out: executor=%+v store=%+v status=%+v", executor, store, store.status)
@@ -235,13 +219,9 @@ func TestWriteModeAllowsControlledDegradedEdgeRouteRecovery(t *testing.T) {
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 1 || executor.rollbacks != 0 || store.status.State != StateVerifying {
 		t.Fatalf("controlled route recovery was not admitted: executor=%+v status=%+v", executor, store.status)
 	}
@@ -255,13 +235,9 @@ func TestWriteModeStopsAfterKnownRolloutTerminalBeforeRollbackDecision(t *testin
 	}}
 	store := &fakeStore{snapshot: snapshot}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 1 || executor.rollbacks != 0 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
 		store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest {
 		t.Fatalf("known rollout terminal was followed by an invalid rollback: executor=%+v store=%+v status=%+v", executor, store, store.status)
@@ -306,20 +282,14 @@ func TestWriteModeKeepsVerifiedRolloutPendingUntilTargetCanaryArrives(t *testing
 		LastSuccessfulLKG: snapshot.LastSuccessfulLKG, Health: snapshot.Health, Reason: "rollout verified",
 		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 0 || executor.repairs != 0 || executor.rollbacks != 0 || store.status.State != StateVerifying ||
 		store.status.RolloutReceiptDigest != testDigest || !strings.Contains(store.status.Reason, "target-bound route evidence") {
 		t.Fatalf("executor=%+v status=%+v", executor, store.status)
@@ -328,9 +298,7 @@ func TestWriteModeKeepsVerifiedRolloutPendingUntilTargetCanaryArrives(t *testing
 	snapshot.PreviousStatus = &store.status
 	snapshot.Health.Route = testLayer(HealthHealthy, "", now)
 	store.snapshot = snapshot
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if store.status.State != StateStable || executor.rollouts != 0 || executor.rollbacks != 0 {
 		t.Fatalf("healthy target did not converge: executor=%+v status=%+v", executor, store.status)
 	}
@@ -344,9 +312,7 @@ func TestWriteModeDoesNotTreatUnrelatedUnknownRouteAsVerification(t *testing.T) 
 	executor := &fakeExecutor{}
 	controller, _ := NewController(ModeWrite, store, executor)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if store.status.State != StateRecoveryRequired {
 		t.Fatalf("unbound unknown route was accepted: %+v", store.status)
 	}
@@ -361,29 +327,21 @@ func TestWriteModeFencesUnprovenLKGUntilFreshHealth(t *testing.T) {
 		LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven",
 		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateRecoveryRequired ||
 		!strings.HasPrefix(store.status.Reason, "lkg-unproven: ") || !strings.Contains(store.status.Reason, "fenced") {
 		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
 	}
 	snapshot.PreviousStatus = &store.status
 	store.snapshot = snapshot
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 0 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateRecoveryRequired {
 		t.Fatalf("second reconcile retried the fenced candidate: executor=%+v store=%+v status=%+v", executor, store, store.status)
 	}
@@ -403,31 +361,23 @@ func TestWriteModeRetriesRecoveredImmutablePredecessorOnce(t *testing.T) {
 		LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "lkg-unproven: failed candidate is fenced",
 		RolloutReceiptDigest: testDigest, ObservedAt: now.Format(time.RFC3339Nano),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{rollout: &ExecutionReceipt{
 		Status: "recovery-required", Reason: "retry still blocked", RecordDigest: otherDigest, ReceiptDigest: testDigest,
 	}}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1 {
 		t.Fatalf("recovered predecessor retry was not bounded: executor=%+v status=%+v", executor, store.status)
 	}
 
 	snapshot.PreviousStatus = &store.status
 	store.snapshot = snapshot
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 1 || store.status.State != StateRecoveryRequired || store.status.RecoveryRetryCount != 1 ||
 		!strings.Contains(store.status.Reason, "fenced") {
 		t.Fatalf("second recovered predecessor retry was not fenced: executor=%+v status=%+v", executor, store.status)
@@ -444,20 +394,14 @@ func TestWriteModeRestoresFencedLKGWhenCandidateRolloutIsIncomplete(t *testing.T
 		LastSuccessfulLKG: otherDigest, Health: snapshot.Health, Reason: "rollout result is unknown: stale execution plan",
 		ObservedAt: now.Format(time.RFC3339Nano),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot.PreviousStatus = &previous
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollbacks != 1 || store.lkgCAS != 1 || store.status.State != StateLKGStable ||
 		store.status.TargetRecordDigest != snapshot.CurrentRecordDigest {
 		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
@@ -471,13 +415,9 @@ func TestWriteModeRollsBackOnlyLocalFailure(t *testing.T) {
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollouts != 0 || executor.rollbacks != 1 || store.status.State != StateLKGStable || store.status.RollbackReceiptDigest != testDigest {
 		t.Fatalf("executor=%+v status=%+v", executor, store.status)
 	}
@@ -492,13 +432,9 @@ func TestWriteModeRepairsCurrentStableRecordInsteadOfWalkingItsOlderLKG(t *testi
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable ||
 		store.status.CurrentRecordDigest != snapshot.Record.RecordDigest || store.status.TargetRecordDigest != snapshot.Record.RecordDigest {
 		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
@@ -513,13 +449,9 @@ func TestStableSecondaryIdentityDriftRepairsOnlyExactCurrentRecord(t *testing.T)
 		snapshot.CurrentRecordDigest, snapshot.LastSuccessfulLKG = snapshot.Record.RecordDigest, snapshot.Record.RecordDigest
 		store, executor := &fakeStore{snapshot: snapshot}, &fakeExecutor{}
 		controller, err := NewController(ModeWrite, store, executor)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		controller.now = func() time.Time { return now }
-		if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 		if executor.repairs != 1 || executor.rollbacks != 0 || store.lkgCAS != 0 || store.status.State != StateStable {
 			t.Fatal("secondary workload drift walked an older LKG", reason, executor, store.status)
 		}
@@ -540,13 +472,9 @@ func TestWriteModeRollsBackAStableRecordWithRuntimeFailure(t *testing.T) {
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.repairs != 0 || executor.rollbacks != 1 || store.lkgCAS != 1 || store.status.State != StateLKGStable {
 		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
 	}
@@ -564,13 +492,9 @@ func TestWriteModeRecordsAnExactButDegradedLKGAsCurrentRecoveryState(t *testing.
 		RecordDigest: snapshot.Record.LKGRecordDigest, ReceiptDigest: testDigest,
 	}}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.repairs != 1 || store.lkgCAS != 1 || store.status.State != StateRecoveryRequired ||
 		store.status.CurrentRecordDigest != snapshot.Record.LKGRecordDigest || store.status.TargetRecordDigest != snapshot.Record.LKGRecordDigest {
 		t.Fatalf("executor=%+v store=%+v status=%+v", executor, store, store.status)
@@ -584,13 +508,9 @@ func TestDependencyFailureCannotRollbackHealthyComponent(t *testing.T) {
 	store := &fakeStore{snapshot: snapshot}
 	executor := &fakeExecutor{}
 	controller, err := NewController(ModeWrite, store, executor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	controller.now = func() time.Time { return now }
-	if err := controller.Reconcile(context.Background(), snapshot.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, controller.Reconcile(context.Background(), snapshot.Key))
 	if executor.rollbacks != 0 || store.status.State != StateDegraded {
 		t.Fatalf("executor=%+v status=%+v", executor, store.status)
 	}

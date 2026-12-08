@@ -43,9 +43,7 @@ func TestControllerOperationAppEventFieldsAreRoutedAndRedacted(t *testing.T) {
 		t.Fatalf("attributes leaked secret-like fields: %s", attrs)
 	}
 	var decoded map[string]any
-	if err := json.Unmarshal([]byte(attrs), &decoded); err != nil {
-		t.Fatalf("attributes_json was not JSON: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(attrs), &decoded))
 	if decoded["action"] != "completed" || decoded["operation_type"] != model.OperationTypeDeploy {
 		t.Fatalf("unexpected decoded attrs: %+v", decoded)
 	}

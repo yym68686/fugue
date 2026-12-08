@@ -14,9 +14,7 @@ func TestDNSQueryMigrationSplitsSignedConfigurationFromObservedRanking(t *testin
 	state, server, _, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	now := time.Now().UTC()
 	node, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "8.8.8.8", Status: "healthy", Healthy: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	options, ok := server.edgeDNSBundleOptionsForDNSNode(node)
 	if !ok {
 		t.Fatal("missing source identity")
@@ -26,9 +24,7 @@ func TestDNSQueryMigrationSplitsSignedConfigurationFromObservedRanking(t *testin
 	publishFullEdgeDNSArtifactForTest(t, state, server, newEdgeDNSBundleArtifact(options, source, now))
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", AppID: "app-a", TenantID: "tenant-a", UpstreamURL: "http://origin:8080", Enabled: true, RoutePolicy: model.EdgeRoutePolicyEnabled}}, DNS: []platformconfig.DNSIntent{{Hostname: "app.example.test", AppID: "app-a", TenantID: "tenant-a", Type: "FUGUE_APP", Values: []string{"app-a"}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}, DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}}, Policy: platformconfig.NormalizePolicySnapshot(platformconfig.PolicySnapshot{Generation: "policy", Scope: "global"}), RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now}}
 	intentBefore, _ := json.Marshal(result.Intent)
-	if err := server.projectDNSQueryRules(&result, []model.DNSNode{node}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.projectDNSQueryRules(&result, []model.DNSNode{node}))
 	if len(result.Policy.DNSAnswerRules) != 1 || len(result.RuntimeSnapshot.DNSSelections) != 1 {
 		t.Fatal("missing query projection")
 	}

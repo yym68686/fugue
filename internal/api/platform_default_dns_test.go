@@ -14,22 +14,16 @@ func TestProjectDefaultAppDNSAddsOnlyRootBusinessRoutes(t *testing.T) {
 		{Hostname: "platform.example.test", Kind: model.EdgeRouteKindPlatformRoute, PathPrefix: "/", UpstreamURL: "http://platform", Enabled: true},
 	}, DNS: []platformconfig.DNSIntent{{Hostname: "one.example.test", Type: "FUGUE_APP", AppID: "app-a", TenantID: "tenant-a", Values: []string{"app-a"}, TTL: 60, Application: &platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}}}}}
 	apps := map[string]model.App{"app-a": {ID: "app-a", TenantID: "tenant-a", Route: &model.AppRoute{Hostname: "one.example.test"}}}
-	if err := projectDefaultAppDNS(&r, apps, "example.test", 90); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDefaultAppDNS(&r, apps, "example.test", 90))
 	if len(r.Intent.DNS) != 1 {
 		t.Fatalf("existing explicit app record was duplicated: %+v", r.Intent.DNS)
 	}
 	r.Intent.DNS = nil
-	if err := projectDefaultAppDNS(&r, apps, "example.test", 90); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDefaultAppDNS(&r, apps, "example.test", 90))
 	if len(r.Intent.DNS) != 1 || r.Intent.DNS[0].Hostname != "one.example.test" || r.Intent.DNS[0].AppID != "app-a" || r.Intent.DNS[0].Route == nil || r.Intent.DNS[0].TTL != 90 {
 		t.Fatalf("default app DNS=%+v", r.Intent.DNS)
 	}
-	if err := platformconfig.ValidatePlatformIntent(r.Intent); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, platformconfig.ValidatePlatformIntent(r.Intent))
 }
 
 func TestProjectDefaultAppDNSRejectsAmbiguousRootOwner(t *testing.T) {
@@ -46,9 +40,7 @@ func TestProjectDefaultAppDNSCoexistsWithMailRecords(t *testing.T) {
 			record := platformconfig.DNSIntent{Hostname: "app.example.test", Type: recordType, Values: []string{"mail-value"}, TTL: 300, AppID: "app", TenantID: "tenant"}
 			r := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{DNS: []platformconfig.DNSIntent{record}, Routes: []platformconfig.RouteIntent{{Hostname: record.Hostname, AppID: "app", TenantID: "tenant", PathPrefix: "/", UpstreamURL: "http://application", Enabled: true}}}}
 			apps := map[string]model.App{"app": {ID: "app", TenantID: "tenant", Route: &model.AppRoute{Hostname: record.Hostname}}}
-			if err := projectDefaultAppDNS(&r, apps, "example.test", 60); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, projectDefaultAppDNS(&r, apps, "example.test", 60))
 			if len(r.Intent.DNS) != 2 {
 				t.Fatalf("mail record suppressed Web DNS: %+v", r.Intent.DNS)
 			}
@@ -96,9 +88,7 @@ func TestProjectDefaultAppDNSRequiresFrozenDefaultHostnameAndOwner(t *testing.T)
 			if scenario == "missing_app" {
 				apps = nil
 			}
-			if err := projectDefaultAppDNS(&r, apps, "example.test", 60); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, projectDefaultAppDNS(&r, apps, "example.test", 60))
 			want := 0
 			if scenario == "matching" || scenario == "explicit_alias" {
 				want = 1

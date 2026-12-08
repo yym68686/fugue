@@ -26,25 +26,13 @@ func TestPinnedDNSMatchesMigratedDeclarationsAndPreservesEvidence(t *testing.T) 
 		return platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "global"}, Policy: platformconfig.NormalizePolicySnapshot(platformconfig.PolicySnapshot{Generation: "policy", Scope: "global"})}
 	}
 	old := makeDraft()
-	if err := projectDNSConsumerDeclarations(&old, nodes, map[string][]string{"edge-group-a": {"example.test"}}, 60, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := projectDNSAuthorityPolicies(&old, map[string]platformconfig.DNSAuthorityPolicy{"edge-group-a": p.Authorities[0]}); err != nil {
-		t.Fatal(err)
-	}
-	if err := projectDNSClientPolicies(&old, map[string][]platformconfig.DNSClientRule{"edge-group-a": {}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := projectDNSReadiness(&old, edges, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDNSConsumerDeclarations(&old, nodes, map[string][]string{"edge-group-a": {"example.test"}}, 60, now))
+	mustNoErr(t, projectDNSAuthorityPolicies(&old, map[string]platformconfig.DNSAuthorityPolicy{"edge-group-a": p.Authorities[0]}))
+	mustNoErr(t, projectDNSClientPolicies(&old, map[string][]platformconfig.DNSClientRule{"edge-group-a": {}}))
+	mustNoErr(t, projectDNSReadiness(&old, edges, now))
 	pinned := makeDraft()
-	if err := projectPinnedDNSInputs(&pinned, c, p, nil, nodes, nil, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := projectDNSReadinessWithPolicy(&pinned, edges, now, &p); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectPinnedDNSInputs(&pinned, c, p, nil, nodes, nil, now))
+	mustNoErr(t, projectDNSReadinessWithPolicy(&pinned, edges, now, &p))
 	if !reflect.DeepEqual(old, pinned) {
 		t.Fatalf("pinned declaration changed migration semantics\nold=%+v\nnew=%+v", old, pinned)
 	}
@@ -53,9 +41,7 @@ func TestPinnedDNSMatchesMigratedDeclarationsAndPreservesEvidence(t *testing.T) 
 	nodes[0].Healthy = false
 	nodes = append(nodes, model.DNSNode{ID: "dns-a-old-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "deleted.test", PublicIPv4: "8.8.4.4"})
 	fresh := makeDraft()
-	if err := projectPinnedDNSInputs(&fresh, c, p, nil, nodes, nil, now.Add(time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectPinnedDNSInputs(&fresh, c, p, nil, nodes, nil, now.Add(time.Minute)))
 	if !reflect.DeepEqual(pinned.Intent, fresh.Intent) || fresh.RuntimeSnapshot.DNSConsumers[0].A[0] != "9.9.9.9" {
 		t.Fatal("runtime state changed DNS intent")
 	}
@@ -98,9 +84,7 @@ func TestPinnedDNSHostedZoneTemplatesAndOwnership(t *testing.T) {
 			before, _ := json.Marshal(draft)
 			err := projectPinnedDNSInputs(&draft, c, p, templates, nodes, hosted, now)
 			if scenario == "expanded" || scenario == "removed" || scenario == "no template" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				count := 1
 				if scenario == "expanded" {
 					count = 2

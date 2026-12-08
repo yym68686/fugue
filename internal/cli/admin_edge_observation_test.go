@@ -25,9 +25,7 @@ func TestEdgeNodeTextSeparatesInventoryAndSignedDNSExclusion(t *testing.T) {
 		},
 	}
 	var output bytes.Buffer
-	if err := writeEdgeNode(&output, node); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, writeEdgeNode(&output, node))
 	for _, expected := range []string{
 		"dns_eligible=true", "inventory_eligible=true", "inventory_heartbeat_fresh=true",
 		"global_dns_intent=suspended", "global_dns_serving_evidence=excluded_across_full_transition",
@@ -41,9 +39,7 @@ func TestEdgeNodeTextSeparatesInventoryAndSignedDNSExclusion(t *testing.T) {
 		}
 	}
 	output.Reset()
-	if err := writeEdgeNodeTable(&output, []model.EdgeNode{node, {ID: "older-server"}}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, writeEdgeNodeTable(&output, []model.EdgeNode{node, {ID: "older-server"}}))
 	for _, expected := range []string{"GLOBAL_DNS_INTENT", "GLOBAL_DNS_SERVING_EVIDENCE", "excluded_across_full_transition", "not_evaluated"} {
 		if !strings.Contains(output.String(), expected) {
 			t.Errorf("missing %q: %s", expected, &output)
@@ -51,9 +47,7 @@ func TestEdgeNodeTextSeparatesInventoryAndSignedDNSExclusion(t *testing.T) {
 	}
 	node.Observation.DNSAdmissionIntent.RecoveryLastSuccessAt = nil
 	output.Reset()
-	if err := writeEdgeNode(&output, node); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, writeEdgeNode(&output, node))
 	if strings.Contains(output.String(), "sample_bytes_per_second=") {
 		t.Fatal("untimestamped capacity value was presented as a sample")
 	}

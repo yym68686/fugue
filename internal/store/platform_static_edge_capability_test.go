@@ -22,9 +22,7 @@ func TestStaticEdgeCapabilityDoesNotEnrollRouteAndTLSWorkers(t *testing.T) {
 			// Compiled children all retain the shared signed policy. Its presence
 			// must not enroll route/TLS workers as independent DNS proof consumers.
 			required, err := physicalCapabilitiesRequired(model.PlatformArtifact{ArtifactKind: kind, Content: map[string]any{"policy": policy}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if required.staticEdge != (kind == model.PlatformArtifactKindDNSAnswerBundle) {
 				t.Fatalf("static endpoint protocol requirement crosses consumer boundary: kind=%s required=%t", kind, required.staticEdge)
 			}

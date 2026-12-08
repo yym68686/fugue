@@ -16,9 +16,7 @@ import (
 func producerRuntimeSnapshot(t *testing.T, s *Server) producerobservation.Observation {
 	t.Helper()
 	value, err := s.ProducerRuntimeObservation(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	out := value.(producerobservation.Observation)
 	if out.SchemaVersion != producerobservation.Schema || out.BootID == "" || out.PID <= 0 || out.StartedAt.IsZero() || out.FleetCoverageProven {
 		t.Fatal("invalid process identity or self-certified fleet coverage", out)

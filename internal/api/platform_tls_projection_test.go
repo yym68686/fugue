@@ -38,9 +38,7 @@ func TestDomainTLSProjectionSeparatesIntentAndOriginalLifecycleFacts(t *testing.
 	updated := newProjection()
 	domain.TLSStatus, entry.TLSStatus = "pending", "pending"
 	domain.TLSLastCheckedAt = nil
-	if err := projectDomainTLSLifecycle(&updated, []model.EdgeTLSAllowlistEntry{entry}, []model.AppDomain{domain}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDomainTLSLifecycle(&updated, []model.EdgeTLSAllowlistEntry{entry}, []model.AppDomain{domain}))
 	if updated.Intent.Generation != projection.Intent.Generation || updated.RuntimeSnapshot.TLSDomains[0].TLSStatus != "pending" || updated.RuntimeSnapshot.TLSDomains[0].TLSLastCheckedAt != nil {
 		t.Fatal("runtime status changed intent or missing check time was invented")
 	}

@@ -87,9 +87,7 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(model.AutomaticActionContractResponse{Contract: contract})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/action-safety/evaluate":
 			var request model.ActionSafetyRequest
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Fatalf("decode action safety request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 			if request.ContractID != contract.ID {
 				t.Fatalf("unexpected action safety request: %+v", request)
 			}
@@ -119,12 +117,8 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 		Subject:          "platform",
 	}
 	payload, err := json.Marshal(request)
-	if err != nil {
-		t.Fatalf("marshal action safety request: %v", err)
-	}
-	if err := os.WriteFile(requestPath, payload, 0o600); err != nil {
-		t.Fatalf("write action safety request: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(requestPath, payload, 0o600))
 
 	cases := []struct {
 		name string
@@ -144,9 +138,7 @@ func TestAdminPlatformControlCommands(t *testing.T) {
 			args := append([]string{"--base-url", server.URL, "--token", "token"}, test.args...)
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
-			if err := runWithStreams(args, &stdout, &stderr); err != nil {
-				t.Fatalf("run %v: %v stderr=%s", test.args, err, stderr.String())
-			}
+			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 			if output := stdout.String(); !strings.Contains(output, test.want) {
 				t.Fatalf("expected output to contain %q, got %q", test.want, output)
 			}

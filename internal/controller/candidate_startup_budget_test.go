@@ -20,9 +20,7 @@ func startupBudgetFixture(t *testing.T) (*Service, model.App, model.Operation, k
 	t.Helper()
 	st, _, _, app := newImageTrackingSyncTestStore(t)
 	op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s := &Service{Store: st}
 	deployment, found := s.expectedManagedAppRevisionDeployment(app, runtime.SchedulingConstraints{}, safeRolloutCandidateRevision("release"))
 	if !found {
@@ -135,9 +133,7 @@ func TestCandidateStartupBudgetPreservesOtherFailureGates(t *testing.T) {
 			}
 			memory := candidateStartupObservation{}
 			message, err := s.candidateStartupFailureMessage(context.Background(), app, op.ID, deployment, []kubePod{pod}, &memory)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			wantFailure := scenario == "image" || scenario == "init" || scenario == "sidecar" || scenario == "fatal-pod"
 			if (message != "") != wantFailure {
 				t.Fatalf("unexpected failure gate: %q", message)
@@ -160,21 +156,15 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 	makeOperation := func(actor, requested string) model.Operation {
 		t.Helper()
 		op, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, RequestedByType: actor, RequestedByID: requested, DesiredSpec: &app.Spec})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		_, err = s.Store.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID, ProjectID: app.ProjectID, SourceOperationID: op.ID, RootOperationID: op.ID, TargetDigest: digest, TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return op
 	}
 	for i := 0; i < 3; i++ {
 		op := makeOperation(model.ActorTypeSystem, model.OperationRequestedByImageTracking)
 		for duplicate := 0; duplicate < 2; duplicate++ {
-			if err := s.updateCandidateStartupFailures(ctx, app, op, false); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.updateCandidateStartupFailures(ctx, app, op, false))
 		}
 		if _, err := s.Store.FailOperation(op.ID, "candidate startup budget exhausted"); err != nil {
 			t.Fatal(err)
@@ -207,16 +197,10 @@ func TestCandidateStartupFailedReleaseBudgetAndExplicitReset(t *testing.T) {
 		_, _ = s.Store.FailOperation(auto.ID, "blocked")
 	}
 	manual := makeOperation(model.ActorTypeAPIKey, "explicit-deploy")
-	if err := s.checkCandidateStartupRetryBudget(ctx, app, manual); err != nil {
-		t.Fatal("explicit retry blocked", err)
-	}
-	if err := s.updateCandidateStartupFailures(ctx, app, manual, false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.checkCandidateStartupRetryBudget(ctx, app, manual))
+	mustNoErr(t, s.updateCandidateStartupFailures(ctx, app, manual, false))
 	// Resuming this explicit operation cannot repeatedly reset its own failure.
-	if err := s.checkCandidateStartupRetryBudget(ctx, app, manual); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.checkCandidateStartupRetryBudget(ctx, app, manual))
 	raw, err := s.Store.ReadObservationCheckpoint(ctx, candidateStartupLedgerKey(app))
 	if err != nil || strings.Contains(string(raw), "private-setting") || strings.Contains(string(raw), digest) {
 		t.Fatal("checkpoint exposed executable input", err)
@@ -238,19 +222,11 @@ func TestCandidateStartupFirstExplicitOperationResetIsIdempotent(t *testing.T) {
 	s, app, op, _, _ := startupBudgetFixture(t)
 	op.RequestedByType = model.ActorTypeAPIKey
 	ctx := context.Background()
-	if err := s.checkCandidateStartupRetryBudget(ctx, app, op); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.updateCandidateStartupFailures(ctx, app, op, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.checkCandidateStartupRetryBudget(ctx, app, op); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.checkCandidateStartupRetryBudget(ctx, app, op))
+	mustNoErr(t, s.updateCandidateStartupFailures(ctx, app, op, false))
+	mustNoErr(t, s.checkCandidateStartupRetryBudget(ctx, app, op))
 	raw, err := s.Store.ReadObservationCheckpoint(ctx, candidateStartupLedgerKey(app))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ledger, err := decodeCandidateStartupLedger(raw)
 	fingerprint, fingerprintErr := s.candidateStartupOperationFingerprint(app, op)
 	if err != nil || fingerprintErr != nil || len(ledger.Inputs[fingerprint].Operations) != 1 {

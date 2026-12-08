@@ -15,10 +15,7 @@ import (
 func TestScaleAppIfMatchGuardsCommittedSpec(t *testing.T) {
 	t.Parallel()
 	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	_, apiKey, err := s.CreateAPIKey(app.TenantID, "scaler", []string{"app.scale"})
-	if err != nil {
-		t.Fatalf("create key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, app.TenantID, "scaler", []string{"app.scale"})
 	payload, _ := json.Marshal(map[string]any{"replicas": 2})
 	request := func(tag string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/v1/apps/"+app.ID+"/scale", bytes.NewReader(payload))
@@ -45,17 +42,12 @@ func TestScaleAppRecoversFailedImportedAppDesiredState(t *testing.T) {
 	t.Parallel()
 
 	s, server, _, app, recoveredImage, recoveredSource := setupFailedImportedAppRecoveryServer(t)
-	_, apiKey, err := s.CreateAPIKey(app.TenantID, "scaler", []string{"app.scale"})
-	if err != nil {
-		t.Fatalf("create scale api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, app.TenantID, "scaler", []string{"app.scale"})
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{
 		"replicas": 2,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -90,17 +82,12 @@ func TestScaleAppWithCurrentImageKeepsScaleOperation(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	_, apiKey, err := s.CreateAPIKey(app.TenantID, "scaler", []string{"app.scale"})
-	if err != nil {
-		t.Fatalf("create scale api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, app.TenantID, "scaler", []string{"app.scale"})
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{
 		"replicas": 3,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -121,17 +108,8 @@ func TestScaleAppRejectsPositiveReplicasWhenDeployBaselineCannotBeRecovered(t *t
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Unrecoverable Import Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Unrecoverable Import Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Ports:     []int{8080},
@@ -141,19 +119,12 @@ func TestScaleAppRejectsPositiveReplicasWhenDeployBaselineCannotBeRecovered(t *t
 		Type:     model.AppSourceTypeDockerImage,
 		ImageRef: "ghcr.io/example/demo:1.2.3",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "scaler", []string{"app.scale"})
-	if err != nil {
-		t.Fatalf("create scale api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "scaler", []string{"app.scale"})
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/scale", apiKey, map[string]any{
 		"replicas": 1,
 	})
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusBadRequest)
 }

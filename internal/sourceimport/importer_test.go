@@ -41,17 +41,11 @@ func TestGitCloneArgsIncludesBranch(t *testing.T) {
 
 func TestDetectDockerBuildInputs(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "deploy"), 0o755); err != nil {
-		t.Fatalf("mkdir deploy: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "deploy", "Dockerfile.api"), []byte("FROM scratch\n"), 0o644); err != nil {
-		t.Fatalf("write dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "deploy"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "deploy", "Dockerfile.api"), []byte("FROM scratch\n"), 0o644))
 
 	dockerfilePath, contextDir, err := detectDockerBuildInputs(repoDir, "deploy/Dockerfile.api", ".")
-	if err != nil {
-		t.Fatalf("detect docker build inputs: %v", err)
-	}
+	mustNoErr(t, err)
 	if dockerfilePath != "deploy/Dockerfile.api" {
 		t.Fatalf("unexpected dockerfile path: %s", dockerfilePath)
 	}
@@ -213,9 +207,7 @@ func TestBuildKanikoJobObjectUsesDockerfileRelativeToContextSubPath(t *testing.T
 		BuildContextDir: "apps/api",
 		ImageRef:        "10.128.0.2:30500/fugue-apps/yym68686-sample-api-web-api:git-225181059526",
 	})
-	if err != nil {
-		t.Fatalf("build kaniko job object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := jobObject["spec"].(map[string]any)
 	template := spec["template"].(map[string]any)

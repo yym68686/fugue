@@ -12,17 +12,13 @@ import (
 func TestLastValidQualityLoadsOriginalComparisonAfterLongCollectorGap(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
 	selection, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(receipt)
 	fact := platformconfig.DNSSelectionObservation{NodeID: "dns-a", Hostname: receipt.Snapshot.Hostname, Type: "A", RetainedPhysicalEvidence: raw}
 	input := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", PolicyGeneration: "policy-a", DNSSelections: []platformconfig.DNSSelectionObservation{fact}}
 	s, _, _ := qualityRestoreInputFixture(t, input)
 	ctx, err := s.prepareHistoricalQualityContext(t.Context(), "global")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	current := receipt.Snapshot
 	current.Policy, current.CapturedAt = edgequality.DefaultLastValidPolicy(), current.CapturedAt.Add(365*24*time.Hour)
 	s.bindHistoricalQualityEvidence(ctx, &current, "dns-a")

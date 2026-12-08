@@ -54,13 +54,9 @@ func TestConsumerAdmissionLockRetryChecksCurrentWitnessesInFreshTransaction(t *t
 		t.Run(name, func(t *testing.T) {
 			s, roots, _ := inputActivationFixture(t, 0)
 			proof, err := s.prepareCompilerInputActivation(t.Context(), roots)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			holder, err := s.db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer holder.Rollback()
 			if _, err := holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 				t.Fatal(err)
@@ -107,13 +103,9 @@ func TestTrustedHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
 	claims := platformcontrol.PlatformComponentIdentityClaims{ScopeKey: "neutral-scope"}
 	holder, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer holder.Rollback()
-	if err := pgLockPromotionScope(t.Context(), holder, claims.ScopeKey, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, pgLockPromotionScope(t.Context(), holder, claims.ScopeKey, true))
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	calls := 0
@@ -133,12 +125,8 @@ func TestTrustedHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 			if !errors.As(lockErr, &busy) || stringSQLState(lockErr) != "55P03" {
 				t.Fatal("scope lock timeout was not classified", lockErr)
 			}
-			if err := tx.Rollback(); err != nil {
-				t.Fatal(err)
-			}
-			if err := holder.Rollback(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, tx.Rollback())
+			mustNoErr(t, holder.Rollback())
 			return lockErr
 		}
 		if rollbackScope || lockErr != nil {
@@ -155,9 +143,7 @@ func TestShadowHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 	for _, busyAt := range []string{"scope", "consumer"} {
 		t.Run(busyAt, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			claims := platformcontrol.PlatformComponentIdentityClaims{ScopeKey: "neutral-scope"}
 			scope := regexp.QuoteMeta("SELECT pg_advisory_xact_lock($1)")
@@ -186,12 +172,8 @@ func TestShadowHeartbeatPublicationLockRetryAfterRollback(t *testing.T) {
 				}
 				return tx.Commit()
 			})
-			if err != nil {
-				t.Fatal("shadow lock did not recover in a fresh transaction", err)
-			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

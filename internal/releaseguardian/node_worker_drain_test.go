@@ -18,9 +18,7 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	j := nodeWorkerFenceFixture(t)
 	j.ProbeServiceUID = "00000000-0000-4000-8000-000000000006"
 	j, err := j.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	client := fake.NewSimpleClientset()
 	client.PrependReactor("create", "configmaps", func(action ktesting.Action) (bool, runtime.Object, error) {
 		cm := action.(ktesting.CreateAction).GetObject().(*corev1.ConfigMap)
@@ -29,9 +27,7 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	})
 	store, _ := NewAuthorityStore(client, "test-system")
 	f, err := store.ClaimNodeWorker(ctx, j)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	start := j.CreatedAt.Add(3 * time.Second)
 	if _, err := store.ProjectNodeWorkerDrain(ctx, f, start); err == nil {
 		t.Fatal("projected an authorization without the cutover checkpoint")
@@ -54,16 +50,12 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	p := new
 	p.ID = "probe"
 	w.ProbeFresh = &p
-	if err := store.RecordNodeWorkerDrainStart(ctx, f, active, w, start); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.RecordNodeWorkerDrainStart(ctx, f, active, w, start))
 	if err := store.RecordNodeWorkerDrainStart(ctx, f, active, w, start.Add(time.Second)); err == nil {
 		t.Fatal("cutover start was rewritten")
 	}
 	first, err := store.ProjectNodeWorkerDrain(ctx, f, start)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	restarted, _ := NewAuthorityStore(client, "test-system")
 	now := start.Add(time.Minute)
 	fresh, err := restarted.ProjectNodeWorkerDrain(ctx, f, now)
@@ -89,18 +81,12 @@ func TestNodeWorkerGrantRequiresVerifiedProbeAndKeepsDeadlineAcrossRestart(t *te
 	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, now); err == nil {
 		t.Fatal("accepted a forced drain before the deadline")
 	}
-	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, fresh.Deadline); err != nil {
-		t.Fatal(err)
-	}
-	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, fresh.Deadline.Add(time.Second)); err != nil {
-		t.Fatalf("the same observation could not resume after a lost reply: %v", err)
-	}
+	mustNoErr(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, fresh.Deadline))
+	mustNoErr(t, restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 2, fresh.Deadline.Add(time.Second)))
 	if err := restarted.RecordNodeWorkerFrontDrain(ctx, f, fresh, 0, fresh.Deadline.Add(time.Second)); err == nil {
 		t.Fatal("rewrote the verified forced count")
 	}
-	if err := restarted.FinalizeNodeWorker(ctx, f); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restarted.FinalizeNodeWorker(ctx, f))
 	status, err = restarted.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest)
 	if err != nil || status.Phase != "archived" || status.FrontDrain == nil ||
 		status.FrontDrain.Forced != 2 || !status.FrontDrain.ObservedAt.Equal(fresh.Deadline) {

@@ -46,21 +46,15 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 	groupID := "edge-group-country-de"
 	store, signer, existing, authority := groupPromotionFixture(t, groupID, now)
 	inventory, err := store.ReadGroupInventory(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory.ActiveEpoch.Slot = "a"
 	inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("a", 40)
 	inventory.ObservedAt = now.Add(time.Minute)
 	expectedInventorySequence := inventory.Sequence
 	inventory.Sequence++
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, expectedInventorySequence, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, expectedInventorySequence, inventory))
 	authorityBefore, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	keyringDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x57}, 32)
 	writeGroupRecoveryFixture(t, keyringDir, groupID, secret, now.Add(time.Minute))
@@ -70,9 +64,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{
 		Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity,
 	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return now.Add(time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := GroupCandidateStageRequest{Schema: GroupCandidateStageRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: authority.LedgerHead.Sequence, ExpectedPublicationSequence: authority.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: authority.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: authority.Published.Digest,
@@ -80,9 +72,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 		WorkerSourceSHA: strings.Repeat("6", 40), WorkerImageDigest: "sha256:" + strings.Repeat("7", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("8", 64), IssuedAtUnix: now.Add(time.Minute).Unix(),
 		ExpiresAtUnix: now.Add(2 * time.Minute).Unix(), Nonce: strings.Repeat("n", 24), Reason: "stage exact inactive Worker release"}
-	if err := SignGroupCandidateStageRequest(&request, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupCandidateStageRequest(&request, secret))
 	recorder := postGroupCandidateStage(t, handler, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("stage status=%d body=%s", recorder.Code, recorder.Body.String())
@@ -109,9 +99,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 	readerDir, readerToken := privateFixtureDir(t), strings.Repeat("q", 48)
 	writeGroupReaderFixture(t, readerDir, groupID, readerToken, now.Add(time.Minute))
 	reader, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now.Add(time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	readRequest := httptest.NewRequest(http.MethodGet, GroupCandidateEnvelopeReadPathV1+"?edge_group_id="+groupID+"&edge_id=edge-de-1", nil)
 	readRequest.Header.Set("Authorization", "Bearer "+readerToken)
 	readRecorder := httptest.NewRecorder()
@@ -126,9 +114,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 	request.ExpectedCandidateEpoch = staged.Epoch
 	request.Nonce = strings.Repeat("r", 24)
 	request.Signature = ""
-	if err := SignGroupCandidateStageRequest(&request, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupCandidateStageRequest(&request, secret))
 	replayed := postGroupCandidateStage(t, handler, request)
 	if replayed.Code != http.StatusOK {
 		t.Fatalf("replay status=%d body=%s", replayed.Code, replayed.Body.String())
@@ -143,9 +129,7 @@ func TestWorkerCandidateStageBindsExactReleaseAndPreservesCurrentAuthority(t *te
 	request.ExpectedCandidateEpoch = existing.Epoch
 	request.Nonce = strings.Repeat("s", 24)
 	request.Signature = ""
-	if err := SignGroupCandidateStageRequest(&request, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupCandidateStageRequest(&request, secret))
 	staleReplay := postGroupCandidateStage(t, handler, request)
 	if staleReplay.Code != http.StatusOK {
 		t.Fatalf("stale replay status=%d body=%s", staleReplay.Code, staleReplay.Body.String())
@@ -161,9 +145,7 @@ func TestWorkerCandidateStageAcceptsMonotonicLKGRefreshForSameGeneration(t *test
 	now := time.Date(2026, 8, 13, 10, 0, 0, 0, time.UTC)
 	store, _, _, _ := groupPromotionFixture(t, "edge-group-country-de", now)
 	before, err := store.ReadGroupAuthority(ctx, "edge-group-country-de")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	serving := &GroupServingAuthorityWitness{
 		CurrentRecordDigest: before.Published.Digest, AuthorityEpoch: 1, CurrentAuthorityUID: "uid-1", CurrentAuthorityRV: "rv-1",
 		FrontGeneration: 1, BundleVersion: before.Published.Bundle.Version, WorkerSlot: "a",
@@ -202,9 +184,7 @@ func TestWorkerCandidateStageAllowsBoundedDegradedPublicationRefresh(t *testing.
 	now := time.Date(2026, 8, 13, 10, 15, 0, 0, time.UTC)
 	store, _, _, _ := groupPromotionFixture(t, "edge-group-country-de", now)
 	authority, err := store.ReadGroupAuthority(context.Background(), "edge-group-country-de")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	published := authority.Published
 	published.PublicationSequence += 2
@@ -261,17 +241,13 @@ func TestWorkerCandidateStageAcceptsFailedAuditTailThatPreservesPublication(t *t
 	groupID := "edge-group-country-de"
 	store, signer, existing, authority := groupPromotionFixture(t, groupID, now)
 	inventory, err := store.ReadGroupInventory(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory.ActiveEpoch.Slot = "a"
 	inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("a", 40)
 	inventory.ObservedAt = now.Add(time.Minute)
 	expectedInventorySequence := inventory.Sequence
 	inventory.Sequence++
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, expectedInventorySequence, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, expectedInventorySequence, inventory))
 	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)}
@@ -298,9 +274,7 @@ func TestWorkerCandidateStageAcceptsFailedAuditTailThatPreservesPublication(t *t
 	publisher := GroupCandidatePublisher{Store: stagingStore, Signer: signer,
 		CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity}
 	staged, err := publisher.stageWorkerCurrentLKG(ctx, request, now.Add(time.Minute))
-	if err != nil {
-		t.Fatalf("stage across failed audit tail: %v", err)
-	}
+	mustNoErr(t, err)
 	authorityAfterStage, err := store.ReadGroupAuthority(ctx, groupID)
 	if err != nil || authorityAfterStage.LedgerHead.Sequence != authorityAfterAudit.LedgerHead.Sequence+1 ||
 		staged.AuthorityLedgerSequence != authorityAfterAudit.LedgerHead.Sequence || !candidateBindsCurrentAuthority(staged, authorityAfterStage) {
@@ -317,9 +291,7 @@ func TestWorkerCandidateStageRejectsCrossGroupStaleCASAndInvalidSignature(t *tes
 	inventory.ActiveEpoch.Slot, inventory.ObservedAt = "a", now.Add(time.Minute)
 	expectedInventorySequence := inventory.Sequence
 	inventory.Sequence++
-	if err := store.StoreGroupInventoryCAS(context.Background(), groupID, expectedInventorySequence, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(context.Background(), groupID, expectedInventorySequence, inventory))
 	keyringDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x58}, 32)
 	writeGroupRecoveryFixture(t, keyringDir, groupID, secret, now.Add(time.Minute))
@@ -329,9 +301,7 @@ func TestWorkerCandidateStageRejectsCrossGroupStaleCASAndInvalidSignature(t *tes
 	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{
 		Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity,
 	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return now.Add(time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base := GroupCandidateStageRequest{Schema: GroupCandidateStageRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: authority.LedgerHead.Sequence, ExpectedPublicationSequence: authority.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: authority.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: authority.Published.Digest,
@@ -354,9 +324,7 @@ func TestWorkerCandidateStageRejectsCrossGroupStaleCASAndInvalidSignature(t *tes
 			value := base
 			test.mutate(&value)
 			if name != "bad-signature" {
-				if err := SignGroupCandidateStageRequest(&value, secret); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, SignGroupCandidateStageRequest(&value, secret))
 			} else {
 				value.Signature = strings.Repeat("x", 43)
 			}
@@ -382,9 +350,7 @@ func TestWorkerCandidateStageWithoutServingAuthorityRejectsExpiredBootstrapWindo
 	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{
 		Store: store, Signer: signer, CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: signer}, Identity: identity,
 	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return stageAt }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := GroupCandidateStageRequest{Schema: GroupCandidateStageRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: authority.LedgerHead.Sequence, ExpectedPublicationSequence: authority.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: authority.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: authority.Published.Digest,
@@ -392,9 +358,7 @@ func TestWorkerCandidateStageWithoutServingAuthorityRejectsExpiredBootstrapWindo
 		WorkerSourceSHA: strings.Repeat("6", 40), WorkerImageDigest: "sha256:" + strings.Repeat("7", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("8", 64), IssuedAtUnix: stageAt.Unix(),
 		ExpiresAtUnix: stageAt.Add(time.Minute).Unix(), Nonce: strings.Repeat("u", 24), Reason: "reject stale unbound bootstrap publication"}
-	if err := SignGroupCandidateStageRequest(&request, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupCandidateStageRequest(&request, secret))
 	recorder := postGroupCandidateStage(t, handler, request)
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("expired unbound publication status=%d body=%s", recorder.Code, recorder.Body.String())
@@ -407,14 +371,10 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 	stageAt := now.Add(maxGroupBundleValidity + 2*time.Minute)
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "b", "epoch-b", "inventory-serving-b", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	signer := &fixtureGroupSigner{keys: map[string][]byte{groupID: bytes.Repeat([]byte{0x73}, 32)}, validFor: time.Hour}
 	firstIntent := routeIntentFixture()
 	firstCompiled, err := (GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}).
@@ -427,9 +387,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 		t.Fatalf("publish historical serving publication: batch=%+v err=%v", batch, publishErr)
 	}
 	servingAuthority, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	servingVersion := servingAuthority.Published.Bundle.Version
 
 	inventory.Sequence++
@@ -441,9 +399,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 	inventory.Instances[0].ReleaseEpoch = "epoch-a"
 	inventory.Instances[0].InstanceUID = "uid-" + groupID + "-a"
 	inventory.ObservedAt = now.Add(time.Minute)
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory))
 	secondIntent := routeIntentFixture()
 	secondIntent.Generation = "route-intents-43"
 	secondIntent.Routes[0].Generation = "route-all-2"
@@ -476,9 +432,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 	handler, err := NewGroupCandidateStageHandler(GroupCandidateStageHandlerConfig{Publisher: GroupCandidatePublisher{
 		Store: store, Signer: signer, CurrentLKG: &authorityPublisher, Identity: identity,
 	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return stageAt }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	witness := &GroupServingAuthorityWitness{CurrentRecordDigest: "sha256:" + strings.Repeat("9", 64), AuthorityEpoch: 42,
 		CurrentAuthorityUID: "11111111-2222-3333-4444-555555555555", CurrentAuthorityRV: "12345", FrontGeneration: 124,
 		BundleVersion: servingVersion, WorkerSlot: "b", WorkerSourceSHA: strings.Repeat("a", 40),
@@ -491,9 +445,7 @@ func TestWorkerCandidateStageRejectsHistoricalServingPublication(t *testing.T) {
 		WorkerSourceSHA:       strings.Repeat("6", 40), WorkerImageDigest: "sha256:" + strings.Repeat("7", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("8", 64), IssuedAtUnix: stageAt.Unix(),
 		ExpiresAtUnix: stageAt.Add(time.Minute).Unix(), Nonce: strings.Repeat("s", 24), Reason: "stage from exact serving historical publication"}
-	if err := SignGroupCandidateStageRequest(&request, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupCandidateStageRequest(&request, secret))
 	recorder := postGroupCandidateStage(t, handler, request)
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("historical serving publication status=%d body=%s", recorder.Code, recorder.Body.String())
@@ -530,9 +482,7 @@ func TestServingAuthorityFallbacksRejectHistoricalPublications(t *testing.T) {
 func postGroupCandidateStage(t *testing.T, handler http.Handler, value GroupCandidateStageRequest) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := httptest.NewRequest(http.MethodPost, GroupCandidateStagePathV1, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()

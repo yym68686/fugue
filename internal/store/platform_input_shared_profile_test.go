@@ -67,14 +67,10 @@ func TestSharedInputProfileStream(t *testing.T) {
 	if d := os.Getenv("FUGUE_INPUT_PROFILE_QUERY_DELAY"); d != "" {
 		var err error
 		tracer.delay, err = time.ParseDuration(d)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	config, err := pgx.ParseConfig(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	config.Tracer = tracer
 	s.db.Close()
 	s.db = stdlib.OpenDB(*config)
@@ -92,9 +88,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 			t.Fatal("offline loopback source only")
 		}
 		db, err := openPostgresDatabase(dsn)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer db.Close()
 		source = &Store{db: db, databaseURL: dsn, dbReady: true}
 	}
@@ -108,22 +102,14 @@ func TestSharedInputProfileStream(t *testing.T) {
 		var raw []byte
 		if source != nil {
 			var key string
-			if err := source.db.QueryRow(`SELECT content_hash FROM fugue_platform_input_manifests WHERE size_bytes>90000000 ORDER BY created_at LIMIT 1 OFFSET $1`, sample).Scan(&key); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, source.db.QueryRow(`SELECT content_hash FROM fugue_platform_input_manifests WHERE size_bytes>90000000 ORDER BY created_at LIMIT 1 OFFSET $1`, sample).Scan(&key))
 			snapshot, err := source.GetPlatformCompilerInput(key)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			raw, err = platformconfig.EncodeRuntimeSnapshot(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			n = uint32(len(raw))
 		} else {
-			if err := binary.Read(os.Stdin, binary.BigEndian, &n); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, binary.Read(os.Stdin, binary.BigEndian, &n))
 			if n < 1 || n > 200<<20 {
 				t.Fatal("sample outside bound")
 			}
@@ -133,9 +119,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 			}
 		}
 		snapshot, err := platformconfig.DecodeRuntimeSnapshotJSON(raw)
-		if err != nil {
-			t.Fatal("sample decode")
-		}
+		mustNoErr(t, err)
 		digest := sharedHash(sha256.Sum256(raw))
 		if actual, err := platformconfig.RuntimeSnapshotDigest(snapshot); err != nil || actual != digest {
 			t.Fatal("noncanonical sample")
@@ -143,9 +127,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 		if os.Getenv("FUGUE_INPUT_PROFILE_FRESH") == "1" {
 			snapshot.IntentGeneration = fmt.Sprintf("offline-profile-%d", time.Now().UnixNano())
 			raw, err = platformconfig.EncodeRuntimeSnapshot(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			digest = sharedHash(sha256.Sum256(raw))
 		}
 		start := time.Now()
@@ -157,9 +139,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 		v2 := 0
 		for offset := 0; offset < len(raw); offset += inputChunkBytes - inputCodecHeaderBytes {
 			b, err := encoder.encode(raw[offset:min(offset+inputChunkBytes-inputCodecHeaderBytes, len(raw))])
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			v2 += len(b)
 		}
 		v2Time := time.Since(start)
@@ -172,9 +152,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 		t.Logf("write_queries=%d simulated_query_delay=%s", tracer.queries.Load(), tracer.delay)
 		start = time.Now()
 		got, err := s.GetPlatformCompilerInput(digest)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		readTime := time.Since(start)
 		var rebuilt bytes.Buffer
 		if platformconfig.WriteRuntimeSnapshot(&rebuilt, got) != nil || !bytes.Equal(rebuilt.Bytes(), raw) {
@@ -182,9 +160,7 @@ func TestSharedInputProfileStream(t *testing.T) {
 		}
 		start = time.Now()
 		_, err = s.GetPlatformCompilerInputDNSSelections(digest, func(CompilerDNSSelectionSummary) bool { return false })
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		selectTime := time.Since(start)
 		var packs, objects, recipes, relations int64
 		if err = s.db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs`).Scan(&packs); err != nil {

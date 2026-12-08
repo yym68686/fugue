@@ -25,9 +25,7 @@ func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) 
    '{"image":"registry.example.test/app:candidate","replicas":1}',
    '{"desired_source":{"type":"github-public","repo_url":"https://github.com/example/source"},"config_base_spec":{"env":{"SHOULD_NOT_RETURN":"large"}}}')`,
 			id, owner, app, kind, status, now, at)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	count := CompletedDeployCandidatePageSize*2 + 3
 	for i := 0; i < count; i++ {
@@ -42,9 +40,7 @@ func TestCompletedDeployCandidatesPageThroughEqualCompletionTimes(t *testing.T) 
 	var cursor *CompletedDeployCursor
 	for {
 		page, err := s.ListCompletedDeployCandidates(t.Context(), tenant, app, now.Add(-time.Minute), cursor)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if len(page) > CompletedDeployCandidatePageSize {
 			t.Fatal("unbounded page")
 		}

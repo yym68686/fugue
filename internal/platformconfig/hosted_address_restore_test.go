@@ -23,13 +23,9 @@ func TestCompileHostedDeclarationRestoreBindsSeparateHistoryAndExcludesRoutes(t 
 	source.Publication.ReleaseID, source.Publication.ReleaseSetID = "selected-full", "selected-parent"
 	source.PriorHolds, source.EffectiveHolds = []HostedAddressHold{plan.Held}, []HostedAddressHold{plan.Held}
 	baseline, err := stageBaselineExternalPaths(source.PriorIntent, edit, []string{host})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c, err := CompileHostedDeclarationRestore(baseline, source, plan, historical.Prior)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, a := range []model.PlatformArtifact{c.DNSArtifact, c.ReleaseArtifact} {
 		got, err := HostedDeclarationRestoreAuthority(a)
 		if err != nil || got == nil || *got != plan {
@@ -94,9 +90,7 @@ func TestRestoreExternalHeldDeclarationChangesOnlyOneRR(t *testing.T) {
 	name := edit.Intent.DNS[0].Hostname
 	holds := []HostedAddressHold{held}
 	got, err := RestoreExternalHeldDeclaration(current.Prior, old.Prior, name, "A", held, holds, holds)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	unchanged := got
 	unchanged.Records = slices.Clone(got.Records)
 	changed := 0
@@ -112,9 +106,7 @@ func TestRestoreExternalHeldDeclarationChangesOnlyOneRR(t *testing.T) {
 	current.Prior, current.PriorHolds, current.EffectiveHolds = got, holds, holds
 	_, pendingEdit := externalFourRouteEdit(t)
 	stage, capture, err := CompileHostedPathWithCapture(pendingEdit, current)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	offers, err := BuildHostedScopeProposals(current, stage, capture)
 	if err != nil || len(offers) != 1 || len(offers[0].Physical) != 3 || len(offers[0].Eligible) != 2 {
 		t.Fatalf("restored declaration did not survive independent compilation: %v", err)
@@ -187,9 +179,7 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 	held := HostedAddressHold{"edge-c", "edge-group-b", "93.184.216.36"}
 	source.PriorHolds, source.EffectiveHolds = []HostedAddressHold{held}, []HostedAddressHold{held}
 	restored, err := RestoreExternalHeldDeclaration(source.Prior, history.Prior, target, "A", held, source.PriorHolds, source.EffectiveHolds)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	custody, err := BindRestoredExternalDeclaration(source, history.Prior, target, "A", held)
 	if err != nil || custody.Shared == nil || len(custody.Physical.Targets) != 3 {
 		t.Fatalf("missing shared declaration history: %+v %v", custody, err)
@@ -200,22 +190,16 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 	source.Publication.ReleaseSetID = "restored-parent"
 	source.Publication.FencingToken++
 	baselineReq, err := stageBaselineExternalPaths(source.PriorIntent, pending, []string{host})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	refresh, err := CompileIndependentManagedBaseline(source, baselineReq)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got := refresh.InputSnapshot.HostedAddressReservations
 	if len(got) != 1 || got[0].Source != source.Publication || !reflect.DeepEqual(got[0].Record, custody.Record) ||
 		!reflect.DeepEqual(got[0].Physical, custody.Physical) || !reflect.DeepEqual(got[0].Shared, custody.Shared) {
 		t.Fatalf("plain refresh lost shared custody: %+v", got)
 	}
 	compiled, capture, err := CompileHostedPathWithCapture(pending, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p, err := BuildHostedScopeProposals(source, compiled, capture)
 	if err != nil || len(p) != 1 || len(p[0].Physical) != 3 || len(p[0].Eligible) != 2 {
 		t.Fatalf("independent path publication could not consume the retained RR: %v", err)
@@ -226,9 +210,7 @@ func TestRestoredExternalDeclarationSurvivesRefreshAndIndependentPathEdit(t *tes
 		t.Fatalf("serving admission rejected unaffected declaration: %v", err)
 	}
 	fresh, err := DecodeDNSArtifact(nextDNS)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, v := range fresh.QueryViews {
 		for _, r := range v.Records {
 			if r.Name == custody.Record.Hostname && slices.Contains(r.Values, held.Address) {

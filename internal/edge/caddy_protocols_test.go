@@ -56,14 +56,10 @@ func TestBuildCaddyConfigDisablesHTTP3ForTCPOnlyListeners(t *testing.T) {
 			}, log.New(ioDiscard{}, "", 0))
 
 			configBody, _, err := service.buildCaddyConfig(testBundle("routegen_tcp_only"))
-			if err != nil {
-				t.Fatalf("build Caddy config: %v", err)
-			}
+			mustNoErr(t, err)
 
 			var document map[string]any
-			if err := json.Unmarshal(configBody, &document); err != nil {
-				t.Fatalf("decode Caddy config: %v", err)
-			}
+			mustNoErr(t, json.Unmarshal(configBody, &document))
 			apps := document["apps"].(map[string]any)
 			httpApp := apps["http"].(map[string]any)
 			servers := httpApp["servers"].(map[string]any)

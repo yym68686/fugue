@@ -29,9 +29,7 @@ func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 		"branch":     "release",
 		"source_dir": "dist",
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -64,9 +62,7 @@ func TestRebuildAppQueuesImportForGitHubSource(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.Type != model.OperationTypeImport {
 		t.Fatalf("expected import operation, got %q", op.Type)
 	}
@@ -126,16 +122,12 @@ func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
 		PublicURL:   "https://demo-files.apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{
 		"clear_files": true,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -149,9 +141,7 @@ func TestRebuildAppCanClearConfiguredFiles(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec on queued operation")
 	}
@@ -168,21 +158,15 @@ func TestRebuildAppQueuesImportForUploadSource(t *testing.T) {
 		"index.html": "<h1>demo</h1>\n",
 	})
 	upload, err := s.CreateSourceUpload(tenant.ID, "demo-upload.tgz", "application/gzip", archiveBytes)
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	source, err := buildQueuedUploadSource(upload, "public", "", "", model.AppBuildStrategyStaticSite, "site", "")
-	if err != nil {
-		t.Fatalf("build queued upload source: %v", err)
-	}
+	mustNoErr(t, err)
 	app := createImportedAppForRebuildTest(t, s, tenant.ID, project.ID, "demo-upload", source)
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{
 		"source_dir": "dist",
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -206,9 +190,7 @@ func TestRebuildAppQueuesImportForUploadSource(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.Type != model.OperationTypeImport {
 		t.Fatalf("expected import operation, got %q", op.Type)
 	}
@@ -238,9 +220,7 @@ func TestRebuildAppQueuesImportForUploadSource(t *testing.T) {
 func TestRebuildAppRejectsImageOverrideForSourceBackedApps(t *testing.T) {
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
 	upload, err := s.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", mustTarGz(t, map[string]string{"Dockerfile": "FROM scratch"}))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, source := range []model.AppSource{
 		{Type: model.AppSourceTypeUpload, UploadID: upload.ID, BuildStrategy: model.AppBuildStrategyDockerfile},
 		{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", BuildStrategy: model.AppBuildStrategyDockerfile},
@@ -273,10 +253,7 @@ func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 	})
 
 	const replacement = "ghcr.io/example/demo:new"
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{"image_ref": replacement})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]string{"image_ref": replacement}, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -299,9 +276,7 @@ func TestRebuildAppQueuesImportForDockerImageSource(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.Type != model.OperationTypeImport {
 		t.Fatalf("expected import operation, got %q", op.Type)
 	}
@@ -336,23 +311,17 @@ func TestRebuildAppRejectsActiveAutomaticImageOperation(t *testing.T) {
 		AppID:           app.ID,
 		DesiredSpec:     &spec,
 	})
-	if err != nil {
-		t.Fatalf("create active operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, map[string]any{
 		"image_ref": "ghcr.io/acme/api:main",
 	})
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusConflict, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusConflict)
 	if !strings.Contains(recorder.Body.String(), "active automatic image update") {
 		t.Fatalf("expected automatic image update error body, got %s", recorder.Body.String())
 	}
 	ops, err := s.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 || ops[0].ID != activeOp.ID {
 		t.Fatalf("expected only active operation %s, got %+v", activeOp.ID, ops)
 	}
@@ -371,18 +340,13 @@ func TestRebuildAppReturnsNotFoundWhenUploadArchiveMetadataIsMissing(t *testing.
 		ImageNameSuffix: "site",
 	})
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil)
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusNotFound, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusNotFound)
 	if !strings.Contains(recorder.Body.String(), "resource not found") {
 		t.Fatalf("expected not found error body, got %s", recorder.Body.String())
 	}
 
 	ops, err := s.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 0 {
 		t.Fatalf("expected no queued operations, got %d", len(ops))
 	}
@@ -393,9 +357,7 @@ func TestRebuildAppRefreshesWorkspaceResetToken(t *testing.T) {
 
 	s, server, apiKey, tenant, project := setupRebuildAppTestServer(t)
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "worker-1", model.RuntimeTypeManagedOwned, "https://runtime.example.com", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := s.CreateImportedApp(tenant.ID, project.ID, "demo-workspace", "", model.AppSpec{
 		Image:     "registry.example.com/demo-workspace:current",
@@ -416,14 +378,9 @@ func TestRebuildAppRefreshesWorkspaceResetToken(t *testing.T) {
 		PublicURL:   "https://demo-workspace.apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil)
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -450,14 +407,9 @@ func TestRebuildAppRecoversFailedImportedAppPatchedEnv(t *testing.T) {
 			"FIXED": "1",
 		},
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
-	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil)
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/rebuild", apiKey, nil, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -474,9 +426,7 @@ func TestRebuildAppRecoversFailedImportedAppPatchedEnv(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get rebuild operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.Type != model.OperationTypeImport {
 		t.Fatalf("expected import operation, got %q", op.Type)
 	}
@@ -498,22 +448,10 @@ func setupRebuildAppTestServer(t *testing.T) (*store.Store, *Server, string, mod
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Rebuild Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "deployer", []string{"app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Rebuild Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "deployer", []string{"app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	return s, server, apiKey, tenant, project
@@ -533,8 +471,6 @@ func createImportedAppForRebuildTest(t *testing.T, s *store.Store, tenantID, pro
 		PublicURL:   "https://" + name + ".apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	return app
 }

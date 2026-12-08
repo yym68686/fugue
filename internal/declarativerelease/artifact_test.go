@@ -12,14 +12,10 @@ func boundAPIPlan(t *testing.T) Plan {
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{
 		"cmd/fugue-api/main.go", "deploy/releases/api/intent.json",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	intent := Intent{APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1, ExpectedPreviousPresent: true, ExpectedPreviousConfigSHA: testSHA1, ExpectedPreviousManifestSHA: testSHA1, ExpectedPreviousOCIRevision: testSHA1, ExpectedPreviousImageDigest: testDigest, Rollback: "previous-git-lkg"}
 	bound, err := BindIntents(registry, plan, map[string]Intent{"api": intent}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return bound
 }
 
@@ -34,16 +30,12 @@ func TestArtifactReceiptRequiresCompleteImmutableVerification(t *testing.T) {
 		Verification: "registry_manifest_config_and_layer_get", BlobCount: 3, LayerProbeCount: 2, RequestCount: 8, TotalLayerBytes: 100,
 	}
 	receipt, err := MaterializeArtifactReceipt(plan, "api", verification)
-	if err != nil {
-		t.Fatalf("materialize artifact receipt: %v", err)
-	}
+	mustNoErr(t, err)
 	if !digestPattern.MatchString(receipt.ReceiptDigest) || receipt.ImmutableRef != verification.Image {
 		t.Fatalf("invalid artifact receipt: %+v", receipt)
 	}
 	encoded, err := CanonicalJSON(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := DecodeArtifactReceipt(bytes.NewReader(encoded)); err != nil {
 		t.Fatalf("decode materialized receipt: %v", err)
 	}
@@ -92,23 +84,15 @@ func TestBoundPlanAllowsIndependentlyBuiltComponentArtifacts(t *testing.T) {
 	plan.Releases = append(plan.Releases, second)
 	plan.PlanDigest = ""
 	raw, err := CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(raw)
-	if err := plan.ValidateBound(); err != nil {
-		t.Fatalf("shared artifact bound plan was rejected: %v", err)
-	}
+	mustNoErr(t, plan.ValidateBound())
 	plan.Releases[1].Artifact.Repository = "ghcr.io/example/other"
 	plan.Releases[1].Artifact.BuildPackage = "./cmd/other"
 	plan.Releases[1].Artifact.Dockerfile = "Dockerfile.other"
 	plan.PlanDigest = ""
 	raw, err = CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(raw)
-	if err := plan.ValidateBound(); err != nil {
-		t.Fatalf("independently built artifacts were rejected: %v", err)
-	}
+	mustNoErr(t, plan.ValidateBound())
 }

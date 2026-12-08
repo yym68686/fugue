@@ -47,9 +47,7 @@ func TestDynamicQualityCoversFutureDomainsAndPreservesStaticPinned(t *testing.T)
 	quality.Version = edgequality.DeliveryNetworkPolicyVersion
 	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: quality, RefreshQueriesPerCycle: 4, RefreshConcurrency: 2}
 	projection.Intent.DNS = append(projection.Intent.DNS, platformconfig.DNSIntent{Hostname: "static.example.test", Type: "A", Values: []string{"8.8.4.4"}, TTL: 300})
-	if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, states, err := dynamicQualityRoutes(projection, policy)
 	if err != nil || len(jobs) != 1 || states["static.example.test"] != "static_constraint" || jobs[0].Route.Hostname != "app.example.test" {
 		t.Fatal(jobs, states, err)
@@ -74,9 +72,7 @@ func TestDynamicQualityAliasesUseDeclaredServiceOwner(t *testing.T) {
 	record.Application = nil
 	record.Route = &platformconfig.DNSRouteIntent{DNSApplicationIntent: platformconfig.DNSApplicationIntent{IPv4Policy: "auto", IPv6Policy: "auto", TTLPolicy: "record", FallbackPolicy: "fail_closed"}, Hostnames: []string{"app.example.test"}}
 	projection.Intent.DNS = append(projection.Intent.DNS, record)
-	if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, states, err := dynamicQualityRoutes(projection, policy)
 	if err != nil || len(jobs) != 2 || states[record.Hostname] != "learning_queued" {
 		t.Fatal(jobs, states, err)
@@ -111,9 +107,7 @@ func TestDynamicQualityCapturesEveryDeclaredPathAndClass(t *testing.T) {
 	other := projection.Intent.Routes[0]
 	other.PathPrefix, other.Streaming = "/stream", &streaming
 	projection.Intent.Routes = append(projection.Intent.Routes, other)
-	if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, _, err := dynamicQualityRoutes(projection, policy)
 	if err != nil || len(jobs) != 1 || len(jobs[0].EvidenceServices) != 2 {
 		t.Fatal("multi-path owner was skipped", jobs, err)
@@ -129,9 +123,7 @@ func TestDynamicQualityCoverageRetainsDynamicOwnerWithStaticMetadata(t *testing.
 	policy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
 	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultComparableDeliveryPolicy(), RefreshQueriesPerCycle: 8, RefreshConcurrency: 2}
 	projection.Intent.DNS = append(projection.Intent.DNS, platformconfig.DNSIntent{Hostname: "app.example.test", Type: "TXT", Values: []string{"verification-token"}, TTL: 300})
-	if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 	jobs, states, err := dynamicQualityRoutes(projection, policy)
 	if err != nil || len(jobs) != 1 || states["app.example.test"] != "learning_queued" {
 		t.Fatal("static metadata hid dynamic coverage", jobs, states, err)
@@ -146,13 +138,9 @@ func TestDynamicQualityRetainedEvidenceRequiresPublicationRevalidation(t *testin
 			route.PathPrefix = ""
 			captured := receipt.Snapshot.CapturedAt
 			selection, err := compileBoundPhysicalQualitySelection(receipt, captured)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			raw, err := json.Marshal(receipt)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			projection, policy, _, _ := physicalQueryProjectionFixture(t)
 			policy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{route}
 			policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: route.Policy, RefreshQueriesPerCycle: 4, RefreshConcurrency: 2}
@@ -179,9 +167,7 @@ func TestDynamicQualityRetainedEvidenceRequiresPublicationRevalidation(t *testin
 			before, _ := json.Marshal(projection)
 			err = applyPhysicalDNSSelections(&projection, policy, map[string]compiledPhysicalDNSSelection{key: compiled}, now)
 			if scenario == "valid" {
-				if err != nil {
-					t.Fatal("valid retained evidence could not preserve dynamic quality", err)
-				}
+				mustNoErr(t, err)
 				if projection.Policy.DNSAnswerRules[0].SelectionMode != model.DNSAnswerPolicyKindPhysicalQuality || !projection.RuntimeSnapshot.DNSSelections[0].PhysicalSelection.CapturedAt.Equal(captured) {
 					t.Fatal("retained evidence changed policy mode or freshness")
 				}

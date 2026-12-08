@@ -66,9 +66,7 @@ func TestRunAppRuntimeLogsGrepFiltersFollowOutput(t *testing.T) {
 		"--follow",
 		"--grep", "sample-api",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app runtime logs --grep: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	if !strings.Contains(out, "sample-api") {
@@ -128,9 +126,7 @@ func TestRunAppRuntimeLogsGrepUsesStreamingSnapshot(t *testing.T) {
 		"--tail", "5000",
 		"--grep", "trace_span",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app runtime logs snapshot --grep: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	if !strings.Contains(out, "trace_span request_id=abc") {
@@ -177,9 +173,7 @@ func TestRunAppRuntimeLogsFollowHandlesLargeSSELogEvent(t *testing.T) {
 		"--follow",
 		"--grep", "large-sentinel",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app runtime logs --follow: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stdout.String(), "large-sentinel") {
 		t.Fatalf("expected large log event to be printed")
 	}
@@ -255,9 +249,7 @@ func TestRunAppRuntimeLogsFollowReconnectsWithCursor(t *testing.T) {
 		"--follow",
 		"--grep", "sample-api",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app runtime logs --follow: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	if streamRequests.Load() != 2 {
@@ -323,9 +315,7 @@ func TestRunAppRuntimeLogsFollowDoesNotBlockOnSlowTextOutput(t *testing.T) {
 
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatalf("run app runtime logs --follow: %v stderr=%s", err, stderr.String())
-		}
+		mustNoErr(t, err)
 	case <-time.After(2 * time.Second):
 		t.Fatal("runtime log follow blocked on slow stdout")
 	}
@@ -360,9 +350,7 @@ func TestRunAppStatusRedactsUnmarkedSeedContentByDefault(t *testing.T) {
 		"app", "status", "demo",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app status: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	if !strings.Contains(out, `"seed_content": "[redacted]"`) {

@@ -93,9 +93,7 @@ func TestStaticEdgeAuthoritativeTimeoutDoesNotVerifyAPIWrite(t *testing.T) {
 func TestStaticEdgeAuthoritativeRealUDPAndTCP(t *testing.T) {
 	// Real isolated wire round trips exercise the DNS client's response handling.
 	packet, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		packet.Close()
@@ -112,9 +110,7 @@ func TestStaticEdgeAuthoritativeRealUDPAndTCP(t *testing.T) {
 		q.SetQuestion("example.test.", dns.TypeA)
 		q.RecursionDesired = false
 		a, err := exchangeStaticEdgeDNS(context.Background(), address, network, q, time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if err = verifyStaticEdgeDNSAnswer(q, a, "192.0.2.20"); err != nil {
 			t.Fatal(err)
 		}

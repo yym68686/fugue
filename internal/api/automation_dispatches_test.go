@@ -19,10 +19,7 @@ func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
 	fixture := setupAutomationAPITestServer(t)
 	createRequest := automationCreateRequest(fixture.app)
 	createRequest.Mode = model.GatePolicyModeShadow
-	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest)
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create policy: status=%d body=%s", create.Code, create.Body.String())
-	}
+	create := mustJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest, http.StatusCreated)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &policyResponse)
 
@@ -37,9 +34,7 @@ func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
 			Reason: "verify user policy mode ceiling",
 		},
 	)
-	if promote.Code != http.StatusOK {
-		t.Fatalf("promote app restart gate: status=%d body=%s", promote.Code, promote.Body.String())
-	}
+	mustStatus(t, promote, http.StatusOK)
 	var promotion model.GatePolicyPromotionResponse
 	mustDecodeJSON(t, promote, &promotion)
 	verifyPlatformArtifactReleaseAPI(t, fixture.server, fixture.platformAdminKey, promotion.Release, true)
@@ -87,9 +82,7 @@ func TestAutomationActionDispatchPreservesUserPolicyModeCeiling(t *testing.T) {
 		t.Fatalf("intent mode=%q, want immutable shadow policy mode", intent.Mode)
 	}
 	dispatch, err := fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID)
-	if err != nil {
-		t.Fatalf("get generated dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if dispatch.SafetyDecision.EffectiveMode != model.GatePolicyModeShadow ||
 		dispatch.SafetyDecision.ProductionMutationAllowed ||
 		dispatch.Status != model.AutomationActionDispatchStatusHeld {
@@ -103,10 +96,7 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 	fixture := setupAutomationAPITestServer(t)
 	createRequest := automationCreateRequest(fixture.app)
 	createRequest.Mode = model.GatePolicyModeShadow
-	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest)
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create policy: status=%d body=%s", create.Code, create.Body.String())
-	}
+	create := mustJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, createRequest, http.StatusCreated)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &policyResponse)
 
@@ -144,16 +134,12 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 	}
 	intent := intents[0]
 	dispatch, err := fixture.server.store.GetAutomationActionDispatchByIntent(intent.ID)
-	if err != nil {
-		t.Fatalf("get generated dispatch: %v", err)
-	}
+	mustNoErr(t, err)
 
 	list := performJSONRequest(t, fixture.server, http.MethodGet,
 		"/v1/automation-dispatches?app_id="+fixture.app.ID,
 		fixture.readKey, nil)
-	if list.Code != http.StatusOK {
-		t.Fatalf("list dispatches: status=%d body=%s", list.Code, list.Body.String())
-	}
+	mustStatus(t, list, http.StatusOK)
 	var listResponse model.AutomationActionDispatchListResponse
 	mustDecodeJSON(t, list, &listResponse)
 	if len(listResponse.Dispatches) != 1 || listResponse.Dispatches[0].ID != dispatch.ID ||
@@ -164,19 +150,14 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 	show := performJSONRequest(t, fixture.server, http.MethodGet,
 		"/v1/automation-dispatches/"+dispatch.ID,
 		fixture.readKey, nil)
-	if show.Code != http.StatusOK {
-		t.Fatalf("show dispatch: status=%d body=%s", show.Code, show.Body.String())
-	}
+	mustStatus(t, show, http.StatusOK)
 	var showResponse model.AutomationActionDispatchResponse
 	mustDecodeJSON(t, show, &showResponse)
 	if showResponse.Dispatch.ID != dispatch.ID || showResponse.Dispatch.IntentID != intent.ID {
 		t.Fatalf("unexpected dispatch detail: %+v", showResponse.Dispatch)
 	}
 
-	otherList := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-dispatches", fixture.otherReadKey, nil)
-	if otherList.Code != http.StatusOK {
-		t.Fatalf("other tenant list: status=%d body=%s", otherList.Code, otherList.Body.String())
-	}
+	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automation-dispatches", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationActionDispatchListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
 	if len(otherListResponse.Dispatches) != 0 {
@@ -185,9 +166,7 @@ func TestAutomationActionDispatchReadEndpointsRespectBoundary(t *testing.T) {
 	otherShow := performJSONRequest(t, fixture.server, http.MethodGet,
 		"/v1/automation-dispatches/"+dispatch.ID,
 		fixture.otherReadKey, nil)
-	if otherShow.Code != http.StatusNotFound {
-		t.Fatalf("cross-tenant dispatch get: status=%d body=%s", otherShow.Code, otherShow.Body.String())
-	}
+	mustStatus(t, otherShow, http.StatusNotFound)
 
 	for _, test := range []struct {
 		name   string

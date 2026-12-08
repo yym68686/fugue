@@ -68,9 +68,7 @@ func TestManagedPostgresAutoMemoryBackoffsPostgres(t *testing.T) {
 		t.Fatal("requires a disposable loopback fugue_test database")
 	}
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	// Exclude the JSON/payload columns altogether: any accidental read of a

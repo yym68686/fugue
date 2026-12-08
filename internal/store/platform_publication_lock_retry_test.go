@@ -17,9 +17,7 @@ func TestPublicationAdmissionOnlyMarksProducerAdvisoryLockTimeout(t *testing.T) 
 	for _, name := range []string{"producer advisory", "operator advisory", "scope lookup"} {
 		t.Run(name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			raw := &pgconn.PgError{Code: "55P03"}
 			mock.ExpectBegin()
@@ -32,9 +30,7 @@ func TestPublicationAdmissionOnlyMarksProducerAdvisoryLockTimeout(t *testing.T) 
 			}
 			mock.ExpectRollback()
 			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			err = pgLockPublicationAdmissionArtifact(t.Context(), tx, "candidate", true, name != "operator advisory")
 			var busy *publicationScopeLockBusy
@@ -66,25 +62,17 @@ func TestProducedShadowPublicationRetriesSamePreparedCandidate(t *testing.T) {
 			defer cancel()
 			ctx, trace := startPlatformMutationTrace(ctx, "test-produced-shadow")
 			proof, pins, err := s.prepareCompilerInputPublication(ctx, candidate.ID, "", guard, req)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			holder, err := s.db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer holder.Rollback()
 			var pid int
-			if err := holder.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, holder.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid))
 			scope, retryStage := candidate.ScopeKey, "retry-admission-output-scope-lock"
 			if name == "policy lock" {
 				scope, retryStage = f.authority.ScopeKey, "retry-admission-producer-policy-lock"
 			}
-			if err := pgLockPromotionScope(ctx, holder, scope, true); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, pgLockPromotionScope(ctx, holder, scope, true))
 			// Change the witness before the second transaction sees it, while
 			// the advisory lock still excludes both publication attempts.
 			if name == "changed witness" {
@@ -103,9 +91,7 @@ func TestProducedShadowPublicationRetriesSamePreparedCandidate(t *testing.T) {
 			if name != "still held" {
 				waitForProducedPublicationAdvisoryWait(t, ctx, s.db, pid, true)
 				waitForProducedPublicationAdvisoryWait(t, ctx, s.db, pid, false)
-				if err := holder.Commit(); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, holder.Commit())
 			}
 			err = <-done
 			if _, retried := trace.durations[retryStage]; !retried {
@@ -122,9 +108,7 @@ func TestProducedShadowPublicationRetriesSamePreparedCandidate(t *testing.T) {
 					t.Fatal("retry concealed sustained contention", err)
 				}
 			default:
-				if err != nil {
-					t.Fatal("retry did not recover", err)
-				}
+				mustNoErr(t, err)
 				return
 			}
 			if _, _, found, err := s.GetActivePlatformArtifact(candidate.ArtifactKind, candidate.ScopeKey, "shadow"); err != nil || found {
@@ -140,9 +124,7 @@ func waitForProducedPublicationAdvisoryWait(t *testing.T, ctx context.Context, d
 	defer ticker.Stop()
 	for {
 		var waiting bool
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND wait_event='advisory')`, holder).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND wait_event='advisory')`, holder).Scan(&waiting))
 		if waiting == want {
 			return
 		}

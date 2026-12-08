@@ -24,9 +24,7 @@ func TestDNSReleaseBridgeSeparatesRankingFactsFromRecordAuthority(t *testing.T) 
 		DNSAnswerRules: []platformconfig.DNSAnswerRule{{NodeID: view.NodeID, Hostname: plan.Records[0].Hostname, Type: "A", SelectionMode: "global"}},
 	}}
 	raw, err := json.Marshal(base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, change := range []string{"score", "ranking order", "scoped ranking order", "ranking order changed weight", "scoped ranking changed address", "unrelated rule", "unrelated proof", "proof digest", "record rule", "address", "edge", "tenant", "weight", "quorum", "release replay"} {
 		t.Run(change, func(t *testing.T) {
 			var previous, next dnsServingPayload
@@ -130,9 +128,7 @@ func TestDNSBridgeScopesApplicationRolloutConstraintsToOwnedRecords(t *testing.T
 			previous := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness, TrafficConstraints: []platformconfig.TrafficPolicyConstraint{constraint}}}
 			raw, _ := json.Marshal(previous)
 			var next dnsServingPayload
-			if err := json.Unmarshal(raw, &next); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &next))
 			next.Policy.TrafficConstraints[0].StableReleaseID = "release-two"
 			if scenario == "missing constraint" {
 				next.Policy.TrafficConstraints = nil

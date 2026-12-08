@@ -12,13 +12,9 @@ import (
 func TestPlatformInputReadPostgresColdRestoreAndFreshPool(t *testing.T) {
 	s, objects, plan, _ := consumerPreparationFixture(t, "trusted")
 	set, err := s.GetPlatformExpectedConsumerSet(plan.Ticket.Contract.ExpectedSetID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err := s.GetPlatformArtifact(set.ReleaseSetID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reads := []PlatformInputReadSelection{{ArtifactID: a.ID, ContentHash: a.ContentHash,
 		ReleaseID: set.ArtifactReleaseID, ExpectedConsumerSetID: set.ID}}
 	before := consumerInputCounts(t, s)
@@ -31,9 +27,7 @@ func TestPlatformInputReadPostgresColdRestoreAndFreshPool(t *testing.T) {
 	}
 	objects.failGet = true
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -64,17 +58,11 @@ func TestPlatformInputReadPostgresExactLKGSelectorIncludingAbsence(t *testing.T)
 				}
 				reads[0].LKG = lkg
 			}
-			if err := s.CheckPlatformInputRead(t.Context(), reads); err != nil {
-				t.Fatal("initial read", err)
-			}
+			mustNoErr(t, s.CheckPlatformInputRead(t.Context(), reads))
 			proof, err := s.prepareCompilerInputDependencyProof(t.Context(), nil, nil, nil, nil, reads)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			proof, pins, err := s.prepareCompilerInputActivationPins(t.Context(), proof)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			switch change {
 			case "insert":
 				insertTaskConfigurationLKG(t, s, "activation-root")
@@ -94,9 +82,7 @@ func TestPlatformInputReadPostgresExactLKGSelectorIncludingAbsence(t *testing.T)
 			case "expired":
 				_, err = s.db.Exec(`UPDATE fugue_platform_lkg_snapshots SET expires_at=now()-interval '1 second'`)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			err = s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(context.Context, *sql.Tx) error { return nil })
 			if (err == nil) != (change == "initial-empty") {
 				t.Fatal("reader consumed a changed selector/epoch/pin/keyring", change, err)

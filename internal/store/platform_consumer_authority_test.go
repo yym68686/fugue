@@ -27,20 +27,14 @@ func testTrustedAuthorityCursors(t *testing.T, component string) {
 		req.Topology.EdgeNodes = nil
 	}
 	set, err := platformcontrol.BuildExpectedConsumerSet(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s := newStoreTestDatabase(t, "")
 	set, err = s.CreatePlatformExpectedConsumerSet(set)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	readCursors := func() []model.PlatformConsumerInstance {
 		t.Helper()
 		rows, err := s.ListPlatformAuthorityConsumers(req.ArtifactKind, "edge-node-1")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return rows
 	}
 	for _, authority := range []string{"", "cell-a", "cell-b"} {
@@ -63,9 +57,7 @@ func testTrustedAuthorityCursors(t *testing.T, component string) {
 			forged := h
 			forged.ConsumerID, forged.Sequence = other, h.Sequence+100
 			forged.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(forged)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, forged, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err == nil {
 				t.Fatal("cross-authority heartbeat accepted")
 			}

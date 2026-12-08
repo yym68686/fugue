@@ -12,9 +12,7 @@ func TestLookupPrefixASNRequiresWholeUnambiguousPrefix(t *testing.T) {
 		{CIDR: "2001:db8:1::/48", ASN: "64498"},
 		{CIDR: "0.0.0.0/0", ASN: "64499"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for prefix, want := range map[string]uint32{
 		"198.51.100.0/24": 0, "198.51.100.0/25": 64496, "198.51.100.128/25": 64497,
 		"203.0.113.0/24": 0, "0.0.0.0/0": 0, "2001:db8::/32": 0, "2001:db8:1::/48": 64498,

@@ -76,16 +76,10 @@ func enforceCompilerInputHistoryTestPhase(t *testing.T, s *Store) {
 func activationInsertSigned(t *testing.T, s *Store, id, kind string, content map[string]any, metadata map[string]string) {
 	t.Helper()
 	a, err := normalizePlatformArtifactForStore(model.PlatformArtifact{ID: id, ArtifactKind: kind, Generation: id, Content: content, Metadata: metadata})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.db.QueryRow(`SELECT count(*)+1 FROM fugue_platform_artifacts WHERE artifact_kind=$1 AND scope_key=$2`, a.ArtifactKind, a.ScopeKey).Scan(&a.GenerationSequence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.db.QueryRow(`SELECT count(*)+1 FROM fugue_platform_artifacts WHERE artifact_kind=$1 AND scope_key=$2`, a.ArtifactKind, a.ScopeKey).Scan(&a.GenerationSequence))
 	a, err = platformsafety.SignPlatformArtifact(a, s.platformArtifactSigningKeyring())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := pgInsertPlatformArtifact(t.Context(), s.db, a); err != nil {
 		t.Fatal(err)
 	}
@@ -110,9 +104,7 @@ func TestActivationPostgresZeroTempRejectsMissingOrChangedGuard(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := s.db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			if _, err := tx.Exec(query); err != nil {
 				t.Fatal(err)
@@ -153,26 +145,18 @@ func TestActivationPostgresCompleteSignedClosureAndDurableRoot(t *testing.T) {
 		// outside this internal storage transaction test.
 		return installActivationRoot(ctx, tx)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// Release temporary preparation pins after atomic installation; a new
 	// connection and full inventory must retain every input via the real root.
 	for _, pin := range pins {
 		_, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pin.Key, Digest: pin.Digest, Apply: true, Release: true, ExpectedToken: pin.Token})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	other, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer other.Close()
 	tx, err := other.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	report, err := compilerInputHotInventoryFromSnapshot(t.Context(), tx)
 	if err != nil || !report.Closure.MetadataComplete {
@@ -196,9 +180,7 @@ func TestActivationPostgresRefusesChangedAuthorityAndGraph(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			s, roots, pins := inputActivationFixture(t, 1)
 			proof, err := s.prepareCompilerInputActivation(t.Context(), roots)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			query := map[string]string{
 				"body-same-hash":    `UPDATE fugue_platform_artifacts SET content_json='{"neutral":"tampered"}' WHERE id='activation-artifact-000'`,
 				"metadata-lineage":  `UPDATE fugue_platform_artifacts SET metadata_json='{}' WHERE id='activation-artifact-000'`,
@@ -297,9 +279,7 @@ func TestActivationPostgresAtomicAllPagesAndCallbackRollback(t *testing.T) {
 func TestActivationPostgresShortLocksAndRevocationDuringApply(t *testing.T) {
 	s, roots, pins := inputActivationFixture(t, 1)
 	proof, err := s.prepareCompilerInputActivation(t.Context(), roots)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	err = s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(ctx context.Context, tx *sql.Tx) error {
 		// Pin unregistration and dependency changes cannot interleave.
 		other, err := s.db.BeginTx(ctx, nil)
@@ -342,9 +322,7 @@ func TestActivationPostgresNoInputAndTypedGenerationBinding(t *testing.T) {
 	if err != nil || len(proof.inputs) != 0 {
 		t.Fatal(proof, err)
 	}
-	if err := s.withPreparedCompilerInputActivation(t.Context(), proof, nil, func(context.Context, *sql.Tx) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.withPreparedCompilerInputActivation(t.Context(), proof, nil, func(context.Context, *sql.Tx) error { return nil }))
 	wrong := append([]inputarchive.HotRoot(nil), roots...)
 	wrong[0].Reference.ScopeKey = "different"
 	if _, err := s.prepareCompilerInputActivation(t.Context(), wrong); err == nil {
@@ -366,9 +344,7 @@ func TestActivationPostgresMixedBatchHasOneByteBudget(t *testing.T) {
 		activationInsertSigned(t, s, fmt.Sprintf("budget-artifact-%d", i), model.PlatformArtifactKindEdgeRouteBundle,
 			map[string]any{"neutral": strings.Repeat("x", (8<<20)-8192)}, nil)
 		var size int
-		if err := s.db.QueryRow(`SELECT octet_length(content_json::text)+octet_length(scope_json::text)+octet_length(validation_results_json::text)+octet_length(metadata_json::text)+octet_length(provenance_json::text) FROM fugue_platform_artifacts WHERE id=$1`, fmt.Sprintf("budget-artifact-%d", i)).Scan(&size); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.db.QueryRow(`SELECT octet_length(content_json::text)+octet_length(scope_json::text)+octet_length(validation_results_json::text)+octet_length(metadata_json::text)+octet_length(provenance_json::text) FROM fugue_platform_artifacts WHERE id=$1`, fmt.Sprintf("budget-artifact-%d", i)).Scan(&size))
 		artifactBytes += size
 	}
 	if artifactBytes >= 32<<20 || artifactBytes+(64<<10)-256 <= 32<<20 {

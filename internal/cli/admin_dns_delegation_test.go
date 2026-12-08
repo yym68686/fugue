@@ -48,9 +48,7 @@ func TestAdminDNSDelegationPlanCommandDryRun(t *testing.T) {
 		"--token", "token",
 		"admin", "dns", "delegation", "plan",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run delegation plan: %v\nstderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{
 		"operation=plan",
@@ -86,9 +84,7 @@ func TestDNSDelegationPlanSafetyRejectsNonDelegationRecords(t *testing.T) {
 func writeJSONResponse(t *testing.T, w http.ResponseWriter, value any) {
 	t.Helper()
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(value); err != nil {
-		t.Fatalf("write json response: %v", err)
-	}
+	mustNoErr(t, json.NewEncoder(w).Encode(value))
 }
 
 func TestDNSDelegationPreflightForApplyRequiresPassingHealthyNodes(t *testing.T) {
@@ -114,14 +110,10 @@ func TestResolveCloudflareTokenFromEnvFile(t *testing.T) {
 	t.Setenv("CLOUDFLARE_DNS_API_TOKEN", "")
 	t.Setenv("CLOUDFLARE_API_TOKEN", "")
 	envPath := t.TempDir() + "/cloudflare.env"
-	if err := os.WriteFile(envPath, []byte("CLOUDFLARE_DNS_API_TOKEN='test-token'\n"), 0o600); err != nil {
-		t.Fatalf("write env file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(envPath, []byte("CLOUDFLARE_DNS_API_TOKEN='test-token'\n"), 0o600))
 
 	token, err := resolveCloudflareToken(dnsDelegationCommandOptions{CloudflareEnvFile: envPath})
-	if err != nil {
-		t.Fatalf("resolve token: %v", err)
-	}
+	mustNoErr(t, err)
 	if token != "test-token" {
 		t.Fatalf("unexpected token %q", token)
 	}
@@ -150,9 +142,7 @@ func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 	})
 
 	actions, err := client.applyDNSDelegationPlan(context.Background(), "fugue.pro", plan)
-	if err != nil {
-		t.Fatalf("apply delegation plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if !hasDNSDelegationAction(actions, "delete", "ns1.dns.fugue.pro", "A", "198.51.100.99", "deleted-extra") {
 		t.Fatalf("expected apply to delete stale glue record, got %#v", actions)
 	}
@@ -171,9 +161,7 @@ func TestCloudflareDelegationApplyAndRollback(t *testing.T) {
 	}
 
 	actions, err = client.rollbackDNSDelegationPlan(context.Background(), "fugue.pro", plan)
-	if err != nil {
-		t.Fatalf("rollback delegation plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if !hasDNSDelegationAction(actions, "delete", "dns.fugue.pro", "NS", "ns1.dns.fugue.pro", "deleted") {
 		t.Fatalf("expected rollback to delete delegated NS records, got %#v", actions)
 	}
@@ -216,9 +204,7 @@ func TestCloudflareDelegationApplyMergesSplitRecordSets(t *testing.T) {
 	})
 
 	actions, err := client.applyDNSDelegationPlan(context.Background(), "fugue.pro", plan)
-	if err != nil {
-		t.Fatalf("apply split delegation plan: %v", err)
-	}
+	mustNoErr(t, err)
 	if !fake.hasRecord("dns.fugue.pro", "NS", "ns1.dns.fugue.pro") || !fake.hasRecord("dns.fugue.pro", "NS", "ns2.dns.fugue.pro") {
 		t.Fatalf("expected both NS records to remain, got %#v", fake.snapshot())
 	}

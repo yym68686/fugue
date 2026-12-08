@@ -9,23 +9,11 @@ import (
 
 func TestBillingSummariesRequiresPlatformAdminAndKeepsAllTenants(t *testing.T) {
 	state, server, tenantKey, app := setupSearchTestServer(t)
-	_, adminKey, err := state.CreateAPIKey(app.TenantID, "platform", []string{"platform.admin"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := state.CreateTenant("other tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, adminKey := mustCreateAPIKey(t, state, app.TenantID, "platform", []string{"platform.admin"})
+	other := mustCreateTenant(t, state, "other tenant")
 	path := "/v1/billing/summaries?tenant_ids=" + app.TenantID + "," + other.ID + "," + app.TenantID + "&include_current_usage=false"
-	denied := performJSONRequest(t, server, http.MethodGet, path, tenantKey, nil)
-	if denied.Code != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d", denied.Code)
-	}
-	response := performJSONRequest(t, server, http.MethodGet, path, adminKey, nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", response.Code, response.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, path, tenantKey, nil, http.StatusForbidden)
+	response := mustJSONRequest(t, server, http.MethodGet, path, adminKey, nil, http.StatusOK)
 	var body struct {
 		Billings []model.TenantBillingSummary `json:"billings"`
 	}
@@ -38,10 +26,7 @@ func TestBillingSummariesRequiresPlatformAdminAndKeepsAllTenants(t *testing.T) {
 			t.Fatal("usage must be absent when disabled")
 		}
 	}
-	missing := performJSONRequest(t, server, http.MethodGet, "/v1/billing/summaries?tenant_ids="+app.TenantID+",missing&include_current_usage=false", adminKey, nil)
-	if missing.Code != http.StatusOK {
-		t.Fatalf("absent tenant should be explicit: %d", missing.Code)
-	}
+	missing := mustJSONRequest(t, server, http.MethodGet, "/v1/billing/summaries?tenant_ids="+app.TenantID+",missing&include_current_usage=false", adminKey, nil, http.StatusOK)
 	var absent struct {
 		Billings []model.TenantBillingSummary `json:"billings"`
 		Missing  []string                     `json:"missing_tenant_ids"`

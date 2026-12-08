@@ -23,19 +23,12 @@ func TestSearchResourcesFindsProjectAppAndDomain(t *testing.T) {
 		TLSStatus:   model.AppDomainTLSStatusReady,
 		RouteTarget: "sample-api-web-api.apps.example.com",
 	})
-	if err != nil {
-		t.Fatalf("put app domain: %v", err)
-	}
+	mustNoErr(t, err)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/search?q=sample-api&limit=20", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/search?q=sample-api&limit=20", apiKey, nil, http.StatusOK)
 
 	var response model.SearchResponse
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode search response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if !searchResponseHas(response, "project", "sample-api-web") {
 		t.Fatalf("expected project match in %+v", response.Results)
 	}
@@ -55,10 +48,7 @@ func TestListAppsSupportsSearchAndProjectFilters(t *testing.T) {
 	t.Parallel()
 
 	stateStore, server, apiKey, app := setupSearchTestServer(t)
-	_, platformKey, err := stateStore.CreateAPIKey(app.TenantID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create platform key: %v", err)
-	}
+	_, platformKey := mustCreateAPIKey(t, stateStore, app.TenantID, "platform-admin", []string{"platform.admin"})
 	if _, err := stateStore.CreateApp(app.TenantID, app.ProjectID, "billing-worker", "", model.AppSpec{
 		Image:    "ghcr.io/example/billing-worker:latest",
 		Ports:    []int{8080},
@@ -66,14 +56,8 @@ func TestListAppsSupportsSearchAndProjectFilters(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("create extra app: %v", err)
 	}
-	otherTenant, err := stateStore.CreateTenant("Other Discovery Tenant")
-	if err != nil {
-		t.Fatalf("create other tenant: %v", err)
-	}
-	otherProject, err := stateStore.CreateProject(otherTenant.ID, "sample-api-web", "")
-	if err != nil {
-		t.Fatalf("create other project: %v", err)
-	}
+	otherTenant := mustCreateTenant(t, stateStore, "Other Discovery Tenant")
+	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "sample-api-web", "")
 	raiseManagedTestCap(t, stateStore, otherTenant.ID)
 	if _, err := stateStore.CreateApp(otherTenant.ID, otherProject.ID, "sample-api-web-api", "", model.AppSpec{
 		Image:    "ghcr.io/example/sample-api-web-api:latest",
@@ -83,54 +67,32 @@ func TestListAppsSupportsSearchAndProjectFilters(t *testing.T) {
 		t.Fatalf("create other app: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps?tenant_id="+app.TenantID+"&project_id="+app.ProjectID+"&q=sample-api&include_live_status=false&include_resource_usage=false", platformKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps?tenant_id="+app.TenantID+"&project_id="+app.ProjectID+"&q=sample-api&include_live_status=false&include_resource_usage=false", platformKey, nil, http.StatusOK)
 	var response struct {
 		Apps []model.App `json:"apps"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode app list: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if len(response.Apps) != 1 || response.Apps[0].ID != app.ID {
 		t.Fatalf("expected only filtered app %s, got %+v", app.ID, response.Apps)
 	}
 
-	tenantRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps?project_id="+app.ProjectID+"&q=sample-api&include_live_status=false&include_resource_usage=false", apiKey, nil)
-	if tenantRecorder.Code != http.StatusOK {
-		t.Fatalf("expected tenant status %d, got %d body=%s", http.StatusOK, tenantRecorder.Code, tenantRecorder.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/apps?project_id="+app.ProjectID+"&q=sample-api&include_live_status=false&include_resource_usage=false", apiKey, nil, http.StatusOK)
 }
 
 func setupSearchTestServer(t *testing.T) (*store.Store, *Server, string, model.App) {
 	t.Helper()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Discovery Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "sample-api-web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Discovery Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "sample-api-web", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-	_, apiKey, err := stateStore.CreateAPIKey(tenant.ID, "viewer", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "viewer", []string{"app.read"})
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "sample-api-web-api", "", model.AppSpec{
 		Image:    "ghcr.io/example/sample-api-web-api:latest",
 		Ports:    []int{8080},
 		Replicas: 1,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	return stateStore, server, apiKey, app
 }

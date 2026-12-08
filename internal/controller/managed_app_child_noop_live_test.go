@@ -24,24 +24,18 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 		t.Skip("requires a disposable local kind fugue-audit-* cluster")
 	}
 	raw, err := clientcmd.LoadFromFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.HasPrefix(raw.CurrentContext, "kind-fugue-audit-") {
 		t.Fatal("refusing non-test Kubernetes context")
 	}
 	config, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	endpoint, err := url.Parse(config.Host)
 	if err != nil || endpoint.Hostname() != "127.0.0.1" {
 		t.Fatal("refusing non-loopback test Kubernetes endpoint")
 	}
 	httpClient, err := rest.HTTPClientFor(config)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c := &kubeClient{baseURL: config.Host, client: httpClient, bearerToken: config.BearerToken}
 	ns := fmt.Sprintf("audit-test-%d", time.Now().UnixNano())
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
@@ -65,32 +59,20 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 	}
 	// The API stores real defaults even though no Pod has to be started.
 	objectMapField(deploy, "spec")["replicas"] = 0
-	if err := c.applyObjects(ctx, []map[string]any{deploy, service}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.applyObjects(ctx, []map[string]any{deploy, service}))
 	stats := &kubeWriteStats{}
 	ctx = withManagedAppWriteObservation(ctx, stats)
-	if err := c.applyObjects(ctx, []map[string]any{deploy, service}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.replaceObjectSpec(ctx, deploy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.applyObjects(ctx, []map[string]any{deploy, service}))
+	mustNoErr(t, c.replaceObjectSpec(ctx, deploy))
 	if got := stats.summary(); got != "apply_skipped_noop[apps/v1/Deployment]=1 apply_skipped_noop[v1/Service]=1 replace_spec_skipped_noop[apps/v1/Deployment]=1" {
 		t.Fatalf("unexpected Kubernetes writes: %s", got)
 	}
 	deploymentPath, err := runtime.ObjectAPIPath(ns, deploy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	servicePath, err := runtime.ObjectAPIPath(ns, service)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	before, _, err := c.getRawObject(ctx, servicePath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// Verify a restart or a later audit sees changes made by another field
 	// manager, rather than trusting the first pass's observation.
 	for _, drift := range []struct{ path, body string }{
@@ -103,12 +85,8 @@ func TestManagedAppChildAuditLiveKubernetes(t *testing.T) {
 	}
 	stats.reset()
 	ctx = withManagedAppWriteObservation(ctx, stats)
-	if err := c.applyObjects(ctx, []map[string]any{deploy, service}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.replaceObjectSpec(ctx, deploy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.applyObjects(ctx, []map[string]any{deploy, service}))
+	mustNoErr(t, c.replaceObjectSpec(ctx, deploy))
 	if got := stats.summary(); !strings.Contains(got, "apply_attempted[apps/v1/Deployment]=1") || !strings.Contains(got, "apply_attempted[v1/Service]=1") {
 		t.Fatalf("external drift was not repaired: %s", got)
 	}

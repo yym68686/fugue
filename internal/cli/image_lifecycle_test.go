@@ -27,13 +27,9 @@ func TestImageInventoryCannotClaimAnActiveProbe(t *testing.T) {
 	defer srv.Close()
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "image", "verify", "img_test"}, &out, &stderr)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var result imageVerification
-	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(out.Bytes(), &result))
 	if result.Verified || !result.InventoryReady || result.EvidenceKind != "inventory" {
 		t.Fatal(result)
 	}
@@ -89,9 +85,7 @@ func TestImagePinAndReplicateUseAuthorizedImmutableIdentity(t *testing.T) {
 	for _, args := range [][]string{{"image", "pin", "img_test"}, {"image", "replicate", "img_test", "--node", "worker-test"}} {
 		var out, stderr bytes.Buffer
 		err := runWithStreams(append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...), &out, &stderr)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	if calls != 2 {
 		t.Fatal(calls)
@@ -129,9 +123,7 @@ func TestActiveImageProbeRequiresRealTaskAndFreshMatchingNode(t *testing.T) {
 	defer server.Close()
 	var out, stderr bytes.Buffer
 	err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "image", "verify", "img_probe", "--probe", "--node", "node-test"}, &out, &stderr)
-	if err != nil {
-		t.Fatal(err, out.String())
-	}
+	mustNoErr(t, err)
 	var result imageVerification
 	if json.Unmarshal(out.Bytes(), &result) != nil || !result.Verified || posts != 1 {
 		t.Fatal(out.String(), posts)

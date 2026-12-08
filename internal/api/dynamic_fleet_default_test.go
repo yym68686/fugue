@@ -91,9 +91,7 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 			case "domain evidence":
 				states[initial.Hostname] = "measured"
 			}
-			if err := applyFleetDefaults(&p, policy, states, input, now); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, applyFleetDefaults(&p, policy, states, input, now))
 			for _, rule := range p.Policy.DNSAnswerRules {
 				got := rule.PhysicalOrder.OrderedEdgeIDs
 				want := initial.PhysicalOrder.OrderedEdgeIDs
@@ -114,9 +112,7 @@ func TestFleetDefaultProjectionRespectsSignedCandidatesAndEvidence(t *testing.T)
 						t.Fatal("missing reproducible fleet provenance", fact)
 					}
 				}
-				if err := platformconfig.ValidateDNSAnswerRules(p.Policy.DNSAnswerRules); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, platformconfig.ValidateDNSAnswerRules(p.Policy.DNSAnswerRules))
 			}
 			if tc.wantShadow && (!reflect.DeepEqual(initial, p.Policy.DNSAnswerRules[0]) || p.RuntimeSnapshot.DNSSelections[0].Reason != "bootstrap") {
 				t.Fatal("shadow changed serving inputs")
@@ -156,9 +152,7 @@ func TestGlobalFleetDefaultUsesSharedRankButRequiresEachHostsReadiness(t *testin
 			byQuery[fleetDefaultQuery{host, "A"}] = ready
 		}
 	}
-	if err := applyFleetDefaults(&p, policy, states, input, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, applyFleetDefaults(&p, policy, states, input, now))
 	for _, rule := range p.Policy.DNSAnswerRules {
 		want := winner.EdgeID
 		if rule.Hostname == limited {

@@ -128,9 +128,7 @@ func testStoppedWorkloadUsesSignedProbeBeforeRetirement(t *testing.T, historical
 			catalog := livediagnostics.Catalog{Protocol: livediagnostics.CatalogProtocol, Generation: 1, RunnerImage: image, Policy: livediagnostics.CatalogPolicy{Namespaces: []string{"*"}, Profiles: []string{"process-profile"}, ServiceAccount: "reader"}, Probes: []livediagnostics.Probe{{ID: "pod-runtime-state", Image: image, Profile: "process-profile", TargetTypes: []livediagnostics.TargetType{livediagnostics.TargetNode}, MaxDurationSeconds: 60, Parameters: map[string]livediagnostics.Parameter{"namespace": {Required: true}, "pod": {Required: true}, "pod_uid": {Required: true}}, Config: json.RawMessage(`{"collectors":[]}`)}}}
 			pub, key, _ := ed25519.GenerateKey(rand.Reader)
 			signed, err := livediagnostics.SignCatalog(catalog, "publisher", key)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			keys := map[string]string{"publisher": base64.StdEncoding.EncodeToString(pub)}
 			var job *batchv1.Job
 			var lease *coordinationv1.Lease
@@ -261,13 +259,9 @@ func testStoppedWorkloadUsesSignedProbeBeforeRetirement(t *testing.T, historical
 				return true
 			}
 			s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
-			if err := s.retryDrainingAppReleaseRetirement(context.Background(), app); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.retryDrainingAppReleaseRetirement(context.Background(), app))
 			got, err := s.Store.GetAppRelease(app.TenantID, false, old.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "valid" || scenario == "old_status_fresh_lease" {
 				if got.Status != model.AppReleaseStatusRetired || f.deleteCalls != 2 || logReads != 1 || nodeReads < 2 || !historical && nodeReads < 3 {
 

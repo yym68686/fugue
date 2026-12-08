@@ -22,20 +22,11 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 		cancelDuringScan := mode == "cancel"
 		t.Run(mode, func(t *testing.T) {
 			stateStore := newStoreTestDatabase(t, "")
-			if err := stateStore.Init(); err != nil {
-				t.Fatal(err)
-			}
 			expected := map[string]map[string]bool{}
 			for tenantIndex := 0; tenantIndex < 2; tenantIndex++ {
-				tenant, err := stateStore.CreateTenant(fmt.Sprintf("Scan Tenant %d", tenantIndex))
-				if err != nil {
-					t.Fatal(err)
-				}
+				tenant := mustCreateTenant(t, stateStore, fmt.Sprintf("Scan Tenant %d", tenantIndex))
 				raiseManagedTestCap(t, stateStore, tenant.ID)
-				project, err := stateStore.CreateProject(tenant.ID, "scan", "")
-				if err != nil {
-					t.Fatal(err)
-				}
+				project := mustCreateProject(t, stateStore, tenant.ID, "scan", "")
 				namespace := fugueruntime.NamespaceForTenant(tenant.ID)
 				expected[namespace] = map[string]bool{}
 				for appIndex := 0; appIndex < 10; appIndex++ {
@@ -43,16 +34,10 @@ func TestOOMScanReusesNamespaceConnectionsAndClosesEachPass(t *testing.T) {
 						Image: "registry.example.test/workload:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080},
 						Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 64},
 					})
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
+					mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 					selector, _, err := runtimeLogTarget(app, "app")
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					expected[namespace][selector] = true
 				}
 			}

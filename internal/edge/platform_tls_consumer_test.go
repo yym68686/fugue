@@ -42,25 +42,19 @@ func tlsShadowFixtures(t *testing.T, roles ...string) (edgePlatformCandidate, ed
 		request.Intent.AuthorityCellID, request.Policy.AuthorityCellID = "cell-a", "cell-a"
 		request.Intent.EdgeTopology = &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: "cell-a"}}, Pools: []edgetopology.ServingPool{{ID: "pool-a"}}, Edges: []edgetopology.Edge{{ID: "node-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-a"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}}}
 		topology, err := platformconfig.TrafficConsumerTopologyFromIntent(request.Intent)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		request.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 		request.Policy.TLSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxProbes: 100, MaxConcurrency: 4}
 		request.Policy.TrafficRolloutCohorts = []platformconfig.TrafficRolloutCohort{{ID: "initial", EdgeGroupIDs: []string{"cell-a"}}}
 	}
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	build := func(a model.PlatformArtifact) edgePlatformCandidate {
 		a.ID, a.ScopeKey, a.Status, a.GenerationSequence = a.ArtifactKind, scope, model.PlatformArtifactStatusValidated, 1
 		c := edgePlatformCandidate{Artifact: a, Assignment: model.PlatformConsumerAssignment{Revision: 1, ExpectedConsumerSetID: a.ArtifactKind + "-set", ArtifactReleaseID: "release", ReleaseSetID: "release-set", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, ScopeKey: scope, ExpectedGeneration: a.Generation, GenerationSequence: 1, FencingToken: 1, ReleaseChannel: "shadow"}, Release: model.PlatformArtifactRelease{ID: "release", ArtifactID: "release-set", ArtifactKind: model.PlatformArtifactKindReleaseSet, ScopeKey: scope, Generation: a.Metadata["release_set_generation"], ReleaseChannel: "shadow", Status: model.PlatformArtifactReleaseStatusActive, FencingToken: 1}}
 		resignTLSFixture(t, &c)
 		raw, _ := json.Marshal(c)
-		if err := json.Unmarshal(raw, &c); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &c))
 		return c
 	}
 	tls, route := build(compiled.TLSArtifact), build(compiled.RouteArtifact)
@@ -69,9 +63,7 @@ func tlsShadowFixtures(t *testing.T, roles ...string) (edgePlatformCandidate, ed
 		parent.ID, parent.ScopeKey, parent.Status, parent.GenerationSequence = "release-set", scope, model.PlatformArtifactStatusValidated, 1
 		parent.ContentHash, _ = platformconfig.Digest(parent.Content)
 		parent, err = platformsafety.SignPlatformArtifact(parent, bundleauth.NewKeyring("synthetic-tls-key", "signer", "", "", nil))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		tls.ReleaseSet, route.ReleaseSet = &parent, &parent
 	}
 	return tls, route
@@ -81,13 +73,9 @@ func resignTLSFixture(t *testing.T, c *edgePlatformCandidate) {
 	t.Helper()
 	var err error
 	c.Artifact.ContentHash, err = platformconfig.Digest(c.Artifact.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c.Artifact, err = platformsafety.SignPlatformArtifact(c.Artifact, bundleauth.NewKeyring("synthetic-tls-key", "signer", "", "", nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c.Assignment.ContentHash = c.Artifact.ContentHash
 }
 
@@ -228,9 +216,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 	tokenFile := filepath.Join(dir, "token")
 	cache := filepath.Join(dir, "cache.json")
 	for p, b := range map[string][]byte{tokenFile: []byte("pod-token"), cache: []byte("serving-cache"), cache + ".platform-shadow.json": []byte("independent-route-cursor")} {
-		if err := os.WriteFile(p, b, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(p, b, 0600))
 	}
 	create := func() *Service {
 		s := NewService(config.EdgeConfig{APIURL: server.URL, EdgeID: "node-a", EdgeGroupID: group, PlatformScopeKey: scope, CachePath: cache, BundleSigningKey: "synthetic-tls-key", BundleSigningKeyID: "signer"}, log.New(io.Discard, "", 0))
@@ -252,9 +238,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 			t.Fatal("TLS shadow altered serving or route cursor")
 		}
 	}
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SyncPlatformTLSShadowOnce(ctx))
 	status := s.Status().PlatformTLSCandidate
 	if status.State != "shadow_verified" || status.TLSVerified || status.Serving || status.CertificateCount != 1 || status.AllowlistCount != 1 || status.RouteDigest != route.Artifact.ContentHash {
 		t.Fatal(status)
@@ -314,9 +298,7 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 	loseReceipt = false
 	s = create()
 	index = s.currentRouteIndex()
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SyncPlatformTLSShadowOnce(ctx))
 	if lastSequence <= prior || reports != 3 {
 		t.Fatal("restart replayed cursor")
 	}
@@ -338,12 +320,8 @@ func testTLSShadowConsumer(t *testing.T, role string) {
 		t.Fatal("missing activation accepted")
 	}
 	_, err := edgegroupfront.ApplyActivationCAS(activation, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: group, ExpectedSlot: "b", TargetSlot: "b", Reason: "TLS shadow test", BundleGeneration: "legacy-serving", WorkerSourceCommit: strings.Repeat("1", 40), WorkerImageDigest: "sha256:" + strings.Repeat("a", 64)}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SyncPlatformTLSShadowOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.SyncPlatformTLSShadowOnce(ctx))
 	if reports != 3 {
 		t.Fatal("inactive worker reported")
 	}

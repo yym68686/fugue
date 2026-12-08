@@ -21,13 +21,9 @@ func TestImportEnvironmentPreservesAllStaticDNSRecords(t *testing.T) {
 			input = map[string]any{"records": rows}
 		}
 		raw, err := json.Marshal(input)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		result, err := ImportEnvironment(map[string]string{"FUGUE_DNS_STATIC_RECORDS_JSON": string(raw)}, "dns-import")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if len(result.Intent.DNS) != len(rows) {
 			t.Fatalf("lost records: %+v", result.Intent.DNS)
 		}

@@ -15,9 +15,7 @@ func TestDecisionECSCoverageDoesNotTreatResolverScopeAsClient(t *testing.T) {
 		{CIDR: "198.51.100.0/24", ASN: "64496"},
 		{CIDR: "203.0.113.0/24", ASN: "64497"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, test := range []struct {
 		name       string
 		ecs        *dns.EDNS0_SUBNET

@@ -52,9 +52,7 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 						}
 					}
 				}
-				if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 				if patch.Metadata.ResourceVersion != "17" || patch.Spec.Replicas == nil || *patch.Spec.Replicas != 0 {
 					t.Fatalf("expected a conditional scale-to-zero patch: %+v", patch)
 				}
@@ -69,15 +67,11 @@ func TestExclusiveWriterDeploymentWaitsForPreviousWriter(t *testing.T) {
 				return okJSONResponse("{}"), nil
 			case req.Method == http.MethodGet && req.URL.Path == deploymentPath:
 				body, err := json.Marshal(live)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return okJSONResponse(string(body)), nil
 			case req.Method == http.MethodGet && req.URL.Path == "/api/v1/namespaces/"+namespace+"/pods":
 				body, err := json.Marshal(kubePodList{Items: pods})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return okJSONResponse(string(body)), nil
 			default:
 				t.Fatalf("unexpected Kubernetes request %s %s", req.Method, req.URL)

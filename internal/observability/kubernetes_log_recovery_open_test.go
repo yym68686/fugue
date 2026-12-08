@@ -60,9 +60,7 @@ func TestCursorPendingRotationDoesNotRequirePodLogOpen(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
 			client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			c.client = client
 			rotationPoll(t, c, target)
 			want := []string{"retained", "after"}
@@ -111,9 +109,7 @@ func TestCursorDirectRotationFailureKeepsRetryAndNodeCircuit(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
 			client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			c.client = client
 			rotationPoll(t, c, target)
 			cur := c.cursors[key]

@@ -29,9 +29,7 @@ func TestPlatformRuntimeFactsFilteringPostgres(t *testing.T) {
 
 func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	s := New(dsn)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 
 	t.Cleanup(func() { s.db.Close() })
 
@@ -43,9 +41,7 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	consumer := model.PlatformConsumerInstance{ID: instance, ConsumerID: consumerID, ArtifactKind: "dns_answer_bundle", ScopeKey: "global", LastHeartbeatAt: at, UpdatedAt: at}
 
 	_, err := s.db.Exec(`INSERT INTO fugue_platform_consumer_instances (id,consumer_id,artifact_kind,scope_key,last_heartbeat_at,updated_at) VALUES ($1,$2,$3,$4,$5,$5)`, instance, consumerID, consumer.ArtifactKind, consumer.ScopeKey, at)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	events := []model.AuditEvent{}
 	add := func(id, action, targetType, target string, meta map[string]string, when time.Time) {
@@ -62,9 +58,7 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	events[6].ChainID = prefix + "-chain"
 	events[6].ChainSequence = 1
 	signed, err := platformsafety.SignTamperEvidentAuditEvent(events[6], keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	events[6] = signed
 	add("-08", "platform_consumer.heartbeat_accepted", "platform_consumer", prefix+"-new-instance", map[string]string{"consumer_id": consumerID, "artifact_kind": "dns_answer_bundle", "release_set_id": parent}, at)
 	add("-09", "platform_config.full_produced", "app", parent, nil, at.Add(time.Second))
@@ -75,18 +69,14 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 	}
 
 	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, e := range events {
 		if err := s.pgAppendAuditEventTx(ctx, tx, e); err != nil {
 			tx.Rollback()
 			t.Fatal(err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 
 	tests := []struct {
 		name    string
@@ -105,9 +95,7 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 		{"unknown", PlatformRuntimeFactFilter{ReleaseSetID: prefix + "-missing", Limit: 20}, nil},
 	}
 
-	if err := schemamigrate.MigratePlatformRuntimeFactIndexes(ctx, dsn); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigratePlatformRuntimeFactIndexes(ctx, dsn))
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO fugue_audit_events (id,actor_type,actor_id,action,target_type,target_id,metadata_json,created_at) SELECT $1||n::text,'bootstrap','synthetic','platform_consumer.heartbeat_accepted','platform_consumer','unrelated',jsonb_build_object('release_set_id','unrelated-'||(n/3)),NOW()+n*interval '1 second' FROM generate_series(1,100000)n`, prefix+"-bulk-"); err != nil {
 		t.Fatal(err)
 	}
@@ -125,9 +113,7 @@ func testPlatformRuntimeFactsFiltering(t *testing.T, dsn string) {
 			started := time.Now()
 			got, err := s.ListPlatformRuntimeFacts(queryCtx, tt.filter)
 			t.Logf("filtered query behind 100,000 newer heartbeats: %s", time.Since(started))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := []model.AuditEvent{}
 			for _, i := range tt.indexes {
 				want = append(want, events[i])

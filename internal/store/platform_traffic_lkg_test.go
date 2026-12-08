@@ -39,9 +39,7 @@ func trafficLKGState(t *testing.T, s *Store, scope string) []*model.PlatformLKGS
 	out := []*model.PlatformLKGSnapshot{}
 	for _, kind := range trafficLKGKinds() {
 		lkg, err := s.GetPlatformLKG(kind, scope)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		out = append(out, lkg)
 	}
 	return out
@@ -66,22 +64,16 @@ func reportTrafficLKGFixture(t *testing.T, s *Store, f promotionFixture) {
 			keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-serving-identity"}}
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential", TokenID: "token", Component: consumer.Component, NodeID: consumer.NodeID, ScopeKey: consumer.ScopeKey, ArtifactKinds: []string{consumer.ArtifactKind}}
 			token, err := platformcontrol.IssuePlatformComponentIdentity(keys, claims, now, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			claims, err = platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			heartbeat := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: consumer.ConsumerID, Component: consumer.Component, NodeID: consumer.NodeID, ArtifactKind: consumer.ArtifactKind, ScopeKey: consumer.ScopeKey, ReleaseSetID: f.parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: f.release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: consumer.Sequence + 1, IssuedAt: now, Nonce: fmt.Sprintf("%032d", now.UnixNano()), GenerationSequence: consumer.GenerationSequence, DesiredGeneration: consumer.DesiredGeneration, ActualGeneration: consumer.ActualGeneration, LKGGeneration: consumer.LKGGeneration, ApplyStatus: "applied", ProbeStatus: "passed"}
 			if f.release.ReleaseChannel == model.PlatformArtifactReleaseChannelShadow {
 				heartbeat.ApplyStatus, heartbeat.ProbeStatus = "staged", "shadow_validated"
 				heartbeat.CandidateGeneration, heartbeat.ActualGeneration, heartbeat.LKGGeneration = heartbeat.DesiredGeneration, "", ""
 			}
 			heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
 				t.Fatal(err)
 			}
@@ -112,9 +104,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 			// must neither erase its history nor authorize other groups to serve it.
 			if scenario == "complete" {
 				child, err := s.GetPlatformArtifact(f.parent.Content["artifact_ids"].([]any)[0].(string))
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				seedVerifiedPlatformLKG(t, s, child)
 			}
 			if address != "" && (scenario == "complete" || scenario == "full complete") {
@@ -131,9 +121,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 			}
 			if scenario == "full without fresh facts" || scenario == "full complete" {
 				_, release, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, testPlatformPrincipal())
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				f.release = release
 				request = completePlatformVerificationRequest(release.FencingToken, false)
 				if scenario == "full complete" {
@@ -182,17 +170,13 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 					t.Fatal(txErr)
 				}
 				defer tx.Rollback()
-				if err := pgLockPromotionScope(context.Background(), tx, scope, false); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, pgLockPromotionScope(context.Background(), tx, scope, false))
 				done := make(chan error, 1)
 				go func() { done <- verify() }()
 				deadline := time.Now().Add(5 * time.Second)
 				for {
 					var count int
-					if err := s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&count); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&count))
 					if count > 0 {
 						break
 					}
@@ -204,9 +188,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 				if _, err := tx.Exec(`UPDATE fugue_platform_consumer_instances SET probe_status='failed' WHERE scope_key=$1`, scope); err != nil {
 					t.Fatal(err)
 				}
-				if err := tx.Commit(); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, tx.Commit())
 				select {
 				case err = <-done:
 				case <-time.After(10 * time.Second):
@@ -228,9 +210,7 @@ func testTrafficLKGAtomicRecovery(t *testing.T, address string) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			after := trafficLKGState(t, s, scope)
 			for _, lkg := range after {
 				if lkg == nil || lkg.VerifiedByReleaseID != f.release.ID || lkg.VerificationEvidenceHash != platformsafety.VerificationEvidenceHash(request) {

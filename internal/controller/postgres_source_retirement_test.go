@@ -27,26 +27,15 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 		for _, scenario := range []string{"complete", "lost-cluster-response", "lost-pvc-response", "lost-pod-response", "source-running", "sql-unhealthy", "changed-after-intent", "protected-changed-after-intent"} {
 			t.Run(fmt.Sprintf("independent=%v/%s", independent, scenario), func(t *testing.T) {
 				st := newStoreTestDatabase(t, "")
-				if err := st.Init(); err != nil {
-					t.Fatal(err)
-				}
-				tenant, err := st.CreateTenant("retirement")
-				if err != nil {
-					t.Fatal(err)
-				}
-				project, err := st.CreateProject(tenant.ID, "database", "")
-				if err != nil {
-					t.Fatal(err)
-				}
+				tenant := mustCreateTenant(t, st, "retirement")
+				project := mustCreateProject(t, st, tenant.ID, "database", "")
 				pg := &model.AppPostgresSpec{Database: "example", User: "example", Password: "synthetic-secret", StorageSize: "1Gi", ServiceName: "current", Instances: 1}
 				spec := model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Postgres: pg}
 				if independent {
 					spec.Postgres = nil
 				}
 				app, err := st.CreateApp(tenant.ID, project.ID, "consumer", "", spec)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if independent {
 					svc, e := st.CreateBackingService(tenant.ID, project.ID, "database", "", model.BackingServiceSpec{Postgres: pg})
 					if e != nil {
@@ -58,27 +47,19 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 				}
 				// Admission verifies the plan against the persisted app and binding.
 				app, err = st.GetApp(app.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				svc := app.BackingServices[0]
 				originalService, _ := st.GetBackingService(svc.ID)
 				target, err := store.PostgresImageMigrationTargetForApp(app, svc.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				svc = *target.Service
 				objects := retiretest.New(app, svc)
 				protectedPVCPath := pgretire.Path("fg-"+strings.ReplaceAll(app.TenantID, "_", "-"), "persistentvolumeclaims", "unowned-archive")
 				protectedBefore := pgretire.Hash([]any{objects[protectedPVCPath], objects["/api/v1/persistentvolumes/protected-pv"]})
 				p, err := pgretire.Inspect(context.Background(), retiretest.Get(objects), app, svc)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, ServiceID: svc.ID, Type: pgretire.OperationType, DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{SourceRetirement: &p}}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				op, found, err := st.TryClaimPendingOperation(op.ID)
 				if err != nil || !found {
 					t.Fatalf("claim: %v", err)
@@ -215,9 +196,7 @@ func TestPostgresSourceRetirementExecutor(t *testing.T) {
 					}
 					err = s.executePostgresSourceRetirement(context.Background(), op, before)
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				final, _ := st.GetOperation(op.ID)
 				after, _ := st.GetApp(app.ID)
 				current, _ := st.GetBackingService(svc.ID)

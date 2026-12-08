@@ -11,9 +11,7 @@ import (
 
 func TestGuardianCanReadRequiredEdgeSecretMetadata(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/guardian/resources.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var resources struct {
 		Items []struct {
 			Kind     string
@@ -23,9 +21,7 @@ func TestGuardianCanReadRequiredEdgeSecretMetadata(t *testing.T) {
 			}
 		}
 	}
-	if err := json.Unmarshal(raw, &resources); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &resources))
 	allowed := map[string]bool{}
 	for _, item := range resources.Items {
 		if item.Kind != "Role" || item.Metadata.Name != "fugue-release-guardian" {
@@ -43,27 +39,17 @@ func TestGuardianCanReadRequiredEdgeSecretMetadata(t *testing.T) {
 		}
 	}
 	raw, err = os.ReadFile("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	groups, err := DecodeEdgeGroupRegistry(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verify := func(id, path string, variables map[string]string) {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join("../..", path))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		raw, err = MaterializeManifestTemplate(raw, variables)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		names, err := ReferencedRequiredSecrets(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, name := range names {
 			if !allowed[name] {
 				t.Errorf("Guardian cannot read required Secret %q for %s", name, id)

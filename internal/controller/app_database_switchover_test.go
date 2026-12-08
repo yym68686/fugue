@@ -99,9 +99,7 @@ func TestManagedPostgresPodSchedulingBlockMessageReturnsSchedulerReason(t *testi
 	message, err := (&Service{}).managedPostgresPodSchedulingBlockMessage(
 		context.Background(), client, namespace, clusterName,
 	)
-	if err != nil {
-		t.Fatalf("inspect Pod scheduling: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(message, clusterName+"-2-join") || !strings.Contains(message, "Insufficient memory") {
 		t.Fatalf("expected pending Pod and scheduler reason, got %q", message)
 	}
@@ -263,9 +261,7 @@ func TestManagedPostgresPrimaryReadinessRequiresPodEndpointAndSQL(t *testing.T) 
 	placement, err = svc.waitForManagedPostgresPrimary(
 		context.Background(), client, namespace, clusterName, targetPrimary, "", postgres,
 	)
-	if err != nil {
-		t.Fatalf("ready primary must pass the completion gate: %v", err)
-	}
+	mustNoErr(t, err)
 	if placement.RuntimeID != primaryRuntime || placement.NodeName != primaryNode ||
 		placement.PrimaryPod != targetPrimary || placement.PodIP != primaryIP {
 		t.Fatalf("completion gate returned non-atomic placement witness: %+v", placement)
@@ -344,25 +340,14 @@ func TestRollbackManagedPostgresStageRestoresThroughForcedApply(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Rollback Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Rollback Project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Rollback Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Rollback Project", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "rollback-app", "", model.AppSpec{
 		Image:     "ghcr.io/example/rollback-app:latest",
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	op, err := stateStore.CreateOperation(model.Operation{
 		TenantID:    tenant.ID,
@@ -370,9 +355,7 @@ func TestRollbackManagedPostgresStageRestoresThroughForcedApply(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &desired,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
 	if err != nil || !found || claimed.ID != op.ID {
 		t.Fatalf("claim operation: found=%t operation=%+v err=%v", found, claimed, err)
@@ -612,9 +595,6 @@ func TestDatabaseLocalizePreservesStorageIntentDuringAppOutage(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		t.Run(fmt.Sprintf("bound=%t", bound), func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
 			postgres := model.AppPostgresSpec{ServiceName: "database", Database: "demo", User: "demo", Password: "test-secret", RuntimeID: model.DefaultManagedRuntimeID, StorageClassName: "fugue-postgres-rwo", StorageSize: "5Gi", Instances: 1}
 			app := model.App{ID: "app-demo", TenantID: "tenant-demo", Name: "demo", Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &postgres}, Status: model.AppStatus{Phase: "failed"}}
 			desired := *model.CloneAppPostgresSpec(&postgres)
@@ -713,9 +693,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionPatchesPVCRequest(t *testi
 					} `json:"resources"`
 				} `json:"spec"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode pvc patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			patchedStorage = body.Spec.Resources.Requests["storage"]
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"metadata": map[string]any{"name": pvcName},
@@ -739,9 +717,7 @@ func TestPrepareManagedPostgresInPlaceStorageExpansionPatchesPVCRequest(t *testi
 	err := svc.prepareManagedPostgresInPlaceStorageExpansion(context.Background(), client, namespace, clusterName, managedPostgresStorageTarget{
 		StorageSize: "10Gi",
 	})
-	if err != nil {
-		t.Fatalf("prepare in-place expansion: %v", err)
-	}
+	mustNoErr(t, err)
 	if patchedStorage != "10Gi" {
 		t.Fatalf("expected pvc storage patch to 10Gi, got %q", patchedStorage)
 	}
@@ -1064,9 +1040,7 @@ func TestInspectManagedPostgresStorageExpansionRequiresFilesystemCapacity(t *tes
 		clusterName,
 		target,
 	)
-	if err != nil {
-		t.Fatalf("inspect expansion: %v", err)
-	}
+	mustNoErr(t, err)
 	if converged || !strings.Contains(detail, "filesystem capacity") {
 		t.Fatalf("expected filesystem convergence wait, converged=%t detail=%q", converged, detail)
 	}
@@ -1079,9 +1053,7 @@ func TestInspectManagedPostgresStorageExpansionRequiresFilesystemCapacity(t *tes
 		clusterName,
 		target,
 	)
-	if err != nil {
-		t.Fatalf("inspect converged expansion: %v", err)
-	}
+	mustNoErr(t, err)
 	if !converged || detail != "" {
 		t.Fatalf("expected converged expansion, converged=%t detail=%q", converged, detail)
 	}
@@ -1174,9 +1146,7 @@ func TestManagedDeployStorageConvergenceRejectsPVCResizeError(t *testing.T) {
 			StorageSize:      "40Gi",
 		}},
 	)
-	if err != nil {
-		t.Fatalf("intentionally suspended postgres must defer mounted filesystem verification: %v", err)
-	}
+	mustNoErr(t, err)
 }
 
 func TestManagedDeployStorageConvergenceOnlyWaitsForChangedStorage(t *testing.T) {
@@ -1228,9 +1198,7 @@ func TestLocalPVExpansionCapacityDoesNotReserveAlreadyRequestedGrowthTwice(t *te
 	t.Parallel()
 
 	target, err := resource.ParseQuantity("40Gi")
-	if err != nil {
-		t.Fatalf("parse target: %v", err)
-	}
+	mustNoErr(t, err)
 	err = (&Service{}).validateManagedPostgresLocalPVExpansionCapacity(
 		context.Background(),
 		nil,
@@ -1242,9 +1210,7 @@ func TestLocalPVExpansionCapacityDoesNotReserveAlreadyRequestedGrowthTwice(t *te
 			RequestConverged: true,
 		}},
 	)
-	if err != nil {
-		t.Fatalf("already-requested expansion must proceed to convergence checks without reserving capacity twice: %v", err)
-	}
+	mustNoErr(t, err)
 }
 
 func TestManagedPostgresPVCResizeErrorDetectsNodeResizeError(t *testing.T) {
@@ -1316,9 +1282,7 @@ func TestPrepareManagedPostgresStorageMigrationExpansionTemporarilyEnablesLegacy
 			})
 		case r.Method == http.MethodPatch && r.URL.Path == "/apis/storage.k8s.io/v1/storageclasses/local-path":
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode storage class patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			value, ok := body["allowVolumeExpansion"].(bool)
 			if !ok {
 				t.Fatalf("expected allowVolumeExpansion patch, got %+v", body)
@@ -1348,18 +1312,14 @@ func TestPrepareManagedPostgresStorageMigrationExpansionTemporarilyEnablesLegacy
 		StorageClassName: "fugue-postgres-rwo",
 		StorageSize:      "5Gi",
 	})
-	if err != nil {
-		t.Fatalf("prepare storage migration expansion: %v", err)
-	}
+	mustNoErr(t, err)
 	if restore == nil {
 		t.Fatal("expected restore function")
 	}
 	if len(patchValues) != 1 || !patchValues[0] {
 		t.Fatalf("expected temporary allowVolumeExpansion=true patch, got %v", patchValues)
 	}
-	if err := restore(context.Background()); err != nil {
-		t.Fatalf("restore storage class expansion: %v", err)
-	}
+	mustNoErr(t, restore(context.Background()))
 	if len(patchValues) != 2 || patchValues[1] {
 		t.Fatalf("expected restore allowVolumeExpansion=false patch, got %v", patchValues)
 	}
@@ -1430,9 +1390,7 @@ func TestBindManagedPostgresPendingReplicaOnNodeBindsPVCOnTargetNode(t *testing.
 					Name string `json:"name"`
 				} `json:"target"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode binding body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			boundNode = body.Target.Name
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"kind": "Binding"})
@@ -1456,9 +1414,7 @@ func TestBindManagedPostgresPendingReplicaOnNodeBindsPVCOnTargetNode(t *testing.
 		StorageClassName: "fugue-postgres-rwo",
 		StorageSize:      "5Gi",
 	})
-	if err != nil {
-		t.Fatalf("bind pending replica: %v", err)
-	}
+	mustNoErr(t, err)
 	if podName != "demo-postgres-3" || boundNode != "node-a" {
 		t.Fatalf("expected demo-postgres-3 bound to node-a, got pod=%q node=%q", podName, boundNode)
 	}
@@ -1468,9 +1424,6 @@ func TestSelectManagedPostgresSwitchoverTargetMatchesManagedSharedLocationNode(t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
 	}}); err != nil {
@@ -1553,9 +1506,7 @@ func TestSelectManagedPostgresSwitchoverTargetMatchesManagedSharedLocationNode(t
 	}
 
 	got, err := svc.selectManagedPostgresSwitchoverTarget(context.Background(), client, namespace, clusterName, targetRuntimeID, currentPrimary, managedPostgresStorageTarget{})
-	if err != nil {
-		t.Fatalf("select switchover target: %v", err)
-	}
+	mustNoErr(t, err)
 	if got != standbyPod {
 		t.Fatalf("expected standby pod %q, got %q", standbyPod, got)
 	}

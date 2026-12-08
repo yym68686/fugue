@@ -58,12 +58,8 @@ func TestStandbyDoesNotScheduleOrRetryCacheWarmup(t *testing.T) {
 		return nil
 	}
 	for range 3 {
-		if err := s.applyCurrentCaddyConfig(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.maybeWarmupCurrentEdgeCache(context.Background(), bundle, "current"); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.applyCurrentCaddyConfig(context.Background()))
+		mustNoErr(t, s.maybeWarmupCurrentEdgeCache(context.Background(), bundle, "current"))
 	}
 	if s.caddyWarmupDone != nil || requests.Load() == 0 {
 		t.Fatal("standby must apply Caddy without scheduling an HTTP cache warmup")
@@ -104,9 +100,7 @@ func TestCacheWarmupDemotionCancelsOnlyItsRequestsAndResumesOnRollback(t *testin
 			WorkerImageDigest: "sha256:" + strings.Repeat(sha, 64), Operation: op,
 			RollbackOfGeneration: rollbackOf, Reason: "test cache warmup selection",
 		}, now.Add(time.Duration(generation)*time.Second))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	write("a", "b", "b", edgegroupfront.ActivationOperationPromote, 1, 0)
 	select {
@@ -126,13 +120,9 @@ func TestCacheWarmupDemotionCancelsOnlyItsRequestsAndResumesOnRollback(t *testin
 		t.Fatal("demotion recorded a false cache warmup failure")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	resp, err := server.Client().Do(req)
-	if err != nil {
-		t.Fatalf("ordinary probe no longer connects: %v", err)
-	}
+	mustNoErr(t, err)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("ordinary probe returned %d", resp.StatusCode)

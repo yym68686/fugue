@@ -25,9 +25,7 @@ func TestHotObligationsPostgresOriginalExpiryAndStateRootsShareSnapshot(t *testi
 		t.Fatal(err)
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	var snapshot string
 	var originalExpiry time.Time
@@ -72,9 +70,7 @@ func TestHotObligationsPostgresOriginalExpiryAndStateRootsShareSnapshot(t *testi
 func TestHotObligationsPostgresCannotAcceptOrdinaryIsolation(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	report, err := compilerInputHotObligationsSnapshot(t.Context(), tx, nil)
 	if err == nil || report.CoherentMetadata || report.RootInventoryComplete || len(report.Roots) != 0 {

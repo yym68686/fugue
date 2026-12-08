@@ -22,21 +22,13 @@ import (
 func savePhysicalDNSTestArtifact(t *testing.T, state *Store, kind, scope, generation string, value any) model.PlatformArtifact {
 	t.Helper()
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var content map[string]any
-	if err := json.Unmarshal(raw, &content); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &content))
 	artifact, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	artifact, err = state.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return artifact
 }
 
@@ -48,9 +40,7 @@ func physicalDNSFixtureWithQuery(t *testing.T, database string, edit func(map[st
 	t.Helper()
 	serving := newServingFixture(t, database)
 	source, err := serving.s.GetPlatformArtifact(serving.policy.DNSPolicyArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source.Content["generation"] = "dns-active"
 	source.Content["dns_query_policy"].(map[string]any)["ranking_mode"] = "active"
 	if edit != nil {
@@ -60,17 +50,13 @@ func physicalDNSFixtureWithQuery(t *testing.T, database string, edit func(map[st
 	serving.input.DNSQueryPolicy.RankingMode = "active"
 	if edit != nil {
 		raw, _ := json.Marshal(source.Content["dns_query_policy"])
-		if err := json.Unmarshal(raw, serving.input.DNSQueryPolicy); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, serving.input.DNSQueryPolicy))
 	}
 	serving.policy.Generation = "producer-active"
 	serving.policy.DNSPolicyArtifactID, serving.policy.DNSPolicyDigest = source.ID, source.ContentHash
 	old := savePhysicalDNSTestArtifact(t, serving.s, model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, serving.policy.Generation, serving.policy)
 	_, serving.authority, _, _, err = serving.s.ReleasePlatformArtifact(old.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent := serving.candidate(t)
 	now := time.Now().UTC()
 	full := model.PlatformArtifactRelease{ID: "physical-baseline-full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey,
@@ -80,9 +66,7 @@ func physicalDNSFixtureWithQuery(t *testing.T, database string, edit func(map[st
 	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "physical-baseline-lkg", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey,
 		SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance,
 		VerifiedByReleaseID: full.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, serving.s.platformArtifactSigningKeyring())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	{
 		ctx := context.Background()
 		tx, beginErr := serving.s.db.BeginTx(ctx, nil)
@@ -105,9 +89,7 @@ func physicalDNSFixtureWithQuery(t *testing.T, database string, edit func(map[st
 		}
 	}
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source.Content["generation"] = "dns-physical"
 	source.Content["dns_query_policy"].(map[string]any)["physical_routes"] = []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", TrafficClass: "streaming", Policy: edgequality.DefaultNetworkPolicy()}}
 	nextSource := savePhysicalDNSTestArtifact(t, serving.s, source.ArtifactKind, source.ScopeKey, "dns-physical", source.Content)
@@ -134,9 +116,7 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 		t.Fatal("requires disposable loopback PostgreSQL")
 	}
 	base, err := sql.Open("pgx", database)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	schema := model.NewID("physical_transition")
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
 	if _, err = base.Exec("CREATE SCHEMA " + quoted); err != nil {
@@ -150,15 +130,11 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 	})
 	database = postgresIntegrationURLWithSearchPath(t, database, schema)
 	bootstrap, err := sql.Open("pgx", database)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer bootstrap.Close()
 	ctx := context.Background()
 	tx, err := bootstrap.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	state := &Store{db: bootstrap, databaseURL: database}
 	if _, err = state.applyPostgresSchemaTx(ctx, tx); err != nil {
@@ -168,9 +144,7 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 		t.Fatal(err)
 	}
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigratePlatformState, schemamigrate.MigrateImageCacheManifestGraph, schemamigrate.MigrateEdgeInstanceFencing, schemamigrate.MigrateSourceUploadSessions} {
-		if err := migrate(ctx, database); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, migrate(ctx, database))
 	}
 	return database
 }
@@ -178,24 +152,18 @@ func disposablePhysicalDNSDatabase(t *testing.T) string {
 func TestPhysicalDNSProducerReconfigurationPostgres(t *testing.T) {
 	fixture := physicalDNSReconfigurationFixture(t, disposablePhysicalDNSDatabase(t))
 	before, err := fixture.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stale := fixture.request
 	precondition := *stale.ProducerReconfiguration
 	precondition.PreviousPolicy.FencingToken++
 	stale.ProducerReconfiguration = &precondition
 	stale.IdempotencyKey, err = producerReconfigurationKey(fixture.next, precondition)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, _, err := fixture.s.ReleasePlatformArtifact(fixture.next.ID, stale, testPlatformPrincipal()); err == nil {
 		t.Fatal("PostgreSQL admitted stale producer fence")
 	}
 	first, err := fixture.release()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	again, err := fixture.release()
 	if err != nil || first.ID != again.ID {
 		t.Fatal("PostgreSQL idempotent retry changed authority", err)

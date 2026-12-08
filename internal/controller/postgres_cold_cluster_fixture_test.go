@@ -55,9 +55,7 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Minute)
 	defer cancel()
 	c, err := newKubeClient(ns)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if worker == "" {
 		t.Fatal("fixture worker not specified")
 	}
@@ -73,9 +71,7 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 		t.Fatal("source Pod does not match the synthetic fixture")
 	}
 	original, err := coldSourceEvidenceCommand(ctx, c, ns, source, []string{"python3", "-c", coldProbeProgram, "offline", sourceData})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan := coldStateName("fixture")
 	wanted := &coldPostgresState{ServiceID: "fixture", SeedName: claim, TargetClass: f.storageClass, TargetSize: "512Mi", Image: pod.Spec.Containers[0].Image}
 	if _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/namespaces/"+ns+"/persistentvolumeclaims", "application/json", coldSeedPVC(ns, wanted), nil); err != nil {
@@ -100,13 +96,9 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 		}
 	}
 	grant, cert, key, err := makeColdDirectGrant(original, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	secret, secretUID, err := createColdDirectSecret(ctx, c, ns, plan, grant, cert, key)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -121,9 +113,7 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	if _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/namespaces/"+ns+"/pods", "application/json", object, &created); err != nil || created.ObservedUID == "" {
 		t.Fatalf("receiver was not created with an observable identity: %v", err)
 	}
-	if err := waitForMovableRWOPodReady(ctx, c, ns, receiver, 2*time.Minute); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, waitForMovableRWOPodReady(ctx, c, ns, receiver, 2*time.Minute))
 	selected, found, err := c.getPod(ctx, ns, receiver)
 	if err != nil || !found || selected.Spec.NodeName != worker || selected.ObservedUID != created.ObservedUID {
 		t.Fatalf("receiver not bound to intended Pod and node: found=%v node=%s err=%v", found, selected.Spec.NodeName, err)
@@ -135,12 +125,8 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	checkClaim()
 	checkSource()
 	digest, err := execColdDirectSender(ctx, c, ns, source, sourceData, address, grant, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := waitForMovableRWOPodSucceeded(ctx, c, ns, receiver, time.Minute); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, waitForMovableRWOPodSucceeded(ctx, c, ns, receiver, time.Minute))
 	receipt, err := movableRWOTransferDigest(ctx, c, ns, receiver, "receiver")
 	if err != nil || digest != receipt {
 		t.Fatalf("stream receipt mismatch: %v", err)
@@ -152,9 +138,7 @@ func runColdCopyFixture(t *testing.T, f coldCopyFixture) {
 	checkSource()
 	checkClaim()
 	seed, err := verifyColdSeedFiles(ctx, c, ns, wanted, original, scheduling)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	after, err := coldSourceEvidenceCommand(ctx, c, ns, source, []string{"python3", "-c", coldProbeProgram, "offline", sourceData})
 	if err != nil || after.FileDigest != original.FileDigest || seed.FileDigest != original.FileDigest || seed.ControlDigest != original.ControlDigest || seed.SystemID != original.SystemID {
 		t.Fatalf("source or seed diverged: %v", err)
@@ -190,9 +174,7 @@ printf '%s\n' 'committed rows, payload and system identity verified'
 	if _, err := c.doRequest(ctx, http.MethodPost, "/api/v1/namespaces/"+ns+"/pods", "application/json", movableRWOPodObject(ns, boot, nil, bootSpec), &replayPod); err != nil || replayPod.ObservedUID == "" {
 		t.Fatalf("failed to start the disposable seed replay: %v", err)
 	}
-	if err := waitForMovableRWOPodSucceeded(ctx, c, ns, boot, 90*time.Second); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, waitForMovableRWOPodSucceeded(ctx, c, ns, boot, 90*time.Second))
 	finalPod, found, err := c.getPod(ctx, ns, boot)
 	if err != nil || !found || finalPod.ObservedUID != replayPod.ObservedUID || finalPod.Spec.NodeName != worker {
 		t.Fatalf("seed replay identity or placement changed: %v", err)

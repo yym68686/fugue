@@ -18,15 +18,11 @@ func TestCompilerInputWritesBoundedBatchesWithoutReusingEncoderBytes(t *testing.
 	for _, size := range []int{1, 15 * 64, 16 * 64, 16*64 + 1, 33*64 + 17} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			mock.ExpectBegin()
 			tx, err := db.Begin()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			raw := make([]byte, size)
 			for i := range raw {
 				raw[i] = byte(i*37 + i/64)
@@ -67,9 +63,7 @@ func TestCompilerInputWritesBoundedBatchesWithoutReusingEncoderBytes(t *testing.
 					t.Fatal("completed batch retained")
 				}
 			}
-			if err := w.flush(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, w.flush())
 			if w.count != count || w.size != int64(size) || len(w.pending) != 0 || !bytes.Equal(w.hash.Sum(nil), sum[:]) {
 				t.Fatal("stream identity changed")
 			}
@@ -79,27 +73,19 @@ func TestCompilerInputWritesBoundedBatchesWithoutReusingEncoderBytes(t *testing.
 				}
 			}
 			mock.ExpectRollback()
-			if err := tx.Rollback(); err != nil {
-				t.Fatal(err)
-			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, tx.Rollback())
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
 
 func TestCompilerInputBatchStatementFailureStopsEncoding(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	mock.ExpectBegin()
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failure := errors.New("synthetic batch failure")
 	mock.ExpectExec("INSERT INTO fugue_platform_input_chunks").WillReturnError(failure)
 	w := &inputChunkWriter{ctx: context.Background(), tx: tx, digest: "input", hash: sha256.New(), chunk: make([]byte, 0, 64)}
@@ -108,10 +94,6 @@ func TestCompilerInputBatchStatementFailureStopsEncoding(t *testing.T) {
 		t.Fatalf("batch failure not propagated: bytes=%d pending=%d error=%v", n, len(w.pending), err)
 	}
 	mock.ExpectRollback()
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Rollback())
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

@@ -12,15 +12,11 @@ func TestRetiredExternalRegistryReaderDoesNotIgnoreUnknownOrPartialState(t *test
 	for _, scenario := range []string{"absent", "lookup-failed", "partial"} {
 		t.Run(scenario, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			mock.ExpectBegin()
 			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			query := mock.ExpectQuery("SELECT to_regclass")
 			if scenario == "lookup-failed" {
 				query.WillReturnError(errors.New("catalog unavailable"))
@@ -35,12 +31,8 @@ func TestRetiredExternalRegistryReaderDoesNotIgnoreUnknownOrPartialState(t *test
 				t.Fatal(scenario, roots, revision, err)
 			}
 			mock.ExpectRollback()
-			if err := tx.Rollback(); err != nil {
-				t.Fatal(err)
-			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, tx.Rollback())
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

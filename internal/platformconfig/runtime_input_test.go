@@ -15,17 +15,13 @@ func TestConfigurationRuntimeContractIsExplicitAndPreservesOriginalFacts(t *test
 	req := CompileRequest{CreatedAt: at, Intent: PlatformIntent{Generation: "intent"}, Policy: PolicySnapshot{Generation: "policy"},
 		RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"replay": strings.Repeat("x", 1<<16)}}}
 	legacy, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if legacy.RuntimeInput != nil || legacy.Lineage.RuntimeInputDigest != "" || legacy.Lineage.CompilerVersion != CompilerVersion {
 		t.Fatal("legacy policy silently opted in")
 	}
 	req.Policy.RuntimeInputMode = RuntimeInputConfigurationV1
 	compiled, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if compiled.RuntimeInput == nil || compiled.RuntimeInput.Facts != nil || compiled.InputSnapshot.Facts["replay"] != req.RuntimeSnapshot.Facts["replay"] ||
 		compiled.RuntimeInput.CapturedAt == nil || !compiled.RuntimeInput.CapturedAt.Equal(at) || compiled.Lineage.CompilerVersion != ConfigurationInputCompilerVersion ||
 		compiled.Lineage.RuntimeInputDigest == compiled.Lineage.InputSnapshotDigest || compiled.ReleaseArtifact.Generation == legacy.ReleaseArtifact.Generation {
@@ -64,9 +60,7 @@ func TestConfigurationRuntimeProjectionPreservesTypedLeaseAndSelection(t *testin
 
 func TestConfigurationRuntimeContractRejectsForgedOrPartialBindings(t *testing.T) {
 	compiled, err := Compile(CompileRequest{Intent: PlatformIntent{Generation: "intent"}, Policy: PolicySnapshot{Generation: "policy", RuntimeInputMode: RuntimeInputConfigurationV1}, RuntimeSnapshot: RuntimeSnapshot{Facts: map[string]any{"audit": true}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for name, mutate := range map[string]func(*model.PlatformArtifact){
 		"missing metadata": func(a *model.PlatformArtifact) { delete(a.Metadata, "runtime_input_digest") },
 		"missing content":  func(a *model.PlatformArtifact) { delete(a.Content, "lineage") },
@@ -87,9 +81,7 @@ func TestConfigurationRuntimeContractRejectsForgedOrPartialBindings(t *testing.T
 		t.Run(name, func(t *testing.T) {
 			raw, _ := json.Marshal(compiled.RouteArtifact)
 			var a model.PlatformArtifact
-			if err := json.Unmarshal(raw, &a); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &a))
 			mutate(&a)
 			if _, err := ArtifactRuntimeInputDigest(a); err == nil {
 				t.Fatal("invalid contract fell back to history")

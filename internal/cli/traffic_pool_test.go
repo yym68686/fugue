@@ -40,13 +40,9 @@ func TestTrafficPoolMTLSIsIndependentOfFugueAPI(t *testing.T) {
 	t.Setenv("FUGUE_TRAFFIC_POOL_CONTEXT_FILE", contextFile)
 	cfg := trafficPoolContext{Name: "sample", Endpoint: server.URL, ServerName: edge.ServerName,
 		CA: edge.CAFile, ClientCert: edge.ClientCert, ClientKey: edge.ClientKey}
-	if err := (trafficPoolContexts{SchemaVersion: 1, Active: cfg.Name, Contexts: []trafficPoolContext{cfg}}).save(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, (trafficPoolContexts{SchemaVersion: 1, Active: cfg.Name, Contexts: []trafficPoolContext{cfg}}).save())
 	var out, stderr bytes.Buffer
-	if err := runWithStreams([]string{"--json", "traffic-pool", "status"}, &out, &stderr); err != nil {
-		t.Fatal(err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--json", "traffic-pool", "status"}, &out, &stderr))
 	var payload map[string]any
 	if err := json.Unmarshal(out.Bytes(), &payload); err != nil || payload["pool_id"] != "sample" {
 		t.Fatalf("status output was not a JSON object: %v %s", err, out.String())
@@ -59,9 +55,7 @@ func TestTrafficPoolMTLSIsIndependentOfFugueAPI(t *testing.T) {
 	if err := trafficPoolCall(context.Background(), cfg, http.MethodGet, "/v1/entry-failover/status", nil, &ignored); err == nil {
 		t.Fatal("incorrect executor server identity accepted")
 	}
-	if err := credentials.Select("b"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, credentials.Select("b"))
 	cfg.ServerName = edge.ServerName
 	if err := trafficPoolCall(context.Background(), cfg, http.MethodGet, "/v1/entry-failover/status", nil, &ignored); err == nil {
 		t.Fatal("revoked client identity accepted")

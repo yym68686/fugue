@@ -17,18 +17,9 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -49,9 +40,7 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store:  stateStore,
@@ -62,14 +51,10 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected 1 queued operation, got %d", len(ops))
 	}
@@ -100,9 +85,7 @@ func TestSyncGitHubAppsQueuesImportWhenCommitChanges(t *testing.T) {
 	}
 
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.Phase != "importing" {
 		t.Fatalf("expected app phase importing, got %q", app.Status.Phase)
 	}
@@ -112,18 +95,9 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -141,9 +115,7 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	now := time.Date(2026, 6, 30, 1, 0, 0, 0, time.UTC)
 	attempts := 0
@@ -164,16 +136,12 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps first failure: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	if attempts != 1 {
 		t.Fatalf("expected one upstream check, got %d", attempts)
 	}
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after first failure: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.SourceSync == nil || app.Status.SourceSync.Phase != model.AppSourceSyncPhaseDegraded {
 		t.Fatalf("expected degraded source sync status, got %#v", app.Status.SourceSync)
 	}
@@ -185,21 +153,15 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 		t.Fatalf("expected first next check at %s, got %#v", now.Add(5*time.Minute), firstNextCheck)
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps during backoff: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	if attempts != 1 {
 		t.Fatalf("expected backoff to skip upstream check, got %d attempts", attempts)
 	}
 
 	now = firstNextCheck.Add(time.Second)
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps second failure: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after second failure: %v", err)
-	}
+	mustNoErr(t, err)
 	if attempts != 2 || app.Status.SourceSync == nil || app.Status.SourceSync.ConsecutiveFailures != 2 {
 		t.Fatalf("expected second failure to be recorded, attempts=%d status=%#v", attempts, app.Status.SourceSync)
 	}
@@ -209,13 +171,9 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 	}
 
 	now = secondNextCheck.Add(time.Second)
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps third failure: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after third failure: %v", err)
-	}
+	mustNoErr(t, err)
 	if attempts != 3 || app.Status.SourceSync == nil || app.Status.SourceSync.Phase != model.AppSourceSyncPhaseSuspended {
 		t.Fatalf("expected source sync to suspend, attempts=%d status=%#v", attempts, app.Status.SourceSync)
 	}
@@ -224,16 +182,12 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 	}
 
 	now = now.Add(24 * time.Hour)
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps after suspension: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	if attempts != 3 {
 		t.Fatalf("expected suspended app to skip upstream checks, got %d attempts", attempts)
 	}
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 0 {
 		t.Fatalf("expected discovery failures to avoid creating operations, got %d", len(ops))
 	}
@@ -243,9 +197,7 @@ func TestSyncGitHubAppsBacksOffAndSuspendsDiscoveryFailures(t *testing.T) {
 		t.Fatal("expected app origin source")
 	}
 	app, err = stateStore.UpdateAppOriginSource(app.ID, *originSource)
-	if err != nil {
-		t.Fatalf("rebind app origin source: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.SourceSync != nil {
 		t.Fatalf("expected source rebind to clear sync status, got %#v", app.Status.SourceSync)
 	}
@@ -255,18 +207,9 @@ func TestSyncGitHubAppsRecordsDiscoveryRecovery(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -284,9 +227,7 @@ func TestSyncGitHubAppsRecordsDiscoveryRecovery(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	failedAt := time.Date(2026, 6, 30, 1, 0, 0, 0, time.UTC)
 	nextCheckAt := failedAt.Add(5 * time.Minute)
@@ -320,13 +261,9 @@ func TestSyncGitHubAppsRecordsDiscoveryRecovery(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps after recovery: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app after recovery: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Status.SourceSync == nil || app.Status.SourceSync.Phase != model.AppSourceSyncPhaseOK {
 		t.Fatalf("expected recovered source sync status, got %#v", app.Status.SourceSync)
 	}
@@ -342,26 +279,12 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	runtimeOwner, err := stateStore.CreateTenant("Runtime Owner")
-	if err != nil {
-		t.Fatalf("create runtime owner tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	runtimeOwner := mustCreateTenant(t, stateStore, "Runtime Owner")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	_, nodeSecret, err := stateStore.CreateNodeKey(runtimeOwner.ID, "worker")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, hiddenRuntime, err := stateStore.BootstrapClusterNode(
 		nodeSecret,
 		"worker",
@@ -370,17 +293,11 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 		"worker-a",
 		"worker-a-fingerprint",
 	)
-	if err != nil {
-		t.Fatalf("bootstrap runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	hiddenRuntime, err = stateStore.SetRuntimePoolMode(hiddenRuntime.ID, model.RuntimePoolModeInternalShared)
-	if err != nil {
-		t.Fatalf("set runtime pool mode: %v", err)
-	}
+	mustNoErr(t, err)
 	visible, err := stateStore.RuntimeVisibleToTenant(hiddenRuntime.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("check runtime visibility: %v", err)
-	}
+	mustNoErr(t, err)
 	if !visible {
 		t.Fatal("expected internal runtime to be visible to every app tenant")
 	}
@@ -402,16 +319,12 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	liveSpec := app.Spec
 	liveSpec.RuntimeID = hiddenRuntime.ID
 	app, err = stateStore.SyncObservedManagedAppBaseline(app.ID, liveSpec, app.Source)
-	if err != nil {
-		t.Fatalf("sync hidden runtime baseline: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.RuntimeID != hiddenRuntime.ID {
 		t.Fatalf("expected app runtime %q, got %q", hiddenRuntime.ID, app.Spec.RuntimeID)
 	}
@@ -425,14 +338,10 @@ func TestSyncGitHubAppsQueuesImportWhenCurrentRuntimeIsHiddenInternalShared(t *t
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected 1 queued operation, got %d", len(ops))
 	}
@@ -452,18 +361,9 @@ func TestSyncGitHubAppsSkipsAppsWithInFlightOperations(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -481,9 +381,7 @@ func TestSyncGitHubAppsSkipsAppsWithInFlightOperations(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	spec.Image = "registry.example.com/demo:git-current"
@@ -505,14 +403,10 @@ func TestSyncGitHubAppsSkipsAppsWithInFlightOperations(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected existing operation only, got %d operations", len(ops))
 	}
@@ -522,18 +416,9 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -551,9 +436,7 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -567,18 +450,14 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 		DesiredSpec:     &spec,
 		DesiredSource:   &source,
 	})
-	if err != nil {
-		t.Fatalf("create failed github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected failed github sync import")
 	}
 	op, err = stateStore.FailOperation(op.ID, "build failed")
-	if err != nil {
-		t.Fatalf("fail github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store: stateStore,
@@ -596,14 +475,10 @@ func TestSyncGitHubAppsSkipsCommitThatAlreadyFailed(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected no extra retry for already-failed commit, got %d operations", len(ops))
 	}
@@ -613,18 +488,9 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -642,9 +508,7 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -658,18 +522,14 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 		DesiredSpec:     &spec,
 		DesiredSource:   &source,
 	})
-	if err != nil {
-		t.Fatalf("create failed github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected failed github sync import")
 	}
 	op, err = stateStore.FailOperation(op.ID, "build failed")
-	if err != nil {
-		t.Fatalf("fail github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store: stateStore,
@@ -687,14 +547,10 @@ func TestSyncGitHubAppsRetriesFailedCommitAfterBackoff(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 2 {
 		t.Fatalf("expected 1 retry operation after backoff, got %d operations", len(ops))
 	}
@@ -708,18 +564,9 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -737,9 +584,7 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -753,18 +598,14 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 		DesiredSpec:     &spec,
 		DesiredSource:   &source,
 	})
-	if err != nil {
-		t.Fatalf("create failed github sync deploy: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim failed github sync deploy: %v", err)
 	} else if !found {
 		t.Fatal("expected failed github sync deploy")
 	}
 	op, err = stateStore.FailOperation(op.ID, "apply managed app desired state app_123: check active app operations: iterate operations by app: context deadline exceeded")
-	if err != nil {
-		t.Fatalf("fail github sync deploy: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store: stateStore,
@@ -782,14 +623,10 @@ func TestSyncGitHubAppsRetriesTransientControlPlaneFailureQuickly(t *testing.T) 
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 2 {
 		t.Fatalf("expected transient control-plane failure retry, got %d operations", len(ops))
 	}
@@ -803,18 +640,9 @@ func TestSyncGitHubAppsSkipsDeletedTombstoneAfterLaterFailure(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -834,18 +662,14 @@ func TestSyncGitHubAppsSkipsDeletedTombstoneAfterLaterFailure(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deleteOp, err := stateStore.CreateOperation(model.Operation{
 		TenantID: tenant.ID,
 		Type:     model.OperationTypeDelete,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim delete operation: %v", err)
 	} else if !found {
@@ -877,9 +701,7 @@ func TestSyncGitHubAppsSkipsDeletedTombstoneAfterLaterFailure(t *testing.T) {
 		DesiredSpec:   &deploySpec,
 		DesiredSource: &deploySource,
 	})
-	if err != nil {
-		t.Fatalf("create deploy on tombstone: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim deploy on tombstone: %v", err)
 	} else if !found {
@@ -898,14 +720,10 @@ func TestSyncGitHubAppsSkipsDeletedTombstoneAfterLaterFailure(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 2 {
 		t.Fatalf("expected sync to skip deleted tombstone, got %d operations", len(ops))
 	}
@@ -915,18 +733,9 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -944,9 +753,7 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -960,9 +767,7 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 		DesiredSpec:     &spec,
 		DesiredSource:   &source,
 	})
-	if err != nil {
-		t.Fatalf("create first failed github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim first failed github sync import: %v", err)
 	} else if !found {
@@ -981,18 +786,14 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 		DesiredSpec:     &spec,
 		DesiredSource:   &source,
 	})
-	if err != nil {
-		t.Fatalf("create second failed github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim second failed github sync import: %v", err)
 	} else if !found {
 		t.Fatal("expected second failed github sync import")
 	}
 	op2, err = stateStore.FailOperation(op2.ID, "builder unavailable")
-	if err != nil {
-		t.Fatalf("fail second github sync import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store: stateStore,
@@ -1010,14 +811,10 @@ func TestSyncGitHubAppsBacksOffRepeatedFailuresForSameCommit(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 2 {
 		t.Fatalf("expected retry to remain backed off after two failures, got %d operations", len(ops))
 	}
@@ -1027,18 +824,9 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.example.com/demo:git-old",
 		Ports:     []int{80},
@@ -1056,9 +844,7 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -1075,18 +861,14 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 			DesiredSpec:     &spec,
 			DesiredSource:   &source,
 		})
-		if err != nil {
-			t.Fatalf("create failed github sync import %d: %v", attempt+1, err)
-		}
+		mustNoErr(t, err)
 		if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 			t.Fatalf("claim failed github sync import %d: %v", attempt+1, err)
 		} else if !found {
 			t.Fatalf("expected failed github sync import %d", attempt+1)
 		}
 		failedOp, err = stateStore.FailOperation(failedOp.ID, "builder unavailable")
-		if err != nil {
-			t.Fatalf("fail github sync import %d: %v", attempt+1, err)
-		}
+		mustNoErr(t, err)
 	}
 
 	svc := &Service{
@@ -1105,14 +887,10 @@ func TestSyncGitHubAppsStopsAfterThreeAutomaticFailuresForSameCommit(t *testing.
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 3 {
 		t.Fatalf("expected automatic retries to stop after three failures, got %d operations", len(ops))
 	}
@@ -1122,18 +900,9 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image: "registry.example.com/demo:git-old",
 		Env: map[string]string{
@@ -1161,9 +930,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 		PublicURL:   "https://demo.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := *app.Source
@@ -1179,9 +946,7 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 			DesiredSpec:     &spec,
 			DesiredSource:   &source,
 		})
-		if err != nil {
-			t.Fatalf("create failed github sync import %d: %v", attempt+1, err)
-		}
+		mustNoErr(t, err)
 		if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 			t.Fatalf("claim failed github sync import %d: %v", attempt+1, err)
 		} else if !found {
@@ -1206,18 +971,14 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 		DesiredSpec:     &manualSpec,
 		DesiredSource:   &source,
 	})
-	if err != nil {
-		t.Fatalf("create manual import: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim manual import: %v", err)
 	} else if !found {
 		t.Fatal("expected manual import")
 	}
 	manualOp, err = stateStore.FailOperation(manualOp.ID, "manual retry failed")
-	if err != nil {
-		t.Fatalf("fail manual import: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store: stateStore,
@@ -1235,14 +996,10 @@ func TestSyncGitHubAppsManualRebuildResetsAutomaticFailureBudget(t *testing.T) {
 		},
 	}
 
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatalf("sync github apps: %v", err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 
 	ops, err := stateStore.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 5 {
 		t.Fatalf("expected manual retry to re-arm automatic retries, got %d operations", len(ops))
 	}
@@ -1279,9 +1036,7 @@ func TestDeploymentRolloutReadyRequiresOldReplicasToTerminate(t *testing.T) {
 	deployment.Status.AvailableReplicas = 1
 
 	ready, message, err := deploymentRolloutReady(deployment, true, 1, "demo", "", "")
-	if err != nil {
-		t.Fatalf("deployment rollout ready: %v", err)
-	}
+	mustNoErr(t, err)
 	if ready {
 		t.Fatal("expected rollout to wait while old replicas still exist")
 	}

@@ -14,24 +14,15 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 			t.Setenv("FUGUE_APP_MEMORY_REQUEST_RESIZE_ENABLED", "true")
 			t.Setenv("FUGUE_APP_CPU_REQUEST_RESIZE_ENABLED", "false")
 			s := newStoreTestDatabase(t, "")
-			if err := s.Init(); err != nil {
-				t.Fatal(err)
-			}
 			tenant, _ := s.CreateTenant("Resize Tenant")
 			project, _ := s.CreateProject(tenant.ID, "services", "")
 			raiseManagedTestCap(t, s, tenant.ID)
 			app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:one", Ports: []int{8080}, RuntimeID: "runtime_managed_shared", Replicas: 1,
 				Resources: &model.ResourceSpec{CPUMilliCores: 5, MemoryMebibytes: 1024, MemoryLimitMebibytes: 2048}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 			app, _ = s.GetApp(app.ID)
-			if err := s.RecordResourceUsageSamples(rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 1, memoryMiB: 64}, {cpuMilli: 1, memoryMiB: 64}, {cpuMilli: 1, memoryMiB: 64}}), time.Time{}); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.RecordResourceUsageSamples(rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 1, memoryMiB: 64}, {cpuMilli: 1, memoryMiB: 64}, {cpuMilli: 1, memoryMiB: 64}}), time.Time{}))
 			server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 			alloc, used, free := int64(2000), int64(100), int64(0)
 			server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{node: model.ClusterNode{Status: "ready", CPU: &model.ClusterNodeCPUStats{AllocatableMilliCores: &alloc, UsedMilliCores: &used}, Memory: &model.ClusterNodeMemoryStats{SchedulableFreeBytes: &free}}}})
@@ -48,17 +39,13 @@ func TestAppMemoryResizeAutoBypassesFullNodeSurgeWithoutChangingLimits(t *testin
 				} else {
 					op, err = s.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", desired, nil)
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err := s.FailOperation(op.ID, "preflight blocked"); err != nil {
 					t.Fatal(err)
 				}
 			}
 			rec, op, skipped, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario != "full-node" {
 				if !skipped || op != nil {
 					t.Fatal("OOM/backoff guard bypassed", op, skipped)

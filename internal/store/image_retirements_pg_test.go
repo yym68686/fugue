@@ -20,15 +20,11 @@ func TestImageRetirementPostgresArchive(t *testing.T) {
 	}
 
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: dsn}
 	tx, err := db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.applyPostgresSchemaTx(context.Background(), tx); err != nil {
 		tx.Rollback()
 		t.Fatal(err)
@@ -37,23 +33,17 @@ func TestImageRetirementPostgresArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if err := schemamigrate.MigrateImageRetirement(context.Background(), dsn); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigrateImageRetirement(context.Background(), dsn))
 	}
 	digest := "sha256:" + strings.Repeat("c", 64)
 	im, err := s.UpsertImage(model.Image{ImageRef: "registry.example/archive@" + digest, CanonicalDigest: digest, LifecycleState: model.ImageLifecycleDeleting})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer s.db.Exec(`DELETE FROM fugue_image_retirements WHERE image_id=$1`, im.ID)
 	if _, err = s.db.Exec(`DELETE FROM fugue_images WHERE id=$1`, im.ID); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := s.ListImagesWithRetirementAuthority()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	found := false
 	for _, row := range rows {
 		if row.ID == im.ID && row.CanonicalDigest == digest {

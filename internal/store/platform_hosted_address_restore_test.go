@@ -64,9 +64,7 @@ func TestHostedDeclarationHistoryRequiresExactSignedVerifiedFull(t *testing.T) {
 			}
 			_, err := r.read(plan)
 			if scenario == "valid" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			} else if !errors.Is(err, ErrConflict) {
 				t.Fatalf("history substitution admitted: %v", err)
 			}

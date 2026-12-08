@@ -39,9 +39,7 @@ func TestRunAppReleaseTrackingSyncWaitsForAlreadyCurrentOperation(t *testing.T) 
 		"--token", "token",
 		"app", "image", "tracking", "sync", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run tracking sync: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if operationPolls == 0 {
 		t.Fatal("expected sync --wait to poll the returned operation")
 	}
@@ -95,9 +93,7 @@ func TestRunAppReleaseTrackingSyncWaitsForQueuedDeployAfterImport(t *testing.T) 
 		"--token", "token",
 		"app", "image", "tracking", "sync", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run tracking sync: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if operationPolls["op_import"] == 0 || operationPolls["op_deploy"] == 0 {
 		t.Fatalf("expected import and queued deploy to be polled, got %v", operationPolls)
 	}
@@ -140,9 +136,7 @@ func TestRunAppReleaseTrackingSyncRetriesAfterDeferredActiveOperation(t *testing
 		"--token", "token",
 		"app", "image", "tracking", "sync", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run tracking sync: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if syncAttempts != 2 {
 		t.Fatalf("expected sync to retry after deferred active operation, got %d attempts", syncAttempts)
 	}
@@ -160,9 +154,7 @@ func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123/traffic":
 			_, _ = w.Write([]byte(`{"app_id":"app_123","traffic":{"id":"tp_123","tenant_id":"tenant_123","app_id":"app_123","mode":"canary","stable_release_id":"apprel_old","candidate_release_id":"apprel_candidate","stable_weight":50,"candidate_weight":50}}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/traffic":
-			if err := json.NewDecoder(r.Body).Decode(&gotPatch); err != nil {
-				t.Fatalf("decode patch body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotPatch))
 			_, _ = w.Write([]byte(`{"app_id":"app_123","traffic":{"id":"tp_123","tenant_id":"tenant_123","app_id":"app_123","mode":"single","stable_release_id":"apprel_stable","stable_weight":100,"candidate_weight":0}}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"deployed","current_replicas":1}}]}`))
@@ -184,9 +176,7 @@ func TestRunAppReleaseTrafficSupportsStableReleaseFlag(t *testing.T) {
 		"--mode", "single",
 		"--json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app release traffic: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if gotPatch.StableReleaseID != "apprel_stable" || gotPatch.CandidateReleaseID != "apprel_candidate" || gotPatch.StableWeight == nil || *gotPatch.StableWeight != 100 || gotPatch.CandidateWeight == nil || *gotPatch.CandidateWeight != 0 {
 		t.Fatalf("unexpected traffic patch body: %+v", gotPatch)
 	}

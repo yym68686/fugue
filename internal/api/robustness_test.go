@@ -17,10 +17,7 @@ func TestRobustnessStatusRequiresPlatformAdmin(t *testing.T) {
 	t.Parallel()
 
 	_, server, apiKey, _, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", apiKey, nil)
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusForbidden, recorder.Code, recorder.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", apiKey, nil, http.StatusForbidden)
 }
 
 func TestRobustnessStatusExposesStructuredChecksAndIncidents(t *testing.T) {
@@ -29,10 +26,7 @@ func TestRobustnessStatusExposesStructuredChecksAndIncidents(t *testing.T) {
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.Status.GeneratedAt.IsZero() {
@@ -114,10 +108,7 @@ func TestRobustnessStatusIncludesNodeBackupAndOperationEvidence(t *testing.T) {
 		t.Fatalf("create operation: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
 	for _, want := range []string{
@@ -159,9 +150,7 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 			SynchronousReplicas: 0,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app with postgres: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(dbApp.BackingServices) != 1 {
 		t.Fatalf("expected owned postgres backing service, got %+v", dbApp.BackingServices)
 	}
@@ -175,10 +164,7 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 		t.Fatalf("sync runtime status: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
 
@@ -212,10 +198,7 @@ func TestRobustnessStatusDetectsManagedPostgresRuntimeNotReady(t *testing.T) {
 		t.Fatalf("expected storage warning evidence, got %+v", storageIncident)
 	}
 
-	planRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incident.ID+"/repair-plan", platformAdminKey, nil)
-	if planRecorder.Code != http.StatusOK {
-		t.Fatalf("expected repair plan status %d, got %d body=%s", http.StatusOK, planRecorder.Code, planRecorder.Body.String())
-	}
+	planRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incident.ID+"/repair-plan", platformAdminKey, nil, http.StatusOK)
 	var planResponse model.RobustnessRepairPlanResponse
 	mustDecodeJSON(t, planRecorder, &planResponse)
 	if !robustnessPlanHasCommand(planResponse.Plan, "fugue app db configure "+dbApp.ID+" --storage-size <larger-than-current> --wait") {
@@ -246,9 +229,7 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 			Instances:        1,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create suspended postgres app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(dbApp.BackingServices) != 1 {
 		t.Fatalf("expected one suspended postgres service, got %+v", dbApp.BackingServices)
 	}
@@ -260,9 +241,7 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 		AppID:           dbApp.ID,
 		DesiredReplicas: &zero,
 	})
-	if err != nil {
-		t.Fatalf("create scale-down operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := storeState.CompleteManagedOperation(scaleDown.ID, "", "disabled"); err != nil {
 		t.Fatalf("complete scale-down operation: %v", err)
 	}
@@ -272,17 +251,12 @@ func TestRobustnessDefersMountedFilesystemChecksForSuspendedPostgres(t *testing.
 		AppID:     dbApp.ID,
 		ServiceID: serviceID,
 	})
-	if err != nil {
-		t.Fatalf("create postgres suspension operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := storeState.CompleteManagedOperation(suspend.ID, "", "suspended"); err != nil {
 		t.Fatalf("complete postgres suspension operation: %v", err)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/status", platformAdminKey, nil, http.StatusOK)
 	var response model.RobustnessStatusResponse
 	mustDecodeJSON(t, recorder, &response)
 
@@ -490,9 +464,7 @@ func TestRobustnessMetricsExposeGuardiansGenerationAndRepairEvents(t *testing.T)
 	}
 
 	recorder := httptest.NewRecorder()
-	if err := server.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
 	for _, want := range []string{
@@ -567,10 +539,7 @@ func TestRobustnessRepairPlanIsReadOnlyUntilSafeAutomationExists(t *testing.T) {
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 	configureRobustnessTestPreflight(t, server)
 
-	list := performJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/incidents", platformAdminKey, nil)
-	if list.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, list.Code, list.Body.String())
-	}
+	list := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/robustness/incidents", platformAdminKey, nil, http.StatusOK)
 	var listResponse model.RobustnessIncidentListResponse
 	mustDecodeJSON(t, list, &listResponse)
 	if len(listResponse.Incidents) == 0 {
@@ -578,20 +547,14 @@ func TestRobustnessRepairPlanIsReadOnlyUntilSafeAutomationExists(t *testing.T) {
 	}
 
 	incidentID := listResponse.Incidents[0].ID
-	planRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incidentID+"/repair-plan", platformAdminKey, nil)
-	if planRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, planRecorder.Code, planRecorder.Body.String())
-	}
+	planRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incidentID+"/repair-plan", platformAdminKey, nil, http.StatusOK)
 	var planResponse model.RobustnessRepairPlanResponse
 	mustDecodeJSON(t, planRecorder, &planResponse)
 	if planResponse.Plan.Safe || planResponse.Plan.Status != model.RobustnessRepairPlanStatusManualActionRequired {
 		t.Fatalf("expected read-only manual repair plan, got %+v", planResponse.Plan)
 	}
 
-	runRecorder := performJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incidentID+"/repair", platformAdminKey, model.RobustnessRepairRequest{DryRun: false})
-	if runRecorder.Code != http.StatusConflict {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusConflict, runRecorder.Code, runRecorder.Body.String())
-	}
+	runRecorder := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/robustness/incidents/"+incidentID+"/repair", platformAdminKey, model.RobustnessRepairRequest{DryRun: false}, http.StatusConflict)
 	if !strings.Contains(runRecorder.Body.String(), "registered safety contract") {
 		t.Fatalf("expected missing safety contract rejection, got body=%s", runRecorder.Body.String())
 	}

@@ -36,9 +36,7 @@ func codecTestChunk(t testing.TB, raw []byte, compressed bool) []byte {
 	if _, err := z.Write(raw); err != nil {
 		t.Fatal(err)
 	}
-	if err := z.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, z.Close())
 	return append(out, b.Bytes()...)
 }
 
@@ -49,9 +47,7 @@ func TestCompilerInputCodecReaderCompatibility(t *testing.T) {
 	for _, mode := range []string{"v1", "v2_raw", "v2_zlib", "truncated", "trailing", "declared_length", "expanded_length", "wrong_hash", "wrong_digest", "unknown_codec", "unknown_format"} {
 		t.Run(mode, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			state := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
 			format := testCodecFormat
@@ -99,9 +95,7 @@ func TestCompilerInputCodecReaderCompatibility(t *testing.T) {
 					t.Fatal("canonical digest changed")
 				}
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -113,17 +107,13 @@ func codecTestStore(t testing.TB) *Store {
 	s.db.SetMaxOpenConns(1)
 	s.db.SetMaxIdleConns(1)
 	_, err := s.db.Exec(`CREATE TEMP TABLE fugue_platform_input_manifests (LIKE public.fugue_platform_input_manifests INCLUDING DEFAULTS); CREATE TEMP TABLE fugue_platform_input_chunks (LIKE public.fugue_platform_input_chunks INCLUDING DEFAULTS); CREATE TEMP TABLE fugue_platform_input_hot_chunks (LIKE public.fugue_platform_input_hot_chunks INCLUDING DEFAULTS)`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s
 }
 func insertCodecFixture(t testing.TB, s *Store, snapshot platformconfig.RuntimeSnapshot, digest string) {
 	t.Helper()
 	raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	size := inputChunkBytes - 5
 	count := (len(raw) + size - 1) / size
 	if _, err = s.db.Exec(`INSERT INTO fugue_platform_input_manifests VALUES($1,$2,$3,$4,$5,$6)`, digest, testCodecFormat, len(raw), size, count, time.Now()); err != nil {
@@ -146,34 +136,26 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 			switch read {
 			case "full":
 				got, err := s.GetPlatformCompilerInput(digest)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				actual, _ := platformconfig.RuntimeSnapshotDigest(got)
 				if actual != digest {
 					t.Fatal("digest changed")
 				}
 			case "content":
 				got, err := s.GetPlatformArtifactContent(digest)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				actual, _ := platformconfig.RuntimeSnapshotContentDigest(got.Content)
 				if actual != digest {
 					t.Fatal("content digest changed")
 				}
 			case "ensure_existing":
-				if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 			default:
 				if read == "selective_cold" {
 					s.compilerDNSInputs = compilerdnsindex.Cache{}
 				}
 				got, err := s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-2.example.test" })
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				a, _ := json.Marshal(got.DNSSelections)
 				b, _ := json.Marshal(snapshot.DNSSelections[2:3])
 				if !bytes.Equal(a, b) || len(got.Omitted) != 4 {
@@ -216,25 +198,17 @@ func TestCompilerInputCodecPostgresReadersAndRecheck(t *testing.T) {
 	}
 	// Reader rollout does not enable compressed production writes.
 	snapshot, digest = compilerDNSFixture(t)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	var format string
-	if err := s.db.QueryRow(`SELECT format FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&format); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT format FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&format))
 	if format != "runtime-snapshot-json-v1" {
 		t.Fatal("writer activated before policy")
 	}
 	// Direct streaming reader checks EOF and decoded digest too.
 	m, err := readInputManifest(context.Background(), s.db, digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r, err := openInputChunks(context.Background(), s.db, m)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer r.rows.Close()
 	if _, err = io.Copy(io.Discard, r); err != nil {
 		t.Fatal(err)

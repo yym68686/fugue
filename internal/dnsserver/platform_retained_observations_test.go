@@ -18,9 +18,7 @@ func TestRetainedObservationRefreshRejectsSupersededOrUntrustedProofs(t *testing
 			parent, candidate := dnsServingFixture(t, true)
 			s := NewService(config.DNSConfig{Zone: "example.test", DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 			p, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			now := time.Now().UTC()
 			if name == "independent_predecessor_copy" {
 				p.Plan.Probes[0].PreviousAuthority = &platformconfig.DNSPreviousAuthority{PublicationDigest: "previous", EdgeGroupID: "edge-group-a", RouteDigest: "previous-route"}
@@ -34,9 +32,7 @@ func TestRetainedObservationRefreshRejectsSupersededOrUntrustedProofs(t *testing
 			previous.Proof.CheckedAt, previous.Proof.ValidUntil = now.Add(-59*time.Second), now.Add(time.Second)
 			checkpoint := dnsServingCheckpoint{NodeID: "dns-a", GroupID: "edge-group-a", Parent: parent, Candidate: candidate, AppliedAt: now.Add(-time.Minute), Positive: true}
 			old, err := buildDNSServingState(checkpoint, p, routeID, "dns-a", "edge-group-a", []dnsReadinessFact{previous}, now.Add(-time.Minute))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			old.transition = &dnsRecordTransition{}
 			observations := []dnsReadinessFact{fact}
 			switch name {

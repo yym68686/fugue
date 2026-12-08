@@ -12,14 +12,10 @@ import (
 func TestDNSClientPacketHintsUseSignedPolicy(t *testing.T) {
 	rules := []platformconfig.DNSClientRule{{CIDR: "192.0.2.0/24", Country: "bb", Region: "region-b", ASN: "64500"}, {CIDR: "2001:db8::/32", Country: "bb"}, {CIDR: "198.51.100.0/24", Country: "aa"}}
 	matcher, err := platformconfig.NewDNSClientMatcher(rules)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	view, plan, policy, facts, now := queryExecutionFixture()
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, test := range []struct {
 		name, ip, remote, country string
 		family                    uint16
@@ -66,9 +62,7 @@ func TestDNSClientPacketHintsUseSignedPolicy(t *testing.T) {
 	c := dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact", ContentHash: "digest", Content: map[string]any{"query_views": []platformconfig.DNSQueryView{view}, "readiness_plan": plan, "policy": platformconfig.PolicySnapshot{DNSReadiness: &policy, DNSClientPolicies: []platformconfig.DNSClientPolicy{client}}}}}
 	readiness := dnsReadinessReceipt{ArtifactID: "artifact", ArtifactDigest: "digest", ReleaseSetID: a.ReleaseSetID, ExpectedConsumerSetID: a.ExpectedConsumerSetID, FencingToken: a.FencingToken, NodeID: view.NodeID, Facts: facts}
 	receipt, err := service.evaluatePlatformDNSQueries(c, a, &readiness)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, _ := platformconfig.Digest(client)
 	if receipt.Status.ClientPolicyDigest != digest || receipt.Status.ClientPolicyRules != len(rules) || receipt.Status.Serving {
 		t.Fatal("client policy receipt incorrect")

@@ -27,13 +27,9 @@ func assertHotRouteDecodeEquivalent(t testing.TB, a model.PlatformArtifact, cont
 		out := a
 		if a.Content != nil {
 			raw, err := json.Marshal(a.Content)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			out.Content = nil
-			if err := json.Unmarshal(raw, &out.Content); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &out.Content))
 		}
 		if a.Metadata != nil {
 			out.Metadata = make(map[string]string, len(a.Metadata))
@@ -54,9 +50,7 @@ func TestHotRouteDecodeMatchesFullObject(t *testing.T) {
 	req, _, _ := celldns.SourceAuthorizedRequest(t, false)
 	a := req.CellRoutePublications[0].Route
 	metadata, err := json.Marshal(a.Metadata)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	cases := []string{
 		`null`, `{}`, `[]`, `42`, `{"lineage":null}`, `{"lineage":{}}`, `{"lineage":[]}`,
 		`{"Lineage":{"input_snapshot_digest":"bad"}}`,

@@ -328,9 +328,7 @@ func TestPlatformMutationObservationPostgresPublicationDriverAndStages(t *testin
 	s, _, _ := inputActivationFixture(t, 0)
 	publicationInputValidate(t, s, "activation-root")
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -338,9 +336,7 @@ func TestPlatformMutationObservationPostgresPublicationDriverAndStages(t *testin
 	trace.advance("prepare-input-admission")
 	request := model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}
 	proof, pins, err := fresh.prepareCompilerInputPublication(ctx, "activation-root", "", nil, request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, release, _, _, err := fresh.pgReleasePreparedPlatformArtifact(ctx, "activation-root", request, testPlatformPrincipal(), nil, proof, pins, trace)
 	if err = trace.finish(err); err != nil || release.ID == "" {
 		t.Fatal("observed publication failed", err)

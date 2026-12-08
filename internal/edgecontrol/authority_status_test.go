@@ -16,9 +16,7 @@ func TestAuthorityGroupReadyPreservesStrictInventoryCursorContract(t *testing.T)
 	groupID := "edge-group-country-de"
 	store, _, _, authority := groupPromotionFixture(t, groupID, now)
 	handler, err := NewAuthorityStatusHandler(store, []string{groupID}, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil)
 	request.Header.Set("Accept", "application/json")
 	recorder := httptest.NewRecorder()
@@ -42,15 +40,11 @@ func TestAuthorityStatusReadsEachGroupStateExactlyOnce(t *testing.T) {
 
 	groups := []string{"edge-group-country-de", "edge-group-country-us", "edge-group-region-test"}
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	counted := &countingAuthorityStatusStore{AuthorityStatusStore: store, calls: make(map[string]int)}
 	now := time.Date(2026, 8, 9, 7, 0, 0, 0, time.UTC)
 	handler, err := NewAuthorityStatusHandler(counted, groups, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
@@ -70,9 +64,7 @@ func TestAuthorityStatusExposesExactWorkerCandidateStageCAS(t *testing.T) {
 	groupID := "edge-group-region-test"
 	store, _, candidate, authority := groupPromotionFixture(t, groupID, now)
 	handler, err := NewAuthorityStatusHandler(store, []string{groupID}, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
 	var status AuthorityStatusSnapshot
@@ -94,23 +86,15 @@ func TestAuthorityStatusSeparatesPreservedPublicationFromServingHealth(t *testin
 	groupID := "edge-group-region-test"
 	store, _, _, authority := groupPromotionFixture(t, groupID, created)
 	state, err := store.readGroupState(store.groupStatePath(groupID), groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state.Published.Bundle.ValidUntil = created.Add(time.Hour)
 	state.Published.Digest = signedGroupBundleDigest(state.Published.Bundle)
 	state.AuthorityLedger[state.Published.PublicationSequence-1].PublishedBundleDigest = state.Published.Digest
 	state.Digest = persistentGroupStateDigest(state)
-	if err := validatePersistentGroupState(state, groupID); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.writeGroupState(store.groupStatePath(groupID), state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validatePersistentGroupState(state, groupID))
+	mustNoErr(t, store.writeGroupState(store.groupStatePath(groupID), state))
 	handler, err := NewAuthorityStatusHandler(store, []string{groupID}, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
 	var group AuthorityGroupStatus

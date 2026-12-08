@@ -23,9 +23,7 @@ func TestPlatformOfflineRecoverySessionLossPreservesCheckpoint(t *testing.T) {
 		}
 		session := old.Value(producerPublicationSessionKey{}).(producerPublicationSession)
 		var pid int
-		if err := session.conn.QueryRowContext(old, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, session.conn.QueryRowContext(old, `SELECT pg_backend_pid()`).Scan(&pid))
 		var ended bool
 		if err := s.db.QueryRowContext(ctx, `SELECT pg_terminate_backend($1,5000)`, pid).Scan(&ended); err != nil || !ended {
 			t.Fatalf("terminate recovery session: terminated=%t err=%v", ended, err)

@@ -106,17 +106,11 @@ func TestControlPlaneBackupDoesNotRequireTemporaryDisk(t *testing.T) {
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "nonexistent"))
 	server := &Server{store: stateStore, controlPlaneDatabaseURL: "postgres://backup.invalid/database"}
 	run, err := stateStore.CreateBackupRun(model.BackupRun{Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	run, err = stateStore.ClaimBackupRun(run.ID, "stream-test", time.Now().UTC(), backupRunLeaseTTL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	artifacts, err := server.backupDatabaseEngines().RunControlPlane(context.Background(), run)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(artifacts) == 0 {
 		t.Fatal("missing backup artifacts")
 	}
@@ -126,9 +120,7 @@ func TestPGDumpFailureAfterOutputDoesNotPublishBackup(t *testing.T) {
 	fake := newFailedUploadS3(t)
 	backend := newTestDataObjectBackend(t, fake.URL)
 	script := filepath.Join(t.TempDir(), "dump")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'partial dump'\nprintf 'source connection failed' >&2\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf 'partial dump'\nprintf 'source connection failed' >&2\nexit 1\n"), 0o700))
 	run := model.BackupRun{ID: "backup_run_producer_error", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(nil, run, backend)
 	_, _, err := tx.StreamPGDump(context.Background(), script, "postgres://example.invalid/database", "control-plane/2026/01/01/00/backup_run_producer_error/control-plane.dump")
@@ -142,9 +134,7 @@ func TestPGDumpFailureAfterOutputDoesNotPublishBackup(t *testing.T) {
 
 func TestBackupUploadFailureStopsStreamingProducer(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "dump")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nprintf 'dump'\nexec sleep 120\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(script, []byte("#!/bin/sh\nprintf 'dump'\nexec sleep 120\n"), 0o700))
 	run := model.BackupRun{ID: "backup_run_upload_error", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	uploadErr := errors.New("backup store rejected upload")
 	tx := backupworker.NewUpload(run, failingBackupStream{err: uploadErr}, nil, nil)
@@ -178,9 +168,7 @@ func TestBackupRunTimeoutIsConfigurable(t *testing.T) {
 func TestBackupProducerPreservesDeadlineCause(t *testing.T) {
 	fake := newFailedUploadS3(t)
 	script := filepath.Join(t.TempDir(), "dump")
-	if err := os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 60\n"), 0o700))
 	run := model.BackupRun{ID: "backup_run_deadline", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}}
 	tx := newBackupObjectUploadTransaction(nil, run, newTestDataObjectBackend(t, fake.URL))
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)

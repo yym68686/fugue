@@ -42,9 +42,7 @@ func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 	})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-abc12", "Running", time.Date(2026, 3, 26, 1, 0, 0, 0, time.UTC), containerName)})
@@ -57,9 +55,7 @@ func TestRuntimeLogsStreamReturnsSSESnapshot(t *testing.T) {
 	}
 
 	recorder := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, "")
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	if contentType := recorder.Header().Get("Content-Type"); contentType != "text/event-stream" {
 		t.Fatalf("expected text/event-stream content type, got %q", contentType)
 	}
@@ -109,9 +105,7 @@ func TestRuntimeLogsStreamTruncatesOversizedRecordAndContinues(t *testing.T) {
 	})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-long", "Running", time.Date(2026, 3, 26, 1, 0, 0, 0, time.UTC), containerName)})
@@ -124,9 +118,7 @@ func TestRuntimeLogsStreamTruncatesOversizedRecordAndContinues(t *testing.T) {
 	}
 
 	recorder := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, "")
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	events := parseSSEEvents(t, recorder.Body.String())
 	logs := make([]logStreamLogEvent, 0, 2)
@@ -163,9 +155,7 @@ func TestRuntimeLogsStreamResumesFromLastEventID(t *testing.T) {
 	})
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	selector, containerName, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	fake.setPods(selector, []kubePodInfo{fakePod("demo-6b9c9d7d8f-def34", "Running", time.Date(2026, 3, 26, 2, 0, 0, 0, time.UTC), containerName)})
@@ -178,9 +168,7 @@ func TestRuntimeLogsStreamResumesFromLastEventID(t *testing.T) {
 	}
 
 	first := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, "")
-	if first.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, first.Code, first.Body.String())
-	}
+	mustStatus(t, first, http.StatusOK)
 	firstEvents := parseSSEEvents(t, first.Body.String())
 	cursor := firstEvents[len(firstEvents)-1].ID
 	if cursor == "" {
@@ -194,9 +182,7 @@ func TestRuntimeLogsStreamResumesFromLastEventID(t *testing.T) {
 	)
 
 	second := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-logs/stream?follow=false", apiKey, cursor)
-	if second.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, second.Code, second.Body.String())
-	}
+	mustStatus(t, second, http.StatusOK)
 	secondEvents := parseSSEEvents(t, second.Body.String())
 	logCount := 0
 	for _, event := range secondEvents {
@@ -235,9 +221,7 @@ func TestDiscoverRuntimeLogSourcesCurrentOnlyUsesNewestOwnerGroup(t *testing.T) 
 	fake.setPods(selector, []kubePodInfo{oldPod, newPod})
 
 	sources, pods, err := discoverRuntimeLogSources(context.Background(), fake, namespace, selector, "app", containerName, "", false, true)
-	if err != nil {
-		t.Fatalf("discover current runtime log sources: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(sources) != 1 || sources[0].Pod != "demo-new-def34" {
 		t.Fatalf("expected only newest owner group source, got %+v", sources)
 	}
@@ -246,9 +230,7 @@ func TestDiscoverRuntimeLogSourcesCurrentOnlyUsesNewestOwnerGroup(t *testing.T) 
 	}
 
 	allSources, _, err := discoverRuntimeLogSources(context.Background(), fake, namespace, selector, "app", containerName, "", false, false)
-	if err != nil {
-		t.Fatalf("discover all runtime log sources: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(allSources) != 2 {
 		t.Fatalf("expected non-current-only discovery to keep both pods, got %+v", allSources)
 	}
@@ -295,18 +277,14 @@ func TestRuntimeLogTargetUsesCNPGSelectorForManagedPostgres(t *testing.T) {
 		},
 	})
 	app, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 || app.BackingServices[0].Spec.Postgres == nil {
 		t.Fatalf("expected one managed postgres backing service, got %#v", app.BackingServices)
 	}
 
 	serviceName := strings.TrimSpace(app.BackingServices[0].Spec.Postgres.ServiceName)
 	selector, containerName, err := runtimeLogTarget(app, "postgres")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	wantSelector := "cnpg.io/cluster=" + serviceName + ",app.kubernetes.io/managed-by=cloudnative-pg"
 	if selector != wantSelector {
@@ -340,20 +318,14 @@ func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 			BuildStrategy: model.AppBuildStrategyNixpacks,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := s.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim pending operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found || claimed.ID != op.ID {
 		t.Fatalf("expected to claim operation %s, got %+v found=%t", op.ID, claimed, found)
 	}
 	op, err = s.CompleteManagedOperation(op.ID, "/tmp/demo.yaml", "build finished")
-	if err != nil {
-		t.Fatalf("complete managed operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	fake := newFakeAppLogsClient()
 	jobName := "build-demo-42"
@@ -367,9 +339,7 @@ func TestBuildLogsStreamEmitsStatusAndTerminalEnd(t *testing.T) {
 	}
 
 	recorder := performStreamRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/build-logs/stream?follow=false&operation_id="+op.ID, apiKey, "")
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	events := parseSSEEvents(t, recorder.Body.String())
 	if len(events) != 4 {
@@ -549,9 +519,7 @@ type sseEvent struct {
 
 func (e sseEvent) decode(t *testing.T, dst any) {
 	t.Helper()
-	if err := json.Unmarshal([]byte(e.Data), dst); err != nil {
-		t.Fatalf("decode SSE event %q: %v data=%s", e.Event, err, e.Data)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(e.Data), dst))
 }
 
 func parseSSEEvents(t *testing.T, body string) []sseEvent {

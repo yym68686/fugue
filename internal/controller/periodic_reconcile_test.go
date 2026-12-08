@@ -38,35 +38,19 @@ func (w *periodicLoopStartWriter) Write(p []byte) (int, error) {
 
 func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	tenant, err := state.CreateTenant("Periodic scheduling " + fmt.Sprint(time.Now().UnixNano()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := state.CreateProject(tenant.ID, "periodic-apps", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "Periodic scheduling "+fmt.Sprint(time.Now().UnixNano()))
+	project := mustCreateProject(t, state, tenant.ID, "periodic-apps", "")
 	_, key, err := state.CreateNodeKey(tenant.ID, "periodic-source")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	suffix := fmt.Sprint(time.Now().UnixNano())
 	_, source, err := state.BootstrapClusterNode(key, "source-"+suffix, "https://source.example.test", nil, "source-"+suffix, "source-"+suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, targetKey, err := state.CreateNodeKey(tenant.ID, "periodic-target-"+suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, target, err := state.BootstrapClusterNode(targetKey, "target-"+suffix, "https://target.example.test", nil, "target-"+suffix, "target-"+suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app, err := state.CreateApp(tenant.ID, project.ID, "periodic-app", "", model.AppSpec{Image: "registry.example.test/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: source.ID, Failover: &model.AppFailoverSpec{TargetRuntimeID: target.ID, Auto: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	writer := &periodicLoopStartWriter{started: make(chan struct{})}
 	svc := New(state, config.ControllerConfig{DatabaseURL: "postgres://127.0.0.1:1/unavailable?sslmode=disable", PollInterval: 10 * time.Millisecond, RuntimeOfflineAfter: 40 * time.Millisecond, FallbackPollInterval: time.Hour, ManagedAppReconcileFallbackInterval: time.Hour, RenderDir: t.TempDir()}, log.New(writer, "", 0))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -93,18 +77,14 @@ func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t
 		t.Fatal(err)
 	}
 	updater, _, err := state.EnrollNodeUpdater(key, "updater-"+suffix, "https://updater.example.test", nil, "updater-"+suffix, "updater-"+suffix, "v1", "join-v10", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeUpgradeUpdater})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failovers, upgrades := 0, 0
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		failovers, upgrades = 0, 0
 		activeFailovers := 0
 		ops, err := state.ListOperations(tenant.ID, false)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, op := range ops {
 			if op.AppID == app.ID && op.Type == model.OperationTypeFailover && op.TargetRuntimeID == target.ID {
 				failovers++
@@ -114,9 +94,7 @@ func TestEventDrivenPeriodicTasksHandleChangesAfterStartupWithoutNotifications(t
 			}
 		}
 		tasks, err := state.ListNodeUpdateTasks(tenant.ID, false, updater.ID, model.NodeUpdateTaskStatusPending)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, task := range tasks {
 			if task.Type == model.NodeUpdateTaskTypeUpgradeUpdater && task.Payload["target_version"] == model.NodeUpdaterCurrentVersion {
 				upgrades++

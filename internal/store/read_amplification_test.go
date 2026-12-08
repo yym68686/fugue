@@ -19,17 +19,13 @@ func artifactReadTestStore(t *testing.T) *Store {
 	t.Helper()
 	address := testpostgres.Database(t, "")
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{db: db, databaseURL: address, dbReady: true}
 	_, err = s.db.Exec(`CREATE TEMP TABLE fugue_platform_artifacts (
  id text PRIMARY KEY, artifact_kind text DEFAULT 'dns-answer-bundle', scope_key text DEFAULT 'global', scope_json jsonb DEFAULT '{}', schema_version text DEFAULT '', generation text, generation_sequence bigint DEFAULT 1, status text DEFAULT 'validated', content_hash text DEFAULT 'unchanged-claimed-hash', content_json jsonb NOT NULL, validation_results_json jsonb DEFAULT '[]', compatibility_floor text DEFAULT '', metadata_json jsonb DEFAULT '{}', created_by_type text DEFAULT '', created_by_id text DEFAULT '', provenance_json jsonb DEFAULT '{}', created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now())`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s
 }
 
@@ -112,21 +108,15 @@ func TestConditionalArtifactReadPostgresTransferReduction(t *testing.T) {
 func TestHostJournaldStatePostgresIgnoresUnrelatedHistory(t *testing.T) {
 	s := metricsProjectionTestDB(t)
 	_, err := s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,node_updater_id,task_type,status,payload_json,logs_json,created_at,updated_at) SELECT 'history-'||n,'worker','report-image-cache-inventory','completed','{}','[]',now(),now() FROM generate_series(1,200000) n`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = s.db.Exec(`CREATE INDEX ON fugue_node_update_tasks(task_type,node_updater_id,created_at DESC,id DESC)`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = s.db.Exec(`INSERT INTO fugue_node_update_tasks(id,node_updater_id,task_type,status,payload_json,requested_by_id,created_at,updated_at) VALUES
  ('old-pending','removed-worker',$1,'pending','{}','',now()-interval '2 days',now()),
  ('latest','removed-worker',$1,'completed','{"policy_hash":"new","unused":"discard"}','scheduler',now(),now()),
  ('tie-a','worker',$1,'failed','{"policy_hash":"old"}','scheduler',now(),now()),
  ('tie-z','worker',$1,'completed','{"policy_hash":"new"}','scheduler',now(),now())`, model.NodeUpdateTaskTypeReconcileHostJournaldPolicy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	started := time.Now()
 	latest, busy, err := s.ReadHostJournaldPolicyTaskState(context.Background())
 	if err != nil || !busy || len(latest) != 2 || latest["worker"].ID != "tie-z" || latest["removed-worker"].ID != "latest" || len(latest["removed-worker"].Payload) != 1 {

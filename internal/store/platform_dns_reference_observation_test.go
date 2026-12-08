@@ -65,9 +65,7 @@ func TestDNSReferenceObservationPreservesDecisionsAndReadOnlyState(t *testing.T)
 				state.PlatformArtifacts[i].Provenance.Signature = "invalid-private-signature"
 			}
 			before, err := json.Marshal(state)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := validateCellDNSReferencesInState(&state, child, celldns.Keys())
 			ctx, mutation := startPlatformMutationTrace(context.Background(), "platform-release")
 			admission := beginPlatformAdmissionTrace(ctx, &state)

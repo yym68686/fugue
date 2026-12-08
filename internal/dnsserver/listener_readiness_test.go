@@ -29,9 +29,7 @@ func TestListenerReadinessDoesNotSpreadOneRecordFailure(t *testing.T) {
 		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: view.NodeID}},
 	}}
 	st, err := buildDNSServingState(dnsServingCheckpoint{Positive: true, AppliedAt: now}, payload, "route", view.NodeID, view.EdgeGroupID, facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s := NewService(config.DNSConfig{DNSNodeID: view.NodeID, EdgeGroupID: view.EdgeGroupID, Zone: view.Zone}, nil)
 	s.platformServingBound.Store(true)
 	s.platformServing.Store(st)
@@ -90,9 +88,7 @@ func TestListenerReadinessDoesNotSpreadOneRecordFailure(t *testing.T) {
 func TestDNSListenerFactsFollowActualStartAndShutdown(t *testing.T) {
 	s := NewService(config.DNSConfig{UDPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0"}, nil)
 	stop, err := s.startDNSServers()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer stop()
 	deadline := time.Now().Add(time.Second)
 	for !s.udpListening.Load() || !s.tcpListening.Load() {

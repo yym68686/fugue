@@ -31,9 +31,7 @@ func TestHostedCapacityHandoffChecksSignedDNSChild(t *testing.T) {
 				p.Records[0].Targets[0].Address = held[0].PublicIPv4
 			}
 			raw, err := json.Marshal(map[string]any{"readiness_plan": p})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			child := model.PlatformArtifact{ArtifactKind: kind, SchemaVersion: model.PlatformArtifactSchemaVersionV1,
 				Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: "fixture-dns"}
 			if err = json.Unmarshal(raw, &child.Content); err != nil {
@@ -72,9 +70,7 @@ func TestHostedCustodyHandoffRequiresExactActivationBinding(t *testing.T) {
 			activation := pre
 			activation.Operation = operation
 			key, err := producerReconfigurationKey(artifact, activation)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			got, err := hostedFleetHandoffOperation(artifact, pre, key)
 			if operation == "physical_dns" {
 				if err == nil {

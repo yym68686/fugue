@@ -241,22 +241,10 @@ func TestConsoleGallerySkipsLiveStatusOverlayByDefault(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Console Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Console Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	if _, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -282,9 +270,7 @@ func TestConsoleGallerySkipsLiveStatusOverlayByDefault(t *testing.T) {
 		apiKey,
 		nil,
 	)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	if managedStatusCalls != 0 {
 		t.Fatalf("expected console gallery to skip live status overlay by default, got %d calls", managedStatusCalls)
@@ -295,22 +281,10 @@ func TestConsoleGallerySkipsResourceOverlayByDefault(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Console Cache Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Console Cache Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	if _, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -336,9 +310,7 @@ func TestConsoleGallerySkipsResourceOverlayByDefault(t *testing.T) {
 		apiKey,
 		nil,
 	)
-	if first.Code != http.StatusOK {
-		t.Fatalf("expected first status %d, got %d body=%s", http.StatusOK, first.Code, first.Body.String())
-	}
+	mustStatus(t, first, http.StatusOK)
 
 	second := performJSONRequest(
 		t,
@@ -348,9 +320,7 @@ func TestConsoleGallerySkipsResourceOverlayByDefault(t *testing.T) {
 		apiKey,
 		nil,
 	)
-	if second.Code != http.StatusOK {
-		t.Fatalf("expected second status %d, got %d body=%s", http.StatusOK, second.Code, second.Body.String())
-	}
+	mustStatus(t, second, http.StatusOK)
 
 	if clusterInventoryCalls != 0 {
 		t.Fatalf("expected console gallery summary to skip resource overlay by default, got %d lookups", clusterInventoryCalls)
@@ -369,9 +339,7 @@ func TestConsoleProjectsSnapshotReturnsCompleteProjectCardData(t *testing.T) {
 		key,
 		nil,
 	)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("snapshot response: %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response consoleProjectsSnapshotResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -390,30 +358,15 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Console Hash Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Console Hash Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	appRuntime, _, err := s.CreateRuntime(tenant.ID, "app-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create app runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	databaseSource, _, err := s.CreateRuntime(tenant.ID, "db-source", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create database source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	databaseTarget, _, err := s.CreateRuntime(tenant.ID, "db-target", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create database target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -424,9 +377,7 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 			RuntimeID: databaseSource.ID,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	deploySpec := app.Spec
 	deployOp, err := s.CreateOperation(model.Operation{
 		TenantID:    tenant.ID,
@@ -434,9 +385,7 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperation(deployOp.ID, "/tmp/demo.yaml", "deployed"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
@@ -446,9 +395,7 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 	principal := model.Principal{TenantID: tenant.ID}
 
 	initialHash, err := server.buildConsoleGalleryHash(context.Background(), principal, false)
-	if err != nil {
-		t.Fatalf("build initial hash: %v", err)
-	}
+	mustNoErr(t, err)
 
 	op, err := s.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
@@ -456,17 +403,13 @@ func TestConsoleGalleryHashIgnoresInactiveDatabaseSwitchoverOperations(t *testin
 		AppID:           app.ID,
 		TargetRuntimeID: databaseTarget.ID,
 	})
-	if err != nil {
-		t.Fatalf("create database switchover operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.FailOperation(op.ID, "database switchover unavailable"); err != nil {
 		t.Fatalf("fail database switchover operation: %v", err)
 	}
 
 	nextHash, err := server.buildConsoleGalleryHash(context.Background(), principal, false)
-	if err != nil {
-		t.Fatalf("build next hash: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if initialHash != nextHash {
 		t.Fatalf("expected hash to ignore inactive database switchover operations, got %q then %q", initialHash, nextHash)

@@ -73,9 +73,7 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 		CreatedAt:              time.Now().UTC(),
 		Status:                 model.ImageCachePrunePlanStatusPlanned,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fullPlanHash := plan.PlanHash
 	if fullPlanHash == "" {
 		t.Fatal("full plan hash was not sealed")
@@ -86,9 +84,7 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 		t.Fatal(err)
 	}
 	summary, err := s.UpsertImageCachePrunePlanSummary(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	duplicate := plan
 	duplicate.ID = "another-scheduler-tick"
 	duplicate.CreatedAt = duplicate.CreatedAt.Add(time.Minute)
@@ -97,9 +93,7 @@ func TestImageCacheAutomaticPlanSummaryPreservesFullPlanHashInPostgres(t *testin
 		t.Fatalf("unchanged automatic projection did not reuse identity: %s %s %v", summary.ID, repeated.ID, err)
 	}
 	got, err := s.ListImageCachePrunePlans(model.ImageCachePrunePlanFilter{Mode: model.ImageCachePruneModeDryRun, Limit: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(got) != 2 {
 		t.Fatalf("manual preview plus deduplicated summary should be two rows, got %d", len(got))
 	}
@@ -222,9 +216,7 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 			history[len(history)-1].Type = model.NodeUpdateTaskTypeReportImageCache
 			{
 				tx, err := s.db.Begin()
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				for _, task := range history {
 					payload, _ := json.Marshal(task.Payload)
 					if _, err = tx.Exec(`INSERT INTO fugue_node_update_tasks(id,machine_id,cluster_node_name,runtime_id,task_type,status,payload_json,result_message,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, task.ID, task.MachineID, task.ClusterNodeName, task.RuntimeID, task.Type, task.Status, payload, task.ResultMessage, task.CreatedAt, task.UpdatedAt); err != nil {
@@ -238,9 +230,7 @@ func TestImageCacheTaskMetricReadBoundsHistoryWithoutChangingLatestResults(t *te
 			}
 
 			got, err := s.ListImageCachePruneTaskMetrics(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			ids := make([]string, 0, len(got))
 			for _, task := range got {
 				ids = append(ids, task.ID)

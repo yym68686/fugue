@@ -17,13 +17,7 @@ func TestAppResourceRecommendationIgnoresLegacyAggregateSamples(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Right Sizing Samples")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Right Sizing Samples")
 	now := time.Now().UTC()
 	legacyCPU := int64(800)
 	perReplicaCPUOne := int64(40)
@@ -45,9 +39,7 @@ func TestAppResourceRecommendationIgnoresLegacyAggregateSamples(t *testing.T) {
 			Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128},
 		},
 	}, 24, 2)
-	if err != nil {
-		t.Fatalf("build recommendation: %v", err)
-	}
+	mustNoErr(t, err)
 	if recommendation.App.SampleCount != 2 || !recommendation.App.Ready || recommendation.App.Recommended == nil {
 		t.Fatalf("expected two ready per-replica samples, got %+v", recommendation.App)
 	}
@@ -60,17 +52,8 @@ func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Right Size Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Right Size Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
@@ -92,9 +75,7 @@ func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testi
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected one backing service, got %+v", app.BackingServices)
 	}
@@ -109,15 +90,11 @@ func TestApplyAppRightSizingRecommendationQueuesDeployForAppAndPostgres(t *testi
 		{cpuMilli: 40, memoryMiB: 120},
 		{cpuMilli: 60, memoryMiB: 150},
 	})...)
-	if err := stateStore.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recommendation, op, alreadyCurrent, err := server.applyAppRightSizingRecommendation(context.Background(), app, 24, 3, model.ActorTypeAPIKey, "test-key")
-	if err != nil {
-		t.Fatalf("apply recommendation: %v", err)
-	}
+	mustNoErr(t, err)
 	if alreadyCurrent {
 		t.Fatal("expected recommendation to queue a deploy")
 	}
@@ -147,17 +124,8 @@ func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Auto Right Size Down Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Down Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
@@ -181,13 +149,9 @@ func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	postgresService := app.BackingServices[0]
-	if err := stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = stateStore.GetApp(app.ID)
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{
 		{cpuMilli: 20, memoryMiB: 64},
@@ -199,15 +163,11 @@ func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
 		{cpuMilli: 600, memoryMiB: 800},
 		{cpuMilli: 700, memoryMiB: 832},
 	})...)
-	if err := stateStore.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recommendation, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	if err != nil {
-		t.Fatalf("apply auto recommendation: %v", err)
-	}
+	mustNoErr(t, err)
 	if alreadyCurrent || op == nil || op.DesiredSpec == nil {
 		t.Fatalf("expected auto right-sizing to queue safe downscale, already_current=%v op=%+v", alreadyCurrent, op)
 	}
@@ -228,9 +188,7 @@ func TestAutoRightSizingQueuesSafeDownscaleWithoutPostgres(t *testing.T) {
 		t.Fatalf("expected ready app and postgres recommendations, got %+v", recommendation)
 	}
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(operations) != 1 {
 		t.Fatalf("expected one auto deploy operation, got %+v", operations)
 	}
@@ -240,17 +198,8 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Auto Right Size Active Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Active Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
@@ -264,9 +213,7 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 			MemoryLimitMebibytes: 1024,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 375, MemoryMebibytes: 512, MemoryLimitMebibytes: 1024}
 	activeOp, outcome, err := stateStore.CreateAutoscalingDeployOperation(model.Operation{
@@ -277,9 +224,7 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 		AppID:           app.ID,
 		DesiredSpec:     &desired,
 	})
-	if err != nil {
-		t.Fatalf("create active autoscaling operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if outcome.Decision != store.AutoscalingDeployDecisionQueued {
 		t.Fatalf("expected active operation queued, outcome=%+v", outcome)
 	}
@@ -288,22 +233,16 @@ func TestAutoRightSizingActiveDeployReturnsBenignSkip(t *testing.T) {
 		{cpuMilli: 30, memoryMiB: 80},
 		{cpuMilli: 50, memoryMiB: 100},
 	})
-	if err := stateStore.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	if err != nil {
-		t.Fatalf("apply auto recommendation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !alreadyCurrent || op != nil {
 		t.Fatalf("expected active deploy benign skip, already_current=%v op=%+v", alreadyCurrent, op)
 	}
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(operations) != 1 || operations[0].ID != activeOp.ID {
 		t.Fatalf("expected only active operation %s, got %+v", activeOp.ID, operations)
 	}
@@ -313,17 +252,8 @@ func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Auto Right Size Noop Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Noop Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 
 	source := model.AppSource{
@@ -342,27 +272,19 @@ func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testi
 			MemoryLimitMebibytes: 1024,
 		},
 	}, source)
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{
 		{cpuMilli: 20, memoryMiB: 64},
 		{cpuMilli: 30, memoryMiB: 80},
 		{cpuMilli: 50, memoryMiB: 100},
 	})
-	if err := stateStore.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	if err := stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = stateStore.GetApp(app.ID)
 	_, first, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	if err != nil {
-		t.Fatalf("apply initial auto recommendation: %v", err)
-	}
+	mustNoErr(t, err)
 	if alreadyCurrent || first == nil {
 		t.Fatalf("expected first recommendation to queue operation, already_current=%v op=%+v", alreadyCurrent, first)
 	}
@@ -371,16 +293,12 @@ func TestAutoRightSizingAlreadyCurrentReturnsBenignSkipWithoutOperation(t *testi
 	}
 
 	_, duplicate, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	if err != nil {
-		t.Fatalf("apply duplicate auto recommendation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !alreadyCurrent || duplicate != nil {
 		t.Fatalf("expected already-current benign skip, already_current=%v op=%+v", alreadyCurrent, duplicate)
 	}
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(operations) != 1 {
 		t.Fatalf("expected no duplicate operation after already-current skip, got %+v", operations)
 	}
@@ -390,17 +308,8 @@ func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Auto Right Size OOM Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Auto Right Size OOM Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
@@ -414,17 +323,11 @@ func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *
 			MemoryLimitMebibytes: 4096,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
-	if err := stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 	app, _ = stateStore.GetApp(app.ID)
 	oomOp, err := stateStore.EnqueueOOMRightSizingDeploy(app, model.OperationRequestedByOOMRightSizing+"/0123456789abcdef01234567", app.Spec, nil)
-	if err != nil {
-		t.Fatalf("create oom operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CompleteManagedOperation(oomOp.ID, "", "oom right-sizing complete"); err != nil {
 		t.Fatalf("complete oom operation: %v", err)
 	}
@@ -434,15 +337,11 @@ func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *
 		{cpuMilli: 90, memoryMiB: 320},
 		{cpuMilli: 100, memoryMiB: 384},
 	})
-	if err := stateStore.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	if err != nil {
-		t.Fatalf("apply auto recommendation: %v", err)
-	}
+	mustNoErr(t, err)
 	if alreadyCurrent || op == nil || op.DesiredSpec == nil || op.DesiredSpec.Resources == nil {
 		t.Fatalf("expected recent OOM to preserve memory while queuing CPU request downscale, already_current=%v op=%+v", alreadyCurrent, op)
 	}
@@ -450,9 +349,7 @@ func TestAutoRightSizingRecentOOMPreservesMemoryButAllowsCPURequestDownscale(t *
 		t.Fatalf("expected CPU-only request downscale with OOM memory preserved, got %+v", got)
 	}
 	operations, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(operations) != 2 {
 		t.Fatalf("expected prior OOM operation and CPU-only downscale, got %+v", operations)
 	}
@@ -462,17 +359,8 @@ func TestAutoRightSizingQueuesMaterialAppIncreaseWithoutPostgres(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Auto Right Size Up Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Auto Right Size Up Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
@@ -496,9 +384,7 @@ func TestAutoRightSizingQueuesMaterialAppIncreaseWithoutPostgres(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	postgresService := app.BackingServices[0]
 	samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{
 		{cpuMilli: 160, memoryMiB: 300},
@@ -510,15 +396,11 @@ func TestAutoRightSizingQueuesMaterialAppIncreaseWithoutPostgres(t *testing.T) {
 		{cpuMilli: 600, memoryMiB: 800},
 		{cpuMilli: 700, memoryMiB: 832},
 	})...)
-	if err := stateStore.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-		t.Fatalf("record samples: %v", err)
-	}
+	mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
-	if err != nil {
-		t.Fatalf("apply auto recommendation: %v", err)
-	}
+	mustNoErr(t, err)
 	if alreadyCurrent || op == nil || op.DesiredSpec == nil {
 		t.Fatalf("expected material app increase to queue deploy, already_current=%v op=%+v", alreadyCurrent, op)
 	}
@@ -541,9 +423,7 @@ func TestAutoRightSizingAdmissionBlocksUnsupportedRWO(t *testing.T) {
 		Workspace: &model.AppWorkspaceSpec{StorageClassName: model.AppStorageClassFugueWorkspaceRWO},
 	}
 	reason, err := (&Server{}).autoRightSizingAdmission(model.App{}, desired, nil)
-	if err != nil {
-		t.Fatalf("RWO admission: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(reason, "requires in-place resource changes") {
 		t.Fatalf("expected in-place resource change requirement, got %q", reason)
 	}
@@ -674,15 +554,10 @@ func TestAutoRightSizingAdmissionBlocksInsufficientMemory(t *testing.T) {
 
 func TestAutoRightSizingFailureBackoffMatchesTargetResources(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	tenant, _ := stateStore.CreateTenant("right-sizing backoff")
 	project, _ := stateStore.CreateProject(tenant.ID, "apps", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "demo", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100}})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Resources = &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 256}
 	op, _, err := stateStore.CreateAutoscalingDeployOperation(model.Operation{
@@ -690,9 +565,7 @@ func TestAutoRightSizingFailureBackoffMatchesTargetResources(t *testing.T) {
 		RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByRightSizing,
 		DesiredSpec: &desired,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim operation: found=%t err=%v", found, err)
 	}
@@ -719,38 +592,23 @@ func TestAutoRightSizingQueuesMemoryOnlyDownscaleBelowCreationDefault(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			stateStore := newStoreTestDatabase(t, "")
-			if err := stateStore.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := stateStore.CreateTenant("Memory Resize Tenant")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, stateStore, "Memory Resize Tenant")
+			project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 			raiseManagedTestCap(t, stateStore, tenant.ID)
 			app, err := stateStore.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
 				Image: "ghcr.io/example/worker:latest", Ports: []int{8080}, Replicas: 1,
 				RuntimeID: "runtime_managed_shared",
 				Resources: &model.ResourceSpec{CPUMilliCores: 20, MemoryMebibytes: test.current, MemoryLimitMebibytes: 2 * test.current},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			samples := rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{
 				{cpuMilli: 20, memoryMiB: test.usage},
 				{cpuMilli: 20, memoryMiB: test.usage},
 				{cpuMilli: 20, memoryMiB: test.usage},
 			})
-			if err := stateStore.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, stateStore.RecordResourceUsageSamples(samples, time.Time{}))
 			server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-			if err := stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, stateStore.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 			app, _ = stateStore.GetApp(app.ID)
 			_, op, alreadyCurrent, err := server.applyAutoAppRightSizingRecommendation(app, 24, 3)
 			if err != nil || alreadyCurrent || op == nil || op.DesiredSpec == nil || op.DesiredSpec.Resources == nil {

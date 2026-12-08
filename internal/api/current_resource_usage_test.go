@@ -17,23 +17,11 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Resource Usage Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Resource Usage Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -46,13 +34,9 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected one backing service, got %d", len(app.BackingServices))
 	}
@@ -275,10 +259,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps", apiKey, nil, http.StatusOK)
 	var listAppsResponse struct {
 		Apps []model.App `json:"apps"`
 	}
@@ -292,10 +273,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	}
 	assertResourceUsageWithPersistentStorage(t, listAppsResponse.Apps[0].BackingServices[0].CurrentResourceUsage, 200, 128*1024*1024, 4*1024*1024*1024, 13*1024*1024*1024, 20*1024*1024*1024)
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID, apiKey, nil, http.StatusOK)
 	var getAppResponse struct {
 		App model.App `json:"app"`
 	}
@@ -303,10 +281,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	assertResourceUsageWithPersistentStorage(t, getAppResponse.App.CurrentResourceUsage, 750, 640*1024*1024, 3*1024*1024*1024, 5*1024*1024*1024, 12*1024*1024*1024)
 	assertResourceUsageWithPersistentStorage(t, getAppResponse.App.BackingServices[0].CurrentResourceUsage, 200, 128*1024*1024, 4*1024*1024*1024, 13*1024*1024*1024, 20*1024*1024*1024)
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/console/projects/"+project.ID, apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/console/projects/"+project.ID, apiKey, nil, http.StatusOK)
 	var consoleProjectResponse struct {
 		Apps []model.App `json:"apps"`
 	}
@@ -317,10 +292,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	assertResourceUsageWithPersistentStorage(t, consoleProjectResponse.Apps[0].CurrentResourceUsage, 750, 640*1024*1024, 3*1024*1024*1024, 5*1024*1024*1024, 12*1024*1024*1024)
 	assertResourceUsageWithPersistentStorage(t, consoleProjectResponse.Apps[0].BackingServices[0].CurrentResourceUsage, 200, 128*1024*1024, 4*1024*1024*1024, 13*1024*1024*1024, 20*1024*1024*1024)
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/bindings", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/bindings", apiKey, nil, http.StatusOK)
 	var bindingsResponse struct {
 		BackingServices []model.BackingService `json:"backing_services"`
 	}
@@ -330,10 +302,7 @@ func TestCurrentResourceUsageIsAggregatedAcrossNodesForAppsAndBackingServices(t 
 	}
 	assertResourceUsageWithPersistentStorage(t, bindingsResponse.BackingServices[0].CurrentResourceUsage, 200, 128*1024*1024, 4*1024*1024*1024, 13*1024*1024*1024, 20*1024*1024*1024)
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/backing-services", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/backing-services", apiKey, nil, http.StatusOK)
 	var listServicesResponse struct {
 		BackingServices []model.BackingService `json:"backing_services"`
 	}
@@ -395,22 +364,10 @@ func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Overlay Skip Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Overlay Skip Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	if _, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:    "ghcr.io/example/demo:latest",
 		Ports:    []int{8080},
@@ -440,9 +397,7 @@ func TestListAppsAllowsSkippingOptionalOverlays(t *testing.T) {
 		apiKey,
 		nil,
 	)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	if managedStatusCalls != 0 {
 		t.Fatalf("expected managed status overlay to be skipped, got %d calls", managedStatusCalls)
@@ -478,22 +433,10 @@ func TestListAppsSkipsLiveStatusOverlayByDefault(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Default Overlay Skip Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Default Overlay Skip Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 	if _, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:    "ghcr.io/example/demo:latest",
 		Ports:    []int{8080},
@@ -518,9 +461,7 @@ func TestListAppsSkipsLiveStatusOverlayByDefault(t *testing.T) {
 		apiKey,
 		nil,
 	)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	if managedStatusCalls != 0 {
 		t.Fatalf("expected managed status overlay to be skipped by default, got %d calls", managedStatusCalls)

@@ -37,9 +37,7 @@ VALUES ($1,$2,$3,'stable','serving',$4,$4,'revision','revision','{"service_name"
 	persist := func(a model.PlatformArtifact) {
 		t.Helper()
 		body, err := json.Marshal(a.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		exec(`INSERT INTO fugue_platform_artifacts
 (id,artifact_kind,scope_key,generation,status,content_hash,content_json,created_at,updated_at)
 VALUES ($1,$2,$3,$1,'validated',$1,$4,$5,$5)`, a.ID, a.ArtifactKind, a.ScopeKey, string(body), now)
@@ -59,9 +57,7 @@ VALUES ($1,$2,$3,$1,'validated',$1,$4,$5,$5)`, a.ID, a.ArtifactKind, a.ScopeKey,
 	checkAdmission := func(parent, child model.PlatformArtifact, reject bool) {
 		t.Helper()
 		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		err = pgRejectReboundReleaseOrigins(ctx, tx, parent, &storeProjection{PlatformArtifacts: []model.PlatformArtifact{child}})
 		if (reject && !errors.Is(err, ErrConflict)) || (!reject && err != nil) {

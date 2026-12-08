@@ -22,9 +22,7 @@ func TestDemoteLegacyImagePostgresIntegration(t *testing.T) {
 	}
 
 	stateStore := New(databaseURL)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init Postgres store: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
 	t.Cleanup(func() { _ = stateStore.db.Close() })
 
 	t.Run("available peer is locked through legacy demotion", func(t *testing.T) {
@@ -36,9 +34,7 @@ func TestDemoteLegacyImagePostgresIntegration(t *testing.T) {
 		defer deletePostgresImagePair(t, stateStore, legacyID, peerID)
 
 		updated, err := stateStore.DemoteLegacyImageIfAvailableCanonicalPeer(legacyID, "", imageRef, digest)
-		if err != nil {
-			t.Fatalf("demote legacy image: %v", err)
-		}
+		mustNoErr(t, err)
 		if updated.CanonicalDigest != "" || updated.LifecycleState != model.ImageLifecycleLost {
 			t.Fatalf("demoted legacy image = %+v", updated)
 		}
@@ -78,9 +74,7 @@ func TestDemoteLegacyImagePostgresIntegration(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		tx, err := stateStore.db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatalf("begin peer lifecycle transaction: %v", err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		if _, err := tx.ExecContext(ctx, `
 UPDATE fugue_images
@@ -107,9 +101,7 @@ WHERE id = $1
 			t.Fatalf("demotion completed while the peer lifecycle transition was uncommitted: image=%+v err=%v", result.image, result.err)
 		default:
 		}
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit peer loss: %v", err)
-		}
+		mustNoErr(t, tx.Commit())
 
 		select {
 		case result := <-resultCh:
@@ -146,9 +138,7 @@ WHERE id = $1
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
 		legacyBlocker, err := stateStore.db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatalf("begin legacy blocker transaction: %v", err)
-		}
+		mustNoErr(t, err)
 		defer legacyBlocker.Rollback()
 		var lockedLegacyID string
 		if err := legacyBlocker.QueryRowContext(
@@ -192,9 +182,7 @@ WHERE id = $1
 			t.Fatalf("peer lifecycle update bypassed demotion's share lock: %v", err)
 		default:
 		}
-		if err := legacyBlocker.Commit(); err != nil {
-			t.Fatalf("release legacy blocker: %v", err)
-		}
+		mustNoErr(t, legacyBlocker.Commit())
 
 		select {
 		case result := <-demotionCh:
@@ -206,9 +194,7 @@ WHERE id = $1
 		}
 		select {
 		case err := <-updateCh:
-			if err != nil {
-				t.Fatalf("complete serialized peer lifecycle update: %v", err)
-			}
+			mustNoErr(t, err)
 		case <-ctx.Done():
 			t.Fatalf("wait for peer lifecycle update: %v", ctx.Err())
 		}
@@ -231,9 +217,7 @@ func newPostgresIntegrationStoreWithApplicationName(
 	query.Set("application_name", applicationName)
 	parsed.RawQuery = query.Encode()
 	stateStore := New(parsed.String())
-	if err := stateStore.ensureDatabaseReady(); err != nil {
-		t.Fatalf("initialize Postgres test connection %q: %v", applicationName, err)
-	}
+	mustNoErr(t, stateStore.ensureDatabaseReady())
 	stateStore.db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = stateStore.db.Close() })
 	return stateStore
@@ -262,9 +246,7 @@ SELECT EXISTS (
 	  AND POSITION($2 IN query) > 0
 )
 `, applicationName, queryFragment).Scan(&waiting)
-		if err != nil {
-			t.Fatalf("observe Postgres lock wait for %q: %v", applicationName, err)
-		}
+		mustNoErr(t, err)
 		if waiting {
 			return
 		}

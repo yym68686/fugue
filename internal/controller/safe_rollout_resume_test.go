@@ -35,17 +35,13 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 			defer upstream.Close()
 			s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
 			state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if phase == "receipt_missing" { // Simulate crash before the best-effort creation receipt.
 				// A fresh operation has no receipt, but its deterministic release is durable.
 				other := op
 				other.ID += "-crash"
 				r, err := s.createSafeRolloutCandidate(other, candidate, state.StableRelease)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				op = other
 				state.Candidate = r
 			}
@@ -54,9 +50,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 				r.Status = model.AppReleaseStatusReady
 				r.UpstreamURL = upstream.URL
 				r, err = st.UpdateAppRelease(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				state.Candidate = r
 				principal := model.Principal{TenantID: candidate.TenantID, ActorType: model.ActorTypeSystem}
 				if _, err = s.appReleaseService().PromoteRelease(context.Background(), principal, candidate, r, 50); err != nil {
@@ -67,9 +61,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 					r.Status = model.AppReleaseStatusServing
 					r.PromotedAt = &r.CreatedAt
 					_, err = st.UpdateAppRelease(r)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 				}
 				if phase == "promoted" || phase == "canonical" {
 					if _, err = s.appReleaseService().PromoteRelease(context.Background(), principal, candidate, r, 100); err != nil {
@@ -80,9 +72,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 					r, _ = st.GetAppRelease(candidate.TenantID, true, r.ID)
 					r = s.safeRolloutApplyCanonicalStableFields(context.Background(), candidate, r, "aligned")
 					_, err = st.UpdateAppRelease(r)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 				}
 			}
 			policy, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
@@ -95,9 +85,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 			observer := &resumeEdgeObserver{}
 			restarted.safeRolloutEdgeBundleObserver = observer
 			resumed, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if resumed == nil || !resumed.Resumed || resumed.Candidate.ID != state.Candidate.ID || resumed.StableRelease.ID != state.StableRelease.ID {
 				t.Fatalf("identity lost: %+v", resumed)
 			}
@@ -109,9 +97,7 @@ func TestSafeRolloutResumeKeepsCandidateAndPublishedProgress(t *testing.T) {
 			if phase == "created" || phase == "receipt_missing" {
 				return
 			}
-			if err := restarted.completeSafeZeroDowntimeRollout(context.Background(), op, resumed); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, restarted.completeSafeZeroDowntimeRollout(context.Background(), op, resumed))
 			for _, w := range observer.weights {
 				if w > 0 && w < 50 {
 					t.Fatal("canary weight reset", observer.weights)
@@ -140,9 +126,7 @@ func TestSafeRolloutResumeRejectsChangedIntentWithoutMutation(t *testing.T) {
 			st, previous, candidate, op := newSafeRolloutTestState(t)
 			s := &Service{Store: st}
 			state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			switch change {
 			case "env":
 				candidate.Spec.Env = map[string]string{"KEY": "changed"}
@@ -169,9 +153,7 @@ func TestSafeRolloutResumeRejectsChangedIntentWithoutMutation(t *testing.T) {
 			case "duplicate":
 				_, err = st.RecordReleaseStep(model.ReleaseStep{TenantID: candidate.TenantID, ReleaseAttemptID: "attempt_safe", OperationID: op.ID, Type: model.ReleaseStepTypeHealthCheck, Status: model.ReleaseStepStatusCompleted, Payload: map[string]any{"phase": "candidate_create", "candidate_release_id": "other", "stable_release_id": state.StableRelease.ID}})
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			before, _ := st.ListAppReleases(model.AppReleaseFilter{PlatformAdmin: true, IncludeRetired: true})
 			policy, _ := st.GetAppTrafficPolicy(candidate.TenantID, true, candidate.ID)
 			if _, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate); err == nil {
@@ -193,9 +175,7 @@ func TestSafeRolloutControllerCancellationPreservesCanary(t *testing.T) {
 	defer upstream.Close()
 	s := newSafeRolloutIntegrationService(st, upstream.URL, safeRolloutDrainMetrics{})
 	state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s.safeRolloutEdgeBundleObserver = &resumeEdgeObserver{cancel: cancel}
@@ -237,9 +217,7 @@ func TestSafeRolloutRequeuedOperationKeepsOriginalCandidate(t *testing.T) {
 	}
 	s := &Service{Store: st}
 	first, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = st.RequeueManagedOperation(op.ID, "controller stopped"); err != nil {
 		t.Fatal(err)
 	}
@@ -249,9 +227,7 @@ func TestSafeRolloutRequeuedOperationKeepsOriginalCandidate(t *testing.T) {
 	}
 	restarted := &Service{Store: st}
 	second, err := restarted.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if first.Candidate.ID != second.Candidate.ID || !second.Resumed {
 		t.Fatal("requeued operation created another revision")
 	}
@@ -291,9 +267,7 @@ func TestSafeRolloutManualPromotionDuringCanaryWait(t *testing.T) {
 	observer := &manualPromotionObserver{s: s, app: candidate}
 	s.safeRolloutEdgeBundleObserver = observer
 	state, err := s.prepareSafeZeroDowntimeRollout(context.Background(), op, previous, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.completeSafeZeroDowntimeRollout(context.Background(), op, state); err != nil {
 		t.Fatal(err)
 	}

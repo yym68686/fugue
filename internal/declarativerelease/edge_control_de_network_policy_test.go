@@ -9,14 +9,10 @@ import (
 
 func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 	registryFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer registryFile.Close()
 	registry, err := DecodeEdgeGroupRegistry(registryFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var de, us *EdgeGroup
 	for index := range registry.Groups {
 		switch registry.Groups[index].ID {
@@ -122,19 +118,13 @@ func TestEdgeControlDEStagesDNSIndependentWorkerTLS(t *testing.T) {
 func materializedNetworkPolicyIngress(t *testing.T, path string, variables map[string]string) []any {
 	t.Helper()
 	raw, err := os.ReadFile("../../" + path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err = MaterializeManifestTemplate(raw, variables)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var set struct {
 		Items []map[string]any `json:"items"`
 	}
-	if err := json.Unmarshal(raw, &set); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &set))
 	for _, item := range set.Items {
 		if item["kind"] != "NetworkPolicy" {
 			continue

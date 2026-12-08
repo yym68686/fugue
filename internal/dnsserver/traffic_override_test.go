@@ -21,9 +21,7 @@ import (
 
 func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *testing.T) {
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	override, err := trafficoverride.Sign(model.TrafficOverride{
 		Hostname:           "app.example.com",
@@ -41,9 +39,7 @@ func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *te
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}, base64.RawStdEncoding.EncodeToString(privateKey), "test-key-1")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	feed := trafficOverrideFeedResponse{Feed: trafficOverrideFeed{
 		Schema:      trafficOverrideFeedSchema,
 		Generation:  1,
@@ -67,9 +63,7 @@ func TestTrafficOverrideConsumerAtomicallyCachesAndRetainsLKGOnPullFailure(t *te
 
 	service := NewService(config.DNSConfig{APIURL: server.URL, EdgeToken: "edge-token", Zone: "example.com"}, nil)
 	service.override = trafficOverrideSettings{enabled: true, interval: 5 * time.Second, path: filepath.Join(t.TempDir(), "overlay.json")}
-	if err := service.syncTrafficOverrides(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.syncTrafficOverrides(context.Background()))
 	if got := service.overlayRecords("app.example.com", miekgdns.TypeA); len(got) != 0 {
 		t.Fatalf("future prepared override activated before activate_at: %+v", got)
 	}

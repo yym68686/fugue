@@ -15,29 +15,19 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 	read := func(name string) []byte {
 		t.Helper()
 		raw, err := os.ReadFile(filepath.Join("../..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return raw
 	}
 	registry, err := DecodeRegistry(bytes.NewReader(read("deploy/releases/components.json")))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edges, err := DecodeEdgeGroupRegistry(bytes.NewReader(read(registry.EdgeGroupRegistryPath)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	registry, err = MergeEdgeGroupRegistry(registry, edges)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	legacySelectors := []map[string]string{}
 	for _, group := range edges.Groups {
 		resources, err := DecodeResourceSet(bytes.NewReader(read(group.Client.ManifestPath)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, resource := range resources.Items {
 			if stringField(resource, "kind") != "DaemonSet" {
 				continue
@@ -51,13 +41,9 @@ func TestProductionDNSCandidateHasIsolatedExecutionAndRelease(t *testing.T) {
 	found := 0
 	for _, component := range registry.Components {
 		manifest, err := MaterializeManifestTemplate(read(component.ManifestPath), component.ManifestVariables)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		resources, err := DecodeResourceSet(bytes.NewReader(manifest))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		candidate := component.Artifact.BuildPackage == "./cmd/fugue-dns"
 		for _, resource := range resources.Items {
 			if stringField(resource, "kind") != "DaemonSet" {
@@ -218,9 +204,7 @@ func verifyDNSCandidateDiagnosticBoundary(t *testing.T, component Component, res
 	account, policy := 0, 0
 	for _, item := range resources.Items {
 		identity, err := resourceIdentity(item)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		switch identity.Kind {
 		case "DaemonSet":
 			if identity.Name != component.Workload.Name || identity.Namespace != component.Workload.Namespace {

@@ -154,12 +154,8 @@ func TestBuilderMemoryWrapperForwardsTerminationAndReapsChild(t *testing.T) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", builderMemoryWrapper, "fugue-memory", "1", "/bin/sh", "-c", `trap 'exit 23' TERM; printf 'ready\n'; while :; do sleep 0.1; done`)
 	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, cmd.Start())
 	ready := make(chan string, 1)
 	go func() { line, _ := bufio.NewReader(stdout).ReadString('\n'); ready <- line }()
 	select {
@@ -170,9 +166,7 @@ func TestBuilderMemoryWrapperForwardsTerminationAndReapsChild(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("child start timed out")
 	}
-	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cmd.Process.Signal(syscall.SIGTERM))
 	err = cmd.Wait()
 	var exit *exec.ExitError
 	if ctx.Err() != nil || !errors.As(err, &exit) || exit.ExitCode() != 23 {
@@ -229,16 +223,10 @@ func TestBuilderMemoryContainerContract(t *testing.T) {
 	}
 	t.Run("kaniko actual scratch build", func(t *testing.T) {
 		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\nCOPY payload /payload\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "payload"), []byte("neutral build fixture\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\nCOPY payload /payload\n"), 0600))
+		mustNoErr(t, os.WriteFile(filepath.Join(dir, "payload"), []byte("neutral build fixture\n"), 0600))
 		termination := filepath.Join(dir, "termination")
-		if err := os.WriteFile(termination, nil, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(termination, nil, 0600))
 		name := fmt.Sprintf("fugue-memory-test-%d", time.Now().UnixNano())
 		t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
 		cmd := exec.CommandContext(ctx, "docker", "run", "--name", name, "--network", "none", "--memory", "512m", "--memory-swap", "512m", "--cpus", "1", "--mount", "type=bind,src="+dir+",dst=/workspace", "--mount", "type=bind,src="+termination+",dst=/dev/termination-log", "--entrypoint", "/busybox/sh", defaultKanikoImage, "-c", builderMemoryWrapper, "fugue-memory", fmt.Sprint(512<<20), "/kaniko/executor", "--context=dir:///workspace", "--dockerfile=/workspace/Dockerfile", "--destination=fixture.invalid/build:test", "--no-push", "--cache=false", "--tar-path=/workspace/image.tar")
@@ -290,9 +278,7 @@ exit "$code"
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			termination := filepath.Join(dir, "termination")
-			if err := os.WriteFile(termination, nil, 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(termination, nil, 0600))
 			name := fmt.Sprintf("fugue-memory-test-%d", time.Now().UnixNano())
 			t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
 			cmd := exec.CommandContext(ctx, "docker", "run", "--name", name, "--network", "none", "--memory", fmt.Sprint(tc.limit), "--memory-swap", fmt.Sprint(tc.limit), "--cpus", "1", "--mount", "type=bind,src="+termination+",dst=/dev/termination-log", "--entrypoint", tc.shell, tc.image, "-c", builderMemoryWrapper, "fugue-memory", fmt.Sprint(tc.limit), tc.shell, "-c", tc.script)
@@ -361,9 +347,7 @@ func TestBuilderMemoryNestedDockerContract(t *testing.T) {
 		t.Fatalf("save fixture: %v %s", err, out)
 	}
 	termination := filepath.Join(dir, "termination")
-	if err := os.WriteFile(termination, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(termination, nil, 0600))
 	name := fmt.Sprintf("fugue-nested-memory-test-%d", time.Now().UnixNano())
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
 	script := `set -eu

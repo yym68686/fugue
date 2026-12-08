@@ -23,18 +23,14 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 		CurrentLKG: &GroupAuthorityPublisher{Store: store, Signer: &fixtureGroupSigner{keys: map[string][]byte{groupID: bytes.Repeat([]byte{0x73}, 32)}, validFor: 30 * time.Minute}},
 		Identity:   CandidateReleaseIdentity{SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64), ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64), ReleaseRecordDigest: "sha256:" + strings.Repeat("5", 64)},
 	}, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return now.Add(time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stageRequest := GroupCandidateStageRequest{Schema: GroupCandidateStageRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: authority.LedgerHead.Sequence, ExpectedPublicationSequence: authority.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: authority.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: authority.Published.Digest,
 		ExpectedCandidateEpoch: candidate.Epoch, ExpectedCurrentWorkerSlot: "a", TargetWorkerSlot: "b",
 		WorkerSourceSHA: strings.Repeat("e", 40), WorkerImageDigest: "sha256:" + strings.Repeat("f", 64), ReleaseRecordDigest: "sha256:" + strings.Repeat("8", 64),
 		IssuedAtUnix: now.Add(time.Minute).Unix(), ExpiresAtUnix: now.Add(2 * time.Minute).Unix(), Nonce: strings.Repeat("s", 24), Reason: "stage failed candidate fixture"}
-	if err := SignGroupCandidateStageRequest(&stageRequest, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupCandidateStageRequest(&stageRequest, secret))
 	stageRaw, _ := json.Marshal(stageRequest)
 	stageHTTP := httptest.NewRequest(http.MethodPost, GroupCandidateStagePathV1, bytes.NewReader(stageRaw))
 	stageHTTP.Header.Set("Content-Type", "application/json")
@@ -44,13 +40,9 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 		t.Fatalf("seed staged candidate status=%d body=%s", stageRecorder.Code, stageRecorder.Body.String())
 	}
 	candidate, _, err = store.ReadGroupCandidate(context.Background(), groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	authority, err = store.ReadGroupAuthority(context.Background(), groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	refreshedAt := now.Add(16 * time.Minute)
 	if result, err := (GroupAuthorityPublisher{Store: store, Signer: signer}).RefreshPublishedLKG(context.Background(), groupID, refreshedAt); err != nil || result.Status != GroupAuthorityStatusPublished {
 		t.Fatalf("refresh published LKG: result=%+v err=%v", result, err)
@@ -72,9 +64,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 	handler, err := NewGroupCandidateRecoveryHandler(GroupCandidateRecoveryHandlerConfig{
 		Store: store, GroupIDs: []string{groupID}, KeyringDir: keyringDir, Metrics: recoveryMetrics, Now: func() time.Time { return now.Add(time.Minute) },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := GroupCandidateRecoveryRequest{
 		Schema: GroupCandidateRecoveryRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: requestAuthoritySequence, ExpectedPublicationSequence: authority.Published.PublicationSequence,
@@ -82,9 +72,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 		ExpectedCandidateEpoch: candidate.Epoch, ExpectedWorkerSourceSHA: candidate.WorkerSourceSHA,
 		IssuedAtUnix: now.Add(time.Minute).Unix(), ExpiresAtUnix: now.Add(2 * time.Minute).Unix(), Nonce: strings.Repeat("n", 24), Reason: "fence failed candidate before retry",
 	}
-	if err := SignGroupCandidateRecoveryRequest(&request, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupCandidateRecoveryRequest(&request, secret))
 	recorder := httptest.NewRecorder()
 	raw, _ := json.Marshal(request)
 	fenceRequest := httptest.NewRequest(http.MethodPost, GroupCandidateRecoveryPathV1, bytes.NewReader(raw))
@@ -108,9 +96,7 @@ func TestGroupCandidateRecoveryFencesOnlyExplicitFailedCandidate(t *testing.T) {
 	replay := httptest.NewRecorder()
 	request.Nonce = strings.Repeat("r", 24)
 	request.Signature = ""
-	if err := SignGroupCandidateRecoveryRequest(&request, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupCandidateRecoveryRequest(&request, secret))
 	replayRaw, _ := json.Marshal(request)
 	replayRequest := httptest.NewRequest(http.MethodPost, GroupCandidateRecoveryPathV1, bytes.NewReader(replayRaw))
 	replayRequest.Header.Set("Content-Type", "application/json")

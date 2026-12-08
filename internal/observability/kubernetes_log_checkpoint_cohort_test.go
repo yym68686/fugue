@@ -78,20 +78,14 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 	}}
 	api := multiCohortLease{checkpointLeaseAPI: receiverAPI, parent: parent, parentName: predecessor.name}
 	receiver, err := newLogCheckpoint(api, "system", receiverAPI.lease.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receiver.directory, receiver.nodeName = t.TempDir(), binding.NodeName
 	receiver.requireReceiver = true
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
 	nodes := seedNodeLookup(func() *corev1.Node { return node.DeepCopy() })
 	receiver.nodes = nodes
-	if err := predecessor.stageCohortSeed(ctx, binding); err != nil {
-		t.Fatal(err)
-	}
-	if err := receiver.prepareCohortReceiver(ctx, predecessor, nodes, uid, binding); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, predecessor.stageCohortSeed(ctx, binding))
+	mustNoErr(t, receiver.prepareCohortReceiver(ctx, predecessor, nodes, uid, binding))
 	activate := func() error { return receiver.activateCohort(ctx, predecessor, nodes, uid, binding) }
 	parent.updateErr = errors.New("predecessor CAS unavailable")
 	if err := activate(); !errors.Is(err, parent.updateErr) {
@@ -130,9 +124,7 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 		t.Fatalf("a regular save can remove the exclusion: %v", err)
 	}
 	receiverAPI.updateErr = nil
-	if err := activate(); err != nil {
-		t.Fatalf("activation cannot resume while unrelated collection is healthy: %v", err)
-	}
+	mustNoErr(t, activate())
 	rv := receiverAPI.lease.ResourceVersion
 	if err := activate(); err != nil || rv != receiverAPI.lease.ResourceVersion {
 		t.Fatalf("activation cannot read back a committed result: %v", err)
@@ -152,12 +144,8 @@ func TestCohortActivationFencesBeforeGrantAndResumesPartialCommit(t *testing.T) 
 		received.ReplayFloor != oldState.ReplayFloor || !reflect.DeepEqual(received.ReplayFilter, oldState.ReplayFilter) {
 		t.Fatalf("activated receiver changed its exact or compacted progress: allowed=%t err=%v", allowed, err)
 	}
-	if err := p.save(ctx, got, now, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := receiver.save(ctx, received, now, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, p.save(ctx, got, now, true))
+	mustNoErr(t, receiver.save(ctx, received, now, true))
 	if err := receiver.cancelPreparedCohort(ctx, predecessor, uid, binding); err == nil || parent.lease.Annotations[cohortLeaseKey(binding.NodeName)] == "" {
 		t.Fatal("ungranted cancellation reinstated a node after active collection")
 	}
@@ -178,9 +166,7 @@ func TestDedicatedLogCollectorCannotAcquireIncumbentCheckpoint(t *testing.T) {
 	}
 	state.Version = 2
 	next, err := predecessor.stageCheckpointState(parent.lease, predecessor.lease.Annotations[logCheckpointPointerAnnotation], state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := parent.Update(ctx, next, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -201,19 +187,13 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
 	}}
 	receiver, err := newLogCheckpoint(receiverAPI, "system", receiverAPI.lease.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receiver.directory = t.TempDir()
 	nodes := seedNodeLookup(func() *corev1.Node {
 		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: binding.NodeName, UID: binding.NodeUID}}
 	})
-	if err := predecessor.stageCohortSeed(ctx, binding); err != nil {
-		t.Fatal(err)
-	}
-	if err := receiver.prepareCohortReceiver(ctx, predecessor, nodes, uid, binding); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, predecessor.stageCohortSeed(ctx, binding))
+	mustNoErr(t, receiver.prepareCohortReceiver(ctx, predecessor, nodes, uid, binding))
 	activate := func() error { return receiver.activateCohort(ctx, predecessor, nodes, uid, binding) }
 	cancel := func() error { return receiver.cancelPreparedCohort(ctx, predecessor, uid, binding) }
 	receiverAPI.updateErr = errors.New("receiver initially unavailable")
@@ -236,9 +216,7 @@ func TestCohortCancelFencesAnUngrantedReceiverBeforeReinstatingParent(t *testing
 		t.Fatal("exact activation can re-enable a cancelled receiver")
 	}
 	parent.updateErr = nil
-	if err := cancel(); err != nil {
-		t.Fatalf("cannot resume cancellation: %v", err)
-	}
+	mustNoErr(t, cancel())
 	after := parent.lease.ResourceVersion
 	if err := cancel(); err != nil || after != parent.lease.ResourceVersion {
 		t.Fatalf("already cancelled is not a stable outcome: %v", err)
@@ -257,12 +235,8 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 	ctx, now := t.Context(), time.Now().UTC()
 	parentAPI, predecessor, original, b := cohortSeedFixture(t, now)
 	seed, err := predecessor.makeCohortSeed(ctx, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := predecessor.stageCohortSeed(ctx, b); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, predecessor.stageCohortSeed(ctx, b))
 	empty := ""
 	const uid types.UID = "remote-cohort-receiver-uid"
 	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
@@ -271,9 +245,7 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 	}}
 	api := multiCohortLease{checkpointLeaseAPI: receiverAPI, parent: parentAPI, parentName: predecessor.name}
 	receiver, err := newLogCheckpoint(api, "system", receiverAPI.lease.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receiver.directory, receiver.nodeName = t.TempDir(), b.NodeName
 	node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: b.NodeName, UID: b.NodeUID}}
 	nodes := seedNodeLookup(func() *corev1.Node { return node.DeepCopy() })
@@ -285,9 +257,7 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 	if err := withdraw(); err == nil || !b.matchesReleasedLease(parentAPI.lease) {
 		t.Fatal("withdrew without a durable receiver reservation")
 	}
-	if err := receiver.prepareImportedCohort(ctx, &sourceView, nodes, uid, b, seed); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, receiver.prepareImportedCohort(ctx, &sourceView, nodes, uid, b, seed))
 	if err := grant(); err == nil || receiverAPI.lease.Annotations[logCheckpointPointerAnnotation] != "" {
 		t.Fatal("granted before withdrawal")
 	}
@@ -297,9 +267,7 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 		t.Fatal("withdrew on a mismatched receipt")
 	}
 	receiverAPI.lease.Annotations[logCheckpointSeedPointerAnnotation] = prepared
-	if err := withdraw(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, withdraw())
 	if _, acquired, err := receiver.acquire(ctx, now); err != nil || acquired {
 		t.Fatal("withdrawal independently enabled receiver")
 	}
@@ -313,9 +281,7 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 		t.Fatalf("did not report the interrupted grant: %v", err)
 	}
 	receiverAPI.updateErr = nil
-	if err := grant(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, grant())
 	sourceRev, receiverRev := parentAPI.revision, receiverAPI.revision
 	if err := withdraw(); err != nil || parentAPI.revision != sourceRev {
 		t.Fatalf("withdraw retry was not an exact readback: %v", err)
@@ -329,12 +295,8 @@ func TestRemoteCohortRequiresPreparedReceiptAndExclusiveWithdrawal(t *testing.T)
 		t.Fatalf("remote grant changed or failed to authorize the saved progress: %t, %v", allowed, err)
 	}
 	got.Sources[logCheckpointKey("new-source")] = logCheckpointPosition{Time: now.UnixNano(), Visited: now.Unix()}
-	if err := receiver.save(ctx, got, now, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := grant(); err != nil {
-		t.Fatalf("grant readback failed after receiver replaced the seed slot: %v", err)
-	}
+	mustNoErr(t, receiver.save(ctx, got, now, true))
+	mustNoErr(t, grant())
 	other := b
 	other.ResourceVersion += "-stale"
 	if err := receiver.grantRemoteCohort(ctx, &sourceView, nodes, uid, other); err == nil {
@@ -349,12 +311,8 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 	ctx, now := t.Context(), time.Now().UTC()
 	parentAPI, source, original, b := cohortSeedFixture(t, now)
 	seed, err := source.makeCohortSeed(ctx, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := source.stageCohortSeed(ctx, b); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, source.stageCohortSeed(ctx, b))
 	empty := ""
 	const uid types.UID = "remote-cancellation-uid"
 	receiverAPI := &checkpointLeaseAPI{revision: 1, lease: &coordinationv1.Lease{
@@ -362,21 +320,15 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &empty},
 	}}
 	receiver, err := newLogCheckpoint(receiverAPI, "system", receiverAPI.lease.Name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receiver.directory = t.TempDir()
 	nodes := seedNodeLookup(func() *corev1.Node {
 		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: b.NodeName, UID: b.NodeUID}}
 	})
 	sourceView, receiverView := *source, *receiver
 	sourceView.directory, receiverView.directory = "", ""
-	if err := receiver.prepareImportedCohort(ctx, &sourceView, nodes, uid, b, seed); err != nil {
-		t.Fatal(err)
-	}
-	if err := source.withdrawRemoteCohort(ctx, &receiverView, nodes, uid, b); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, receiver.prepareImportedCohort(ctx, &sourceView, nodes, uid, b, seed))
+	mustNoErr(t, source.withdrawRemoteCohort(ctx, &receiverView, nodes, uid, b))
 	cancel := func() error { return receiverView.cancelCohort(ctx, source, uid, b, true) }
 	parentAPI.updateErr = errors.New("source CAS interrupted")
 	if err := cancel(); !errors.Is(err, parentAPI.updateErr) {
@@ -390,9 +342,7 @@ func TestRemoteCohortCancellationRecoversAfterSourceCASWithoutReceiverDisk(t *te
 		t.Fatal("cancelled receiver could still race a grant")
 	}
 	parentAPI.updateErr = nil
-	if err := cancel(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cancel())
 	restored, err := source.readCommittedCheckpoint(parentAPI.lease)
 	if err != nil || len(restored.Cohorts) != 0 || !reflect.DeepEqual(restored.Sources, original.Sources) ||
 		restored.ReplayFloor != original.ReplayFloor || !reflect.DeepEqual(restored.ReplayFilter, original.ReplayFilter) {
@@ -411,18 +361,14 @@ func TestCohortCheckpointCannotHideAuthorityInLegacyFormat(t *testing.T) {
 	}
 	state := logCheckpointState{Version: 1, Sources: map[string]logCheckpointPosition{}, Cohorts: map[string]logCheckpointCohort{"node": c}}
 	raw, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := decodeLogCheckpoint(string(raw)); err == nil {
 		t.Fatal("accepted a legacy checkpoint with a cohort authority")
 	}
 	state.Version = 2
 	state.Receiver = &c
 	raw, err = json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := decodeLogCheckpoint(string(raw)); err == nil {
 		t.Fatal("accepted a receiver that could also act as an incumbent")
 	}

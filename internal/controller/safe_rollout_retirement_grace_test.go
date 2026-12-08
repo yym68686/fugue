@@ -25,22 +25,14 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 				old.RetentionUntil = &future
 			}
 			old, err := s.Store.UpdateAppRelease(old)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			policy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			current, err := s.Store.GetAppRelease(app.TenantID, true, policy.StableReleaseID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, err := s.Store.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy,
 				DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, claimed, err := s.Store.TryClaimPendingOperation(op.ID)
 			if err != nil || !claimed {
 				t.Fatal("claim", err)
@@ -62,9 +54,7 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 				s.safeRolloutEdgeBundleObserver = staticSafeRolloutEdgeObserver{}
 			}
 			payload, err := json.Marshal(marker)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			fixture.extra = func(w http.ResponseWriter, r *http.Request) bool {
 				if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/deployments/"+runtime.RuntimeAppResourceName(app)) {
 					return false
@@ -84,9 +74,7 @@ func TestResumedCanonicalHandoffRetiresOnlyExpiredIndependentRevision(t *testing
 				CandidateApp: app, Candidate: current, StableRelease: rollback,
 			})
 			got, err := s.Store.GetAppRelease(app.TenantID, true, old.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "unrelated" {
 				if got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4 {
 					t.Fatalf("historical retirement stalled: status=%s deletes=%d observations=%d", got.Status, fixture.deleteCalls, fixture.proxyCalls)
@@ -107,9 +95,7 @@ func TestStableTrafficRetriesDoNotStarveRetirement(t *testing.T) {
 	app.Spec.Continuity.ZeroDowntime.RetireGraceSeconds = 1
 	s.safeRolloutDrainMetricsQuerier = kubeSafeRolloutDrainObserver{service: s}
 	policy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	principal := model.Principal{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller"}
 	service := s.appReleaseService()
 	// Pre-traffic failures keep reaffirming stable 100% faster than grace can
@@ -126,9 +112,7 @@ func TestStableTrafficRetriesDoNotStarveRetirement(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.retryDrainingAppReleaseRetirement(ctx, app); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.retryDrainingAppReleaseRetirement(ctx, app))
 	retired, err := s.Store.GetAppRelease(app.TenantID, true, previous.ID)
 	if err != nil || retired.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4 {
 		t.Fatalf("no-op retries starved verified retirement: status=%s deletes=%d observations=%d err=%v", retired.Status, fixture.deleteCalls, fixture.proxyCalls, err)
@@ -147,9 +131,7 @@ func TestCanonicalStableBaselineRetriesPreserveTrafficVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy, err := st.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for i := 0; i < 3; i++ {
 		if _, err := s.ensureSafeRolloutCanonicalStableBaseline(context.Background(), op, app, principal); err != nil {
 			t.Fatal(err)

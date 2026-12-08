@@ -22,12 +22,8 @@ func qualityRestoreInputFixture(t *testing.T, snapshot platformconfig.RuntimeSna
 	st := newStoreTestDatabase(t, fixture)
 	s := NewServer(st, auth.New(st, ""), nil, ServerConfig{BundleSigningKey: "synthetic-quality-input", BundleSigningKeyID: "quality-input"})
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, st.EnsurePlatformCompilerInput(snapshot, digest))
 	for _, artifact := range []model.PlatformArtifact{
 		{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Generation: "policy-a", Content: map[string]any{"generation": "policy-a", "scope": "global"}},
 		{ID: "quality-child", ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, Generation: "quality-child", Content: map[string]any{"lineage": map[string]any{"input_snapshot_digest": digest}}},
@@ -40,9 +36,7 @@ func qualityRestoreInputFixture(t *testing.T, snapshot platformconfig.RuntimeSna
 	parent, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindReleaseSet,
 		Generation: "quality-parent", Status: model.PlatformArtifactStatusValidated, Content: map[string]any{"artifact_ids": []string{"quality-child"}},
 		Metadata: map[string]string{"input_snapshot_digest": digest, "intent_generation": "intent-a", "policy_generation": "policy-a"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	at := time.Now().UTC().Truncate(time.Microsecond)
 	release := model.PlatformArtifactRelease{ID: "quality-full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind,
 		Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: parent.Generation, ReleaseChannel: model.PlatformArtifactReleaseChannelFull,
@@ -53,21 +47,15 @@ func qualityRestoreInputFixture(t *testing.T, snapshot platformconfig.RuntimeSna
 		Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance,
 		VerifiedByReleaseID: release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
 		ExpiresAt: at.Add(time.Hour), CreatedAt: at, UpdatedAt: at}, s.bundleKeyring())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	db := openStoreTestSQL(t, fixture)
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	jsonValue := func(v any) string {
 		t.Helper()
 		raw, err := json.Marshal(v)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return string(raw)
 	}
 	key := platformsafety.ReleaseLaneKey(release.ArtifactKind, release.ScopeKey, release.ReleaseChannel)
@@ -95,9 +83,7 @@ func qualityRestoreInputFixture(t *testing.T, snapshot platformconfig.RuntimeSna
 			t.Fatal(err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	return s, parent, fixture
 }
 

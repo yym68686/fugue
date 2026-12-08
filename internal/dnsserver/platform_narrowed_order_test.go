@@ -31,9 +31,7 @@ func narrowedPhysicalTransitionFixture(t *testing.T, reverse bool) (*dnsServingS
 		return p
 	}
 	before, after := base.payload, dnsServingPayload{}
-	if err := json.Unmarshal(mustDNSJSON(t, before), &after); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(mustDNSJSON(t, before), &after))
 	oldKind, newKind := model.DNSAnswerPolicyKindPhysicalOrder, model.DNSAnswerPolicyKindPhysicalQuality
 	if reverse {
 		oldKind, newKind = newKind, oldKind
@@ -50,9 +48,7 @@ func narrowedPhysicalTransitionFixture(t *testing.T, reverse bool) (*dnsServingS
 	checkpoint.AppliedAt = now.Add(-time.Minute)
 	checkpoint.Candidate.Release = model.PlatformArtifactRelease{ID: "previous", ReleasedAt: now.Add(-time.Minute)}
 	old, err := buildDNSServingState(checkpoint, before, "route", "dns-a", "edge-group-a", nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next := checkpoint.Candidate
 	next.Release = model.PlatformArtifactRelease{ID: "successor", ReleasedAt: now}
 	next.Artifact.ID, next.Artifact.ContentHash = "artifact-next", "sha256:next"
@@ -77,9 +73,7 @@ func TestDNSRecordTransitionUsesNarrowerPhysicalSelectorWithExactSuccessorFacts(
 			makeNext := func(nextFacts []dnsReadinessFact) *dnsServingState {
 				t.Helper()
 				state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", "dns-a", "edge-group-a", nextFacts, now)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return state
 			}
 			old.transition = &dnsRecordTransition{state: makeNext(facts), hosts: allowed}
@@ -173,9 +167,7 @@ func TestDNSNarrowedTransitionDoesNotReviveRemovedFallback(t *testing.T) {
 			t.Fatal("fixture must have a ready quorum before selector exclusion", err)
 		}
 		next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, bridge.payload, "route", view.NodeID, view.EdgeGroupID, facts, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		hosts := dnsTransitionRecords(old, bridge)
 		if !hosts[old.payload.Plan.Records[0].Hostname] {
 			t.Fatal("fixture did not reach the forward transition")

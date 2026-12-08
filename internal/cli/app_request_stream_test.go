@@ -47,9 +47,7 @@ func TestRunAppRequestStreamClassifiesPublicHeadersOnlyStall(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","route":{"public_url":"` + publicServer.URL + `"},"internal_service":{"name":"demo","namespace":"tenant-123","host":"demo.tenant-123.svc.cluster.local","port":3000},"spec":{"runtime_id":"runtime_shared","ports":[3000],"replicas":1},"status":{"phase":"ready","current_runtime_id":"runtime_shared","current_replicas":1},"created_at":"2026-04-21T00:00:00Z","updated_at":"2026-04-21T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/request-stream":
-			if err := json.NewDecoder(r.Body).Decode(&gotInternalBody); err != nil {
-				t.Fatalf("decode internal stream request body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotInternalBody))
 			_, _ = w.Write([]byte(`{
 				"probes":[
 					{

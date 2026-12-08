@@ -78,9 +78,7 @@ func TestCursorTerminatedOpenFailureSchedulesRetainedRecovery(t *testing.T) {
 					return &http.Response{StatusCode: code, Header: header, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 				})
 				client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				c.client = client
 				rotationPoll(t, c, target)
 				cur, row := c.cursors[key], c.pipeline.sourceObservations[key]
@@ -136,9 +134,7 @@ func TestCursorRetainedRecoveryRequiresTerminalRejectionAndSourceIdentity(t *tes
 				return &http.Response{StatusCode: scenario.code, Header: header, Body: io.NopCloser(strings.NewReader(string(raw))), Request: r}, nil
 			})
 			client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			c.client = client
 			rotationPoll(t, c, target)
 			cur, row := c.cursors[logTargetKey(target)], c.pipeline.sourceObservations[logTargetKey(target)]

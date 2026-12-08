@@ -60,9 +60,7 @@ func TestReplacementWorkerRequiresFreshRecoveryForDNSCandidate(t *testing.T) {
 	s, _, legacy, input := offlineRecoveryFixture(t)
 	at := time.Now().UTC()
 	node, _, err := s.store.GetEdgeNode(legacy.EdgeID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	nodes := []model.EdgeNode{node, {ID: "edge-b", EdgeGroupID: legacy.EdgeGroupID, PublicIPv4: "9.9.9.9"}}
 	replacement := legacy
 	replacement.WorkerEnrollment = testWorkerEnrollment(at.Add(-time.Hour))
@@ -93,9 +91,7 @@ func TestReplacementWorkerRequiresFreshRecoveryForDNSCandidate(t *testing.T) {
 			t.Fatal(err)
 		}
 		projection := platformIntentProjectionResponse{Policy: platformconfig.PolicySnapshot{Generation: "old", Scope: "global"}}
-		if err := s.projectDNSReadinessWithRecovery(t.Context(), &projection, nodes, at, &input); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.projectDNSReadinessWithRecovery(t.Context(), &projection, nodes, at, &input))
 		if len(projection.RuntimeSnapshot.DNSEdgeEndpoints) != tc.want {
 			t.Fatal("candidate membership did not require the exact fresh enrollment proof", edge, projection.RuntimeSnapshot.DNSEdgeEndpoints)
 		}

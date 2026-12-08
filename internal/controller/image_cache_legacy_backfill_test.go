@@ -32,17 +32,8 @@ func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Legacy Distributed Image Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Legacy Distributed Image Project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Legacy Distributed Image Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Legacy Distributed Image Project", "")
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	managedRef := "registry.push.example/fugue-apps/demo@" + digest
 	runtimeRef := "registry.pull.example/fugue-apps/demo@" + digest
@@ -55,9 +46,7 @@ func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t 
 		ImageRef:         "ghcr.io/example/demo@" + digest,
 		ResolvedImageRef: managedRef,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
 		NodeID:          "machine-1",
@@ -92,24 +81,16 @@ func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t 
 		registryPullBase: "registry.pull.example",
 		now:              func() time.Time { return now },
 	}
-	if err := svc.reconcileLegacyDistributedImageMetadata(context.Background()); err != nil {
-		t.Fatalf("backfill legacy image metadata: %v", err)
-	}
+	mustNoErr(t, svc.reconcileLegacyDistributedImageMetadata(context.Background()))
 	firstPassImages, err := stateStore.ListImages(model.ImageFilter{TenantID: tenant.ID, AppID: app.ID})
-	if err != nil {
-		t.Fatalf("list first-pass images: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(firstPassImages) != 1 {
 		t.Fatalf("unexpected first-pass images: %+v", firstPassImages)
 	}
-	if err := svc.reconcileLegacyDistributedImageMetadata(context.Background()); err != nil {
-		t.Fatalf("repeat legacy image metadata backfill: %v", err)
-	}
+	mustNoErr(t, svc.reconcileLegacyDistributedImageMetadata(context.Background()))
 
 	images, err := stateStore.ListImages(model.ImageFilter{TenantID: tenant.ID, AppID: app.ID})
-	if err != nil {
-		t.Fatalf("list images: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(images) != 1 || images[0].CanonicalDigest != digest || images[0].LifecycleState != model.ImageLifecycleAvailable {
 		t.Fatalf("unexpected backfilled images: %+v", images)
 	}
@@ -117,23 +98,17 @@ func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t 
 		t.Fatalf("complete metadata should not be rewritten: first=%s second=%s", firstPassImages[0].UpdatedAt, images[0].UpdatedAt)
 	}
 	aliases, err := stateStore.ListImageAliases(model.ImageAliasFilter{ImageID: images[0].ID, TenantID: tenant.ID})
-	if err != nil {
-		t.Fatalf("list aliases: %v", err)
-	}
+	mustNoErr(t, err)
 	if !legacyBackfillHasAlias(aliases, managedRef) || !legacyBackfillHasAlias(aliases, runtimeRef) {
 		t.Fatalf("expected managed and runtime aliases, got %+v", aliases)
 	}
 	pins, err := stateStore.ListImagePins(model.ImagePinFilter{ImageID: images[0].ID, TenantID: tenant.ID, AppID: app.ID})
-	if err != nil {
-		t.Fatalf("list pins: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pins) != 1 || pins[0].Reason != model.ImagePinReasonCurrentDeploy {
 		t.Fatalf("unexpected current image pins: %+v", pins)
 	}
 	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: images[0].ID, TenantID: tenant.ID})
-	if err != nil {
-		t.Fatalf("list replicas: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(replicas) != 1 || replicas[0].ClusterNodeName != "worker-1" || replicas[0].Status != model.ImageReplicaStatusPresent {
 		t.Fatalf("unexpected backfilled replicas: %+v", replicas)
 	}
@@ -143,9 +118,7 @@ func TestReconcileLegacyDistributedImageMetadataBackfillsCurrentPhysicalImage(t 
 		Digest:   digest,
 		Status:   model.ImageLocationStatusPresent,
 	})
-	if err != nil {
-		t.Fatalf("list image locations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(locations) != 1 || locations[0].ClusterNodeName != "worker-1" || locations[0].LastSeenAt == nil || !locations[0].LastSeenAt.Equal(now) {
 		t.Fatalf("unexpected backfilled image locations: %+v", locations)
 	}
@@ -155,17 +128,8 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Lost Distributed Image Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Lost Distributed Image Project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Lost Distributed Image Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Lost Distributed Image Project", "")
 	digest := "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	managedRef := "registry.push.example/fugue-apps/repair:git-current"
 	runtimeRef := "registry.pull.example/fugue-apps/repair:git-current"
@@ -178,9 +142,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 		ImageRef:         "ghcr.io/example/repair:git-current",
 		ResolvedImageRef: managedRef,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:                 tenant.ID,
 		AppID:                    app.ID,
@@ -191,9 +153,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 		RequiredReplicaCount:     2,
 		MinAvailableReplicaCount: 1,
 	})
-	if err != nil {
-		t.Fatalf("create lost image: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.UpsertImageAlias(model.ImageAlias{
 		ImageID:  image.ID,
 		TenantID: tenant.ID,
@@ -218,9 +178,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 		LeaseExpiresAt:  &expiredAt,
 		LastError:       "verification expired",
 	})
-	if err != nil {
-		t.Fatalf("create stale replica: %v", err)
-	}
+	mustNoErr(t, err)
 
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
@@ -258,14 +216,10 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 		registryPullBase: "registry.pull.example",
 		now:              func() time.Time { return now },
 	}
-	if err := svc.reconcileLegacyDistributedImageMetadata(context.Background()); err != nil {
-		t.Fatalf("repair distributed image metadata: %v", err)
-	}
+	mustNoErr(t, svc.reconcileLegacyDistributedImageMetadata(context.Background()))
 
 	images, err := stateStore.ListImages(model.ImageFilter{TenantID: tenant.ID, AppID: app.ID})
-	if err != nil {
-		t.Fatalf("list images: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(images) != 1 || images[0].ID != image.ID {
 		t.Fatalf("repair must update the existing image without duplicating it: %+v", images)
 	}
@@ -274,9 +228,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 	}
 
 	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: tenant.ID})
-	if err != nil {
-		t.Fatalf("list replicas: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(replicas) != 1 || replicas[0].ID != staleReplica.ID || replicas[0].Status != model.ImageReplicaStatusPresent {
 		t.Fatalf("repair must refresh the existing physical replica: %+v", replicas)
 	}
@@ -287,9 +239,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 	}
 
 	aliases, err := stateStore.ListImageAliases(model.ImageAliasFilter{ImageID: image.ID, TenantID: tenant.ID})
-	if err != nil {
-		t.Fatalf("list aliases: %v", err)
-	}
+	mustNoErr(t, err)
 	if !legacyBackfillHasAlias(aliases, managedRef) || !legacyBackfillHasAlias(aliases, runtimeRef) {
 		t.Fatalf("repair must restore current managed and runtime aliases: %+v", aliases)
 	}
@@ -299,9 +249,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 		AppID:    app.ID,
 		Reason:   model.ImagePinReasonCurrentDeploy,
 	})
-	if err != nil {
-		t.Fatalf("list current deploy pins: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pins) != 1 || pins[0].MinReplicas != 1 {
 		t.Fatalf("repair must restore the current-deploy pin: %+v", pins)
 	}
@@ -311,9 +259,7 @@ func TestReconcileLegacyDistributedImageMetadataRepairsLostImageFromFreshPhysica
 		Digest:   digest,
 		Status:   model.ImageLocationStatusPresent,
 	})
-	if err != nil {
-		t.Fatalf("list repaired image locations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(locations) != 1 || locations[0].ClusterNodeName != "worker-1" ||
 		locations[0].LastSeenAt == nil || !locations[0].LastSeenAt.Equal(now) {
 		t.Fatalf("repair must materialize fresh digest-bound location evidence: %+v", locations)

@@ -49,13 +49,9 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 	parent, candidate := compiled.ReleaseArtifact, oldCandidate
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "dns-lkg", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, SchemaVersion: parent.SchemaVersion, Generation: parent.Generation, GenerationSequence: parent.GenerationSequence, ContentHash: parent.ContentHash, ArtifactProvenance: parent.Provenance, VerifiedByReleaseID: release.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	consumerID, _ := platformcontrol.PlatformConsumerID(model.PlatformConsumerComponentDNSServer, "dns-a", "cell-dns")
 	independent := scenario == "independent renewal"
 	delayed := scenario == "delayed candidate" || scenario == "raced source before candidate" || independent
@@ -163,9 +159,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 	dir := t.TempDir()
 	s := NewService(config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: assignment.ScopeKey, Zone: "example.test", CachePath: filepath.Join(dir, "dns"), BundleSigningKey: keys.PrimaryKey, BundleSigningKeyID: keys.PrimaryKeyID}, nil)
 	s.PlatformTokenFile = filepath.Join(dir, "token")
-	if err := os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600))
 	probe := func(_ context.Context, host, path, address, state string, _ time.Duration) (routeprobe.Proof, error) {
 		if pending && scenario == "negative proof" {
 			return routeprobe.Proof{}, errors.New("authenticated negative proof")
@@ -192,9 +186,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 		}
 		return routeprobe.Proof{}, errors.New("unexpected probe")
 	}
-	if err := s.syncPlatformDNSServingOnce(context.Background(), probe, probeDNSServingSnapshot); err != nil {
-		t.Fatal("baseline", err)
-	}
+	mustNoErr(t, s.syncPlatformDNSServingOnce(context.Background(), probe, probeDNSServingSnapshot))
 	old := s.platformServing.Load()
 	question := new(dns.Msg)
 	question.SetQuestion("app.example.test.", dns.TypeA)
@@ -202,9 +194,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 		t.Fatal("baseline not serving", a)
 	}
 	checkpointBefore, err := os.ReadFile(s.Config.CachePath + ".platform-serving.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if scenario == "selected renewal" || scenario == "selected renewal race" {
 		selectedRenewal.Store(true)
 		worker := s.newDNSRenewalWorker()
@@ -254,9 +244,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 	snapshot.ObservedAt = time.Now().UTC()
 	snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
 	plans, err = dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	pending = true
 	if fallbackRace {
 		if err := s.syncPlatformDNSServing(context.Background(), probe, probeDNSServingSnapshot); err == nil {
@@ -272,9 +260,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 			agingFacts[i].Proof.ValidUntil = expires
 		}
 		old, err = buildDNSServingState(old.record, old.payload, old.routeID, "dns-a", "cell-dns", agingFacts, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		s.platformServing.Store(old)
 		if answer := old.answer(question, "", time.Now()); answer.Rcode != dns.RcodeSuccess {
 			t.Fatal("aging baseline is not serving", answer)
@@ -289,9 +275,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 		if independent {
 			loaded := s.platformServing.Load()
 			saved, err := os.ReadFile(s.Config.CachePath + ".platform-serving.json")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			worker := s.newDNSRenewalWorker()
 			if worker == nil {
 				t.Fatal("independent renewer missing")
@@ -300,9 +284,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 			renewalObserving.Store(true)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
-			if err := s.observeDNSRenewal(ctx, worker, probe); err != nil {
-				t.Fatal("candidate lock blocked independent renewal", err)
-			}
+			mustNoErr(t, s.observeDNSRenewal(ctx, worker, probe))
 			if s.platformServing.Load() != loaded || s.currentDNSServingState() == loaded {
 				t.Fatal("renewal installed a configuration or failed to expose new facts")
 			}
@@ -330,9 +312,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 			negative := func(context.Context, string, string, string, string, time.Duration) (routeprobe.Proof, error) {
 				return routeprobe.Proof{}, errors.New("authenticated endpoint failure")
 			}
-			if err := s.observeDNSRenewal(context.Background(), worker, negative); err != nil {
-				t.Fatal("negative observation not processed", err)
-			}
+			mustNoErr(t, s.observeDNSRenewal(context.Background(), worker, negative))
 			if a := dnsQuery(t, s, "app.example.test", dns.TypeA); a.Rcode != dns.RcodeServerFailure {
 				t.Fatal("independent renewal masked real endpoint failure", a)
 			}
@@ -394,9 +374,7 @@ func testPendingDNSSuccessorRetainedSource(t *testing.T, scenario string) {
 	}
 	checkpointAfter, _ := os.ReadFile(s.Config.CachePath + ".platform-serving.json")
 	var refreshedCheckpoint dnsServingCheckpoint
-	if err := json.Unmarshal(checkpointAfter, &refreshedCheckpoint); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(checkpointAfter, &refreshedCheckpoint))
 	if _, err := s.decodeDNSCheckpoint(checkpointAfter); err != nil {
 		t.Fatal("retained source checkpoint was not re-signed", err)
 	}

@@ -25,16 +25,12 @@ func TestGitHubBuilderChecksOutPinnedTreeAfterBranchAdvances(t *testing.T) {
 	git := func(args ...string) string {
 		t.Helper()
 		out, err := exec.Command("git", args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+		mustNoErr(t, err)
 		return strings.TrimSpace(string(out))
 	}
 	write := func(dir, content string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "input.txt"), []byte(content), 0644); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filepath.Join(dir, "input.txt"), []byte(content), 0644))
 		git("-C", dir, "add", "input.txt")
 	}
 	checkFile := func(path, want string) {

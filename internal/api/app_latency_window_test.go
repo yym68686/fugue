@@ -11,55 +11,34 @@ import (
 func TestAppContinuityKeepsExplicitLatencyHistoryInQueuedIntent(t *testing.T) {
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("Latency History")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "Latency History")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtime, _, err := s.CreateRuntime(tenant.ID, "worker", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "example/service:stable", RuntimeID: runtime.ID, Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, "bootstrap-fixture"), nil, ServerConfig{})
 	for _, seconds := range []int{1800, 300, 3601} {
 		request := map[string]any{"zero_downtime": map[string]any{"enabled": true, "mode": "safe", "strategy": "stable_candidate", "gate": map[string]any{"window_seconds": 600, "latency_comparison_window_seconds": seconds, "latency_cohort_model": true, "min_candidate_requests": 20, "max_5xx_rate": .01}}}
 		rec := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/continuity", "bootstrap-fixture", request)
 		if seconds != 1800 {
-			if rec.Code != http.StatusBadRequest {
-				t.Fatalf("invalid window accepted: %d %s", rec.Code, rec.Body.String())
-			}
+			mustStatus(t, rec, http.StatusBadRequest)
 			continue
 		}
-		if rec.Code != http.StatusAccepted {
-			t.Fatalf("valid policy rejected: %d %s", rec.Code, rec.Body.String())
-		}
+		mustStatus(t, rec, http.StatusAccepted)
 		var response struct {
 			Operation    model.Operation              `json:"operation"`
 			ZeroDowntime *model.AppZeroDowntimePolicy `json:"zero_downtime"`
 		}
 		mustDecodeJSON(t, rec, &response)
 		op, err := s.GetOperation(response.Operation.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		gate := op.DesiredSpec.Continuity.ZeroDowntime.Gate
 		if !gate.LatencyCohortModel || !response.ZeroDowntime.Gate.LatencyCohortModel || gate.LatencyComparisonWindowSeconds != 1800 || gate.WindowSeconds != 600 || gate.MinCandidateRequests != 20 || gate.Max5xxRate != .01 || response.ZeroDowntime.Gate.LatencyComparisonWindowSeconds != 1800 {
 			t.Fatalf("policy lost or gates changed: %+v", gate)
 		}
 		current, err := s.GetApp(app.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if current.Spec.Continuity != nil || current.Spec.Image != app.Spec.Image {
 			t.Fatal("queueing intent rewrote serving app")
 		}

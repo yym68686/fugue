@@ -32,9 +32,7 @@ func TestPhysicalQueryCompilesImmutableOrderWithoutReadiness(t *testing.T) {
 	request := physicalQueryFixture()
 	before, _ := json.Marshal(request)
 	compiled, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	views := compiledQueryViews(t, compiled)
 	record := views[0].Records[0]
 	if record.AnswerPolicy.PhysicalSelection.PrimaryEdgeID != "edge-b" || len(record.ScopedCandidates) != 0 || record.AnswerPolicy.SelectedEdgeGroupID != "" {

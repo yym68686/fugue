@@ -33,9 +33,7 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 		DetectedStack:    "python",
 	}
 	app, err := s.UpdateAppOriginSource(app.ID, uploadSource)
-	if err != nil {
-		t.Fatalf("update app source: %v", err)
-	}
+	mustNoErr(t, err)
 	tracking, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
 		TenantID:           tenant.ID,
 		AppID:              app.ID,
@@ -43,9 +41,7 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 		Enabled:            true,
 		LastDeployedDigest: "sha256:abc123",
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store: s,
@@ -61,14 +57,10 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 		},
 	}
 
-	if err := svc.imageTrackingPoller().Sync(context.Background()); err != nil {
-		t.Fatalf("sync tracked images: %v", err)
-	}
+	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	queued, found, err := s.ClaimNextPendingGitHubSyncImportOperation()
-	if err != nil {
-		t.Fatalf("claim background import: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected image tracking import to be queued")
 	}
@@ -80,9 +72,7 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 	}
 
 	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("get tracking: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.LastQueuedDigest != "sha256:abc123" {
 		t.Fatalf("expected digest to be queued, got %q", updated.LastQueuedDigest)
 	}
@@ -94,9 +84,7 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 		t.Fatalf("expected queued decision to include operation id, got %+v", check)
 	}
 	attempts, err := s.ListReleaseAttempts(model.ReleaseAttemptFilter{TenantID: tenant.ID, AppID: app.ID})
-	if err != nil {
-		t.Fatalf("list release attempts: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(attempts) != 1 {
 		t.Fatalf("expected one release attempt, got %+v", attempts)
 	}
@@ -104,9 +92,7 @@ func TestSyncTrackedAppImagesQueuesWhenHistoryMatchesButCurrentSourceDiffers(t *
 		t.Fatalf("unexpected release attempt: %+v", attempts[0])
 	}
 	steps, err := s.ListReleaseSteps(tenant.ID, false, attempts[0].ID)
-	if err != nil {
-		t.Fatalf("list release steps: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{model.ReleaseStepTypeTriggerReceived, model.ReleaseStepTypeImageTrackingCheck, model.ReleaseStepTypeImageImport} {
 		if !releaseStepHasType(steps, want) {
 			t.Fatalf("expected release step %s, got %+v", want, steps)
@@ -134,9 +120,7 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	}, trackedSource)
-	if err != nil {
-		t.Fatalf("create tracked app: %v", err)
-	}
+	mustNoErr(t, err)
 	tracking, err := s.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
 		TenantID:         tenant.ID,
 		AppID:            app.ID,
@@ -144,9 +128,7 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 		Enabled:          true,
 		LastQueuedDigest: fullDigest,
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store: s,
@@ -162,9 +144,7 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 		},
 	}
 
-	if err := svc.imageTrackingPoller().Sync(context.Background()); err != nil {
-		t.Fatalf("sync tracked images: %v", err)
-	}
+	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 	if queued, found, err := s.ClaimNextPendingGitHubSyncImportOperation(); err != nil {
 		t.Fatalf("claim background import: %v", err)
 	} else if found {
@@ -172,9 +152,7 @@ func TestSyncTrackedAppImagesNoopsWhenFugueMirrorTagMatchesDigest(t *testing.T) 
 	}
 
 	updated, err := s.ImageTracking().GetAppImageTracking(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("get tracking: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.LastSeenDigest != fullDigest {
 		t.Fatalf("expected digest check to be recorded, got %q", updated.LastSeenDigest)
 	}
@@ -208,14 +186,10 @@ func TestSyncTrackedAppImagesRecordsActiveOperationSkip(t *testing.T) {
 		RequestedByID:   "test",
 		DesiredSpec:     &desiredSpec,
 	})
-	if err != nil {
-		t.Fatalf("create active op: %v", err)
-	}
+	mustNoErr(t, err)
 	svc := newImageTrackingSyncTestService(s, "sha256:new")
 
-	if err := svc.imageTrackingPoller().Sync(context.Background()); err != nil {
-		t.Fatalf("sync tracked images: %v", err)
-	}
+	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
 	if check.Decision != model.AppImageTrackingDecisionActiveOperation {
@@ -243,9 +217,7 @@ func TestSyncTrackedAppImagesRecordsResolverError(t *testing.T) {
 		return "", errors.New("registry timeout")
 	}
 
-	if err := svc.imageTrackingPoller().Sync(context.Background()); err != nil {
-		t.Fatalf("sync tracked images: %v", err)
-	}
+	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
 	if check.Decision != model.AppImageTrackingDecisionResolverError {
@@ -268,9 +240,7 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 		Type:        model.OperationTypeDeploy,
 		DesiredSpec: &scaledSpec,
 	})
-	if err != nil {
-		t.Fatalf("create scale operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := s.ClaimNextPendingOperation(); err != nil {
 		t.Fatalf("claim scale operation: %v", err)
 	} else if !found {
@@ -280,9 +250,7 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 		t.Fatalf("complete scale operation: %v", err)
 	}
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get scaled app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.Replicas != 0 {
 		t.Fatalf("expected replicas=0 after scale, got %d", app.Spec.Replicas)
 	}
@@ -296,9 +264,7 @@ func TestSyncTrackedAppImagesRecordsReplicasZeroSkip(t *testing.T) {
 	}
 	svc := newImageTrackingSyncTestService(s, "sha256:new")
 
-	if err := svc.imageTrackingPoller().Sync(context.Background()); err != nil {
-		t.Fatalf("sync tracked images: %v", err)
-	}
+	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
 	if check.Decision != model.AppImageTrackingDecisionReplicasZero {
@@ -326,9 +292,7 @@ func TestSyncTrackedAppImagesRecordsRetrySuppressed(t *testing.T) {
 		return lastTriggered.Add(time.Minute)
 	}
 
-	if err := svc.imageTrackingPoller().Sync(context.Background()); err != nil {
-		t.Fatalf("sync tracked images: %v", err)
-	}
+	mustNoErr(t, svc.imageTrackingPoller().Sync(context.Background()))
 
 	check := latestImageTrackingCheckForTest(t, s, tenant.ID, app.ID)
 	if check.Decision != model.AppImageTrackingDecisionRetrySuppressed {
@@ -346,9 +310,7 @@ func TestRecordAppImageTrackingDecisionAcceptsKnownDecisionValues(t *testing.T) 
 		ImageRef: "ghcr.io/acme/api:main",
 		Enabled:  true,
 	})
-	if err != nil {
-		t.Fatalf("upsert tracking: %v", err)
-	}
+	mustNoErr(t, err)
 	svc := newImageTrackingSyncTestService(s, "sha256:new")
 	decisions := []string{
 		model.AppImageTrackingDecisionQueued,
@@ -374,9 +336,7 @@ func TestRecordAppImageTrackingDecisionAcceptsKnownDecisionValues(t *testing.T) 
 		AppID:    app.ID,
 		Limit:    len(decisions),
 	})
-	if err != nil {
-		t.Fatalf("list checks: %v", err)
-	}
+	mustNoErr(t, err)
 	seen := map[string]bool{}
 	for _, check := range checks {
 		seen[check.Decision] = true
@@ -392,26 +352,15 @@ func newImageTrackingSyncTestStore(t *testing.T) (*store.Store, model.Tenant, mo
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "api", "api project")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Acme")
+	project := mustCreateProject(t, s, tenant.ID, "api", "api project")
 	app, err := s.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{
 		Image:     "registry.fugue.local/acme/api:upload-abc123",
 		Ports:     []int{8000},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:   500,
 		MemoryMebibytes: 1024,
@@ -444,9 +393,7 @@ func latestImageTrackingCheckForTest(t *testing.T, s *store.Store, tenantID, app
 		AppID:    appID,
 		Limit:    1,
 	})
-	if err != nil {
-		t.Fatalf("list image tracking checks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(checks) == 0 {
 		t.Fatal("expected image tracking check")
 	}

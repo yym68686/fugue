@@ -97,9 +97,7 @@ func TestLocalInputReadbackPostgresBarrierCancellationAndLegacyRefusal(t *testin
 		t.Fatal("old chunks became an independent-hot proof", report, err)
 	}
 	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer conn.Close()
 	if _, err = conn.ExecContext(t.Context(), `SELECT pg_advisory_lock($1)`, compilerInputArchiveReadLeaseLockID); err != nil {
 		t.Fatal(err)

@@ -29,9 +29,7 @@ func testCellDNSRuntimeFactsKeepEachRouteAuthority(t *testing.T, transition bool
 	}
 	c := celldns.Compile(t, request)
 	payload, err := decodePlatformDNSArtifact(c.DNSArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	source := dnsFactSource{parent: c.ReleaseArtifact, payload: payload, group: "cell-dns", claims: platformcontrol.PlatformComponentIdentityClaims{NodeID: "dns-a"}, cellBindings: map[string]*model.TrafficReleaseBinding{}}
 	planDigest, _ := platformconfig.Digest(payload.ReadinessPlan)
@@ -39,17 +37,13 @@ func testCellDNSRuntimeFactsKeepEachRouteAuthority(t *testing.T, transition bool
 	for _, p := range payload.CellRoutePublications {
 		d, _ := platformconfig.Digest(p.Reference)
 		b, err := platformconfig.CellRoutePublicationBinding(p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		source.cellBindings[d] = b
 	}
 	if transition {
 		p := payload.PreviousTrafficPublication
 		binding, err := platformconfig.PreviousTrafficPublicationBinding(*p, "edge-group-a")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		digest, _ := platformconfig.Digest(p.Reference)
 		source.cellBindings[digest] = binding
 	}

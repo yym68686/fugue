@@ -34,9 +34,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 			ID: "edge-node-api-trusted", EdgeGroupID: "edge-group-api-trusted", Country: "US",
 		}}},
 	})
-	if err != nil {
-		t.Fatalf("build expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := storeState.CreatePlatformExpectedConsumerSet(set); err != nil {
 		t.Fatalf("persist expected consumer set: %v", err)
 	}
@@ -47,13 +45,9 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 		ScopeKey:      "global",
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
 	}, now.Add(-time.Second), 5*time.Minute)
-	if err != nil {
-		t.Fatalf("issue platform component identity: %v", err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(keyring, token, now)
-	if err != nil {
-		t.Fatalf("parse platform component identity: %v", err)
-	}
+	mustNoErr(t, err)
 
 	boundHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now, 12, 42, 8, "nonce-value-api-0001")
 	heartbeat := boundHeartbeat
@@ -63,10 +57,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 	heartbeat.ScopeKey = ""
 	heartbeat.ReleaseSetID = ""
 	heartbeat.DesiredGeneration = ""
-	accepted := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat)
-	if accepted.Code != http.StatusOK {
-		t.Fatalf("expected trusted heartbeat status %d, got %d body=%s", http.StatusOK, accepted.Code, accepted.Body.String())
-	}
+	accepted := mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusOK)
 	var acceptedResponse model.PlatformConsumerHeartbeatResponse
 	mustDecodeJSON(t, accepted, &acceptedResponse)
 	if !acceptedResponse.Consumer.IdentityVerified ||
@@ -79,9 +70,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 		t.Fatalf("trusted heartbeat was not server-bound: %+v", acceptedResponse.Consumer)
 	}
 	auditEvents, err := storeState.ListAuditEvents("", true, 100)
-	if err != nil {
-		t.Fatalf("list trusted heartbeat audit: %v", err)
-	}
+	mustNoErr(t, err)
 	chainID := "platform-consumer-heartbeat:" + acceptedResponse.Consumer.ID
 	var heartbeatAudit []model.AuditEvent
 	for _, event := range auditEvents {
@@ -93,18 +82,11 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 		heartbeatAudit[0].Metadata["evidence_hash"] != acceptedResponse.Consumer.EvidenceHash {
 		t.Fatalf("trusted endpoint did not atomically persist heartbeat audit: %+v", heartbeatAudit)
 	}
-	if err := platformsafety.VerifyTamperEvidentAuditChain(heartbeatAudit, chainID, server.heartbeatAuditKeyring); err != nil {
-		t.Fatalf("verify trusted endpoint heartbeat audit: %v", err)
-	}
+	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(heartbeatAudit, chainID, server.heartbeatAuditKeyring))
 
-	replayed := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat)
-	if replayed.Code != http.StatusConflict {
-		t.Fatalf("replayed heartbeat must be rejected with %d, got %d body=%s", http.StatusConflict, replayed.Code, replayed.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusConflict)
 	auditEvents, err = storeState.ListAuditEvents("", true, 100)
-	if err != nil {
-		t.Fatalf("list heartbeat audit after replay: %v", err)
-	}
+	mustNoErr(t, err)
 	heartbeatAudit = heartbeatAudit[:0]
 	for _, event := range auditEvents {
 		if event.ChainID == chainID {
@@ -156,17 +138,11 @@ func TestTrustedPlatformConsumerHeartbeatEndpointBindsIdentityAndRejectsReplay(t
 				t.Fatalf("compute valid evidence hash for %s impersonation: %v", test.name, hashErr)
 			}
 			impersonated.EvidenceHash = evidenceHash
-			response := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, impersonated)
-			if response.Code != http.StatusForbidden {
-				t.Fatalf("cross-%s impersonation with a valid evidence hash must be rejected with %d, got %d body=%s", test.name, http.StatusForbidden, response.Code, response.Body.String())
-			}
+			mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, impersonated, http.StatusForbidden)
 		})
 	}
 
-	tenantResponse := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", tenantKey, heartbeat)
-	if tenantResponse.Code != http.StatusUnauthorized {
-		t.Fatalf("tenant API key must be rejected with %d, got %d body=%s", http.StatusUnauthorized, tenantResponse.Code, tenantResponse.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", tenantKey, heartbeat, http.StatusUnauthorized)
 }
 
 func TestTrustedPlatformConsumerHeartbeatEndpointRejectsFutureAndGenerationRollback(t *testing.T) {
@@ -192,9 +168,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointRejectsFutureAndGenerationRollb
 			ID: "edge-node-api-monotonic", EdgeGroupID: "edge-group-api-monotonic", Country: "US",
 		}}},
 	})
-	if err != nil {
-		t.Fatalf("build expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := storeState.CreatePlatformExpectedConsumerSet(set); err != nil {
 		t.Fatalf("persist expected consumer set: %v", err)
 	}
@@ -205,31 +179,18 @@ func TestTrustedPlatformConsumerHeartbeatEndpointRejectsFutureAndGenerationRollb
 		ScopeKey:      "global",
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
 	}, now.Add(-time.Second), 5*time.Minute)
-	if err != nil {
-		t.Fatalf("issue platform component identity: %v", err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(keyring, token, now)
-	if err != nil {
-		t.Fatalf("parse platform component identity: %v", err)
-	}
+	mustNoErr(t, err)
 
 	acceptedHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now, 20, 42, 8, "nonce-value-api-1001")
-	accepted := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, acceptedHeartbeat)
-	if accepted.Code != http.StatusOK {
-		t.Fatalf("seed heartbeat failed: status=%d body=%s", accepted.Code, accepted.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, acceptedHeartbeat, http.StatusOK)
 
 	rollbackHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now.Add(time.Second), 21, 41, 8, "nonce-value-api-1002")
-	rollbackResponse := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, rollbackHeartbeat)
-	if rollbackResponse.Code != http.StatusConflict {
-		t.Fatalf("generation rollback must be rejected with %d, got %d body=%s", http.StatusConflict, rollbackResponse.Code, rollbackResponse.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, rollbackHeartbeat, http.StatusConflict)
 
 	futureHeartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now.Add(2*time.Minute), 22, 43, 8, "nonce-value-api-1003")
-	futureResponse := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, futureHeartbeat)
-	if futureResponse.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("future heartbeat must be rejected with %d, got %d body=%s", http.StatusUnprocessableEntity, futureResponse.Code, futureResponse.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, futureHeartbeat, http.StatusUnprocessableEntity)
 }
 
 func TestTrustedPlatformConsumerHeartbeatEndpointFailsClosedWithoutAuditKey(t *testing.T) {
@@ -255,9 +216,7 @@ func TestTrustedPlatformConsumerHeartbeatEndpointFailsClosedWithoutAuditKey(t *t
 			ID: "edge-audit-required", EdgeGroupID: "edge-group-audit-required", Country: "US",
 		}}},
 	})
-	if err != nil {
-		t.Fatalf("build expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := storeState.CreatePlatformExpectedConsumerSet(set); err != nil {
 		t.Fatalf("persist expected consumer set: %v", err)
 	}
@@ -268,22 +227,13 @@ func TestTrustedPlatformConsumerHeartbeatEndpointFailsClosedWithoutAuditKey(t *t
 		ScopeKey:      "global",
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
 	}, now.Add(-time.Second), 5*time.Minute)
-	if err != nil {
-		t.Fatalf("issue component identity: %v", err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(keyring, token, now)
-	if err != nil {
-		t.Fatalf("parse component identity: %v", err)
-	}
+	mustNoErr(t, err)
 	heartbeat := trustedPlatformHeartbeatRequest(t, claims, set, now, 1, 1, 1, "nonce-audit-required")
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat)
-	if response.Code != http.StatusInternalServerError {
-		t.Fatalf("missing audit key must fail closed with %d, got %d body=%s", http.StatusInternalServerError, response.Code, response.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/trusted-heartbeat", token, heartbeat, http.StatusInternalServerError)
 	consumers, err := storeState.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	if err != nil {
-		t.Fatalf("list consumers after audit failure: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(consumers) != 0 {
 		t.Fatalf("audit failure must roll back trusted heartbeat: %+v", consumers)
 	}
@@ -323,12 +273,8 @@ func trustedPlatformHeartbeatRequest(
 		ApplyStatus:        model.PlatformConsumerApplyStatusApplied,
 		ProbeStatus:        model.PlatformConsumerProbeStatusPassed,
 	})
-	if err != nil {
-		t.Fatalf("bind trusted heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-	if err != nil {
-		t.Fatalf("hash trusted heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	return heartbeat
 }

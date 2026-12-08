@@ -43,21 +43,15 @@ VALUES
 	// Explain the actual production query without disabling sequential scans:
 	// both filtering and ordering must be satisfied by the bounded lookup.
 	rows, err := db.QueryContext(ctx, "EXPLAIN (COSTS OFF) "+pgLatestPlatformReleaseMessageSQL, "release-target")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer rows.Close()
 	var lines []string
 	for rows.Next() {
 		var line string
-		if err := rows.Scan(&line); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, rows.Scan(&line))
 		lines = append(lines, line)
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, rows.Err())
 	plan := strings.Join(lines, "\n")
 	if !strings.Contains(plan, "idx_fugue_platform_messages_release_created_id") || strings.Contains(plan, "Sort") || strings.Contains(plan, "Seq Scan") {
 		t.Fatalf("latest message lookup must use the release/time/ID index without scanning or sorting history:\n%s", plan)

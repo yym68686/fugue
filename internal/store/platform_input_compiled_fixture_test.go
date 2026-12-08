@@ -16,9 +16,7 @@ func prepareCompilerInputTestSchema(t *testing.T, s *Store) {
 		return
 	}
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateBoundedContent, schemamigrate.MigrateCompilerInputArchive, schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
-		if err := migrate(t.Context(), s.databaseURL); err != nil {
-			t.Fatal("install production compiler input representation schema", err)
-		}
+		mustNoErr(t, migrate(t.Context(), s.databaseURL))
 	}
 	// The disposable test administrator installs the same fixed guard as CI.
 	if _, err := s.db.Exec(schemamigrate.CompilerInputZeroTempSQL); err != nil {
@@ -59,9 +57,7 @@ func prepareCompiledInputPin(t *testing.T, s *Store, compiled platformconfig.Com
 		settings.Separated.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
 	})
 	digest := compiled.Lineage.InputSnapshotDigest
-	if err := s.EnsurePlatformCompilerInput(compiled.InputSnapshot, digest); err != nil {
-		t.Fatal("persist normalized compiler input", err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(compiled.InputSnapshot, digest))
 	if pin, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{
 		Key: "fixture/compiled/" + digest[7:], Digest: digest, MaxRawBytes: 8 << 20, Apply: true,
 	}); err != nil || !pin.Verified {

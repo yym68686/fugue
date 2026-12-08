@@ -68,9 +68,7 @@ func TestManagedRolloutHandsOffOnlyAccountedSurge(t *testing.T) {
 				}
 				raw, _ := json.Marshal(p)
 				var entry map[string]any
-				if err := json.Unmarshal(raw, &entry); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &entry))
 				entry["metadata"].(map[string]any)["uid"] = p.ObservedUID
 				inventory = append(inventory, entry)
 			}
@@ -112,9 +110,7 @@ func TestManagedRolloutHandsOffOnlyAccountedSurge(t *testing.T) {
 			svc := &Service{}
 			scheduling := runtime.SchedulingConstraints{}
 			first, err := svc.lockManagedRolloutCapacityDomainContext(t.Context(), scheduling, "first")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer first()
 			releases := 0
 			handoff := rolloutCapacityHandoff{release: func(reason string) {
@@ -139,9 +135,7 @@ func TestManagedRolloutHandsOffOnlyAccountedSurge(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer unlock()
 			message, err := zeroDowntimeRolloutCapacityBlockMessage(context.Background(), client, dep, 1)
 			if err != nil || (strings.Contains(message, "no eligible node has capacity") != (scenario == "drain consumes capacity")) {

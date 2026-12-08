@@ -38,16 +38,12 @@ func TestEncodePersistentGroupStateWithDigestMatchesStandardMarshal(t *testing.T
 
 	gotState := state
 	gotBytes, err := encodePersistentGroupStateWithDigest(&gotState)
-	if err != nil {
-		t.Fatalf("encodePersistentGroupStateWithDigest: %v", err)
-	}
+	mustNoErr(t, err)
 
 	wantState := state
 	wantState.Digest = persistentGroupStateDigest(wantState)
 	wantBytes, err := json.Marshal(wantState)
-	if err != nil {
-		t.Fatalf("json.Marshal: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotState.Digest != wantState.Digest {
 		t.Fatalf("digest mismatch: got %q want %q", gotState.Digest, wantState.Digest)

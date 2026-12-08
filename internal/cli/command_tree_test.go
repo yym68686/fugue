@@ -23,9 +23,7 @@ func TestRootHelpListsSemanticCommands(t *testing.T) {
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams([]string{"--help"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run help: %v", err)
-	}
+	mustNoErr(t, runWithStreams([]string{"--help"}, &stdout, &stderr))
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -136,13 +134,9 @@ func TestSourceUploadChunkTimeoutFlag(t *testing.T) {
 
 	c := newCLI(io.Discard, io.Discard)
 	cmd := c.newRootCommand()
-	if err := cmd.ParseFlags([]string{"--base-url", "https://api.example.com", "--token", "token", "--source-upload-chunk-timeout", "8m"}); err != nil {
-		t.Fatalf("parse timeout flag: %v", err)
-	}
+	mustNoErr(t, cmd.ParseFlags([]string{"--base-url", "https://api.example.com", "--token", "token", "--source-upload-chunk-timeout", "8m"}))
 	client, err := c.newClient()
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 	if client.sourceUploadChunkTimeout != 8*time.Minute {
 		t.Fatalf("expected 8m chunk timeout, got %s", client.sourceUploadChunkTimeout)
 	}
@@ -254,9 +248,7 @@ func TestInvestigationHelpDocsDescribeNewWorkflows(t *testing.T) {
 
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
-			if err := runWithStreams(tc.args, &stdout, &stderr); err != nil {
-				t.Fatalf("run help %v: %v", tc.args, err)
-			}
+			mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
 
 			out := stdout.String()
 			for _, want := range tc.want {
@@ -320,9 +312,7 @@ func TestProjectMoveHelpDocsDescribeNewWorkflows(t *testing.T) {
 
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
-			if err := runWithStreams(tc.args, &stdout, &stderr); err != nil {
-				t.Fatalf("run help %v: %v", tc.args, err)
-			}
+			mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
 			out := stdout.String()
 			for _, want := range tc.want {
 				if !strings.Contains(out, want) {
@@ -386,9 +376,7 @@ func TestRunTenantListShowsVisibleTenants(t *testing.T) {
 		"--token", "token",
 		"tenant", "ls",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run tenant ls: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"TENANT", "SLUG", "Acme", "acme", "Beta", "beta"} {
@@ -402,17 +390,11 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 	t.Parallel()
 
 	configPath := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(configPath, []byte("port: 8080\n"), 0o644); err != nil {
-		t.Fatalf("write config file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(configPath, []byte("port: 8080\n"), 0o644))
 	secretPath := filepath.Join(t.TempDir(), "app.env")
-	if err := os.WriteFile(secretPath, []byte("TOKEN=secret\n"), 0o600); err != nil {
-		t.Fatalf("write secret file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(secretPath, []byte("TOKEN=secret\n"), 0o600))
 	settingsPath := filepath.Join(t.TempDir(), "settings.yaml")
-	if err := os.WriteFile(settingsPath, []byte("theme: prod\n"), 0o644); err != nil {
-		t.Fatalf("write settings file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(settingsPath, []byte("theme: prod\n"), 0o644))
 
 	var gotRequest importImageRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -420,9 +402,7 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
 			_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-image":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode image import request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","name":"demo"},"operation":{"id":"op_123"}}`))
 		default:
@@ -454,9 +434,7 @@ func TestRunDeployImageSupportsIntentFlags(t *testing.T) {
 		"--postgres-storage-size", "5Gi",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy image: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.NetworkMode != model.AppNetworkModeBackground {
 		t.Fatalf("expected background network mode, got %+v", gotRequest)
@@ -510,9 +488,7 @@ func TestRunAppCommandSetUsesStartupCommandPatch(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode app patch body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -530,9 +506,7 @@ func TestRunAppCommandSetUsesStartupCommandPatch(t *testing.T) {
 		"--command", "python app.py",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app command set: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody["startup_command"] != "python app.py" {
 		t.Fatalf("expected startup_command patch, got %+v", gotBody)
@@ -568,9 +542,7 @@ func TestRunAppCommandShowRedactsAppSecretsInJSON(t *testing.T) {
 		"app", "command", "show", "demo",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app command show: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	if strings.Contains(out, "raw-secret") {
@@ -597,9 +569,7 @@ func TestRunAdminEdgeRouteCheckSeparatesPublicationFromServingEvidence(t *testin
 			if format == "json" {
 				args = append(args, "-o", format)
 			}
-			if err := runWithStreams(args, &stdout, &stderr); err != nil {
-				t.Fatal(err, stderr.String())
-			}
+			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 			for _, want := range []string{"degraded", "platform-release", "app-release", "42"} {
 				if !strings.Contains(stdout.String(), want) {
 					t.Fatal("missing", want, stdout.String())
@@ -638,9 +608,7 @@ func TestRunAppRouteCheckUsesPathPrefix(t *testing.T) {
 		"app", "domain", "primary", "check", "demo", "api",
 		"--path-prefix", "/v1",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app route check: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"path_prefix=/v1", "public_url=https://api.example.com/v1"} {
@@ -659,9 +627,7 @@ func TestRunAppRouteSetUsesPathPrefix(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/route":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode route patch body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","route":{"hostname":"api.example.com","path_prefix":"/v1","public_url":"https://api.example.com/v1"},"spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"availability":{"input":"api","label":"api","hostname":"api.example.com","path_prefix":"/v1","base_domain":"example.com","public_url":"https://api.example.com/v1","valid":true,"available":true,"current":true},"already_current":false}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -677,9 +643,7 @@ func TestRunAppRouteSetUsesPathPrefix(t *testing.T) {
 		"app", "domain", "primary", "set", "demo", "api",
 		"--path-prefix", "/v1",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app route set: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody["hostname"] != "api" || gotBody["path_prefix"] != "/v1" {
 		t.Fatalf("unexpected route patch body %+v", gotBody)
@@ -736,9 +700,7 @@ func TestAdminRobustnessTypedCheckCommandsUseSubjectEndpoint(t *testing.T) {
 			args := append([]string{"--base-url", server.URL, "--token", "token"}, tc.args...)
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
-			if err := runWithStreams(args, &stdout, &stderr); err != nil {
-				t.Fatalf("run command: %v; stderr=%s", err, stderr.String())
-			}
+			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 			if out := stdout.String(); !strings.Contains(out, "typed-check") {
 				t.Fatalf("expected robustness output, got %q", out)
 			}
@@ -759,18 +721,14 @@ func TestAdminReleaseGuardSignalAddPublishesPolicyArtifact(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"waited":false}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/artifacts":
-			if err := json.NewDecoder(r.Body).Decode(&createdBody); err != nil {
-				t.Fatalf("decode create artifact body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&createdBody))
 			_, _ = w.Write([]byte(`{"artifact":{"id":"artifact_signal","artifact_kind":"release_guard_policy","scope":{"scope_type":"global"},"scope_key":"global","generation":"release_signals_test","status":"draft","content_hash":"sha256:test","content":{"version":"v1","signals":[{"id":"sig_api","enabled":true,"owner_scope":"tenant_workload","gate_scope":"control_plane","mode":"hard_gate","subject":"app:api","check_name":"app_continuity_invariant","reason":"test"}]},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/artifacts/artifact_signal/validate":
 			_, _ = w.Write([]byte(`{"artifact":{"id":"artifact_signal","artifact_kind":"release_guard_policy","scope":{"scope_type":"global"},"scope_key":"global","generation":"release_signals_test","status":"validated","content_hash":"sha256:test","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"results":[{"name":"schema","pass":true,"severity":"info"}],"pass":true,"dry_run":false}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/admin/artifacts/artifact_signal/lkg":
 			_, _ = w.Write([]byte(`{"lkg":null}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/admin/artifacts/artifact_signal/release":
-			if err := json.NewDecoder(r.Body).Decode(&releaseBody); err != nil {
-				t.Fatalf("decode release artifact body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&releaseBody))
 			_, _ = w.Write([]byte(`{"artifact":{"id":"artifact_signal","artifact_kind":"release_guard_policy","scope":{"scope_type":"global"},"scope_key":"global","generation":"release_signals_test","status":"validated","content_hash":"sha256:test","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"release":{"id":"release_signal","artifact_id":"artifact_signal","artifact_kind":"release_guard_policy","scope":{"scope_type":"global"},"scope_key":"global","generation":"release_signals_test","release_channel":"shadow","status":"active","fencing_token":1,"verification_state":"serving_unverified","released_at":"2026-04-02T00:00:00Z","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"message":{"id":"msg_signal","release_id":"release_signal","artifact_id":"artifact_signal","artifact_kind":"release_guard_policy","scope":{"scope_type":"global"},"scope_key":"global","generation":"release_signals_test","release_channel":"shadow","message_type":"release","created_at":"2026-04-02T00:00:00Z","ack_count":0}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
@@ -787,9 +745,7 @@ func TestAdminReleaseGuardSignalAddPublishesPolicyArtifact(t *testing.T) {
 		"--subject", "app:api",
 		"--reason", "test",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run signal add: %v; stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if createdBody.ArtifactKind != model.PlatformArtifactKindReleaseGuardPolicy {
 		t.Fatalf("expected release guard policy artifact, got %+v", createdBody)
 	}
@@ -814,9 +770,7 @@ func TestAdminArtifactVerifyLKGSubmitsExplicitEvidence(t *testing.T) {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
 		}
 		var request platformArtifactVerifyLKGWireRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Fatalf("decode verify request: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 		requests = append(requests, request)
 		_, _ = w.Write([]byte(`{"artifact":{"id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global"},"scope_key":"global","generation":"gen_2","status":"validated","content_hash":"sha256:test","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"release":{"id":"release_123","artifact_id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global"},"scope_key":"global","generation":"gen_2","release_channel":"full","status":"active","fencing_token":9,"verification_state":"verified","verified_lkg_generation":"gen_2","released_at":"2026-04-02T00:00:00Z","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"message":{"id":"message_123","release_id":"release_123","artifact_id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global"},"scope_key":"global","generation":"gen_2","release_channel":"full","message_type":"verified_lkg","created_at":"2026-04-02T00:00:00Z","ack_count":0},"lkg":{"id":"lkg_123","artifact_id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global"},"scope_key":"global","generation":"gen_2","content_hash":"sha256:test","verified_by_release_id":"release_123","verification_evidence_hash":"sha256:evidence","expires_at":"2026-04-09T00:00:00Z","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 	}))
@@ -838,9 +792,7 @@ func TestAdminArtifactVerifyLKGSubmitsExplicitEvidence(t *testing.T) {
 		"--database-rollback-compatible",
 		"--evidence-ref", "probe:123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run verify-lkg: %v; stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if len(requests) != 1 {
 		t.Fatalf("expected one legacy verification request, got %+v", requests)
 	}
@@ -874,9 +826,7 @@ func TestAdminArtifactVerifyLKGSubmitsExplicitEvidence(t *testing.T) {
 		"--baseline-monotonic-state", "pass",
 		"--database-rollback-compatible-state", "pass",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run state-only verify-lkg: %v; stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if len(requests) != 2 {
 		t.Fatalf("expected state-only verification request, got %+v", requests)
 	}
@@ -916,17 +866,13 @@ func TestAdminArtifactCreateReadsJSONContentFile(t *testing.T) {
 	t.Parallel()
 
 	contentPath := filepath.Join(t.TempDir(), "artifact.json")
-	if err := os.WriteFile(contentPath, []byte(`{"routes":[{"hostname":"api.example.test"}]}`), 0o600); err != nil {
-		t.Fatalf("write artifact content: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(contentPath, []byte(`{"routes":[{"hostname":"api.example.test"}]}`), 0o600))
 	var request model.PlatformArtifactCreateRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/admin/artifacts" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
 		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Fatalf("decode create request: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 		_, _ = w.Write([]byte(`{"artifact":{"id":"artifact_123","artifact_kind":"edge_route_bundle","scope":{"scope_type":"global","key":"edge:test"},"scope_key":"edge:test","generation":"routes_123","status":"draft","content_hash":"sha256:test","content":{"routes":[{"hostname":"api.example.test"}]},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 	}))
 	defer server.Close()
@@ -942,9 +888,7 @@ func TestAdminArtifactCreateReadsJSONContentFile(t *testing.T) {
 		"--generation", "routes_123",
 		"--file", contentPath,
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run artifact create: %v; stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if request.ArtifactKind != model.PlatformArtifactKindEdgeRouteBundle ||
 		request.Scope.Key != "edge:test" ||
 		request.Generation != "routes_123" ||
@@ -969,9 +913,7 @@ func TestRunAppCommandSetArgsUsesDeploySpec(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/deploy":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode deploy body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -991,9 +933,7 @@ func TestRunAppCommandSetArgsUsesDeploySpec(t *testing.T) {
 		"--arg", "8080",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app command set args: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if strings.Join(gotBody.Spec.Command, " ") != "sh -lc python app.py" {
 		t.Fatalf("expected startup command in deploy spec, got %+v", gotBody.Spec.Command)
@@ -1022,9 +962,7 @@ func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/deploy":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode deploy body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -1046,9 +984,7 @@ func TestRunAppNetworkSetResolvesPeerAppNames(t *testing.T) {
 		"--egress-allow-app", "api:443",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app network set: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.Spec.NetworkMode != model.AppNetworkModeInternal {
 		t.Fatalf("expected internal network mode, got %q", gotBody.Spec.NetworkMode)
@@ -1094,16 +1030,12 @@ func TestRunAppNetworkShowReportsAlreadyCurrent(t *testing.T) {
 		"--json",
 		"app", "network", "show", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app network show: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var got struct {
 		AlreadyCurrent bool `json:"already_current"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &got); err != nil {
-		t.Fatalf("decode stdout: %v\n%s", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &got))
 	if !got.AlreadyCurrent {
 		t.Fatalf("read-only network show should report already_current=true, got output %s", stdout.String())
 	}
@@ -1122,9 +1054,7 @@ func TestRunEnvGeneratedSetUsesDeploySpec(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/deploy":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode deploy body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -1143,9 +1073,7 @@ func TestRunEnvGeneratedSetUsesDeploySpec(t *testing.T) {
 		"--length", "48",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run env generated set: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec, ok := gotBody.Spec.GeneratedEnv["SESSION_SECRET"]
 	if !ok {
@@ -1160,9 +1088,7 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 	t.Parallel()
 
 	settingsPath := filepath.Join(t.TempDir(), "settings.yaml")
-	if err := os.WriteFile(settingsPath, []byte("theme: prod\n"), 0o644); err != nil {
-		t.Fatalf("write settings file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(settingsPath, []byte("theme: prod\n"), 0o644))
 
 	var gotBody struct {
 		Spec model.AppSpec `json:"spec"`
@@ -1174,9 +1100,7 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1,"persistent_storage":{"mode":"shared_project_rwx","storage_class_name":"fugue-rwx","shared_sub_path":"sessions/demo","mounts":[{"kind":"directory","path":"/workspace","mode":493}]}},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/deploy":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode deploy body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -1198,9 +1122,7 @@ func TestRunAppStorageSetBuildsPersistentStorageSpec(t *testing.T) {
 		"--mount-file", "/app/settings.yaml=" + settingsPath,
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app storage set: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.Spec.Workspace != nil {
 		t.Fatalf("expected workspace to be cleared, got %+v", gotBody.Spec.Workspace)
@@ -1246,9 +1168,7 @@ func TestRunAppStorageShowJSONRedactsAppAndMountSecrets(t *testing.T) {
 		"--json",
 		"app", "storage", "show", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app storage show: %v", err)
-	}
+	mustNoErr(t, err)
 	if strings.Contains(stdout.String(), secret) {
 		t.Fatalf("storage JSON leaked secret: %s", stdout.String())
 	}
@@ -1273,9 +1193,7 @@ func TestRunAppDatabaseSwitchoverUsesDatabaseEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes":
 			_, _ = w.Write([]byte(`{"runtimes":[{"id":"runtime_b","tenant_id":"tenant_123","name":"runtime-b","type":"external-owned","status":"active","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/database/switchover":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode switchover body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123","type":"database-switchover","status":"pending"}}`))
 		default:
@@ -1292,9 +1210,7 @@ func TestRunAppDatabaseSwitchoverUsesDatabaseEndpoint(t *testing.T) {
 		"app", "db", "switchover", "demo", "runtime-b",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db switchover: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody["target_runtime_id"] != "runtime_b" {
 		t.Fatalf("expected target_runtime_id runtime_b, got %+v", gotBody)
@@ -1318,9 +1234,7 @@ func TestRunProjectEditPatchesMetadata(t *testing.T) {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/projects"):
 			_, _ = w.Write([]byte(`{"projects":[{"id":"project_123","tenant_id":"tenant_123","name":"demo","slug":"demo","description":"old","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/projects/project_123":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode patch project body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			_, _ = w.Write([]byte(`{"project":{"id":"project_123","tenant_id":"tenant_123","name":"demo-v2","slug":"demo-v2","description":"new description","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-03T00:00:00Z"}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -1338,9 +1252,7 @@ func TestRunProjectEditPatchesMetadata(t *testing.T) {
 		"--description", "new description",
 		"--default-runtime-id", "runtime_vps",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run project edit: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody["name"] != "demo-v2" || gotBody["description"] != "new description" || gotBody["default_runtime_id"] != "runtime_vps" {
 		t.Fatalf("unexpected project patch body %+v", gotBody)
@@ -1380,9 +1292,7 @@ func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
 ]}`))
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/backing-services/") && strings.HasSuffix(r.URL.Path, "/migrate"):
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode service migrate body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			if dryRun, _ := body["dry_run"].(bool); dryRun {
 				_, _ = w.Write([]byte(`{"backing_service":{"id":"service_db"},"dry_run":true,"target_runtime_id":"runtime_b"}`))
 				break
@@ -1397,9 +1307,7 @@ func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_localize_web","tenant_id":"tenant_123","app_id":"app_web","type":"database-localize","status":"completed","target_runtime_id":"runtime_b","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/apps/") && strings.HasSuffix(r.URL.Path, "/migrate"):
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode migrate body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			appID := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/apps/"), "/migrate")
 			if dryRun, _ := body["dry_run"].(bool); dryRun {
 				_, _ = w.Write([]byte(fmt.Sprintf(`{"impact":{"app_id":%q,"target_runtime_id":"runtime_b","dry_run":true,"pass":true},"app":{"id":%q}}`, appID, appID)))
@@ -1426,9 +1334,7 @@ func TestRunProjectMoveQueuesEligibleApps(t *testing.T) {
 		"--to", "runtime-b",
 		"--skip-blocked",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run project move: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if len(migrateBodies) != 3 {
 		t.Fatalf("expected three migrate requests, got %d", len(migrateBodies))
@@ -1470,9 +1376,7 @@ func TestRunProjectMoveBlocksOnServicePreflightBeforeMutations(t *testing.T) {
 			_, _ = w.Write([]byte(`{"backing_services":[{"id":"service_db","tenant_id":"tenant_123","project_id":"project_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo"}}}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_web/migrate":
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode app move: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			if body["dry_run"] != true {
 				mutations++
 				t.Fatalf("app migration submitted before service preflight completed")
@@ -1480,9 +1384,7 @@ func TestRunProjectMoveBlocksOnServicePreflightBeforeMutations(t *testing.T) {
 			_, _ = w.Write([]byte(`{"impact":{"app_id":"app_web","target_runtime_id":"runtime_b","dry_run":true,"pass":true}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backing-services/service_db/migrate":
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode service move: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			if body["dry_run"] != true {
 				mutations++
 				t.Fatalf("service migration submitted despite failed preflight")
@@ -1496,13 +1398,9 @@ func TestRunProjectMoveBlocksOnServicePreflightBeforeMutations(t *testing.T) {
 
 	args := []string{"--base-url", server.URL, "--token", "token", "project", "move", "demo", "--to", "runtime-b"}
 	var stdout, stderr bytes.Buffer
-	if err := runWithStreams(append(append([]string(nil), args...), "--dry-run", "--json"), &stdout, &stderr); err != nil {
-		t.Fatalf("dry-run project move: %v", err)
-	}
+	mustNoErr(t, runWithStreams(append(append([]string(nil), args...), "--dry-run", "--json"), &stdout, &stderr))
 	var result projectMoveResult
-	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-		t.Fatalf("decode dry-run result: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
 	if !result.Blocked || len(result.SkippedServices) != 1 || !strings.Contains(result.SkippedServices[0].Reason, "target runtime lacks a database node") {
 		t.Fatalf("expected blocked service preflight, got %+v", result)
 	}
@@ -1572,9 +1470,7 @@ func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T)
 			_, _ = w.Write([]byte(currentAppPayload()))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_web/migrate":
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode migrate body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			if body["target_runtime_id"] != "runtime_b" {
 				t.Fatalf("expected migrate target runtime_b, got %+v", body)
 			}
@@ -1585,9 +1481,7 @@ func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_migrate","tenant_id":"tenant_123","app_id":"app_web","type":"migrate","status":"completed","target_runtime_id":"runtime_b","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_web/database/localize":
 			var body map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-				t.Fatalf("decode database localize body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 			if body["target_runtime_id"] != "runtime_b" {
 				t.Fatalf("expected database target runtime_b, got %+v", body)
 			}
@@ -1614,9 +1508,7 @@ func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T)
 		"--to", "runtime-b",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app move: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 
 	if got := strings.Join(calls, ","); got != "localize,migrate" {
 		t.Fatalf("expected database localize before app migration, got %s", got)
@@ -1625,9 +1517,7 @@ func TestRunAppMoveLocalizesOwnedManagedPostgresBeforeMigratingApp(t *testing.T)
 		t.Fatalf("expected final app on runtime_b, got %s", stdout.String())
 	}
 	var output appCommandResult
-	if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
-		t.Fatalf("decode app move output: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &output))
 	if output.Operation == nil || output.Operation.Status != model.OperationStatusCompleted {
 		t.Fatalf("expected final completed migrate operation in output, got %+v", output.Operation)
 	}
@@ -1642,9 +1532,7 @@ func TestRunAppMoveProjectRequestsAtomicProjectMove(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_dataocean","tenant_id":"tenant_123","project_id":"project_default","name":"dataocean","description":"","spec":{"runtime_id":"runtime_a","replicas":1},"status":{"phase":"deployed","current_runtime_id":"runtime_a","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_dataocean/move-project":
-			if err := json.NewDecoder(r.Body).Decode(&moveBody); err != nil {
-				t.Fatalf("decode move-project body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&moveBody))
 			_, _ = w.Write([]byte(`{"plan":{"dry_run":false,"source_project":{"id":"project_default","tenant_id":"tenant_123","name":"default","slug":"default","description":"","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"target_projects":[{"id":"project_dataocean","tenant_id":"tenant_123","name":"dataocean","slug":"dataocean","description":"","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"created_projects":[{"id":"project_dataocean","tenant_id":"tenant_123","name":"dataocean","slug":"dataocean","description":"","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"apps":[{"id":"app_dataocean","tenant_id":"tenant_123","project_id":"project_dataocean","name":"dataocean","description":"","spec":{"runtime_id":"runtime_a","replicas":1},"status":{"phase":"deployed","current_runtime_id":"runtime_a","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}],"backing_services":[{"id":"service_dataocean","tenant_id":"tenant_123","project_id":"project_dataocean","owner_app_id":"app_dataocean","name":"dataocean","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"dataocean","user":"dataocean","service_name":"dataocean-postgres"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -1663,9 +1551,7 @@ func TestRunAppMoveProjectRequestsAtomicProjectMove(t *testing.T) {
 		"--confirm",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app move-project: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if moveBody["target_project_name"] != "dataocean" {
 		t.Fatalf("expected target_project_name dataocean, got %+v", moveBody)
 	}
@@ -1694,9 +1580,7 @@ func TestRunDeployGitHubSubcommandNormalizesOwnerRepo(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-github":
 			_, _ = w.Write([]byte(`{"repository":{"repo_url":"https://github.com/example/demo","repo_visibility":"public","repo_owner":"example","repo_name":"demo","branch":"main","default_app_name":"demo"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-github":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode import github request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","name":"demo"},"operation":{"id":"op_123"}}`))
 		default:
@@ -1714,9 +1598,7 @@ func TestRunDeployGitHubSubcommandNormalizesOwnerRepo(t *testing.T) {
 		"--branch", "main",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy github: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.RepoURL != "https://github.com/example/demo" {
 		t.Fatalf("expected normalized repo url, got %q", gotRequest.RepoURL)
@@ -1879,9 +1761,7 @@ func TestRunAppCreateStagesGitHubSource(t *testing.T) {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/projects"):
 			_, _ = w.Write([]byte(`{"projects":[{"id":"project_default","tenant_id":"tenant_123","name":"default","slug":"default","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode create app request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_default","name":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1,"ports":[8080]},"status":{"phase":"importing"},"source":{"type":"github-public","repo_url":"example/demo","repo_branch":"main","build_strategy":"buildpacks"},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		default:
@@ -1901,9 +1781,7 @@ func TestRunAppCreateStagesGitHubSource(t *testing.T) {
 		"--build", "buildpacks",
 		"--port", "8080",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app create: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.Name != "demo" || gotRequest.TenantID != "tenant_123" || gotRequest.ProjectID != "" {
 		t.Fatalf("unexpected create request %+v", gotRequest)
@@ -1931,9 +1809,7 @@ func TestRunAppScaleByNameUsesSemanticCommand(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/scale":
-			if err := json.NewDecoder(r.Body).Decode(&gotScaleBody); err != nil {
-				t.Fatalf("decode scale body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotScaleBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -1951,9 +1827,7 @@ func TestRunAppScaleByNameUsesSemanticCommand(t *testing.T) {
 		"--replicas", "3",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app scale: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotScaleBody["replicas"] != float64(3) {
 		t.Fatalf("expected replicas=3, got %#v", gotScaleBody["replicas"])
@@ -1996,14 +1870,10 @@ func TestRunAppScaleWaitJSONRendersFinalOperation(t *testing.T) {
 		"app", "scale", "demo",
 		"--replicas", "0",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app scale --json: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var output appCommandResult
-	if err := json.Unmarshal(stdout.Bytes(), &output); err != nil {
-		t.Fatalf("decode output: %v\n%s", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &output))
 	if output.Operation == nil || output.Operation.Status != model.OperationStatusCompleted {
 		t.Fatalf("expected completed operation in output, got %+v", output.Operation)
 	}
@@ -2025,9 +1895,7 @@ func TestRunAppSourceBindGitHubUsesRepairEndpoint(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","source":{"type":"upload","upload_id":"upload_123","build_strategy":"dockerfile","dockerfile_path":"Dockerfile","build_context_dir":".","image_name_suffix":"gateway","compose_service":"gateway","compose_depends_on":["runtime"]},"build_source":{"type":"upload","upload_id":"upload_123","build_strategy":"dockerfile","dockerfile_path":"Dockerfile","build_context_dir":".","image_name_suffix":"gateway","compose_service":"gateway","compose_depends_on":["runtime"]},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/source":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode source patch request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","source":{"type":"upload","upload_id":"upload_123","build_strategy":"dockerfile","dockerfile_path":"Dockerfile","build_context_dir":".","image_name_suffix":"gateway","compose_service":"gateway","compose_depends_on":["runtime"]},"origin_source":{"type":"github-public","repo_url":"https://github.com/example/demo","repo_branch":"main","build_strategy":"dockerfile","dockerfile_path":"Dockerfile","build_context_dir":".","image_name_suffix":"gateway","compose_service":"gateway","compose_depends_on":["runtime"]},"build_source":{"type":"upload","upload_id":"upload_123","build_strategy":"dockerfile","dockerfile_path":"Dockerfile","build_context_dir":".","image_name_suffix":"gateway","compose_service":"gateway","compose_depends_on":["runtime"]},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"},"already_current":false}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -2043,9 +1911,7 @@ func TestRunAppSourceBindGitHubUsesRepairEndpoint(t *testing.T) {
 		"app", "source", "bind-github", "demo", "example/demo",
 		"--branch", "main",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app source bind-github: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.OriginSource == nil {
 		t.Fatal("expected origin_source patch payload")
@@ -2115,9 +1981,7 @@ func TestRunAppContinuityAuditByNameUsesExplicitCommand(t *testing.T) {
 		"--token", "token",
 		"app", "failover", "status", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app continuity audit: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -2144,9 +2008,7 @@ func TestRunAppContinuityEnableUsesSemanticCommand(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes":
 			_, _ = w.Write([]byte(`{"runtimes":[{"id":"runtime_b","tenant_id":"tenant_123","name":"runtime-b","type":"external-owned","status":"active","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/continuity":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode continuity body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app_failover":{"target_runtime_id":"runtime_b","auto":true},"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -2164,9 +2026,7 @@ func TestRunAppContinuityEnableUsesSemanticCommand(t *testing.T) {
 		"--app-to", "runtime-b",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app continuity enable: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.AppFailover == nil || gotBody.AppFailover.TargetRuntimeID != "runtime_b" || !gotBody.AppFailover.Enabled {
 		t.Fatalf("unexpected app failover request %+v", gotBody.AppFailover)
@@ -2188,9 +2048,7 @@ func TestRunAppContinuityEnableZeroDowntimeSafe(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_a","replicas":1},"status":{"phase":"ready","current_runtime_id":"runtime_a","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/continuity":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode continuity body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"zero_downtime":{"enabled":true,"mode":"safe","strategy":"stable_candidate","canary":{"enabled":true,"initial_weight":2,"max_weight":100,"step_weights":[2,5,25,50,100],"min_observation_seconds":90}},"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -2210,9 +2068,7 @@ func TestRunAppContinuityEnableZeroDowntimeSafe(t *testing.T) {
 		"--min-observation-seconds", "90",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app continuity enable zero downtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.ZeroDowntime == nil || !gotBody.ZeroDowntime.Enabled || gotBody.ZeroDowntime.Mode != model.AppZeroDowntimeModeSafe || gotBody.ZeroDowntime.Strategy != model.AppZeroDowntimeStrategyStableCandidate {
 		t.Fatalf("unexpected zero downtime request %+v", gotBody.ZeroDowntime)
@@ -2237,9 +2093,7 @@ func TestRunAppContinuityDisableZeroDowntimeOnly(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_a","replicas":1},"status":{"phase":"ready","current_runtime_id":"runtime_a","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/continuity":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode continuity body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"zero_downtime":{"enabled":false}}`))
 		default:
@@ -2257,9 +2111,7 @@ func TestRunAppContinuityDisableZeroDowntimeOnly(t *testing.T) {
 		"--zero-downtime",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app continuity disable zero downtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotBody.ZeroDowntime == nil || gotBody.ZeroDowntime.Enabled {
 		t.Fatalf("expected zero downtime disable request, got %+v", gotBody.ZeroDowntime)
 	}
@@ -2293,9 +2145,7 @@ func TestRunAppContinuityShowZeroDowntime(t *testing.T) {
 		"--token", "token",
 		"app", "rollout", "policy", "show", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app continuity show: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{"app_id=app_123", "zero_downtime_enabled=true", "zero_downtime_mode=safe", "zero_downtime_strategy=stable_candidate"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("expected stdout to contain %q, got %q", want, stdout.String())
@@ -2325,9 +2175,7 @@ func TestRunAppContinuityShowReportsServiceDefaultZeroDowntime(t *testing.T) {
 		"--token", "token",
 		"app", "rollout", "policy", "show", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app continuity show: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{
 		"zero_downtime_enabled=true",
 		"zero_downtime_configured=false",
@@ -2367,9 +2215,7 @@ func TestRunAppFailoverPolicyClearJSONRedactsOperationDesiredSpec(t *testing.T) 
 		"--db",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app failover policy clear: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, leaked := range []string{"raw-secret", "postgres-secret", "restart-secret"} {
@@ -2393,9 +2239,7 @@ func TestRunAppFailoverConfigureUsesNewSemanticCommand(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes":
 			_, _ = w.Write([]byte(`{"runtimes":[{"id":"runtime_b","tenant_id":"tenant_123","name":"runtime-b","type":"external-owned","status":"active","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/continuity":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode continuity body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"app_failover":{"target_runtime_id":"runtime_b","auto":true},"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -2413,9 +2257,7 @@ func TestRunAppFailoverConfigureUsesNewSemanticCommand(t *testing.T) {
 		"--app-to", "runtime-b",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app failover configure: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.AppFailover == nil || gotBody.AppFailover.TargetRuntimeID != "runtime_b" || !gotBody.AppFailover.Enabled {
 		t.Fatalf("unexpected app failover request %+v", gotBody.AppFailover)
@@ -2432,33 +2274,21 @@ func TestRunDeployInspectLocalUsesUploadInspectEndpoint(t *testing.T) {
 	t.Parallel()
 
 	workDir := filepath.Join(t.TempDir(), "demo-stack")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatalf("mkdir work dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(workDir, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(workDir, 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(workDir, "Dockerfile"), []byte("FROM scratch\n"), 0o644))
 
 	var gotRequest importUploadRequest
 	var archiveBytes []byte
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-upload":
-			if err := r.ParseMultipartForm(8 << 20); err != nil {
-				t.Fatalf("parse multipart form: %v", err)
-			}
-			if err := json.Unmarshal([]byte(r.FormValue("request")), &gotRequest); err != nil {
-				t.Fatalf("decode request: %v", err)
-			}
+			mustNoErr(t, r.ParseMultipartForm(8<<20))
+			mustNoErr(t, json.Unmarshal([]byte(r.FormValue("request")), &gotRequest))
 			archive, header, err := r.FormFile("archive")
-			if err != nil {
-				t.Fatalf("read archive part: %v", err)
-			}
+			mustNoErr(t, err)
 			defer archive.Close()
 			archiveBytes, err = io.ReadAll(archive)
-			if err != nil {
-				t.Fatalf("read archive body: %v", err)
-			}
+			mustNoErr(t, err)
 			if header.Filename != "demo-stack.tgz" {
 				t.Fatalf("expected archive filename demo-stack.tgz, got %q", header.Filename)
 			}
@@ -2508,9 +2338,7 @@ func TestRunDeployInspectLocalUsesUploadInspectEndpoint(t *testing.T) {
 		"--token", "token",
 		"deploy", "inspect", workDir,
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy inspect: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.Name != "demo-stack" {
 		t.Fatalf("expected request name demo-stack, got %+v", gotRequest)
@@ -2544,9 +2372,7 @@ func TestRunDeployInspectGitHubOwnerRepoUsesParentFlags(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-github":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode inspect github request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			_, _ = w.Write([]byte(`{
   "repository":{
     "repo_url":"https://github.com/example/demo",
@@ -2584,9 +2410,7 @@ func TestRunDeployInspectGitHubOwnerRepoUsesParentFlags(t *testing.T) {
 		"--private",
 		"--repo-token", "secret",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy inspect github shorthand: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.RepoURL != "https://github.com/example/demo" || gotRequest.Branch != "main" || gotRequest.RepoVisibility != "private" || gotRequest.RepoAuthToken != "secret" {
 		t.Fatalf("unexpected inspect github request %+v", gotRequest)
@@ -2619,13 +2443,9 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 		t.Fatalf("write seed file: %v", err)
 	}
 	gatewayEnvPath := filepath.Join(t.TempDir(), "gateway.env")
-	if err := os.WriteFile(gatewayEnvPath, []byte("GATEWAY_ONLY=1\nSHARED_MODE=gateway\n"), 0o644); err != nil {
-		t.Fatalf("write gateway env file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(gatewayEnvPath, []byte("GATEWAY_ONLY=1\nSHARED_MODE=gateway\n"), 0o644))
 	runtimeEnvPath := filepath.Join(t.TempDir(), "runtime.env")
-	if err := os.WriteFile(runtimeEnvPath, []byte("RUNTIME_ONLY=1\n"), 0o644); err != nil {
-		t.Fatalf("write runtime env file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(runtimeEnvPath, []byte("RUNTIME_ONLY=1\n"), 0o644))
 
 	var gotRequest importGitHubRequest
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -2635,9 +2455,7 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/templates/inspect-github":
 			_, _ = w.Write([]byte(`{"repository":{"repo_url":"https://github.com/example/demo","repo_visibility":"public","repo_owner":"example","repo_name":"demo","branch":"main","default_app_name":"demo"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/import-github":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode github import request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{
   "app":{"id":"app_123","name":"demo"},
@@ -2662,9 +2480,7 @@ func TestRunDeployGitHubIncludesIdempotencyAndSeedFiles(t *testing.T) {
 		"--service-env-file", "runtime=" + runtimeEnvPath,
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run deploy github: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.IdempotencyKey != "import-123" {
 		t.Fatalf("expected idempotency key import-123, got %+v", gotRequest)
@@ -2714,9 +2530,7 @@ func TestRunServicePostgresCreateUsesTypedCommand(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes":
 			_, _ = w.Write([]byte(`{"runtimes":[{"id":"runtime_managed_shared","tenant_id":"tenant_123","name":"shared","type":"managed-shared","status":"active","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backing-services":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode backing service request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			_, _ = w.Write([]byte(`{"backing_service":{"id":"svc_123","tenant_id":"tenant_123","project_id":"project_default","name":"app-db","type":"postgres","status":"active","spec":{"postgres":{"runtime_id":"runtime_managed_shared","database":"app","user":"app"}},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -2735,9 +2549,7 @@ func TestRunServicePostgresCreateUsesTypedCommand(t *testing.T) {
 		"--user", "app",
 		"--password", "secret",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run service postgres create: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.Name != "app-db" || gotRequest.ProjectID != "project_default" {
 		t.Fatalf("unexpected create request %+v", gotRequest)
@@ -2790,9 +2602,7 @@ func TestRunProjectOverviewUsesConsoleEndpoints(t *testing.T) {
 		"--token", "token",
 		"project", "overview", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run project overview: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"project=demo", "lifecycle=live", "[service_status]", "[apps]", "[operations]", "[cluster_nodes]", "[services]", "[domains]", "[databases]"} {
@@ -2844,9 +2654,7 @@ func TestRunProjectDeleteWaitTracksFinalRemoval(t *testing.T) {
 		"--wait",
 		"--interval", "1ms",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run project delete --wait: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"delete_requested=true", "queued_operations=1", "remaining_apps=1", "[delete_operations]", "final_state=deleted"} {
@@ -2893,9 +2701,7 @@ func TestRunProjectVerifyChecksPublicRoutes(t *testing.T) {
 		"--token", "token",
 		"project", "verify", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run project verify: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"checks=1", "passed=1", "SERVICE", "web", "/healthz", "200"} {
@@ -2927,9 +2733,7 @@ func TestRunRuntimeAttachUsesSaferInstructions(t *testing.T) {
 		"--token", "token",
 		"runtime", "enroll", "create", "edge-a",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run runtime attach: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"secret=super-secret-token", "export_token=export FUGUE_ENROLL_TOKEN=<paste-secret-above>", "join_command=curl -fsSL " + server.URL + "/install/join-cluster.sh | sudo bash"} {
@@ -2955,9 +2759,7 @@ func TestRunRuntimeOfferSetPublishesOffer(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/tenants":
 			_, _ = w.Write([]byte(`{"tenants":[{"id":"tenant_123","name":"Acme","slug":"acme"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/runtimes/runtime_123/public-offer":
-			if err := json.NewDecoder(r.Body).Decode(&gotRequest); err != nil {
-				t.Fatalf("decode runtime offer request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotRequest))
 			_, _ = w.Write([]byte(`{"runtime":{"id":"runtime_123","tenant_id":"tenant_123","name":"edge-a","type":"external-owned","access_mode":"public","status":"active","public_offer":{"reference_bundle":{"cpu_millicores":2000,"memory_mebibytes":4096,"storage_gibibytes":50},"reference_monthly_price_microcents":19990000,"free_storage":true,"price_book":{"currency":"USD","hours_per_month":730},"updated_at":"2026-04-02T00:00:00Z"},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -2977,9 +2779,7 @@ func TestRunRuntimeOfferSetPublishesOffer(t *testing.T) {
 		"--monthly-usd", "19.99",
 		"--free-storage",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run runtime offer set: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotRequest.ReferenceBundle.CPUMilliCores != 2000 || gotRequest.ReferenceBundle.MemoryMebibytes != 4096 || gotRequest.ReferenceBundle.StorageGibibytes != 50 {
 		t.Fatalf("unexpected reference bundle %+v", gotRequest.ReferenceBundle)
@@ -3021,9 +2821,7 @@ func TestRunRuntimeDeleteUsesSemanticCommand(t *testing.T) {
 		"--token", "token",
 		"admin", "runtime", "delete", "edge-a",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run runtime delete: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"runtime=edge-a", "tenant=Acme", "deleted=true"} {
@@ -3076,9 +2874,7 @@ func TestRunAppOverviewAggregatesRelatedState(t *testing.T) {
 		"--token", "token",
 		"app", "overview", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app overview: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "project=demo", "runtime=shared", "domains", "www.example.com", "services", "postgres", "images", "versions=1", "image_tracking", "ghcr.io/acme/demo:main", "last_event=poll", "sync_now=fugue app image tracking sync 'demo'", "pods", "demo-8c9f6d74f7", "operations", "op_123"} {
@@ -3175,9 +2971,7 @@ func TestRunAppBuildLogsShowsArtifactStages(t *testing.T) {
 		"--token", "token",
 		"app", "logs", "build", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app logs build: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -3289,9 +3083,7 @@ func TestRunAppBuildLogsFallsBackToArtifactContextWhenJobNameMissing(t *testing.
 		"--token", "token",
 		"app", "logs", "build", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app logs build with fallback context: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -3420,9 +3212,7 @@ func TestRunAppBuildLogsShowsBuilderAndRegistryLifecycleEvidence(t *testing.T) {
 		"--token", "token",
 		"app", "logs", "build", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app logs build with lifecycle evidence: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -3552,9 +3342,7 @@ func TestRunAppBuildLogsExplainsWhenPushWasNotObserved(t *testing.T) {
 		"--token", "token",
 		"app", "logs", "build", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app logs build without publish evidence: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -3644,9 +3432,7 @@ func TestRunAppOverviewDiagnosisExplainsMissingRuntimeImage(t *testing.T) {
 		"--token", "token",
 		"app", "overview", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app overview: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -3740,9 +3526,7 @@ func TestRunAppOverviewPrefersLatestImportFailureOverRuntimeNoise(t *testing.T) 
 		"--token", "token",
 		"app", "overview", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app overview with import failure priority: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -3805,16 +3589,12 @@ func TestRunOperationListFiltersProjectTypeAndStatus(t *testing.T) {
 		"--status", "pending",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run operation ls filtered: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var payload struct {
 		Operations []model.Operation `json:"operations"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode operation ls output: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if len(payload.Operations) != 1 || payload.Operations[0].ID != "op_keep" {
 		t.Fatalf("expected only op_keep after filtering, got %+v", payload.Operations)
 	}
@@ -3848,16 +3628,12 @@ func TestRunOperationListSkipsDiscoveryForProjectID(t *testing.T) {
 		"--project", "project_123",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run operation ls with project id: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var payload struct {
 		Operations []model.Operation `json:"operations"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode operation ls output: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if len(payload.Operations) != 1 || payload.Operations[0].ID != "op_keep" {
 		t.Fatalf("expected only op_keep, got %+v", payload.Operations)
 	}
@@ -3886,9 +3662,7 @@ func TestRunOperationListTextDefaultsToTwentyRows(t *testing.T) {
 			if got := r.URL.Query().Get("limit"); got != "20" {
 				t.Fatalf("expected operation ls default limit 20, got %q", got)
 			}
-			if err := json.NewEncoder(w).Encode(map[string]any{"operations": operations}); err != nil {
-				t.Fatalf("encode operations: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(map[string]any{"operations": operations}))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
@@ -3902,9 +3676,7 @@ func TestRunOperationListTextDefaultsToTwentyRows(t *testing.T) {
 		"--token", "token",
 		"operation", "ls",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run operation ls: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"op_25", "op_06"} {
@@ -3933,9 +3705,7 @@ func TestRunAppFailoverRunByNameExecutesFailover(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes":
 			_, _ = w.Write([]byte(`{"runtimes":[{"id":"runtime_b","tenant_id":"tenant_123","name":"runtime-b","type":"external-owned","status":"active","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/failover":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode failover body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123","type":"failover","status":"pending"}}`))
 		default:
@@ -3953,9 +3723,7 @@ func TestRunAppFailoverRunByNameExecutesFailover(t *testing.T) {
 		"--to", "runtime_b",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app failover run: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody["target_runtime_id"] != "runtime_b" {
 		t.Fatalf("expected target_runtime_id runtime_b, got %+v", gotBody)
@@ -3992,9 +3760,7 @@ func TestRunAppDeployShortcutUsesSemanticCommand(t *testing.T) {
 		"app", "deploy", "demo",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app deploy shortcut: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "operation_id=op_123"} {
@@ -4013,9 +3779,7 @@ func TestRunAppRebuildCanClearFiles(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/rebuild":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode rebuild body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"operation":{"id":"op_123","app_id":"app_123"},"build":{"source_type":"github-public","build_strategy":"dockerfile","clear_files":true}}`))
 		default:
@@ -4033,9 +3797,7 @@ func TestRunAppRebuildCanClearFiles(t *testing.T) {
 		"--clear-files",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app build: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if !gotBody.ClearFiles {
 		t.Fatalf("expected clear_files request flag, got %+v", gotBody)
@@ -4078,15 +3840,11 @@ func TestRunAppBuildWaitFollowsLinkedDeployOperation(t *testing.T) {
 		"--json",
 		"app", "build", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app build --wait: %v", err)
-	}
+	mustNoErr(t, err)
 	var payload struct {
 		Operation model.Operation `json:"operation"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode app build output: %v\n%s", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if payload.Operation.ID != "op_deploy" || payload.Operation.Status != model.OperationStatusCompleted {
 		t.Fatalf("expected --wait to return linked deploy terminal operation, got %+v", payload.Operation)
 	}
@@ -4104,9 +3862,7 @@ func TestRunEnvSetByNameUsesSemanticCommand(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPatch && r.URL.Path == "/v1/apps/app_123/env":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode env patch body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"env":{"DEBUG":"1","FOO":"bar"},"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -4125,9 +3881,7 @@ func TestRunEnvSetByNameUsesSemanticCommand(t *testing.T) {
 		"DEBUG=1",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run env set: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.Set["FOO"] != "bar" || gotBody.Set["DEBUG"] != "1" {
 		t.Fatalf("unexpected env set body %+v", gotBody.Set)
@@ -4165,9 +3919,7 @@ func TestRunEnvListTextShowsSources(t *testing.T) {
 		"--token", "token",
 		"app", "env", "ls", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run env ls: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"app=demo", "env_count=2", "KEY", "VALUE", "SOURCE", "REF", "DB_HOST", "app", "spec.env", "binding", "postgres"} {
@@ -4190,9 +3942,7 @@ func TestRunAppDatabaseQueryByNameUsesSemanticCommand(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/database/query":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode db query body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			_, _ = w.Write([]byte(`{"database":"demo","host":"db.internal","user":"demo","columns":[{"name":"status","database_type":"TEXT"}],"rows":[{"status":"ok"}],"row_count":1,"max_rows":100,"read_only":true,"duration_ms":12}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -4208,9 +3958,7 @@ func TestRunAppDatabaseQueryByNameUsesSemanticCommand(t *testing.T) {
 		"app", "db", "query", "demo",
 		"--sql", "select status from gateway_request_logs limit 1",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app db query: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.SQL != "select status from gateway_request_logs limit 1" {
 		t.Fatalf("unexpected sql body %+v", gotBody)
@@ -4239,9 +3987,7 @@ func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/database/query":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode log query body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			_, _ = w.Write([]byte(`{"database":"demo","host":"db.internal","user":"demo","columns":[{"name":"created_at","database_type":"TIMESTAMPTZ"},{"name":"status","database_type":"TEXT"}],"rows":[{"created_at":"2026-04-15T01:00:00Z","status":"500"}],"row_count":1,"max_rows":50,"read_only":true,"duration_ms":5}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -4264,9 +4010,7 @@ func TestRunAppLogsQueryBuildsStructuredSQL(t *testing.T) {
 		"--column", "status",
 		"--limit", "50",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app logs table: %v", err)
-	}
+	mustNoErr(t, err)
 
 	for _, want := range []string{
 		`from "gateway_request_logs"`,
@@ -4313,9 +4057,7 @@ func TestRunAppLogsPodsShowsRolloutGroups(t *testing.T) {
 		"--token", "token",
 		"app", "logs", "pods", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app logs pods: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"component=app", "group_count=2", "owner=ReplicaSet/demo-8c9f6d74f7", "revision=13", "demo-8c9f6d74f7-abc12", "owner=ReplicaSet/demo-7b7d9f8c5d", "revision=12"} {
@@ -4339,9 +4081,7 @@ func TestRunAppRequestUsesEnvHeaderAndQueryFlags(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","ports":[8080],"replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/request":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode app request body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			_, _ = w.Write([]byte(`{"method":"GET","url":"http://demo-123/admin/requests?page=2","status":"200 OK","status_code":200,"headers":{"Content-Type":["application/json"]},"body":"{\"items\":[{\"id\":\"req_123\"}]}","body_encoding":"utf-8","body_size":27,"timing":{"total":"8ms"}}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -4359,9 +4099,7 @@ func TestRunAppRequestUsesEnvHeaderAndQueryFlags(t *testing.T) {
 		"--query", "page=2",
 		"--header-from-env", "X-Service-Key=SERVICE_KEY",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app request: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.Method != "GET" || gotBody.Path != "/admin/requests" {
 		t.Fatalf("unexpected app request body %+v", gotBody)
@@ -4377,9 +4115,7 @@ func TestRunAppRequestUsesEnvHeaderAndQueryFlags(t *testing.T) {
 		URL        string `json:"url"`
 		Body       string `json:"body"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
-		t.Fatalf("decode app request output: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &response))
 	if response.StatusCode != 200 || response.URL != "http://demo-123/admin/requests?page=2" || !strings.Contains(response.Body, `"req_123"`) {
 		t.Fatalf("unexpected app request output %+v", response)
 	}
@@ -4394,9 +4130,7 @@ func TestRunDomainAddByNameUsesSemanticCommand(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/domains":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode domain add body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			_, _ = w.Write([]byte(`{"domain":{"hostname":"www.example.com","status":"pending","route_target":"target.example.net","updated_at":"2026-04-02T00:00:00Z","created_at":"2026-04-02T00:00:00Z"},"availability":{"hostname":"www.example.com","valid":true,"available":true,"current":false},"already_current":false}`))
 		default:
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -4411,9 +4145,7 @@ func TestRunDomainAddByNameUsesSemanticCommand(t *testing.T) {
 		"--token", "token",
 		"app", "domain", "add", "demo", "www.example.com",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run domain add: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody["hostname"] != "www.example.com" {
 		t.Fatalf("expected hostname www.example.com, got %+v", gotBody)
@@ -4442,9 +4174,7 @@ func TestRunFilesWriteByNameUsesSemanticCommand(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","description":"demo","spec":{"runtime_id":"runtime_managed_shared","replicas":1},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/v1/apps/app_123/files":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode files put body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"files":[{"path":"/app/config.yaml","content":"port: 8080\n","secret":false,"mode":420}],"operation":{"id":"op_123","app_id":"app_123"}}`))
 		default:
@@ -4462,9 +4192,7 @@ func TestRunFilesWriteByNameUsesSemanticCommand(t *testing.T) {
 		"--content", "port: 8080\n",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run files write: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if len(gotBody.Files) != 1 {
 		t.Fatalf("expected one file in body, got %+v", gotBody.Files)
@@ -4505,9 +4233,7 @@ func TestRunFilesReadByNameUsesSemanticCommand(t *testing.T) {
 		"--token", "token",
 		"app", "config", "get", "demo", "/app/config.yaml",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run files read: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if got := stdout.String(); got != "port: 8080\n" {
 		t.Fatalf("unexpected files read stdout %q", got)
@@ -4541,9 +4267,7 @@ func TestRunWorkspaceReadUsesRelativePathWithinWorkspace(t *testing.T) {
 		"--token", "token",
 		"app", "fs", "get", "demo", "notes/hello.txt",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run workspace read: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if got := stdout.String(); got != "hello from fugue\n" {
 		t.Fatalf("unexpected workspace read stdout %q", got)
@@ -4581,9 +4305,7 @@ func TestRunAppFilesystemListFallsBackToLiveFilesystem(t *testing.T) {
 		"app", "fs", "ls", "demo", "/",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app fs ls live: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{`"workspace_root": "/"`, `"/tmp"`} {
@@ -4625,9 +4347,7 @@ func TestRunAppFilesystemListUsesPersistentStorageWorkspaceMount(t *testing.T) {
 		"--source", "persistent",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app fs ls persistent: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{`"workspace_root": "/workspace"`, `"/workspace/AGENTS.md"`} {
@@ -4662,9 +4382,7 @@ func TestRunAPIRequestShowsRawResponse(t *testing.T) {
 		"-o", "json",
 		"api", "request", "GET", "/v1/apps",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run api request: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{`"status_code": 418`, `"server_timing": "app;dur=12.3"`, `short and stout`} {
@@ -4700,9 +4418,7 @@ func TestRunAPIRequestRedactsNestedJSONBodyString(t *testing.T) {
 		"-o", "json",
 		"api", "request", "GET", "/v1/apps/app_123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run api request: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, leaked := range []string{"https://app.example.com", "sk-live-secret", "pg-secret", "postgres://user:pass@db/app"} {
@@ -4776,9 +4492,7 @@ func TestRunAdminClusterWorkloadShowRedactsManifestSecrets(t *testing.T) {
 		"-o", "json",
 		"admin", "cluster", "workload", "show", "fg", "deployment", "app",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run cluster workload show: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, leaked := range []string{"restart-secret", "bearer-secret", "pod-secret", "runtime-secret", "https://demo.example.com", "db-secret"} {
@@ -4802,9 +4516,7 @@ func TestRunAdminClusterWorkloadShowRedactsManifestSecrets(t *testing.T) {
 		"-o", "json",
 		"admin", "cluster", "workload", "show", "fg", "deployment", "app",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run raw cluster workload show: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{"restart-secret", "runtime-secret", "https://demo.example.com"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("expected raw workload output to contain %q, got %q", want, stdout.String())
@@ -4834,9 +4546,7 @@ func TestRunDiagnoseTimingCapturesRequests(t *testing.T) {
 		"-o", "json",
 		"diagnose", "timing", "--", "app", "ls",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run diagnose timing: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{`"command": [`, `/v1/apps`, `"status_code": 200`, `"server_timing": "apps;dur=4.5"`} {
@@ -4891,9 +4601,7 @@ func TestRunAdminUsersListUsesWebSnapshot(t *testing.T) {
 		"-o", "json",
 		"admin", "users", "ls",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin users ls: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{`"enrichmentState": "pending"`, `"email": "user@example.com"`, `"serviceCount": 2`} {
@@ -4922,9 +4630,7 @@ func TestRunWebDiagnoseUsesAliasTarget(t *testing.T) {
 		"-o", "json",
 		"web", "diagnose", "admin-users",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run web diagnose: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{`/api/fugue/admin/pages/users`, `"status_code": 200`, `\"ok\":true`} {
@@ -4960,9 +4666,7 @@ func TestRunAdminRuntimeAccessShowsSharingGrants(t *testing.T) {
 		"--token", "token",
 		"admin", "runtime", "access", "show", "runtime-b",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin runtime access: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"runtime=runtime-b", "access_mode=shared", "grants=1", "Acme", "tenant_999"} {
@@ -4983,9 +4687,7 @@ func TestRunAdminNodeUpdaterTaskCreateTargetsRuntime(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/runtimes/runtime_b":
 			_, _ = w.Write([]byte(`{"runtime":{"id":"runtime_b","tenant_id":"tenant_123","name":"runtime-b","type":"external-owned","status":"active","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/node-update-tasks":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode node update task body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"task":{"id":"task_123","node_updater_id":"updater_123","runtime_id":"runtime_b","type":"diagnose-node","status":"pending","payload":{"reason":"manual"},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		default:
@@ -5005,9 +4707,7 @@ func TestRunAdminNodeUpdaterTaskCreateTargetsRuntime(t *testing.T) {
 		"--payload", "reason=manual",
 		"--allow-restart",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run node-updater task create: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.RuntimeID != "runtime_b" || gotBody.Type != model.NodeUpdateTaskTypeDiagnoseNode || gotBody.Payload["reason"] != "manual" || gotBody.Payload["allow_restart"] != "true" {
 		t.Fatalf("unexpected node update task request %+v", gotBody)
@@ -5027,9 +4727,7 @@ func TestRunAdminNodeUpdaterTaskCreateAllowRestartWithoutPayload(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/node-update-tasks" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Fatalf("decode node update task body: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"task":{"id":"task_zram","node_updater_id":"updater_123","cluster_node_name":"node-a","type":"reconcile-host-zram","status":"pending","payload":{"allow_restart":"true"},"created_at":"2026-07-29T00:00:00Z","updated_at":"2026-07-29T00:00:00Z"}}`))
 	}))
@@ -5045,9 +4743,7 @@ func TestRunAdminNodeUpdaterTaskCreateAllowRestartWithoutPayload(t *testing.T) {
 		"--type", "reconcile-host-zram",
 		"--allow-restart",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run node-updater task create: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.ClusterNodeName != "node-a" || gotBody.Type != model.NodeUpdateTaskTypeReconcileHostZRAM || gotBody.Payload["allow_restart"] != "true" {
 		t.Fatalf("unexpected node update task request %+v", gotBody)
@@ -5081,9 +4777,7 @@ func TestRunAdminDiscoveryBundleShow(t *testing.T) {
 		"--token", "token",
 		"admin", "discovery", "bundle", "show",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run discovery bundle show: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"generation=gen_123", "[api_endpoints]", "https://api.example.com", "[kubernetes]", "https://k8s.example.com"} {
@@ -5107,9 +4801,7 @@ func TestRunAppOverviewRedactsSecretsByDefault(t *testing.T) {
 		"app", "overview", "demo",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app overview: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -5155,9 +4847,7 @@ func TestRunAppOverviewShowSecretsOptIn(t *testing.T) {
 		"--show-secrets",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app overview --show-secrets: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, secret := range []string{
@@ -5189,9 +4879,7 @@ func TestRunAppSourceShowRedactsSecretsByDefault(t *testing.T) {
 		"app", "source", "show", "demo",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app source show: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -5233,9 +4921,7 @@ func TestRunOperationListRedactsSecretsByDefault(t *testing.T) {
 		"--app", "demo",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run operation ls: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -5273,9 +4959,7 @@ func TestRunOperationShowSecretsOptIn(t *testing.T) {
 		"--show-secrets",
 		"-o", "json",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run operation show --show-secrets: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, secret := range []string{
@@ -5327,9 +5011,7 @@ func TestRunOperationExplainRendersBuilderPlacementDetails(t *testing.T) {
 		"--token", "token",
 		"operation", "explain", "op_123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run operation explain: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -5367,9 +5049,7 @@ func TestRunAdminClusterNodesShowsPolicyColumns(t *testing.T) {
 		"--token", "token",
 		"admin", "cluster", "nodes",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin cluster nodes: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"BUILD", "SHARED", "MODE", "CP", "on/off", "off/on", "managed-owned", "candidate/member"} {
@@ -5452,9 +5132,7 @@ func TestRunAdminClusterNodePolicyCommands(t *testing.T) {
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
 			args := append([]string{"--base-url", server.URL, "--token", "token"}, tc.args...)
-			if err := runWithStreams(args, &stdout, &stderr); err != nil {
-				t.Fatalf("run %v: %v", tc.args, err)
-			}
+			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 			out := stdout.String()
 			for _, want := range tc.want {
 				if !strings.Contains(out, want) {
@@ -5491,9 +5169,7 @@ func TestRunRuntimeDoctorManagedSharedIncludesLocationNodes(t *testing.T) {
 		"--token", "token",
 		"runtime", "doctor", "shared",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run runtime doctor: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"runtime=shared", "cluster_nodes=1", "gcp3"} {
@@ -5569,9 +5245,7 @@ func TestRunAdminClusterStatusShowsDeployWorkflow(t *testing.T) {
 		"--token", "token",
 		"admin", "cluster", "status",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin cluster status: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -5640,9 +5314,7 @@ func TestRunSourceUploadShowDisplaysMetadataAndReferences(t *testing.T) {
 		"--token", "token",
 		"source-upload", "show", "upload_123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run source-upload show: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -5683,9 +5355,7 @@ func TestRunAdminClusterPodsListsSystemPods(t *testing.T) {
 		"admin", "cluster", "pods",
 		"--namespace", "kube-system",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin cluster pods: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{"kube-system", "coredns-abc", "gcp1", "ReplicaSet/coredns-85f7d9b4"} {
@@ -5710,9 +5380,7 @@ func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/cluster/exec" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Fatalf("decode cluster exec body: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		_, _ = w.Write([]byte(`{"namespace":"kube-system","pod":"coredns-abc","command":["cat","/etc/resolv.conf"],"output":"10.43.0.10\n","attempt_count":2}`))
 	}))
 	defer server.Close()
@@ -5731,9 +5399,7 @@ func TestRunAdminClusterExecForwardsRetryFlags(t *testing.T) {
 		"--",
 		"cat", "/etc/resolv.conf",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin cluster exec: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.Namespace != "kube-system" || gotBody.Pod != "coredns-abc" {
 		t.Fatalf("unexpected exec target %+v", gotBody)
@@ -5758,9 +5424,7 @@ func TestRunAdminClusterNetWebSocketResolvesAppAndForwardsHeaders(t *testing.T) 
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps":
 			_, _ = w.Write([]byte(`{"apps":[{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","route":{"public_url":"https://demo.apps.example.com"},"spec":{"runtime_id":"runtime_managed_shared","replicas":1,"ports":[3000]},"status":{"phase":"ready","current_replicas":1},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/cluster/net/websocket":
-			if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-				t.Fatalf("decode websocket probe body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 			_, _ = w.Write([]byte(`{
   "app_id":"app_123",
   "app_name":"demo",
@@ -5788,9 +5452,7 @@ func TestRunAdminClusterNetWebSocketResolvesAppAndForwardsHeaders(t *testing.T) 
 		"--header", "Cookie=session=abc",
 		"--timeout", "12s",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run admin cluster net websocket: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotBody.AppID != "app_123" || gotBody.Path != "/ws" || gotBody.TimeoutMS != 12000 {
 		t.Fatalf("unexpected websocket probe request %+v", gotBody)

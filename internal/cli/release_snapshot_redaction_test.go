@@ -45,13 +45,9 @@ func TestReleaseSnapshotsRedactedInCLIOutput(t *testing.T) {
 				}
 				args = append(args, tc.args...)
 				var stdout, stderr bytes.Buffer
-				if err := runWithStreams(args, &stdout, &stderr); err != nil {
-					t.Fatalf("run: %v stderr=%s", err, &stderr)
-				}
+				mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 				saved, err := os.ReadFile(outputFile)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				for _, output := range []string{stdout.String(), string(saved)} {
 					for _, secret := range []string{"synthetic-env-secret", "synthetic-db-secret"} {
 						if strings.Contains(output, secret) != raw {

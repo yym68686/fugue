@@ -13,9 +13,7 @@ func TestDNSPayloadCacheBoundedConcurrentAndPreservesPartialErrors(t *testing.T)
 		request.Intent.DNS = append(request.Intent.DNS, DNSIntent{Hostname: fmt.Sprintf("entry-%d.example.test", i), Type: "TXT", TTL: 60, Values: []string{"synthetic-answer"}})
 	}
 	compiled, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a := compiled.DNSArtifact
 	a.ScopeKey = a.Scope.Key
 	if _, size, ok := dnsValidationArtifactKey(a); !ok || size < 16<<10 {
@@ -32,9 +30,7 @@ func TestDNSPayloadCacheBoundedConcurrentAndPreservesPartialErrors(t *testing.T)
 		t.Fatal("typed payload budget exceeded")
 	}
 	want, err := decodeDNSArtifactUncached(a)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wg.Add(1)

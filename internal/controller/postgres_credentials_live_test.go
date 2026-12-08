@@ -29,62 +29,41 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 		t.Skip("requires disposable local kind credential-test cluster")
 	}
 	raw, err := clientcmd.LoadFromFile(configPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if raw.CurrentContext != "kind-fugue-credential-test" {
 		t.Fatal("refusing non-test Kubernetes context")
 	}
 	cfg, err := clientcmd.NewDefaultClientConfig(*raw, &clientcmd.ConfigOverrides{}).ClientConfig()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	endpoint, _ := url.Parse(cfg.Host)
 	if endpoint.Hostname() != "127.0.0.1" && endpoint.Hostname() != "localhost" {
 		t.Fatal("refusing non-loopback Kubernetes endpoint")
 	}
 	httpClient, err := rest.HTTPClientFor(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c := &kubeClient{baseURL: cfg.Host, client: httpClient, bearerToken: cfg.BearerToken}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	defer cancel()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("credential rehearsal")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "credential rehearsal")
 	if _, err = s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
 		t.Fatal(err)
 	}
 	ns := runtime.NamespaceForTenant(tenant.ID)
 	c.namespace = ns
 	_, err = c.doJSON(ctx, http.MethodPost, "/api/v1/namespaces", map[string]any{"apiVersion": "v1", "kind": "Namespace", "metadata": map[string]any{"name": ns}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Logf("isolated namespace=%s", ns)
 	apps := []model.App{}
 	for _, name := range []string{"first", "second"} {
-		project, err := s.CreateProject(tenant.ID, name, "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		project := mustCreateProject(t, s, tenant.ID, name, "")
 		app, err := s.CreateApp(tenant.ID, project.ID, "same-name", "", model.AppSpec{Image: "example.invalid/not-built:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "test-password-" + name, ServiceName: "credential-" + name, StorageSize: "1Gi"}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		apps = append(apps, app)
 		for _, obj := range runtime.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil) {
 			if postgresCredentialSecret(obj) && name == "first" {
 				obj["metadata"].(map[string]any)["name"] = "shared-legacy"
-				if err := c.applyObject(ctx, obj, nil); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, c.applyObject(ctx, obj, nil))
 			}
 			if cloudNativePGObject(obj) {
 				obj = cloneKubeMap(obj)
@@ -95,9 +74,7 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 				roles[0]["passwordSecret"] = map[string]any{"name": "shared-legacy"}
 				spec["managed"] = map[string]any{"roles": roles}
 				obj["spec"] = spec
-				if err := c.applyObject(ctx, obj, nil); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, c.applyObject(ctx, obj, nil))
 			}
 		}
 	}
@@ -126,14 +103,10 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 			out, err := command(name, "test-password-first", "SELECT 1")
 			return err == nil && strings.TrimSpace(string(out)) == "1"
 		})
-		out, err := command(name, "test-password-first", "CREATE TABLE credential_sentinel (value text); INSERT INTO credential_sentinel VALUES ('retained');")
-		if err != nil {
-			t.Fatalf("seed sentinel: %s %v", out, err)
-		}
+		_, err := command(name, "test-password-first", "CREATE TABLE credential_sentinel (value text); INSERT INTO credential_sentinel VALUES ('retained');")
+		mustNoErr(t, err)
 		pod, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/pods/"+name+"-1")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		identities[name] = normalizeKubeMap(pod["metadata"])["uid"].(string)
 	}
 	svc := &Service{Store: s}
@@ -155,17 +128,13 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 			return err == nil && strings.TrimSpace(string(out)) == "retained"
 		})
 		cluster, _, err := c.getRawObject(ctx, cloudNativePGClusterAPIPath(ns, pg.ServiceName))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		bootstrap := normalizeKubeMap(normalizeKubeMap(cluster["spec"])["bootstrap"])
 		if normalizeKubeMap(normalizeKubeMap(bootstrap["initdb"])["secret"])["name"] != pg.CredentialSecretName {
 			t.Fatal("bootstrap credential reference did not move with managed role")
 		}
 		pod, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/pods/"+pg.ServiceName+"-1")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if normalizeKubeMap(pod["metadata"])["uid"] != identities[pg.ServiceName] {
 			t.Fatal("database Pod replaced")
 		}
@@ -175,9 +144,7 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 	for _, app := range apps {
 		name := app.BackingServices[0].Spec.Postgres.CredentialSecretName
 		secret, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/secrets/"+name)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		versions[name] = normalizeKubeMap(secret["metadata"])["resourceVersion"]
 	}
 	for round := 0; round < 3; round++ {
@@ -189,18 +156,14 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 	}
 	for name, version := range versions {
 		secret, _, err := c.getRawObject(ctx, "/api/v1/namespaces/"+ns+"/secrets/"+name)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if normalizeKubeMap(secret["metadata"])["resourceVersion"] != version {
 			t.Fatal("no-op changed Secret")
 		}
 	}
 	legacyPath := "/api/v1/namespaces/" + ns + "/secrets/shared-legacy"
 	legacy, _, err := c.getRawObject(ctx, legacyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	data := credentialSecretData(legacy)
 	data["password"] = base64.StdEncoding.EncodeToString([]byte("retired-wrong-password"))
 	legacy["data"] = data
@@ -219,9 +182,7 @@ func TestCredentialMigrationLiveCNPG(t *testing.T) {
 		}
 	}
 	wait("unreferenced legacy Secret retirement", func() bool {
-		if err := c.deleteSecret(ctx, ns, "shared-legacy"); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, c.deleteSecret(ctx, ns, "shared-legacy"))
 		_, found, err := c.getRawObject(ctx, legacyPath)
 		return err == nil && !found
 	})

@@ -26,13 +26,8 @@ func TestPlatformIntentProjectionRequiresPlatformAdmin(t *testing.T) {
 	}
 	authority := activateTestProducer(t, server, "preview-authority", "paused")
 	before, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := performJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-config/routes/project?producer_policy_artifact_id="+authority.ArtifactID+"&view=runtime", admin, nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("unexpected admin result %d %s", response.Code, response.Body.String())
-	}
+	mustNoErr(t, err)
+	response := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/platform-config/routes/project?producer_policy_artifact_id="+authority.ArtifactID+"&view=runtime", admin, nil, http.StatusOK)
 	var projection platformIntentProjectionResponse
 	mustDecodeJSON(t, response, &projection)
 	if projection.MigrationReady || len(projection.Issues) == 0 || len(projection.Intent.Routes) != 1 || projection.RouteCount != 1 || projection.RuntimeSnapshot.IntentGeneration != projection.Intent.Generation || response.Header().Get("Cache-Control") != "no-store" {
@@ -129,9 +124,7 @@ func TestBusinessRouteDraftIgnoresUnreferencedTrafficReleaseFacts(t *testing.T) 
 	release := model.AppRelease{ID: "release-b", AppID: "app-b", TenantID: "tenant-a", Status: model.AppReleaseStatusCreating}
 	apps := map[string]model.App{"app-a": {ID: "app-a", TenantID: "tenant-a", Spec: model.AppSpec{Replicas: 1, RuntimeID: "runtime-a", Ports: []int{80}}}}
 	result, err := projectBusinessRouteDraft(snapshot, apps, apps, nil, nil, []model.AppTrafficPolicy{traffic}, []model.AppRelease{release}, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(result.RuntimeSnapshot.Releases) != 0 || len(result.Policy.TrafficConstraints) != 0 {
 		t.Fatalf("unreferenced release facts entered route graph: releases=%+v policy=%+v", result.RuntimeSnapshot.Releases, result.Policy.TrafficConstraints)
 	}
@@ -150,9 +143,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	}
 	snapshot := model.EdgeRouteIntentSnapshot{GeneratedAt: captured, Routes: []model.EdgeRouteIntent{route}}
 	first, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if first.MigrationReady || !first.RuntimeSnapshot.Origins[0].ObservedAt.Equal(observedAt) || !first.Intent.Routes[0].Enabled {
 		t.Fatal("draft renewed stale evidence or changed intent")
 	}
@@ -165,9 +156,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	snapshot.Routes[0].Upstreams = nil
 	snapshot.Routes[0].RuntimeID = "runtime-observed-other"
 	second, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(first.Intent, second.Intent) || !second.RuntimeSnapshot.Origins[0].ObservedAt.Equal(observedAt) {
 		t.Fatal("observed availability changed desired configuration or evidence time")
 	}
@@ -182,9 +171,7 @@ func TestBusinessRouteDraftRetainsEvidenceTimeAndDesiredIntent(t *testing.T) {
 	extra.Hostname = "earlier.example"
 	snapshot.Routes = append([]model.EdgeRouteIntent{extra}, snapshot.Routes...)
 	third, err := projectBusinessRouteDraft(snapshot, apps, observed, nil, nil, nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, r := range third.Intent.Routes {
 		if r.Hostname == route.Hostname && r.OriginRef != ref {
 			t.Fatal("origin identity depends on route order")
@@ -199,9 +186,7 @@ func TestBusinessRouteDraftPreservesConfiguredPlatformMaintenance(t *testing.T) 
 	route := model.EdgeRouteIntent{Hostname: "platform.example", PathPrefix: "/", TargetGroupMode: model.EdgeRouteIntentGroupModePinnedGroup, PinnedEdgeGroupID: "edge-group-test", OriginStatus: model.EdgeRouteStatusUnavailable}
 	configured := model.PlatformRoute{Hostname: route.Hostname, UpstreamURL: "http://configured:8080", EdgeGroupMode: model.PlatformRouteEdgeGroupModePinned, EdgeGroupID: "edge-group-test", TTL: 180, Status: model.EdgeRouteStatusUnavailable, StatusReason: "planned maintenance"}
 	result, err := projectBusinessRouteDraft(model.EdgeRouteIntentSnapshot{Routes: []model.EdgeRouteIntent{route}}, nil, nil, []model.PlatformRoute{configured}, nil, nil, nil, nil, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got := result.Intent.Routes[0]
 	if got.EdgeGroupMode != model.PlatformRouteEdgeGroupModePinned || got.EdgeGroupID != "edge-group-test" || got.TTL != configured.TTL || got.Status != configured.Status || got.StatusReason != configured.StatusReason || got.UpstreamURL != configured.UpstreamURL {
 		t.Fatalf("platform configuration changed: %+v", got)

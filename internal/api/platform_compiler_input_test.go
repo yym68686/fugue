@@ -21,10 +21,7 @@ func TestCompactOnlyCompileNeverStoresFullInputAndReportsNotRetained(t *testing.
 	at := time.Now().UTC().Add(-time.Minute)
 	req := platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "compact-intent"}, Policy: platformconfig.PolicySnapshot{Generation: "compact-policy"},
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"raw": "never persist this full snapshot"}}}
-	r := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, req)
-	if r.Code != http.StatusCreated {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	r := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, req, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, r, &compiled)
 	if compiled.Lineage.CompilerVersion != platformconfig.CompactOnlyInputCompilerVersion {
@@ -47,9 +44,7 @@ func TestCompactOnlyCompileNeverStoresFullInputAndReportsNotRetained(t *testing.
 	if r.Code != http.StatusOK || strings.Contains(r.Body.String(), "never persist") {
 		t.Fatal("operational view unavailable or contains replay", r.Code, r.Body.String())
 	}
-	if err := st.CheckPlatformInputRead(t.Context(), []store.PlatformInputReadSelection{{ArtifactID: compiled.ReleaseArtifact.ID, ContentHash: compiled.ReleaseArtifact.ContentHash}}); err != nil {
-		t.Fatal("new closure required original", err)
-	}
+	mustNoErr(t, st.CheckPlatformInputRead(t.Context(), []store.PlatformInputReadSelection{{ArtifactID: compiled.ReleaseArtifact.ID, ContentHash: compiled.ReleaseArtifact.ContentHash}}))
 }
 
 func TestCompilerInputIsFrozenReplayableAndAdminOnly(t *testing.T) {
@@ -149,18 +144,12 @@ func TestCompilerInputViewUsesExplicitSignedRuntimeContract(t *testing.T) {
 	req := platformConfigCompileRequest{Intent: platformconfig.PlatformIntent{Generation: "independent-intent"},
 		Policy:          platformconfig.PolicySnapshot{Generation: "independent-policy", RuntimeInputMode: platformconfig.RuntimeInputConfigurationV1},
 		RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &at, Facts: map[string]any{"audit": "full-only"}}}
-	r := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, req)
-	if r.Code != http.StatusCreated {
-		t.Fatal(r.Body.String())
-	}
+	r := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, req, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, r, &compiled)
 	path := "/v1/admin/artifacts/" + compiled.ReleaseArtifact.ID + "/compiler-input"
 	for _, view := range []string{"full", "dns_configuration"} {
-		r = performJSONRequest(t, server, http.MethodGet, path+"?view="+view, admin, nil)
-		if r.Code != http.StatusOK {
-			t.Fatal(view, r.Body.String())
-		}
+		r = mustJSONRequest(t, server, http.MethodGet, path+"?view="+view, admin, nil, http.StatusOK)
 		var body struct {
 			Original string                         `json:"input_snapshot_digest"`
 			Runtime  string                         `json:"runtime_input_digest"`

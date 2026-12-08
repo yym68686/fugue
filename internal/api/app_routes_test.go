@@ -15,10 +15,7 @@ func TestGetAppRouteAvailabilityReportsCurrentConflictAndInvalid(t *testing.T) {
 
 	_, server, apiKey, app, occupiedApp := setupAppRouteTestServer(t)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=demo", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=demo", apiKey, nil, http.StatusOK)
 	var currentResponse struct {
 		Availability appRouteAvailability `json:"availability"`
 	}
@@ -30,10 +27,7 @@ func TestGetAppRouteAvailabilityReportsCurrentConflictAndInvalid(t *testing.T) {
 		t.Fatalf("expected normalized hostname demo.apps.example.com, got %q", got)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=taken.apps.example.com", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=taken.apps.example.com", apiKey, nil, http.StatusOK)
 	var occupiedResponse struct {
 		Availability appRouteAvailability `json:"availability"`
 	}
@@ -48,10 +42,7 @@ func TestGetAppRouteAvailabilityReportsCurrentConflictAndInvalid(t *testing.T) {
 		t.Fatalf("expected occupied hostname %q, got %q", occupiedApp.Route.Hostname, occupiedResponse.Availability.Hostname)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=bad_name", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=bad_name", apiKey, nil, http.StatusOK)
 	var invalidResponse struct {
 		Availability appRouteAvailability `json:"availability"`
 	}
@@ -79,17 +70,12 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 		TLSStatus:   model.AppDomainTLSStatusReady,
 		RouteTarget: "demo.apps.example.com",
 	})
-	if err != nil {
-		t.Fatalf("put custom domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.Status != model.AppDomainStatusVerified {
 		t.Fatalf("expected verified custom domain, got %+v", domain)
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+occupiedApp.ID+"/route/availability?hostname="+domainHostname+"&path_prefix=/v1", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+occupiedApp.ID+"/route/availability?hostname="+domainHostname+"&path_prefix=/v1", apiKey, nil, http.StatusOK)
 	var splitResponse struct {
 		Availability appRouteAvailability `json:"availability"`
 	}
@@ -101,10 +87,7 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 		t.Fatalf("expected hostname %q, got %q", domainHostname, splitResponse.Availability.Hostname)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+occupiedApp.ID+"/route/availability?hostname="+domainHostname+"&path_prefix=/", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+occupiedApp.ID+"/route/availability?hostname="+domainHostname+"&path_prefix=/", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &splitResponse)
 	if splitResponse.Availability.Valid || splitResponse.Availability.Available {
 		t.Fatalf("expected root custom-domain route to be rejected for a different app, got %+v", splitResponse.Availability)
@@ -117,9 +100,7 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 		"hostname":    domainHostname,
 		"path_prefix": "/v1",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var patchResponse struct {
 		App            model.App            `json:"app"`
 		Availability   appRouteAvailability `json:"availability"`
@@ -140,17 +121,13 @@ func TestAppRouteAvailabilityAllowsVerifiedCustomDomainPathSplit(t *testing.T) {
 	}
 
 	found, err := s.GetAppByRoutePrefix(domainHostname, "/v1")
-	if err != nil {
-		t.Fatalf("lookup split route: %v", err)
-	}
+	mustNoErr(t, err)
 	if found.ID != occupiedApp.ID {
 		t.Fatalf("expected split route to resolve to app %s, got %s", occupiedApp.ID, found.ID)
 	}
 
 	persistedDomain, err := s.GetAppDomain(domainHostname)
-	if err != nil {
-		t.Fatalf("lookup custom domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if persistedDomain.AppID != app.ID {
 		t.Fatalf("expected custom domain to remain attached to frontend app %s, got %s", app.ID, persistedDomain.AppID)
 	}
@@ -164,9 +141,7 @@ func TestPatchAppRouteUpdatesHostnameAndIsIdempotent(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/route", apiKey, map[string]any{
 		"hostname": "fresh-name",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var patchResponse struct {
 		App            model.App            `json:"app"`
 		Availability   appRouteAvailability `json:"availability"`
@@ -187,9 +162,7 @@ func TestPatchAppRouteUpdatesHostnameAndIsIdempotent(t *testing.T) {
 	}
 
 	found, err := s.GetAppByHostname("fresh-name.apps.example.com")
-	if err != nil {
-		t.Fatalf("lookup patched hostname: %v", err)
-	}
+	mustNoErr(t, err)
 	if found.ID != app.ID {
 		t.Fatalf("expected patched hostname to resolve to app %s, got %s", app.ID, found.ID)
 	}
@@ -200,9 +173,7 @@ func TestPatchAppRouteUpdatesHostnameAndIsIdempotent(t *testing.T) {
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/route", apiKey, map[string]any{
 		"hostname": "fresh-name.apps.example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	mustDecodeJSON(t, recorder, &patchResponse)
 	if !patchResponse.AlreadyCurrent {
 		t.Fatal("expected repeated route patch to be idempotent")
@@ -213,22 +184,10 @@ func TestAppRouteEndpointsRejectBackgroundApps(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Background Route Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Background Route Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 
 	app, err := s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{
 		Image:       "ghcr.io/example/worker:latest",
@@ -236,48 +195,29 @@ func TestAppRouteEndpointsRejectBackgroundApps(t *testing.T) {
 		Replicas:    1,
 		RuntimeID:   "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create background app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:   "apps.example.com",
 		APIPublicDomain: "api.example.com",
 	})
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=worker", apiKey, nil)
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/route/availability?hostname=worker", apiKey, nil, http.StatusBadRequest)
 
 	recorder = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID+"/route", apiKey, map[string]any{
 		"hostname": "worker",
 	})
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusBadRequest)
 }
 
 func setupAppRouteTestServer(t *testing.T) (*store.Store, *Server, string, model.App, model.App) {
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Route Test Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Route Test Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
 
 	spec := model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -291,18 +231,14 @@ func setupAppRouteTestServer(t *testing.T) (*store.Store, *Server, string, model
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create primary app: %v", err)
-	}
+	mustNoErr(t, err)
 	occupiedApp, err := s.CreateAppWithRoute(tenant.ID, project.ID, "taken", "", spec, model.AppRoute{
 		Hostname:    "taken.apps.example.com",
 		BaseDomain:  "apps.example.com",
 		PublicURL:   "https://taken.apps.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create occupied app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:   "apps.example.com",

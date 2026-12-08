@@ -33,9 +33,7 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	inventory.Sequence++
 	inventory.Generation = "inventory-successor"
 	inventory.ObservedAt = now.Add(2 * time.Hour)
-	if err := s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory))
 	intent := state.RetentionInputs[0].RouteIntent
 	intent.Generation = "intent-successor"
 	intent.TrafficRelease = nil
@@ -57,14 +55,10 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	state.Candidate, state.CandidateHistory = nil, nil
 	state.Ledger[0].Bundle, state.Ledger[0].BundleArchived = nil, true
 	state.Revision++
-	if err := s.writeGroupState(path, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeGroupState(path, state))
 	// Drop every in-memory cache and reopen with capture's process option OFF.
 	cold, err := OpenPersistentGroupStore(s.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	restored, err := cold.readGroupState(path, group)
 	if err != nil || !sameGroupCompileValue(restored.PublicationOriginals, state.PublicationOriginals) {
 		t.Fatal("cold read lost custody", err)
@@ -105,9 +99,7 @@ func TestGroupPublicationOriginalSurvivesRefreshSupersessionAndColdReopen(t *tes
 	policy.Group.PrimaryKeyID = "successor-key"
 	policy.Group.PrimaryKey = base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x27}, 32))
 	raw, _ = json.Marshal(policy)
-	if err := os.WriteFile(keyPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(keyPath, raw, 0o600))
 	exported, err = ExportGroupOriginalEvidence(t.Context(), path, group, keys, []string{original.Bundle.Generation})
 	if err != nil || len(exported.Generations[0].PublicationBindings) != 0 || exported.Generations[0].SignedBodies[0].SignatureVerified {
 		t.Fatal("retained checksum bypassed current revocation", err)
@@ -120,9 +112,7 @@ func TestGroupPublicationOriginalRefusesChecksummedGapsAndRebinding(t *testing.T
 		t.Fatal(err)
 	}
 	state, err := s.readGroupState(s.groupStatePath(group), group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, mode := range []string{"missing", "flag", "duplicate", "leading-gap", "gap", "body", "sequence", "candidate", "recovery", "time", "latest", "shared-bytes"} {
 		t.Run(mode, func(t *testing.T) {
 			bad := clonePersistentGroupState(state)
@@ -173,9 +163,7 @@ func TestGroupPublicationOriginalBoundRefusesWholeCASWithoutPruning(t *testing.T
 	}
 	path := s.groupStatePath(group)
 	before, err := s.readGroupState(path, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if result, err := publisher.RefreshPublishedLKG(t.Context(), group, now.Add(32*time.Hour)); err == nil && result.Status != GroupAuthorityStatusFailed {
 		t.Fatal("publication exceeded custody capacity")
 	}
@@ -193,9 +181,7 @@ func TestGroupPublicationOriginalDoesNotBackfillLegacyIssuance(t *testing.T) {
 		t.Fatal("default capture changed legacy format", err)
 	}
 	upgraded, err := OpenPersistentGroupStoreWithOptions(s.root, PersistentGroupStoreOptions{RetainCompileInputs: true, CompileInputKeyringDir: compileInputTestKeys(t, group)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// Merely reopening and refreshing legacy state never invents an original.
 	if _, err := (GroupAuthorityPublisher{Store: upgraded, Signer: signer}).RefreshPublishedLKG(t.Context(), group, now.Add(time.Hour)); err != nil {
 		t.Fatal(err)

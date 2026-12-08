@@ -17,13 +17,9 @@ import (
 func hotCacheSnapshot(t *testing.T, conn *sql.Conn) *sql.Tx {
 	t.Helper()
 	tx, err := conn.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
-	if err := compilerInputHotInventoryGuards(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, compilerInputHotInventoryGuards(t.Context(), tx))
 	return tx
 }
 
@@ -32,15 +28,11 @@ func hotCacheWarm(t *testing.T, conn *sql.Conn, refs []inputarchive.HotReference
 	tx := hotCacheSnapshot(t, conn)
 	defer tx.Rollback()
 	c := &compilerInputHotCache{entries: map[string]compilerInputHotCacheEntry{}, capture: true, stopBefore: time.Now().Add(time.Minute)}
-	if err := c.bind(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.bind(t.Context(), tx))
 	if _, err := c.resolve(t.Context(), tx, refs, nil, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Rollback())
 	c.capture = false
 	return c
 }
@@ -51,9 +43,7 @@ func hotCacheRead(t *testing.T, tx *sql.Tx, c *compilerInputHotCache, refs []inp
 		t.Fatal("unsafe cache session", err)
 	}
 	got, err := c.resolve(t.Context(), tx, refs, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want, err := resolveCompilerInputHotBatch(t.Context(), tx, refs)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal("cache differs from fresh same-snapshot decoding", err)
@@ -64,9 +54,7 @@ func hotCacheRead(t *testing.T, tx *sql.Tx, c *compilerInputHotCache, refs []inp
 func TestHotCachePostgresRevalidatesConcurrentUpdatesDeletesAndInsertions(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
 	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	for _, change := range []string{"unchanged", "metadata-hot-update", "content-update", "delete", "delete-reinsert", "insert"} {
 		t.Run(change, func(t *testing.T) {
@@ -101,9 +89,7 @@ func TestHotCachePostgresRevalidatesConcurrentUpdatesDeletesAndInsertions(t *tes
 			case "insert":
 				seedHotIndexDNS(t, db, ref.ID, 32<<10)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			tx := hotCacheSnapshot(t, conn)
 			hotCacheRead(t, tx, c, []inputarchive.HotReference{ref})
 			if change == "unchanged" && (c.report.Hits != 1 || had != 1) || change != "unchanged" && c.report.Hits != 0 {
@@ -119,15 +105,11 @@ func TestHotCachePostgresFinalSnapshotCannotMixLaterSourceOrRoots(t *testing.T) 
 	seedHotInventoryHistory(t, db)
 	ref := inputarchive.HotReference{Kind: "artifact", ID: "artifact-neutral-1"}
 	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	c := hotCacheWarm(t, conn, []inputarchive.HotReference{ref})
 	tx := hotCacheSnapshot(t, conn)
-	if err := c.bind(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.bind(t.Context(), tx))
 	before, err := compilerInputRetentionInventorySnapshotCached(t.Context(), tx, c)
 	if err != nil || !before.UniverseComplete || c.report.Hits == 0 {
 		t.Fatal(before, err)
@@ -145,9 +127,7 @@ func TestHotCachePostgresFinalSnapshotCannotMixLaterSourceOrRoots(t *testing.T) 
 	_ = tx.Rollback()
 	tx = hotCacheSnapshot(t, conn)
 	defer tx.Rollback()
-	if err := c.bind(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.bind(t.Context(), tx))
 	fresh, err := compilerInputRetentionInventorySnapshotCached(t.Context(), tx, c)
 	plain, plainErr := compilerInputRetentionInventorySnapshot(t.Context(), tx)
 	if err != nil || plainErr != nil || fresh.AuditSHA256 != plain.AuditSHA256 || !reflect.DeepEqual(fresh.Entries, plain.Entries) || !reflect.DeepEqual(fresh.Native.Closure, plain.Native.Closure) || fresh.AuditSHA256 == before.AuditSHA256 {
@@ -159,15 +139,11 @@ func TestHotCachePostgresRelationRewriteAndDifferentConnectionInvalidate(t *test
 	db, _, _ := hotInventoryTestDatabase(t)
 	ref := seedHotIndexDNS(t, db, "neutral-cache-rewrite", 32<<10)
 	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	c := hotCacheWarm(t, conn, []inputarchive.HotReference{ref})
 	other, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = other.Close() })
 	tx := hotCacheSnapshot(t, other)
 	stamp, err := compilerInputHotCacheSessionRead(t.Context(), tx)
@@ -249,9 +225,7 @@ func TestHotCachePostgresOwnsResultsAndChargesCombinedBatch(t *testing.T) {
 		refs = append(refs, seedHotIndexDNS(t, db, "neutral-cache-batch-"+strings.Repeat("x", i+1), 7<<20))
 	}
 	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	c := hotCacheWarm(t, conn, refs[:4])
 	tx := hotCacheSnapshot(t, conn)
@@ -286,17 +260,13 @@ func TestHotCachePostgresFinalSnapshotLocksRelationAndBoundsPreparation(t *testi
 	db, _, _ := hotInventoryTestDatabase(t)
 	ref := seedHotIndexDNS(t, db, "neutral-cache-locked", 64<<10)
 	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	c := hotCacheWarm(t, conn, []inputarchive.HotReference{ref})
 	tx := hotCacheSnapshot(t, conn)
 	hotCacheRead(t, tx, c, []inputarchive.HotReference{ref})
 	writer, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer writer.Rollback()
 	if _, err := writer.Exec(`SET LOCAL lock_timeout='250ms'`); err != nil {
 		t.Fatal(err)
@@ -313,9 +283,7 @@ func TestHotCachePostgresFinalSnapshotLocksRelationAndBoundsPreparation(t *testi
 			tx := hotCacheSnapshot(t, conn)
 			defer tx.Rollback()
 			limited := &compilerInputHotCache{entries: map[string]compilerInputHotCacheEntry{}, capture: true, stopBefore: time.Now().Add(time.Minute)}
-			if err := limited.bind(t.Context(), tx); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, limited.bind(t.Context(), tx))
 			switch bound {
 			case "time":
 				limited.stopBefore = time.Now().Add(-time.Second)
@@ -338,24 +306,18 @@ func TestHotCachePostgresMeasuresColdAndRevalidatedWork(t *testing.T) {
 		refs = append(refs, seedHotIndexDNS(t, db, "neutral-cache-measure-"+strings.Repeat("x", i+1), 2<<20))
 	}
 	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	started := time.Now()
 	c := hotCacheWarm(t, conn, refs)
 	warmDuration := time.Since(started)
 	tx := hotCacheSnapshot(t, conn)
-	if err := c.bind(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.bind(t.Context(), tx))
 	var coldCost, preparedCost CompilerInputHotCost
 	started = time.Now()
 	want, err := resolveCompilerInputHotBatchObserved(t.Context(), tx, refs, &coldCost)
 	coldDuration := time.Since(started)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	started = time.Now()
 	got, err := c.resolve(t.Context(), tx, refs, &preparedCost, false)
 	preparedDuration := time.Since(started)
@@ -369,9 +331,7 @@ func TestHotCachePostgresConnectionLossRefusesSameConnectionWork(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
 	ref := seedHotIndexDNS(t, db, "neutral-cache-disconnected", 64<<10)
 	conn, err := db.Conn(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	c := hotCacheWarm(t, conn, []inputarchive.HotReference{ref})
 	if _, err := db.Exec(`SELECT pg_terminate_backend($1)`, c.session.Backend); err != nil {

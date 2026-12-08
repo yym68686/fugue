@@ -156,13 +156,9 @@ func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolate
 	t.Parallel()
 
 	receiptRaw, err := os.ReadFile(inventoryReceiverReceiptPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var receipt inventoryReceiverCandidateReceipt
-	if err := decodeStrictInventoryReceiverJSON(receiptRaw, &receipt); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, decodeStrictInventoryReceiverJSON(receiptRaw, &receipt))
 	if receipt.Schema != "edge-control-inventory-receiver-candidate/v1" || receipt.BaseCommit != "b9b75596bb84ba701c843b1bafa961cadc74d223" ||
 		!receipt.ProductionMutationAllowed || receipt.AuthorityCutoverAllowedWithoutWorker ||
 		receipt.Artifact.Role != "fugue-artifact://edge-control" || receipt.Artifact.Repository != "ghcr.io/yym68686/fugue-edge-control" ||
@@ -179,23 +175,15 @@ func TestInventoryReceiverCandidateSelectsOneControlArtifactAndPhysicallyIsolate
 	}
 
 	registryFile, err := os.Open(filepath.Join("../..", receipt.GroupRegistry))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	registry, err := declarativerelease.DecodeEdgeGroupRegistry(registryFile)
 	_ = registryFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, group := range registry.Groups {
 		raw, err := os.ReadFile(filepath.Join("../..", group.Control.ManifestPath))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		raw, err = declarativerelease.MaterializeManifestTemplate(raw, group.Control.ManifestVariables)
-		if err != nil {
-			t.Fatalf("materialize %s resources: %v", group.Control.ID, err)
-		}
+		mustNoErr(t, err)
 		for _, other := range registry.Groups {
 			if other.ID == group.ID {
 				continue
@@ -215,9 +203,7 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 		t.Fatalf("%s resource set crosses its control artifact/group boundary", groupID)
 	}
 	var set inventoryReceiverResourceSet
-	if err := json.Unmarshal(raw, &set); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &set))
 	if set.APIVersion != "release.fugue.dev/v2" || set.Kind != "ComponentResourceSet" || len(set.Items) != 6 {
 		t.Fatalf("%s resource set header/items=%+v", groupID, set)
 	}
@@ -239,9 +225,7 @@ func validateInventoryReceiverResourceSet(t *testing.T, raw []byte, groupID, cou
 			continue
 		}
 		var deployment inventoryReceiverDeploymentSpec
-		if err := json.Unmarshal(object.Spec, &deployment); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(object.Spec, &deployment))
 		if deployment.Replicas != 1 || deployment.Strategy.Type != "Recreate" || deployment.Template.Spec.AutomountServiceAccountToken ||
 			deployment.Template.Spec.ServiceAccountName != "edge-control-"+country ||
 			deployment.Template.Spec.NodeSelector["fugue.io/location-country-code"] != country ||

@@ -24,9 +24,7 @@ func TestPGAppCPUResizeFencesObservedBaselineAndPreservesVerifiedTarget(t *testi
 			}
 			t.Run(name, func(t *testing.T) {
 				db, mock, err := sqlmock.New()
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer db.Close()
 				s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 				const appID = "app_cpu_observation"
@@ -35,9 +33,7 @@ func TestPGAppCPUResizeFencesObservedBaselineAndPreservesVerifiedTarget(t *testi
 				stored := model.AppSpec{Image: "registry.example/service:one", Replicas: 1, RuntimeID: "runtime_managed_shared",
 					Resources: &model.ResourceSpec{CPUMilliCores: 75, MemoryMebibytes: 128}, CPURequestTemplateMilliCores: &template}
 				encoded, err := json.Marshal(stored)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				mock.ExpectBegin()
 				mock.ExpectQuery(`(?s)FROM fugue_apps.*WHERE id = \$1.*FOR UPDATE`).WithArgs(appID).
 					WillReturnRows(sqlmock.NewRows([]string{"id", "tenant_id", "project_id", "name", "description", "source_json", "route_json", "spec_json", "status_json", "created_at", "updated_at"}).
@@ -74,9 +70,7 @@ func TestPGAppCPUResizeFencesObservedBaselineAndPreservesVerifiedTarget(t *testi
 				} else if err != nil || updated.Spec.Resources.CPUMilliCores != 75 || updated.Spec.CPURequestTemplateMilliCores == nil {
 					t.Fatalf("verified target not preserved: %v", err)
 				}
-				if err := mock.ExpectationsWereMet(); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, mock.ExpectationsWereMet())
 			})
 		}
 	}

@@ -194,9 +194,7 @@ func retryExecutionFixture(t *testing.T) (Plan, ArtifactReceipt, RenderedManifes
 	plan.Releases[0].IntentGeneration = 2
 	plan.Releases[0].RetrySameLKG = true
 	unsigned, err := CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(unsigned)
 	return executionFixtureForPlan(t, plan)
 }
@@ -212,14 +210,10 @@ func executionFixtureForPlan(t *testing.T, plan Plan) (Plan, ArtifactReceipt, Re
 		BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 100,
 	}
 	receipt, err := MaterializeArtifactReceipt(plan, "api", verification)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"ghcr.io/example/fugue-api:old","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered, err := RenderManifests(plan, "api", receipt, bytesReader(base), bytesReader(base))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	lkg := stableObservation("1", "10", "ghcr.io/example/fugue-api@"+testDigest, testSHA1)
 	forward := stableObservation("1", "11", receipt.ImmutableRef, testSHA2)
 	return plan, receipt, rendered, lkg, forward
@@ -273,9 +267,7 @@ func TestExecuteRetainsApplyFailureWhenNoProductionWriteOccurred(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fake.observations = []Observation{lkg, lkg}
 	fake.applyErrors = []error{errors.New("stage edge Worker candidate: HTTP 409 (sequence_conflict)")}
 	fake.health = []Observation{lkg}
@@ -376,9 +368,7 @@ func TestReconcileExecutionUsesCommittedAuthorityForEdgeGroup(t *testing.T) {
 		Prewrite: prewrite, PreparedAt: time.Unix(1, 0).UTC().Format(time.RFC3339Nano)}
 	preparedRaw, _ := CanonicalJSON(prepared)
 	prepared.PlanDigest = digestOf(preparedRaw)
-	if err := prepared.Validate(plan, forwardManifest, lkgManifest); err != nil {
-		t.Fatalf("prepared edge reconciliation fixture: %v", err)
-	}
+	mustNoErr(t, prepared.Validate(plan, forwardManifest, lkgManifest))
 	fake := &committedFakeCluster{fakeCluster: &fakeCluster{}, committed: final}
 
 	result := ReconcileExecution(context.Background(), fake, plan, prepared, forwardManifest, lkgManifest)
@@ -438,18 +428,14 @@ func TestPrepareObservesTheLivePredecessorAgainstTheLKGManifest(t *testing.T) {
 func TestPrepareBindsAbsentForwardOnlyResourceWithoutWeakeningPredecessorCAS(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	forwardSet, err := DecodeResourceSet(bytes.NewReader(rendered.Forward))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	forwardSet.Items = append(forwardSet.Items, map[string]any{
 		"apiVersion": "v1", "kind": "Service",
 		"metadata": map[string]any{"name": "fugue-api-extra", "namespace": "fugue-system"},
 		"spec":     map[string]any{"ports": []any{map[string]any{"port": json.Number("443")}}, "selector": map[string]any{"app": "api"}},
 	})
 	rendered.Forward, err = CanonicalJSON(forwardSet)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	rendered.ForwardDigest = digestOf(rendered.Forward)
 	forwardCAS := casOnlyObservation(lkg)
 	forwardCAS.ResourceVersion = "11"
@@ -467,18 +453,14 @@ func TestPrepareBindsAbsentForwardOnlyResourceWithoutWeakeningPredecessorCAS(t *
 func TestPrepareRejectsExistingOrDriftedForwardOnlyResourceCAS(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	forwardSet, err := DecodeResourceSet(bytes.NewReader(rendered.Forward))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	extraIdentity := ResourceIdentity{APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-extra"}
 	forwardSet.Items = append(forwardSet.Items, map[string]any{
 		"apiVersion": "v1", "kind": "Service", "metadata": map[string]any{"name": extraIdentity.Name, "namespace": extraIdentity.Namespace},
 		"spec": map[string]any{"ports": []any{map[string]any{"port": json.Number("443")}}},
 	})
 	rendered.Forward, err = CanonicalJSON(forwardSet)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	rendered.ForwardDigest = digestOf(rendered.Forward)
 	for name, mutate := range map[string]func(*Observation){
 		"existing": func(observation *Observation) {
@@ -541,9 +523,7 @@ func TestPrepareFailedAtomSuccessorAdvancesFromTypedReadyCountMismatch(t *testin
 	plan.PlanDigest = ""
 	plan.Releases[0].SupersedesFailedConfigSHA = strings.Repeat("f", 40)
 	unsigned, err := CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(unsigned)
 	plan, receipt, rendered, lkg, forward := executionFixtureForPlan(t, plan)
 	if plan.Releases[0].RetrySameLKG || plan.Releases[0].SupersedesFailedConfigSHA == "" {
@@ -565,13 +545,9 @@ func TestPrepareFailedAtomSuccessorAdvancesFromTypedReadyCountMismatch(t *testin
 		t.Fatalf("independent degraded predecessor was not exact-CAS verified: health=%+v marked=%+v verified=%+v cas=%d converged=%d dryRuns=%d", fake.healthTargets, fake.healthPrewrite, fake.verifiedTargets, len(fake.casManifests), len(fake.converged), fake.dryRuns)
 	}
 	encoded, err := CanonicalJSON(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prepared, err = DecodeExecutionPlan(bytes.NewReader(encoded), plan, rendered.Forward, rendered.LKG)
-	if err != nil {
-		t.Fatalf("decode failed-atom execution plan: %v", err)
-	}
+	mustNoErr(t, err)
 	current := casOnlyObservation(lkg)
 	current.ResourceVersion = "11"
 	current.Resources[0].ResourceVersion = "11"
@@ -592,9 +568,7 @@ func TestDegradedPredecessorPreservesOnlyPreexistingPublicRouteFailure(t *testin
 		Host: "fugue.pro", Path: "/healthz", Expected: "ok",
 	})
 	unsigned, err := CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(unsigned)
 	plan, receipt, rendered, lkg, forward := executionFixtureForPlan(t, plan)
 	degraded := casOnlyObservation(lkg)
@@ -610,13 +584,9 @@ func TestDegradedPredecessorPreservesOnlyPreexistingPublicRouteFailure(t *testin
 		t.Fatalf("prepare route-degraded predecessor: plan=%+v err=%v", prepared, err)
 	}
 	encoded, err := CanonicalJSON(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prepared, err = DecodeExecutionPlan(bytes.NewReader(encoded), plan, rendered.Forward, rendered.LKG)
-	if err != nil {
-		t.Fatalf("decode route-degraded execution plan: %v", err)
-	}
+	mustNoErr(t, err)
 	current := casOnlyObservation(lkg)
 	current.ResourceVersion = "11"
 	current.Resources[0].ResourceVersion = "11"
@@ -642,9 +612,7 @@ func TestExecutionPlanRejectsUnprovenDegradedRoute(t *testing.T) {
 	prepared.DegradedRoute = true
 	prepared.PlanDigest = ""
 	unsigned, err := CanonicalJSON(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prepared.PlanDigest = digestOf(unsigned)
 	if err := prepared.Validate(plan, rendered.Forward, rendered.LKG); err == nil || !strings.Contains(err.Error(), "degraded route recovery is not authorized") {
 		t.Fatalf("execution plan accepted route recovery without a public route probe: %v", err)
@@ -656,9 +624,7 @@ func TestPrepareFailedAtomSuccessorUsesTypedPredecessorWaitAfterObservationError
 	plan.PlanDigest = ""
 	plan.Releases[0].SupersedesFailedConfigSHA = strings.Repeat("f", 40)
 	unsigned, err := CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(unsigned)
 	plan, receipt, rendered, lkg, _ := executionFixtureForPlan(t, plan)
 	degraded := casOnlyObservation(lkg)
@@ -681,9 +647,7 @@ func TestPrepareFailedAtomSuccessorAdoptsOwnedManifestDriftFromHealthyLKG(t *tes
 	plan.PlanDigest = ""
 	plan.Releases[0].SupersedesFailedConfigSHA = strings.Repeat("f", 40)
 	unsigned, err := CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(unsigned)
 	plan, receipt, rendered, lkg, _ := executionFixtureForPlan(t, plan)
 	owned := casOnlyObservation(lkg)
@@ -716,9 +680,7 @@ func TestPrepareFailedAtomSuccessorRecoversMixedLegacyConfigBeforeLKGObservation
 	legacyConfigSHA := strings.Repeat("e", 40)
 	plan.Releases[0].SupersedesFailedConfigSHA = failedSHA
 	unsigned, err := CanonicalJSON(plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.PlanDigest = digestOf(unsigned)
 	plan, receipt, rendered, lkg, _ := executionFixtureForPlan(t, plan)
 	failed := lkg
@@ -946,9 +908,7 @@ func TestExecuteDegradedPredecessorRejectsSpecDriftBeforeApply(t *testing.T) {
 	degraded := casOnlyObservation(lkg)
 	fake := &fakeCluster{cas: []Observation{degraded, degraded}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	drift := casOnlyObservation(lkg)
 	drift.Resources[0].ObjectDigest = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 	fake.cas = []Observation{drift}
@@ -977,9 +937,7 @@ func TestReadOnlyExecutionReconcileVerifiesForwardWithoutMutation(t *testing.T) 
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fake.observations = []Observation{forward}
 	fake.health = []Observation{forward}
 	result := ReconcileExecution(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
@@ -992,9 +950,7 @@ func TestReadOnlyExecutionReconcileReportsLKGWithoutRetryingForward(t *testing.T
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fake.observations = []Observation{lkg}
 	fake.cas = []Observation{lkg}
 	fake.health = []Observation{lkg}
@@ -1023,9 +979,7 @@ func TestExecuteCompensatesUnhealthyForwardExactlyOnce(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	unhealthy := forward
 	unhealthy.Ready = 1
 	fresh := casOnlyObservation(forward)
@@ -1065,9 +1019,7 @@ func TestExecuteUsesCASOnlyObservationToCompensateAnUnhealthyObject(t *testing.T
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fake.observations = []Observation{lkg}
 	fake.health = []Observation{{}, lkg}
 	fake.healthErrors = []error{errors.New("failed workload has no healthy pod"), nil}
@@ -1082,9 +1034,7 @@ func TestExecuteFailsClosedOnPrewriteDriftWithoutApply(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	drift := lkg
 	drift.ResourceVersion = "12"
 	fake.observations = []Observation{drift}
@@ -1098,9 +1048,7 @@ func TestExecuteClassifiesPrewriteObservationFailureAsNoWrite(t *testing.T) {
 	plan, receipt, rendered, lkg, _ := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fake.observationErrors = []error{errors.New("transient observation failure")}
 	result := Execute(context.Background(), fake, plan, prepared, rendered.Forward, rendered.LKG)
 	if result.Status != "failed-no-write" || result.Reason != "prewrite-cas-drift" ||
@@ -1113,9 +1061,7 @@ func TestExecuteRecapturesOnlyResourceCASBeforeFirstWrite(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fake.cas = []Observation{casOnlyObservation(lkg)}
 	fake.observationErrors = []error{errors.New("full observation must not be repeated")}
 	fake.health = []Observation{forward}
@@ -1129,9 +1075,7 @@ func TestExecuteRetainsRecoveryRequiredWhenLKGUnproven(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	unhealthy := forward
 	unhealthy.Ready = 0
 	fake.cas = []Observation{casOnlyObservation(lkg), casOnlyObservation(forward)}
@@ -1150,9 +1094,7 @@ func TestExecuteRollbackConvergenceIgnoresRendererEvidence(t *testing.T) {
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	fake := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Unix(1, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	unhealthy := forward
 	unhealthy.Ready = 0
@@ -1187,16 +1129,12 @@ func TestCombinedFailureDetailRetainsBothBoundedFailures(t *testing.T) {
 func TestFirstInstallCompensatesToUIDBoundAbsentLKG(t *testing.T) {
 	registry := testRegistry()
 	plan, err := BuildPlan(registry, testSHA1, testSHA2, []string{"cmd/fugue-api/main.go", "deploy/releases/api/intent.json"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan, err = BindIntents(registry, plan, map[string]Intent{"api": {
 		APIVersion: IntentAPIVersion, Kind: IntentKind, Component: "api", Generation: 1,
 		ExpectedPreviousPresent: false, Rollback: "previous-git-lkg",
 	}}, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	verification := RegistryVerification{
 		Image:       "ghcr.io/example/fugue-api@sha256:" + string(bytes.Repeat([]byte{'b'}, 64)),
 		IndexDigest: "sha256:" + string(bytes.Repeat([]byte{'b'}, 64)), ManifestDigest: "sha256:" + string(bytes.Repeat([]byte{'c'}, 64)),
@@ -1204,14 +1142,10 @@ func TestFirstInstallCompensatesToUIDBoundAbsentLKG(t *testing.T) {
 		Verification: "registry_manifest_config_and_layer_get", BlobCount: 2, LayerProbeCount: 1, RequestCount: 5, TotalLayerBytes: 10,
 	}
 	receipt, err := MaterializeArtifactReceipt(plan, "api", verification)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base := []byte(`{"apiVersion":"release.fugue.dev/v2","items":[{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"fugue-fugue-api","namespace":"fugue-system"},"spec":{"replicas":2,"strategy":{"type":"RollingUpdate"},"template":{"metadata":{},"spec":{"containers":[{"image":"placeholder","name":"api"}]}}}}],"kind":"ComponentResourceSet"}`)
 	rendered, err := RenderManifests(plan, "api", receipt, bytes.NewReader(base), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	absent := Observation{
 		Present:   false,
 		Primary:   ResourceIdentity{APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api"},

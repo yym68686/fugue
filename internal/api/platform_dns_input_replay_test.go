@@ -25,20 +25,14 @@ func TestPinnedDNSReferencesPersistThroughOperatorReplay(t *testing.T) {
 	now := time.Now().UTC()
 	baseIntent := platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: "base-dns", DNSConsumers: c, ApplicationDomains: &platformconfig.ApplicationDomainsIntent{AppBaseDomain: "example.test", CustomDomainBaseDomain: "dns.example.test", ReservedHostnames: []string{"api.example.test"}, DefaultDNSTTL: 180}}
 	base, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: baseIntent.Generation, Content: mustPlatformIntentContent(baseIntent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err = state.ValidatePlatformArtifact(base.ID, []model.PlatformArtifactValidationResult{{Name: "base", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(p)
 	var content map[string]any
 	json.Unmarshal(raw, &content)
 	a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: p.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	response := performJSONRequest(t, s, http.MethodPost, "/v1/admin/artifacts/"+a.ID+"/validate", admin, model.PlatformArtifactValidateRequest{DryRun: false})
 	if response.Code != 200 {
 		t.Fatal(response.Body.String())
@@ -49,17 +43,11 @@ func TestPinnedDNSReferencesPersistThroughOperatorReplay(t *testing.T) {
 	content = map[string]any{}
 	json.Unmarshal(raw, &content)
 	owner, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: control.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	owner, err = state.ValidatePlatformArtifact(owner.ID, []model.PlatformArtifactValidationResult{{Name: "control", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, release, _, _, err := state.ReleasePlatformArtifact(owner.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defaults, present, err := p.RouteDefaults()
 	if err != nil || !present {
 		t.Fatal(err)
@@ -75,13 +63,9 @@ func TestPinnedDNSReferencesPersistThroughOperatorReplay(t *testing.T) {
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	draft.RuntimeSnapshot.Facts = map[string]any{"configuration_producer": map[string]any{"policy_release_id": release.ID, "source_digest": digest, "static_intent_artifact_id": base.ID, "static_intent_digest": base.ContentHash, "dns_policy_artifact_id": a.ID, "dns_policy_digest": a.ContentHash}}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: draft.Intent, Policy: draft.Policy, RuntimeSnapshot: draft.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	first, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if first.ReleaseArtifact.Metadata[platformproducer.DNSPolicyIDMetadata] != a.ID || first.ReleaseArtifact.Metadata[platformproducer.DNSPolicyDigestMetadata] != a.ContentHash {
 		t.Fatal("DNS source binding not signed")
 	}

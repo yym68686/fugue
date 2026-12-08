@@ -32,37 +32,25 @@ import (
 func relayFixtureCertificates(t *testing.T, now time.Time) (*x509.Certificate, *x509.CertPool, func(string, int64) tls.Certificate) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ca := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test relay CA"},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 	der, err := x509.CreateCertificate(rand.Reader, ca, ca, pub, priv)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	root, err := x509.ParseCertificate(der)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	pool := x509.NewCertPool()
 	pool.AddCert(root)
 	return root, pool, func(name string, serial int64) tls.Certificate {
 		t.Helper()
 		pub, key, err := ed25519.GenerateKey(rand.Reader)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), DNSNames: []string{name}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
 			ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}}
 		leafDER, err := x509.CreateCertificate(rand.Reader, tmpl, root, pub, priv)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		leaf, err := x509.ParseCertificate(leafDER)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: key, Leaf: leaf}
 	}
 }
@@ -89,9 +77,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		originIP = originDispatchTestIPv4(t)
 		var err error
 		originListener, err = net.Listen("tcp", "0.0.0.0:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer originListener.Close()
 		port = originListener.Addr().(*net.TCPAddr).Port
 	}
@@ -161,9 +147,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		io.WriteString(w, "data: done\n\n")
 	}))
 	if direct {
-		if err := source.Listener.Close(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, source.Listener.Close())
 		source.Listener = originListener
 	}
 	source.Start()
@@ -294,9 +278,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		t.Fatal("relay origin unavailable")
 	}
 	prepared, err := a.control(t.Context(), bp, "prepare", cmd)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := a.control(t.Context(), bp, "prepare", cmd); err == nil {
 		t.Fatal("issued a duplicate dispatch permit")
 	}
@@ -308,9 +290,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 		r.Header.Set(relayPermitHeader, permit)
 		r.GetBody = nil
 		resp, err := a.client(bp).Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer resp.Body.Close()
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return resp.StatusCode
@@ -339,9 +319,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	}
 	cmd.Dispatch = relayRandomID()
 	prepared, err = a.control(t.Context(), bp, "prepare", cmd)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	off := *p
 	off.Mode = "off"
 	b.policy.Store(&off)
@@ -353,9 +331,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	if direct {
 		cmd.Dispatch = relayRandomID()
 		prepared, err = a.control(t.Context(), bp, "prepare", cmd)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		rebound := route
 		rebound.Upstreams = append([]model.EdgeRouteUpstream(nil), route.Upstreams...)
 		replacement := *route.Upstreams[0].OriginBinding
@@ -391,9 +367,7 @@ func testOriginRelayFirstDispatch(t *testing.T, direct bool) {
 	r.Header.Set("Authorization", "Bearer test")
 	r.Header.Set(relayPermitHeader, "attacker-controlled")
 	resp, err := public.Client().Do(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	line, err := bufio.NewReader(resp.Body).ReadString('\n')
 	if err != nil || resp.StatusCode != http.StatusOK || line != "data: observed\n" || count.Load() != 4 {

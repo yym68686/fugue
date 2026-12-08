@@ -11,17 +11,9 @@ func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Node Updater Upgrade Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Node Updater Upgrade Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, item := range []struct {
 		node    string
 		version string
@@ -35,16 +27,10 @@ func TestReconcileNodeUpdaterVersionsSchedulesUpgradeOnce(t *testing.T) {
 		}
 	}
 	svc := &Service{Store: stateStore}
-	if err := svc.reconcileNodeUpdaterVersions(context.Background()); err != nil {
-		t.Fatalf("reconcile node updater versions: %v", err)
-	}
-	if err := svc.reconcileNodeUpdaterVersions(context.Background()); err != nil {
-		t.Fatalf("second reconcile node updater versions: %v", err)
-	}
+	mustNoErr(t, svc.reconcileNodeUpdaterVersions(context.Background()))
+	mustNoErr(t, svc.reconcileNodeUpdaterVersions(context.Background()))
 	tasks, err := stateStore.ListNodeUpdateTasks("", true, "", model.NodeUpdateTaskStatusPending)
-	if err != nil {
-		t.Fatalf("list tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 1 {
 		t.Fatalf("expected one upgrade task, got %+v", tasks)
 	}

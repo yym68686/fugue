@@ -15,34 +15,21 @@ import (
 // not prove that its recovered backing-service snapshot reaches credential apply.
 func TestReconcileManagedAppRecoveryUsesPersistedCredentialIdentity(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("snapshot recovery")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "snapshot recovery")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.CreateProject(tenant.ID, "recovery", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "recovery", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "database-owner", "", model.AppSpec{
 		Image: "example.invalid/app:ready", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1,
 		Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: "fixture", ServiceName: "demo-database", StorageSize: "1Gi"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !managedAppBaselineNeedsRecovery(app) || len(app.BackingServices) != 1 {
 		t.Fatal("fixture must retain a runtime snapshot with an incomplete stored build baseline")
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	service := app.BackingServices[0]
 	if _, err := s.AssignManagedPostgresCredentialSecret(service, "persisted-credential"); err != nil {
 		t.Fatal(err)

@@ -57,13 +57,9 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 			save := func(a model.PlatformArtifact) model.PlatformArtifact {
 				t.Helper()
 				stored, err := s.CreatePlatformArtifact(a)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				stored, err = s.ValidatePlatformArtifact(stored.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return stored
 			}
 			raw, _ := json.Marshal(p)
@@ -71,14 +67,10 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 			json.Unmarshal(raw, &content)
 			a := save(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: "platform-config-producer:cell-dns"}, Generation: p.Generation, Content: content})
 			_, authority, _, _, err := s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			_, source := celldns.TransitionRequestWithSource(t)
 			projection, err := platformproducer.ComposeDNSProjection(p, *req.PreviousTrafficPublication, source.Intent, source.Policy, source.RuntimeSnapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "changed TTL" {
 				projection.Policy.DNSAnswerRules[0].TTLSeconds++
 			}
@@ -87,9 +79,7 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 				projection.Intent.RouteAuthorityTransition.PreviousTopology.Edges[0].Labels = map[string]string{"country": "xx"}
 			}
 			compiled, err := platformconfig.Compile(projection)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			prepareCompiledInputPin(t, s, compiled)
 			if _, _, err := s.EnsurePlatformArtifact(compiled.PolicyArtifact); err != nil {
 				t.Fatal(err)
@@ -148,9 +138,7 @@ func testDNSProducerPublicationGuard(t *testing.T, dsn string) {
 					t.Fatal("failed publication wrote a lane")
 				}
 			} else {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if scenario == "retry" {
 					_, again, _, _, err := s.ReleaseProducedPlatformArtifact(parent.ID, authority.ID, "", actor)
 					if err != nil || again.ID != r.ID {

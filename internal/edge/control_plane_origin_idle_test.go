@@ -150,9 +150,7 @@ func TestControlPlaneOriginReusesUnusedDialBeyondHeaderBudget(t *testing.T) {
 	for _, done := range []chan error{warmDone, nextDone} {
 		select {
 		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		case <-ctx.Done():
 			t.Fatal(ctx.Err())
 		}
@@ -203,13 +201,9 @@ func TestControlPlaneOriginIdlePolicyKeepsActiveRequestsAndReuse(t *testing.T) {
 	var previous string
 	for i := 0; i < 2; i++ {
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, backend.URL, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		resp, err := service.newEdgeProxyTransport(&edgeProxyObservation{Route: route}).RoundTrip(request)
-		if err != nil {
-			t.Fatalf("request %d: %v", i, err)
-		}
+		mustNoErr(t, err)
 		body, err := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if err != nil || len(body) == 0 {

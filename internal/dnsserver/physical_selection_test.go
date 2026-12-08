@@ -78,15 +78,11 @@ func testHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t *testing.T, kind, 
 	var address string
 	if network == "udp" {
 		packet, err := net.ListenPacket(network, "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		server.PacketConn, address = packet, packet.LocalAddr().String()
 	} else {
 		listener, err := net.Listen(network, "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		server.Listener, address = listener, listener.Addr().String()
 	}
 	completed := make(chan error, 1)
@@ -110,9 +106,7 @@ func testHistoricalPhysicalOrderPublishesOverUDPAndRecovers(t *testing.T, kind, 
 			}
 		}
 		state, err := buildDNSServingState(base.record, payload, "route", "dns-a", "edge-group-a", facts, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		service.platformServing.Store(state)
 		query := new(dns.Msg)
 		query.SetQuestion("target.example.test.", dns.TypeA)
@@ -183,9 +177,7 @@ func TestPhysicalDNSActualReceiptReplays(t *testing.T) {
 		}
 	}
 	state, err := buildDNSServingState(state.record, payload, "route", "dns-a", "edge-group-a", state.facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := new(dns.Msg)
 	request.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, request, "198.51.100.2:1234", now)
@@ -207,9 +199,7 @@ func TestPhysicalDNSMaterializationRetainsSignedPrimaryWhenRejected(t *testing.T
 		}
 	}
 	records, err := materializeDNSQueries(view, &plan, &policy, facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ordered, decision := edgeDNSOrderedCandidatesWithDecision(records[0], dnsGeoHint{}, now, false)
 	if len(ordered) != 1 || ordered[0].EdgeID != "edge-a" || edgeDNSSelectionResult(decision, ordered, nil) != "physical_readiness_failover" {
 		t.Fatal("materialization changed signed authority", ordered, decision)

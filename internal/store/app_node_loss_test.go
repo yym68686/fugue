@@ -14,9 +14,7 @@ func TestAppNodeLossDefaultAndConfigurationSurviveOldClientsAndObservation(t *te
 	desired := *cloneAppSpec(&app.Spec)
 	desired.NodeLoss = nil
 	op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec.NodeLoss == nil || op.DesiredSpec.NodeLoss.Mode != model.AppNodeLossWait {
 		t.Fatal("old client reset existing policy")
 	}

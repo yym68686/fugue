@@ -65,9 +65,7 @@ func testProducerContinuousServing(t *testing.T, address string) {
 			r, err := f.release()
 			accepted := scenario == "success" || scenario == "superseded retry" || scenario == "continuous predecessor"
 			if accepted {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if again, err := f.release(); err != nil || again.ID != r.ID {
 					t.Fatal("retry changed continuous authority", err)
 				}

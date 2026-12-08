@@ -15,13 +15,9 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 	st, server, writer, reader, app, _ := setupAppDomainTestServer(t)
 	cfg := model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true, DNSRecords: []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 60}}}
 	cfg.AppDNSRecords = map[string][]model.AppMailDNSRecord{"peer-app": {{Name: "_key", Type: "TXT", Values: []string{"peer-only-key"}, TTL: 60}}}
-	if err := st.AppMailIntent().SaveMailPlatformConfig(cfg); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, st.AppMailIntent().SaveMailPlatformConfig(cfg))
 	binding, err := st.AppMailIntent().SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: app.Route.Hostname, LocalPart: "support", State: "active"}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var calls atomic.Int32
 	server.mailDNSLookup = func(_ context.Context, name, kind string) ([]string, error) {
 		calls.Add(1)
@@ -47,10 +43,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 		t.Fatal(observation)
 	}
 	other, _ := st.CreateTenant("DNS peer")
-	_, key, err := st.CreateAPIKey(other.ID, "peer", []string{"app.read"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, key := mustCreateAPIKey(t, st, other.ID, "peer", []string{"app.read"})
 	if res := performJSONRequest(t, server, http.MethodGet, path, key, nil); res.Code != 403 && res.Code != 404 {
 		t.Fatal(res.Code)
 	}
@@ -73,9 +66,7 @@ func TestAppMailDNSAPIRequiresOwnershipAndDoesNotQueryInactiveBindings(t *testin
 
 func TestAppMailServiceURLNeverContainsCredentialsOrAPath(t *testing.T) {
 	st, server, _, _, app, _ := setupAppDomainTestServer(t)
-	if err := st.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, st.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}))
 	result := map[string]any{}
 	server.addMailServiceURL(result)
 	if result["service_url"] != app.Route.PublicURL {
@@ -90,13 +81,9 @@ func TestAppMailServiceURLNeverContainsCredentialsOrAPath(t *testing.T) {
 
 func TestAppMailDNSDiscardsConcurrentIntentChange(t *testing.T) {
 	st, server, _, reader, app, _ := setupAppDomainTestServer(t)
-	if err := st.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true, DNSRecords: []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 60}}}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, st.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true, DNSRecords: []model.AppMailDNSRecord{{Name: "@", Type: "MX", Values: []string{"10 mx.example.test."}, TTL: 60}}}))
 	b, err := st.AppMailIntent().SaveAppMailBinding(model.AppMailBinding{AppID: app.ID, TenantID: app.TenantID, ProjectID: app.ProjectID, Hostname: app.Route.Hostname, LocalPart: "support", State: "active"}, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server.mailDNSLookup = func(context.Context, string, string) ([]string, error) {
 		b.State = "suspended"
 		_, err := st.AppMailIntent().SaveAppMailBinding(b, 1)

@@ -27,9 +27,7 @@ func TestExtractUploadedArchiveDerivesDefaultAppNameFromArchiveFilenameWhenAppNa
 		ArchiveSizeBytes: int64(len(archiveBytes)),
 		ArchiveData:      archiveBytes,
 	})
-	if err != nil {
-		t.Fatalf("extract uploaded archive: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() {
 		releaseExtractedUploadSource(src)
 	})
@@ -102,9 +100,7 @@ func TestValidateUploadedImportOutputAllowsStaticSiteWithoutBuilderEvidence(t *t
 			ImageRef: "registry.push.example/fugue-apps/demo:upload-abc123",
 		},
 	})
-	if err != nil {
-		t.Fatalf("expected static-site import output to be valid, got %v", err)
-	}
+	mustNoErr(t, err)
 }
 
 func mustUploadTestTarGz(t *testing.T, files map[string]string) []byte {
@@ -119,18 +115,12 @@ func mustUploadTestTarGz(t *testing.T, files map[string]string) []byte {
 			Mode: 0o644,
 			Size: int64(len(content)),
 		}
-		if err := tarWriter.WriteHeader(header); err != nil {
-			t.Fatalf("write tar header: %v", err)
-		}
+		mustNoErr(t, tarWriter.WriteHeader(header))
 		if _, err := tarWriter.Write([]byte(content)); err != nil {
 			t.Fatalf("write tar content: %v", err)
 		}
 	}
-	if err := tarWriter.Close(); err != nil {
-		t.Fatalf("close tar writer: %v", err)
-	}
-	if err := gzipWriter.Close(); err != nil {
-		t.Fatalf("close gzip writer: %v", err)
-	}
+	mustNoErr(t, tarWriter.Close())
+	mustNoErr(t, gzipWriter.Close())
 	return buffer.Bytes()
 }

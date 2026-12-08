@@ -15,22 +15,16 @@ func TestQueuedAutomaticBackupRechecksDisabledPolicy(t *testing.T) {
 			stateStore, backend := newBackupCoordinationProofStore(t)
 			due := time.Now().UTC().Add(-time.Minute)
 			policy, err := stateStore.UpsertBackupPolicy(model.BackupPolicy{Name: "queued-policy", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend, Enabled: true, Schedule: "@hourly", NextRunAt: &due})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			run, err := stateStore.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend, Trigger: trigger})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := stateStore.SetBackupPolicyEnabled(policy.ID, "", true, false, "maintenance"); err != nil {
 				t.Fatal(err)
 			}
 			server := &Server{store: stateStore}
 			err = server.backupClaimChecks().ValidateAutomaticPolicy(run)
 			if trigger == model.BackupRunTriggerManual {
-				if err != nil {
-					t.Fatalf("explicit manual run was blocked: %v", err)
-				}
+				mustNoErr(t, err)
 				return
 			}
 			if err != backupworker.ErrPolicyDisabled {

@@ -36,13 +36,9 @@ func TestQueryFailureReplayKeepsV1ClassificationAndV2Boundary(t *testing.T) {
 			encode := func() []byte {
 				w.Digest = ""
 				w.Digest, err = platformconfig.Digest(w)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				raw, err := json.Marshal(w)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return raw
 			}
 			if matched, err := ReplayDNSQueryFailure(encode()); err != nil || !matched {
@@ -92,9 +88,7 @@ func TestQueryFailureWitnessReplaysMissingRecoveryWithoutAuthorizingServing(t *t
 			s := &Service{Config: config.DNSConfig{CachePath: filepath.Join(t.TempDir(), "dns")}, Logger: log.New(io.Discard, "", 0)}
 			s.retainDNSQueryFailure(dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact", ContentHash: "digest"}}, model.PlatformConsumerAssignment{ExpectedConsumerSetID: "expected", FencingToken: 4}, view, records[0], &plan, &policy, facts, now, dnsGeoHint{}, cause)
 			raw, err := os.ReadFile(s.Config.CachePath + ".query-failure.json")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if matched, err := ReplayDNSQueryFailure(raw); err != nil || !matched {
 				t.Fatal("exact original failure did not replay", matched, err)
 			}

@@ -24,14 +24,9 @@ func TestSyncAppImageReturnsActiveOperationWhenTrackedDigestMatchesDesiredSource
 		RequestedByID:   model.OperationRequestedByImageTracking,
 		DesiredSpec:     &desiredSpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/image-sync", apiKey, nil)
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/image-sync", apiKey, nil, http.StatusAccepted)
 
 	var response appImageSyncResponse
 	mustDecodeJSON(t, recorder, &response)
@@ -57,9 +52,7 @@ func TestGetAppImageTrackingHistoryReturnsRecordedChecks(t *testing.T) {
 
 	stateStore, server, apiKey, app, _ := setupAppImageSyncTestServer(t)
 	tracking, err := stateStore.ImageTracking().GetAppImageTracking(app.TenantID, true, app.ID)
-	if err != nil {
-		t.Fatalf("get tracking: %v", err)
-	}
+	mustNoErr(t, err)
 	recorded, err := stateStore.ImageTracking().CreateAppImageTrackingCheck(model.AppImageTrackingCheck{
 		TenantID:         app.TenantID,
 		AppID:            app.ID,
@@ -70,14 +63,9 @@ func TestGetAppImageTrackingHistoryReturnsRecordedChecks(t *testing.T) {
 		Decision:         model.AppImageTrackingDecisionActiveOperation,
 		SkipReason:       "app has an active operation",
 	})
-	if err != nil {
-		t.Fatalf("create tracking check: %v", err)
-	}
+	mustNoErr(t, err)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/image-tracking/history?limit=5", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/image-tracking/history?limit=5", apiKey, nil, http.StatusOK)
 	var response appImageTrackingHistoryResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.Tracking == nil || response.Tracking.ID != tracking.ID {
@@ -92,10 +80,7 @@ func TestGetAppImageTrackingDiagnosisResolvesRemoteDigest(t *testing.T) {
 	t.Parallel()
 
 	_, server, apiKey, app, digest := setupAppImageSyncTestServer(t)
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/image-tracking/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/image-tracking/diagnosis", apiKey, nil, http.StatusOK)
 	var response appImageTrackingDiagnosisResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.Diagnosis.Tracking == nil {
@@ -110,22 +95,10 @@ func setupAppImageSyncTestServer(t *testing.T) (*store.Store, *Server, string, m
 	t.Helper()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Sync Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "image-sync", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Sync Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "image-sync", "")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-	_, apiKey, err := stateStore.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"app.deploy"})
 
 	imageRef := "ghcr.io/acme/api:main"
 	digest := "sha256:abc123456789"
@@ -143,9 +116,7 @@ func setupAppImageSyncTestServer(t *testing.T) (*store.Store, *Server, string, m
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	}, source)
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{
 		TenantID: tenant.ID,
 		AppID:    app.ID,

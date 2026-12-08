@@ -23,9 +23,7 @@ func TestColdTargetCommitLeaseCASAndStableEndpoint(t *testing.T) {
 	requested.StorageSize = next.StorageSize
 	desired.Postgres = &requested
 	op, err := f.store.CreateOperation(model.Operation{TenantID: f.tenant.ID, AppID: f.app.ID, ServiceID: f.service.ID, Type: storagerecovery.OperationType, TargetRuntimeID: f.targetRuntime.ID, DesiredSpec: &desired})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	hash := PostgresSpecFingerprint(current)
 	if _, err := f.store.CommitColdPostgresTarget(op.ID, hash, next); !errors.Is(err, ErrConflict) {
 		t.Fatalf("pending operation committed: %v", err)
@@ -56,9 +54,7 @@ func TestColdTargetCommitLeaseCASAndStableEndpoint(t *testing.T) {
 		}
 	}
 	app, err := f.store.GetApp(f.app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.RuntimeID != f.app.Spec.RuntimeID || app.Spec.Replicas != f.app.Spec.Replicas {
 		t.Fatal("database commit overwrote application placement")
 	}
@@ -66,9 +62,7 @@ func TestColdTargetCommitLeaseCASAndStableEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	service, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if service.Spec.Postgres.ServiceName != next.ServiceName || service.Spec.Postgres.EndpointServiceName != current.ServiceName {
 		t.Fatal("completion reverted target")
 	}

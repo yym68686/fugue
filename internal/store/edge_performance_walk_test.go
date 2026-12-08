@@ -12,9 +12,6 @@ import (
 
 func TestWalkEdgePerformanceSamplesPreservesRowsAndStopsOnError(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
 	samples := []model.EdgePerformanceSample{
 		{ID: "b", Hostname: "one.example.test", EdgeID: "a", EdgeGroupID: "a", SampledAt: now, SampleCount: 3, TTFBMS: 42, ClientTCPRTTMS: 7.5},
@@ -22,14 +19,10 @@ func TestWalkEdgePerformanceSamplesPreservesRowsAndStopsOnError(t *testing.T) {
 		{ID: "old", Hostname: "one.example.test", EdgeGroupID: "a", SampledAt: now.Add(-time.Hour)},
 		{ID: "future", Hostname: "two.example.test", EdgeGroupID: "a", SampledAt: now.Add(time.Hour)},
 	}
-	if err := s.RecordEdgePerformanceSamples(samples, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RecordEdgePerformanceSamples(samples, time.Time{}))
 	for _, host := range []string{"", "One.Example.Test."} {
 		want, err := s.ListEdgePerformanceSamples(host, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var got []model.EdgePerformanceSample
 		err = s.WalkEdgePerformanceSamples(context.Background(), host, now, func(sample model.EdgePerformanceSample) error { got = append(got, sample); return nil })
 		if err != nil || !reflect.DeepEqual(got, want) {

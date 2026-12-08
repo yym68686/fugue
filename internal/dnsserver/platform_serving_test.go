@@ -46,9 +46,7 @@ func TestDNSArtifactAnswersRecheckQuorumExpiryAndZoneOwnership(t *testing.T) {
 	p := dnsServingPayload{Plan: &plan, Queries: views, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &policy, DNSAuthorities: authorities, DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}}}
 	before, _ := json.Marshal([]any{views, plan, facts})
 	st, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{GenerationSequence: 12}}}, p, "route", "dns-a", "edge-group-a", facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, tc := range []struct {
 		name           string
 		kind           uint16
@@ -90,9 +88,7 @@ func TestDNSServingTemporaryReadinessLossDoesNotPublishEmptyPositiveAnswer(t *te
 		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}},
 	}}
 	st, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: now}, p, "route", "dns-a", "edge-group-a", facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	query := func(name string) *dns.Msg {
 		req := new(dns.Msg)
 		req.SetQuestion(name, dns.TypeA)
@@ -102,9 +98,7 @@ func TestDNSServingTemporaryReadinessLossDoesNotPublishEmptyPositiveAnswer(t *te
 		t.Fatal("fresh dynamic record lost its answer")
 	}
 	st, err = buildDNSServingState(dnsServingCheckpoint{AppliedAt: now}, p, "route", "dns-a", "edge-group-a", nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got := query("target.example.test."); got.Rcode != dns.RcodeServerFailure || len(got.Answer) != 0 {
 		t.Fatal("temporary proof loss became an empty positive answer", got)
 	}
@@ -137,9 +131,7 @@ func TestDNSServingOnlySkipsProbeSweepWithAnAnswerThroughTheNextWindow(t *testin
 		facts[i].Proof.ValidUntil = now.Add(2 * time.Minute)
 	}
 	fresh, err := buildDNSServingState(old.record, payload, old.routeID, old.record.NodeID, old.record.GroupID, facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !dnsServingCanSkipProbeSweep(fresh, now) {
 		t.Fatal("a complete, sufficiently fresh proof window was needlessly reprobed")
 	}
@@ -153,9 +145,7 @@ func TestCompatibleDNSReleaseProofRequiresEquivalentPublication(t *testing.T) {
 	parent, previous := dnsServingFixture(t, true)
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}, nil)
 	payload, routeID, err := s.verifyDNSServingRelease(parent, previous)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	old := &dnsServingState{record: dnsServingCheckpoint{Parent: parent, Candidate: previous, AppliedAt: time.Now()}, payload: payload, routeID: routeID}
 	next := previous
 	next.Release.ID = "next-release"
@@ -238,25 +228,17 @@ func dnsServingFixtureWithIntent(t *testing.T, group, scope string, change func(
 			Edges:         []edgetopology.Edge{{ID: "edge-a", AuthorityCellID: group, ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}},
 		}
 		topology, err := platformconfig.TrafficConsumerTopologyFromIntent(r.Intent)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		r.Policy.ConsumerTopologyDigest, err = platformconfig.Digest(topology)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	if change != nil {
 		change(&r)
 	}
 	routes, err := platformconfig.ResolveRouteOrigins(r.Intent.Routes, r.RuntimeSnapshot, r.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, err := platformconfig.DNSPlacementInputDigest(r.Intent.DNS[0], routes, r.Policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r.RuntimeSnapshot.DNSPlacements = []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{{EdgeID: "edge-a", EdgeGroupID: group, ServingGeneration: "serving", ObservedAt: now, ValidUntil: now.Add(time.Minute), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.8.8"}}}}}
 	if len(consumerMode) > 0 && consumerMode[0] {
 		r.Policy.DNSPlacementMode = platformconfig.DNSPlacementConsumerReadiness
@@ -265,16 +247,12 @@ func dnsServingFixtureWithIntent(t *testing.T, group, scope string, change func(
 		r.RuntimeSnapshot.DNSPlacements = nil
 	}
 	compiled, err := platformconfig.Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	sign := func(a model.PlatformArtifact, id string) model.PlatformArtifact {
 		a.ID, a.ScopeKey, a.Status, a.GenerationSequence = id, scope, model.PlatformArtifactStatusValidated, 7
 		a.ContentHash, _ = platformconfig.Digest(a.Content)
 		a, err = platformsafety.SignPlatformArtifact(a, bundleauth.NewKeyring("synthetic-dns-serving-secret", "key", "", "", nil))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	child := sign(compiled.DNSArtifact, "dns")
@@ -364,9 +342,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		t.Fatal("enrolled fresh disk must wait for an artifact")
 	}
 	p, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	probe := func(_ context.Context, host, path, address, state string, _ time.Duration) (routeprobe.Proof, error) {
 		for _, req := range p.Plan.Probes {
 			if req.Address == address && req.Hostname == host && req.Path == path {
@@ -377,13 +353,9 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 		return routeprobe.Proof{}, errors.New("unexpected")
 	}
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.Config.UDPAddr, s.Config.TCPAddr = udp.LocalAddr().String(), tcp.Addr().String()
 	udpServer := &dns.Server{PacketConn: udp, Handler: s}
 	tcpServer := &dns.Server{Listener: tcp, Handler: s}
@@ -432,9 +404,7 @@ func testDNSArtifactApplyProbeCheckpointRestartAndFailedCandidate(t *testing.T, 
 	}
 	old := s.platformServing.Load()
 	saved, err := os.ReadFile(cfg.CachePath + ".platform-serving.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checkpoint, err := s.decodeDNSCheckpoint(saved)
 	if err != nil || !checkpoint.Positive {
 		t.Fatal(err)
@@ -675,9 +645,7 @@ func TestEnrolledDNSMissingAllCheckpointsCannotServeLegacyOrFetchBusiness(t *tes
 	cfg := config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "dns-cache.json"), BundleSigningKey: "legacy-key", BundleSigningKeyID: "legacy", AnswerIPs: []string{"192.0.2.9"}}
 	s := NewService(cfg, nil)
 	legacy := bundleauth.SignEdgeDNSBundle(model.EdgeDNSBundle{Version: "legacy", Generation: "legacy", Zone: cfg.Zone, GeneratedAt: time.Now(), Records: []model.EdgeDNSRecord{{Name: "app.example.test", Type: "A", Values: []string{"192.0.2.9"}, TTL: 60}}}, cfg.BundleSigningKey, cfg.BundleSigningKeyID, time.Hour)
-	if err := s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: legacy, CachedAt: time.Now()}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeCache(cacheFile{Version: cacheFileVersion, Bundle: legacy, CachedAt: time.Now()}))
 	s.setBundle(legacy, "", false, "")
 	s.PlatformTokenFile = filepath.Join(t.TempDir(), "identity")
 	for _, beforeLoad := range []bool{true, false} {
@@ -706,9 +674,7 @@ func TestEnrolledDNSStartupDoesNotRequireAmbientServingConfiguration(t *testing.
 	cfg := config.DNSConfig{APIURL: "https://control.example.test", DNSNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "cache"), PublicIPv4: "192.0.2.8", ListenAddr: ":7834", UDPAddr: ":5353", TCPAddr: ":5353"}
 	s := NewService(cfg, nil)
 	s.PlatformTokenFile = "/var/run/identity/token"
-	if err := s.validateConfig(); err != nil {
-		t.Fatal("artifact-only bootstrap required answer, TTL or nameserver configuration", err)
-	}
+	mustNoErr(t, s.validateConfig())
 	for _, field := range []string{"node", "group", "cache", "public", "invalid_public"} {
 		broken := cfg
 		switch field {
@@ -797,9 +763,7 @@ func TestNeutralDNSRejectsForeignIdentityBeforeFetchingOrChangingState(t *testin
 				defer server.Close()
 				dir := t.TempDir()
 				tokenPath := filepath.Join(dir, "token")
-				if err := os.WriteFile(tokenPath, []byte("pod-credential"), 0600); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(tokenPath, []byte("pod-credential"), 0600))
 				s := NewService(config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "cell-a", CachePath: filepath.Join(dir, "cache")}, nil)
 				s.PlatformTokenFile = tokenPath
 				var err error
@@ -822,8 +786,6 @@ func TestNeutralDNSRejectsForeignIdentityBeforeFetchingOrChangingState(t *testin
 func mustDNSJSON(t *testing.T, v any) []byte {
 	t.Helper()
 	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return b
 }

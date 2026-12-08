@@ -33,9 +33,7 @@ func TestPostgresMigrationLedgerArchiveHasNoParentForeignKey(t *testing.T) {
 func TestPostgresRecordsMigrationLedgerArchiveBeforeRetentionPrune(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	now := time.Now().UTC()
 	ledger := model.NormalizeAppMigrationLedger(model.AppMigrationLedger{
@@ -54,20 +52,14 @@ func TestPostgresRecordsMigrationLedgerArchiveBeforeRetentionPrune(t *testing.T)
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 	s := &Store{db: db, databaseURL: "postgres://test"}
-	if err := s.pgRecordAppMigrationLedgerArchive(ledger); err != nil {
-		t.Fatalf("record migration archive: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("archive SQL mismatch: %v", err)
-	}
+	mustNoErr(t, s.pgRecordAppMigrationLedgerArchive(ledger))
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresLatestMigrationLedgerArchiveIsBoundedPerOperation(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	createdAt := time.Now().UTC().Add(-48 * time.Hour)
 	collectedAt := time.Now().UTC()
@@ -80,32 +72,24 @@ func TestPostgresLatestMigrationLedgerArchiveIsBoundedPerOperation(t *testing.T)
 		UpdatedAt:   collectedAt,
 	}
 	payload, err := json.Marshal(ledger)
-	if err != nil {
-		t.Fatalf("marshal ledger: %v", err)
-	}
+	mustNoErr(t, err)
 	mock.ExpectQuery(`(?s)WITH latest AS \(.*SELECT DISTINCT ON \(operation_id\).*earliest AS \(.*MIN\(created_at\).*GROUP BY operation_id.*JOIN earliest USING \(operation_id\)`).
 		WillReturnRows(sqlmock.NewRows([]string{"operation_id", "tenant_id", "app_id", "ledger_json", "collected_at", "created_at"}).
 			AddRow(ledger.OperationID, ledger.TenantID, ledger.AppID, payload, collectedAt, createdAt))
 	s := &Store{db: db, databaseURL: "postgres://test"}
 	got, err := s.pgLatestAppMigrationLedgerArchiveByOperation()
-	if err != nil {
-		t.Fatalf("latest migration archive: %v", err)
-	}
+	mustNoErr(t, err)
 	archive, ok := got[ledger.OperationID]
 	if !ok || archive.ledger.ID != ledger.ID || !archive.createdAt.Equal(createdAt) {
 		t.Fatalf("unexpected bounded archive result: %+v", got)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("archive SQL mismatch: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresLatestMigrationLedgerArchiveFailsClosedOnMalformedPayload(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	createdAt := time.Now().UTC().Add(-48 * time.Hour)
 	collectedAt := time.Now().UTC()
@@ -114,35 +98,27 @@ func TestPostgresLatestMigrationLedgerArchiveFailsClosedOnMalformedPayload(t *te
 			AddRow("op-malformed", "tenant-malformed", "app-malformed", []byte(`{"schema_version":[]}`), collectedAt, createdAt))
 	s := &Store{db: db, databaseURL: "postgres://test"}
 	got, err := s.pgLatestAppMigrationLedgerArchiveByOperation()
-	if err != nil {
-		t.Fatalf("latest migration archive: %v", err)
-	}
+	mustNoErr(t, err)
 	archive, ok := got["op-malformed"]
 	if !ok || archive.ledger.AppID != "app-malformed" ||
 		archive.ledger.CutoverStatus != model.AppMigrationCutoverBlocked ||
 		!archive.ledger.OldArtifactsProtected {
 		t.Fatalf("malformed archive did not fail closed: %+v", got)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("archive SQL mismatch: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresLatestMigrationLedgerForOperationUsesBoundedNewestFirstQuery(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	collectedAt := time.Now().UTC()
 	ledger := model.AppMigrationLedger{
 		ID: "migration-valid", TenantID: "tenant-archive", AppID: "app-archive", OperationID: "op-archive",
 	}
 	payload, err := json.Marshal(ledger)
-	if err != nil {
-		t.Fatalf("marshal ledger: %v", err)
-	}
+	mustNoErr(t, err)
 	mock.ExpectQuery(`(?s)FROM fugue_app_migration_ledgers.*WHERE operation_id = \$1.*ORDER BY collected_at DESC, id DESC.*LIMIT 1000`).
 		WithArgs(ledger.OperationID).
 		WillReturnRows(sqlmock.NewRows([]string{"ledger_json", "collected_at"}).
@@ -153,9 +129,7 @@ func TestPostgresLatestMigrationLedgerForOperationUsesBoundedNewestFirstQuery(t 
 	if err != nil || !found || got.ID != ledger.ID {
 		t.Fatalf("bounded latest migration ledger: found=%v ledger=%+v err=%v", found, got, err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("latest operation ledger SQL mismatch: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func containsAllStoreStrings(value string, needles ...string) bool {

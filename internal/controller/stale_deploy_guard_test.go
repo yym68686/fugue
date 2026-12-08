@@ -17,18 +17,9 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Stale Deploy")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Stale Deploy")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 
 	const (
 		pushBase = "registry.push.example"
@@ -49,9 +40,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 		RuntimeID: "runtime_managed_shared",
 	}
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", oldSpec, oldSource)
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	newSource := oldSource
 	newSource.CommitSHA = "newcommit"
@@ -68,9 +57,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 		DesiredSource:       &newSource,
 		DesiredOriginSource: &newSource,
 	})
-	if err != nil {
-		t.Fatalf("create newer deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.TryClaimPendingOperation(newDeploy.ID); err != nil {
 		t.Fatalf("claim newer deploy operation: %v", err)
 	} else if !found {
@@ -89,17 +76,13 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 		DesiredSource:       &staleSource,
 		DesiredOriginSource: &staleSource,
 	})
-	if err != nil {
-		t.Fatalf("create stale deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.CompleteManagedOperation(newDeploy.ID, "/tmp/new.yaml", "new deployed"); err != nil {
 		t.Fatalf("complete newer deploy operation: %v", err)
 	}
 
 	claimedStale, found, err := stateStore.TryClaimPendingOperation(staleDeploy.ID)
-	if err != nil {
-		t.Fatalf("claim stale deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected stale deploy operation to be claimable")
 	}
@@ -115,14 +98,10 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 			return false, nil, nil
 		},
 	}
-	if err := svc.executeManagedOperation(context.Background(), claimedStale); err != nil {
-		t.Fatalf("execute stale deploy operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedOperation(context.Background(), claimedStale))
 
 	gotApp, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotApp.Spec.Image != newSpec.Image {
 		t.Fatalf("expected app image to remain %q, got %q", newSpec.Image, gotApp.Spec.Image)
 	}
@@ -134,9 +113,7 @@ func TestExecuteManagedDeployOperationSkipsStaleSnapshotAfterNewerDeploy(t *test
 	}
 
 	gotStale, err := stateStore.GetOperation(staleDeploy.ID)
-	if err != nil {
-		t.Fatalf("get stale operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotStale.Status != model.OperationStatusCompleted {
 		t.Fatalf("expected stale operation completed, got %q", gotStale.Status)
 	}
@@ -149,17 +126,8 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Noop Deploy")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Noop Deploy")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	source := model.AppSource{
 		Type:             model.AppSourceTypeGitHubPublic,
 		RepoURL:          "https://github.com/example/demo",
@@ -175,9 +143,7 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 		RuntimeID: "runtime_managed_shared",
 	}
 	app, err := stateStore.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "demo", "", spec, source)
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	op, err := stateStore.CreateOperation(model.Operation{
 		TenantID:            tenant.ID,
 		Type:                model.OperationTypeDeploy,
@@ -188,21 +154,15 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 		DesiredSource:       &source,
 		DesiredOriginSource: &source,
 	})
-	if err != nil {
-		t.Fatalf("create no-op deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := stateStore.TryClaimPendingOperation(op.ID)
-	if err != nil {
-		t.Fatalf("claim no-op deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected no-op deploy operation to be claimable")
 	}
 
 	renderFile := filepath.Join(t.TempDir(), "render-base-file")
-	if err := os.WriteFile(renderFile, []byte("not a directory"), 0o644); err != nil {
-		t.Fatalf("create render sentinel file: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(renderFile, []byte("not a directory"), 0o644))
 	svc := &Service{
 		Store:    stateStore,
 		Renderer: runtime.Renderer{BaseDir: renderFile},
@@ -212,13 +172,9 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 			return false, nil, nil
 		},
 	}
-	if err := svc.executeManagedOperation(context.Background(), claimed); err != nil {
-		t.Fatalf("execute no-op deploy operation: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedOperation(context.Background(), claimed))
 	completed, err := stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get completed operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.Status != model.OperationStatusCompleted {
 		t.Fatalf("expected no-op operation completed, got %q", completed.Status)
 	}
@@ -226,9 +182,7 @@ func TestExecuteManagedDeployOperationSkipsNoopDesiredStateWithoutRender(t *test
 		t.Fatalf("expected no-op skip message, got %q", completed.ResultMessage)
 	}
 	gotApp, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotApp.Spec.Image != spec.Image || gotApp.Spec.Replicas != spec.Replicas {
 		t.Fatalf("expected app spec to stay current, got %+v", gotApp.Spec)
 	}
@@ -308,7 +262,5 @@ func TestRightSizingDowntimeFailSafeRefusesOnlySystemRightSizing(t *testing.T) {
 	manualOp.ID = "op_manual"
 	manualOp.RequestedByType = model.ActorTypeAPIKey
 	manualOp.RequestedByID = "user-key"
-	if err := svc.refuseRightSizingDowntimeIfNeeded(context.Background(), manualOp, app, runtime.SchedulingConstraints{}, nil); err != nil {
-		t.Fatalf("manual downtime-required deploy must not be refused by right-sizing fail-safe: %v", err)
-	}
+	mustNoErr(t, svc.refuseRightSizingDowntimeIfNeeded(context.Background(), manualOp, app, runtime.SchedulingConstraints{}, nil))
 }

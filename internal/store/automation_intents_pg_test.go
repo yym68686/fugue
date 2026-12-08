@@ -15,9 +15,7 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{db: db, databaseURL: "postgres://automation-intent-test", dbReady: true}
 	now := time.Date(2026, 7, 29, 1, 0, 0, 123456789, time.UTC)
@@ -48,9 +46,7 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 	mock.ExpectCommit()
 
 	created, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !wasCreated || created.ID != intent.ID {
 		t.Fatalf("unexpected create result: intent=%+v created=%t", created, wasCreated)
 	}
@@ -65,9 +61,7 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 	laterReplay.Decision.EvaluatedAt = laterReplay.Decision.EvaluatedAt.Add(time.Second)
 	laterReplay.ExpiresAt = laterReplay.ExpiresAt.Add(time.Second)
 	reused, wasCreated, err := stateStore.CreateAutomationActionIntent(laterReplay)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if wasCreated || reused.ID != created.ID {
 		t.Fatalf("unexpected reuse result: intent=%+v created=%t", reused, wasCreated)
 	}
@@ -92,9 +86,7 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 		Status:    intent.Status,
 		Limit:     10,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(intents) != 1 || intents[0].ID != intent.ID {
 		t.Fatalf("unexpected intent list: %+v", intents)
 	}
@@ -114,9 +106,7 @@ func TestPostgresAutomationActionIntentAppendReuseAndScopedReads(t *testing.T) {
 		t.Fatalf("cross-tenant get error=%v, want not found", err)
 	}
 
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func automationActionIntentSQLRows(
@@ -133,17 +123,11 @@ func automationActionIntentSQLRows(
 	})
 	for _, intent := range intents {
 		ruleJSON, err := json.Marshal(intent.RuleSnapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		evidenceJSON, err := json.Marshal(intent.Evidence)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		decisionJSON, err := json.Marshal(intent.Decision)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		rows.AddRow(
 			intent.ID, intent.TenantID, intent.ProjectID, intent.PolicyID, intent.PolicyGeneration, intent.RuleID,
 			intent.Scope.Type, intent.Scope.ID, intent.Mode, intent.Source, intent.Status,
@@ -184,9 +168,7 @@ func postgresAutomationIntentFixture(
 	policy.Rules[0].Trigger.MinimumFailureDomains = 1
 	var err error
 	policy, err = normalizeAutomationPolicyForStore(policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy.Generation = 1
 	policy.CreatedAt = now.Add(-time.Hour)
 	policy.UpdatedAt = policy.CreatedAt

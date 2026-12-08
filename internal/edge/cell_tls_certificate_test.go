@@ -79,9 +79,7 @@ func TestCellCertificateUsesExactSignedServingAssignmentWithoutLegacyCredential(
 			defer server.Close()
 			s := NewService(config.EdgeConfig{APIURL: server.URL, EdgeID: "node-a", EdgeGroupID: "cell-a", PlatformScopeKey: "authority-cell:cell-a", BundleSigningKey: "synthetic-tls-key", BundleSigningKeyID: "signer", EdgeToken: "legacy-must-not-be-used"}, log.New(io.Discard, "", 0))
 			s.PlatformTokenFile = filepath.Join(t.TempDir(), "pod-token")
-			if err := os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600))
 			host := "app.example.test"
 			if scenario == "foreign hostname" {
 				host = "foreign.example.test"
@@ -139,9 +137,7 @@ func TestCellTLSWarmupDoesNotWriteLegacyDomainStatus(t *testing.T) {
 	if _, ok := s.customDomainTLSReportHosts(bundle)[host]; !ok {
 		t.Fatal("fixture does not exercise the former legacy reporting branch")
 	}
-	if err := s.applyCaddyConfig(context.Background(), bundle); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.applyCaddyConfig(context.Background(), bundle))
 	if writes != 0 || warmups != 1 {
 		t.Fatal("cell warmup wrote legacy domain state or skipped TLS probing", writes, warmups)
 	}

@@ -14,17 +14,13 @@ import (
 
 func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var action struct {
 		Runs struct {
 			Steps []struct{ ID, If, Run, Name string }
 		}
 	}
-	if err := yaml.Unmarshal(raw, &action); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &action))
 	var submit string
 	for _, step := range action.Runs.Steps {
 		if step.ID == "execute_guardian" {
@@ -40,9 +36,7 @@ func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {
 			dir := t.TempDir()
 			write := func(name, body string) string {
 				p := filepath.Join(dir, name)
-				if err := os.WriteFile(p, []byte(body), 0700); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(p, []byte(body), 0700))
 				return p
 			}
 			write("execution-plan.json", `{"component":"worker","planDigest":"`+a+`"}`)
@@ -60,9 +54,7 @@ func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {
 				delete(status, "rolloutReceiptDigest")
 			}
 			raw, err := json.Marshal(status)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			payload := string(raw)
 			if tc == "empty" {
 				payload = ""
@@ -93,15 +85,11 @@ func TestWorkerWaitShellPreservesReceiptAndUnsuccessfulJob(t *testing.T) {
 
 func TestGuardianFailureAdoptionUsesOnlyExactEdgeABPlan(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var action struct {
 		Runs struct{ Steps []struct{ ID, Run string } }
 	}
-	if err := yaml.Unmarshal(raw, &action); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &action))
 	var resolve string
 	for _, step := range action.Runs.Steps {
 		if step.ID == "resolve_guardian_failure" {
@@ -127,9 +115,7 @@ func TestGuardianFailureAdoptionUsesOnlyExactEdgeABPlan(t *testing.T) {
 			write := func(name, content string) string {
 				t.Helper()
 				path := filepath.Join(dir, name)
-				if err := os.WriteFile(path, []byte(content), 0700); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, os.WriteFile(path, []byte(content), 0700))
 				return path
 			}
 			write("release-plan.json", `{"releases":[`+tc.releases+`]}`)
@@ -157,17 +143,13 @@ func TestGuardianFailureAdoptionUsesOnlyExactEdgeABPlan(t *testing.T) {
 // registry, or actual Go build: prepare's exit status is the injected input.
 func TestWorkerObservationCannotTurnFailedPrepareIntoRelease(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var action struct {
 		Runs struct {
 			Steps []struct{ ID, If, Run, Name, Uses string }
 		}
 	}
-	if err := yaml.Unmarshal(raw, &action); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &action))
 	var prepare, observed, uploaded bool
 	for _, step := range action.Runs.Steps {
 		switch {
@@ -177,9 +159,7 @@ func TestWorkerObservationCannotTurnFailedPrepareIntoRelease(t *testing.T) {
 				dir := t.TempDir()
 				write := func(name, body string) string {
 					p := filepath.Join(dir, name)
-					if err := os.WriteFile(p, []byte(body), 0700); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, os.WriteFile(p, []byte(body), 0700))
 					return p
 				}
 				write("go", "#!/bin/sh\nexit 0\n")

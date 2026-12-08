@@ -43,9 +43,7 @@ func TestAppNodeLossSetRequiresExplicitPolicyAndDoesNotEnableHA(t *testing.T) {
 		}
 	}
 	var out, stderr bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "synthetic-token", "app", "node-loss", "set", "service", "--mode", "replace", "--toleration-seconds", "0", "--wait=false"}, &out, &stderr); err != nil {
-		t.Fatal(err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "synthetic-token", "app", "node-loss", "set", "service", "--mode", "replace", "--toleration-seconds", "0", "--wait=false"}, &out, &stderr))
 	if patches != 1 {
 		t.Fatal("unexpected number of deployments", patches)
 	}

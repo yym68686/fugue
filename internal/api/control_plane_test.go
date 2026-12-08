@@ -14,9 +14,6 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -192,16 +189,12 @@ func TestGetControlPlaneStatusReturnsCurrentDeployments(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		ControlPlane model.ControlPlaneStatus `json:"control_plane"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if response.ControlPlane.Namespace != "fugue-system" {
 		t.Fatalf("expected namespace fugue-system, got %q", response.ControlPlane.Namespace)
 	}
@@ -241,18 +234,9 @@ func TestGetControlPlaneStatusRequiresPlatformAdmin(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Control Plane Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiSecret, err := stateStore.CreateAPIKey(tenant.ID, "tenant-admin", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Control Plane Tenant")
+	_, apiSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"project.write"})
 
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{
 		ControlPlaneNamespace: "fugue-system",
@@ -263,9 +247,7 @@ func TestGetControlPlaneStatusRequiresPlatformAdmin(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusForbidden, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusForbidden)
 }
 
 func TestControlPlaneSourceCommitAnnotationOverridesDigestImage(t *testing.T) {
@@ -286,9 +268,7 @@ func TestControlPlaneSourceCommitAnnotationOverridesDigestImage(t *testing.T) {
 	}
 
 	var pod kubePodInfo
-	if err := json.Unmarshal([]byte(`{"metadata":{"name":"fugue-api-0","annotations":{"fugue.pro/source-commit":"890e4a161418366cd6f77dae2949249e339cc8cf"}},"spec":{"containers":[{"name":"api","image":"ghcr.io/fugue/api@sha256:deadbeef"}]}}`), &pod); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(`{"metadata":{"name":"fugue-api-0","annotations":{"fugue.pro/source-commit":"890e4a161418366cd6f77dae2949249e339cc8cf"}},"spec":{"containers":[{"name":"api","image":"ghcr.io/fugue/api@sha256:deadbeef"}]}}`), &pod))
 	converted := controlPlanePodFromKube(controlPlaneComponentAPI, pod)
 	if converted.ImageTag != commit {
 		t.Fatalf("expected observed source annotation to override digest image, got %q", converted.ImageTag)

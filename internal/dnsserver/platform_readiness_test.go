@@ -159,9 +159,7 @@ func TestDNSReadinessCacheRechecksProofsWithoutRenewingLease(t *testing.T) {
 	path := service.Config.CachePath + ".platform-dns-readiness.json"
 	write := func() {
 		raw, _ := json.Marshal(cached)
-		if err := os.WriteFile(path, raw, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(path, raw, 0600))
 	}
 	write()
 	result, err := service.observePlatformDNSReadiness(context.Background(), candidate, assignment)
@@ -191,9 +189,7 @@ func TestDNSReadinessCacheRechecksProofsWithoutRenewingLease(t *testing.T) {
 	if err != nil || result.FencingToken != assignment.FencingToken || result.Status.ReadyProbes != 0 {
 		t.Fatal("new release reused old facts", err)
 	}
-	if err := os.WriteFile(path, []byte("corrupt"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte("corrupt"), 0600))
 	if _, err := service.observePlatformDNSReadiness(context.Background(), candidate, assignment); err == nil {
 		t.Fatal("corrupt readiness cache silently reset")
 	}

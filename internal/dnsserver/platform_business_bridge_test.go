@@ -69,21 +69,15 @@ func TestDNSUnifiedWeightChangeRetainsOnlyOriginalSelectionAuthority(t *testing.
 			receipt, err := edgequality.CaptureBusinessExploration(edgequality.BusinessExplorationInput{Policy: policy, CapturedAt: now, Hostname: record.Name, PathPrefix: "/", TrafficClass: "dynamic_api", Candidates: []edgequality.Candidate{
 				{EdgeID: "edge-a", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now},
 				{EdgeID: "edge-b", EdgeGroupID: "shared", RouteGeneration: selection.EvidenceDigest, RouteProofVerified: true, ProofObservedAt: &now}}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			selection.PrimarySince = &receipt.Decision.State.Unified.PrimarySince
 			selection.BusinessAllocation = &model.DNSBusinessAllocation{ExecutionNodeID: "dns-a", Policy: policy, State: receipt.Decision.State, ValidUntil: receipt.Decision.ValidUntil, ReceiptDigest: receipt.Digest}
-			if err := model.ValidateDNSPhysicalSelection(selection); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, model.ValidateDNSPhysicalSelection(selection))
 			view.Records = []model.EdgeDNSRecord{record}
 			previous := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness}}
 			raw := mustDNSJSON(t, previous)
 			var next dnsServingPayload
-			if err := json.Unmarshal(raw, &next); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &next))
 			changed := next.Queries[0].Records[0].AnswerPolicy.PhysicalSelection
 			allocation := changed.BusinessAllocation
 			allocation.State.Unified.MigrationBasisPoints = map[string]map[string]int{"dns-a": {"edge-a": 1000, "edge-b": 9000}}
@@ -153,13 +147,9 @@ func TestDNSBusinessObservationRenewalPreservesOriginalAuthorization(t *testing.
 			view.Records = []model.EdgeDNSRecord{record}
 			previous := dnsServingPayload{Plan: &plan, Queries: []platformconfig.DNSQueryView{view}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &readiness}}
 			raw, err := json.Marshal(previous)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var next dnsServingPayload
-			if err := json.Unmarshal(raw, &next); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &next))
 			selection := next.Queries[0].Records[0].AnswerPolicy.PhysicalSelection
 			selection.DNSReceiptID += "-renewed"
 			selection.CapturedAt = now.Add(time.Second)
@@ -218,9 +208,7 @@ func TestDNSBusinessBridgePrivateArtifactReplay(t *testing.T) {
 	payloads := make([]dnsServingPayload, 2)
 	for index, name := range []string{"old", "new"} {
 		raw, err := os.ReadFile(directory + "/" + name + ".json")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var artifact model.PlatformArtifact
 		if json.Unmarshal(raw, &artifact) != nil {
 			t.Fatal("invalid private artifact")

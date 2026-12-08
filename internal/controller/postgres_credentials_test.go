@@ -131,12 +131,8 @@ func TestCredentialSecretCreateNoopCASAndForeignOwner(t *testing.T) {
 	f, c := newCredentialKube(t)
 	ctx := context.Background()
 	a, _ := credentialTestObjects("one", "credential", "first")
-	if err := c.applyObject(ctx, a, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.applyObject(ctx, a, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.applyObject(ctx, a, nil))
+	mustNoErr(t, c.applyObject(ctx, a, nil))
 	if len(f.writes) != 1 {
 		t.Fatal("no-op rewrote secret", f.writes)
 	}
@@ -149,9 +145,7 @@ func TestCredentialSecretCreateNoopCASAndForeignOwner(t *testing.T) {
 	}
 	f.conflictOnce = true
 	a["stringData"].(map[string]any)["password"] = "rotated"
-	if err := c.applyObject(ctx, a, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.applyObject(ctx, a, nil))
 	if len(f.writes) != 2 {
 		t.Fatal("CAS did not retry one update", f.writes)
 	}
@@ -165,16 +159,12 @@ func TestCredentialSecretDeletionRetainsBootstrapAndForeignRoleReferences(t *tes
 	ctx := context.Background()
 	secret, own := credentialTestObjects("one", "legacy", "password")
 	_, other := credentialTestObjects("two", "legacy", "password")
-	if err := c.applyObject(ctx, secret, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.applyObject(ctx, secret, nil))
 	for _, cluster := range []map[string]any{own, other} {
 		name, _ := objectNameAndNamespace(c.namespace, cluster)
 		f.objects[cloudNativePGClusterAPIPath(c.namespace, name)] = cluster
 	}
-	if err := c.deleteSecret(ctx, c.namespace, "legacy"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.deleteSecret(ctx, c.namespace, "legacy"))
 	if len(f.writes) != 1 {
 		t.Fatal("referenced credential deleted")
 	}
@@ -183,9 +173,7 @@ func TestCredentialSecretDeletionRetainsBootstrapAndForeignRoleReferences(t *tes
 			delete(f.objects, path)
 		}
 	}
-	if err := c.deleteSecret(ctx, c.namespace, "legacy"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.deleteSecret(ctx, c.namespace, "legacy"))
 	if len(f.writes) != 3 || !strings.HasPrefix(f.writes[2], "DELETE") {
 		t.Fatal("unreferenced credential retained")
 	}
@@ -195,27 +183,16 @@ func TestCredentialMigrationFromSharedSecretPersistsAndKeepsDatabases(t *testing
 	f, c := newCredentialKube(t)
 	ctx := context.Background()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("credential migration")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "credential migration")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 20}); err != nil {
 		t.Fatal(err)
 	}
 	svc := &Service{Store: s}
 	apps := []model.App{}
 	for _, name := range []string{"first", "second"} {
-		project, err := s.CreateProject(tenant.ID, name, "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		project := mustCreateProject(t, s, tenant.ID, name, "")
 		app, err := s.CreateApp(tenant.ID, project.ID, "same-name", "", model.AppSpec{Image: "example.invalid/missing:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{Database: "demo", User: "demo", Password: name, ServiceName: "cluster-" + name, StorageSize: "1Gi"}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		apps = append(apps, app)
 		for _, obj := range runtime.BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil) {
 			if cloudNativePGObject(obj) {
@@ -253,9 +230,7 @@ func TestCredentialMigrationFromSharedSecretPersistsAndKeepsDatabases(t *testing
 		for i, app := range apps {
 			beforeServices := cloneControllerBackingServices(app.BackingServices)
 			next, err := svc.reconcileManagedPostgresCredentials(ctx, c, namespace, app)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if !reflect.DeepEqual(beforeServices, app.BackingServices) {
 				t.Fatal("credential assignment changed the caller's already-applied operation snapshot")
 			}
@@ -298,9 +273,7 @@ func TestCredentialMigrationFromSharedSecretPersistsAndKeepsDatabases(t *testing
 func TestCredentialReadinessRequiresExactRoleReferenceAndAcknowledgement(t *testing.T) {
 	deployment := runtime.ManagedBackingServiceDeployment{CredentialSecretName: "isolated", CredentialUser: "demo"}
 	var cluster kubeCloudNativePGCluster
-	if err := json.Unmarshal([]byte(`{"spec":{"managed":{"roles":[{"name":"demo","passwordSecret":{"name":"legacy"}}]}},"status":{"managedRolesStatus":{"passwordStatus":{"demo":{"resourceVersion":"10"}}},"secretsResourceVersion":{"managedRoleSecretVersion":{"isolated":"10"}}}}`), &cluster); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(`{"spec":{"managed":{"roles":[{"name":"demo","passwordSecret":{"name":"legacy"}}]}},"status":{"managedRolesStatus":{"passwordStatus":{"demo":{"resourceVersion":"10"}}},"secretsResourceVersion":{"managedRoleSecretVersion":{"isolated":"10"}}}}`), &cluster))
 	if managedPostgresCredentialAcknowledged(deployment, cluster) {
 		t.Fatal("foreign role reference accepted")
 	}
@@ -319,9 +292,7 @@ func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testi
 	f, c := newCredentialKube(t)
 	ctx := context.Background()
 	secret, cluster := credentialTestObjects("one", "credential", "first")
-	if err := c.applyObject(ctx, secret, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.applyObject(ctx, secret, nil))
 	clusterName, _ := objectNameAndNamespace(c.namespace, cluster)
 	f.objects[cloudNativePGClusterAPIPath(c.namespace, clusterName)] = cluster
 
@@ -332,12 +303,8 @@ func TestCredentialOwnershipAllowsProjectMoveWithinSameTenantAndService(t *testi
 	if !postgresCredentialOwnerMatches(cluster, movedCluster) {
 		t.Fatal("expected project move within same tenant/service/owner-app to preserve Cluster ownership")
 	}
-	if err := c.preflightPostgresCredentialSecrets(ctx, []map[string]any{movedSecret}); err != nil {
-		t.Fatalf("expected credential secret preflight to allow project move: %v", err)
-	}
-	if err := c.applyObject(ctx, movedSecret, nil); err != nil {
-		t.Fatalf("expected credential secret apply to update project label after project move: %v", err)
-	}
+	mustNoErr(t, c.preflightPostgresCredentialSecrets(ctx, []map[string]any{movedSecret}))
+	mustNoErr(t, c.applyObject(ctx, movedSecret, nil))
 	updated := f.objects["/api/v1/namespaces/fg-tenant-demo/secrets/credential"]
 	if got := objectLabels(updated)[runtime.FugueLabelProjectID]; got != "project-moved" {
 		t.Fatalf("expected updated project label %q, got %q", "project-moved", got)

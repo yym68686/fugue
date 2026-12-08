@@ -12,9 +12,7 @@ import (
 func retentionInventoryTx(t *testing.T, db *sql.DB, readOnly bool) *sql.Tx {
 	t.Helper()
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: readOnly})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 	return tx
 }
@@ -39,9 +37,7 @@ func TestRetentionInventoryPostgresDeduplicatesNativeRootsAndUnknownComplement(t
 		t.Fatal(err)
 	}
 	report, err := RunCompilerInputRetentionInventory(t.Context(), address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !report.UniverseComplete || !report.Native.Closure.MetadataComplete || !report.Native.CoherentMetadata || report.ClassificationComplete || report.ExecutionAuthorized || len(report.AuditSHA256) != 64 || len(report.Entries) != 3 || len(report.UncoveredSources) == 0 {
 		t.Fatalf("incorrect audit scope: %+v", report)
 	}
@@ -66,9 +62,7 @@ func TestRetentionInventoryPostgresUniverseAndClosureShareSnapshot(t *testing.T)
 	seedHotInventoryHistory(t, db)
 	tx := retentionInventoryTx(t, db, true)
 	before, err := compilerInputRetentionInventorySnapshot(t.Context(), tx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	newDigest := "sha256:" + strings.Repeat("d", 64)
 	if _, err := db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at) VALUES($1,$2,11,262144,1,now())`, newDigest, inputFormatV1); err != nil {
 		t.Fatal(err)
@@ -98,9 +92,7 @@ func TestRetentionInventoryPostgresRefusesPartialClosureAndUniverse(t *testing.T
 				_, err = db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at)
  SELECT 'sha256:'||lpad(to_hex(i),64,'0'),$1,1,262144,1,now() FROM generate_series(1,$2) i`, inputFormatV1, compilerInputRetentionUniverseLimit)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var report CompilerInputRetentionInventory
 			if change == "not-repeatable-read" {
 				tx, e := db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
@@ -123,18 +115,14 @@ func TestRetentionInventoryPostgresV4LegacyLocationDoesNotMeanLegacyChunks(t *te
 	db, address, _ := hotInventoryTestDatabase(t)
 	seedHotInventoryHistory(t, db)
 	for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
-		if err := migrate(t.Context(), address); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, migrate(t.Context(), address))
 	}
 	digest := "sha256:" + strings.Repeat("f", 64)
 	if _, err := db.Exec(`INSERT INTO fugue_platform_input_manifests(content_hash,format,size_bytes,chunk_size,chunk_count,created_at,storage_location) VALUES($1,$2,13,262144,1,now(),'legacy')`, digest, inputFormatSeparatedV4); err != nil {
 		t.Fatal(err)
 	}
 	report, err := RunCompilerInputRetentionInventory(t.Context(), address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, entry := range report.Entries {
 		if entry.Digest == digest {
 			if entry.LocalRepresentation != "separated-components" || entry.Location != "legacy" || entry.Class != "U" {

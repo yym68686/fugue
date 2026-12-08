@@ -14,9 +14,7 @@ func TestDNSClientPolicyPreservesPrecedenceAndVersionsCompiler(t *testing.T) {
 	rebindPlacement(&req)
 	before, _ := json.Marshal(req)
 	result, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	after, _ := json.Marshal(req)
 	if string(before) != string(after) {
 		t.Fatal("compiler mutated input")
@@ -26,9 +24,7 @@ func TestDNSClientPolicyPreservesPrecedenceAndVersionsCompiler(t *testing.T) {
 		t.Fatal("replay differs", err)
 	}
 	matcher, err := NewDNSClientMatcher(req.Policy.DNSClientPolicies[0].Rules)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	rule, ok := matcher.Lookup("192.0.2.200")
 	if !ok || rule.Country != "aa" {
 		t.Fatal("ordered precedence changed")
@@ -43,9 +39,7 @@ func TestDNSClientPolicyPreservesPrecedenceAndVersionsCompiler(t *testing.T) {
 	slices.Reverse(req.Policy.DNSClientPolicies[0].Rules)
 	rebindPlacement(&req)
 	changed, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if changed.Lineage.PolicyDigest == result.Lineage.PolicyDigest || changed.DNSArtifact.Generation == result.DNSArtifact.Generation || changed.Lineage.IntentDigest != result.Lineage.IntentDigest {
 		t.Fatal("precedence not versioned solely in policy")
 	}

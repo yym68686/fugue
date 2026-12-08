@@ -27,17 +27,11 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 			t.Setenv("FUGUE_CONTEXT_FILE", filepath.Join(dir, "fugue-contexts.json"))
 			t.Setenv("FUGUE_STATIC_EDGE_CONTEXT_FILE", filepath.Join(dir, "static-contexts.json"))
 			publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			keyDER, err := x509.MarshalPKCS8PrivateKey(privateKey)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			keyFile := filepath.Join(dir, "signer.key")
-			if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600))
 			outDir := filepath.Join(dir, "output")
 			var mu sync.Mutex
 			var writes []string
@@ -49,13 +43,9 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 					config = json.RawMessage(`{"apps":{"http":{"servers":{"main":{"routes":[{"match":[{"host":["old.example.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"127.0.0.1:18480"}]}]}]}}}}}`)
 				}
 				baseline := c.Bundle{Schema: c.SchemaV1, EdgeID: cfg.EdgeID, Role: role, Generation: 2, Mode: "serving", CaddyConfig: config, HealthChecks: []string{"local-health"}}
-				if err := c.SignBundle(&baseline, privateKey, "operator"); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, c.SignBundle(&baseline, privateKey, "operator"))
 				baselinePath := filepath.Join(dir, role+".json")
-				if err := writeStaticEdgeAppBundle(baselinePath, baseline); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, writeStaticEdgeAppBundle(baselinePath, baseline))
 				revision := uint64(7)
 				candidateDigest := ""
 				server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,9 +101,7 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 			}
 			edge, edgeFile := makeManager("edge")
 			origin, originFile := makeManager("origin")
-			if err := saveStaticEdgeContexts(staticEdgeContextFile{SchemaVersion: 1, Contexts: []staticEdgeContext{edge, origin}}); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, saveStaticEdgeContexts(staticEdgeContextFile{SchemaVersion: 1, Contexts: []staticEdgeContext{edge, origin}}))
 			app := model.App{ID: "app_fixture", Name: "sample", Route: &model.AppRoute{Hostname: "app.example.test", PathPrefix: "/api"}, InternalService: &model.AppInternalService{Host: "app-fixture.ns.svc.cluster.local", Port: 8080}}
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet {
@@ -152,13 +140,9 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 				t.Fatalf("unexpected operation order or implicit rollback: %v", writes)
 			}
 			journalRaw, err := os.ReadFile(filepath.Join(outDir, "operation.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var result staticEdgeAppAddResult
-			if err := json.Unmarshal(journalRaw, &result); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(journalRaw, &result))
 			if result.Executed != (mode == "execute") || result.DNSChanged {
 				t.Fatalf("inaccurate operation result: %+v", result)
 			}
@@ -171,21 +155,13 @@ func TestStaticEdgeAppCommandPreviewsAndAppliesWithIndependentJournals(t *testin
 
 func TestStaticEdgeAppRoutesPreserveBaselineAndBindAppService(t *testing.T) {
 	edgeConfig, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["old.example.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"127.0.0.1:18480"}]}]}]}}},"tls":{"automation":{"policies":[{"subjects":["old.example.test"]}]}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	originConfig, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"routes":[{"handle":[{"handler":"static_response","status_code":404}]}]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edgeServer, err := staticEdgeAppHTTPServer(edgeConfig, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	originServer, err := staticEdgeAppHTTPServer(originConfig, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = staticEdgeAppAddEdgeRoute(edgeConfig, edgeServer, "old.example.test", "app.example.test", "/api"); err != nil {
 		t.Fatal(err)
 	}
@@ -230,13 +206,9 @@ func TestStaticEdgeAppRoutesPreserveBaselineAndBindAppService(t *testing.T) {
 
 func TestStaticEdgeAppRouteRejectsDuplicateHostsAndMalformedConfig(t *testing.T) {
 	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["app.example.test"]}],"handle":[]}]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server, err := staticEdgeAppHTTPServer(config, "public")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = staticEdgeAppAddEdgeRoute(config, server, "app.example.test", "app.example.test", "/"); err == nil || !strings.Contains(err.Error(), "template") {
 		t.Fatalf("expected same-template rejection, got %v", err)
 	}
@@ -247,13 +219,9 @@ func TestStaticEdgeAppRouteRejectsDuplicateHostsAndMalformedConfig(t *testing.T)
 		t.Fatal("missing server was accepted")
 	}
 	ambiguous, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["template.example.test"]}],"handle":[]},{"match":[{"host":["template.example.test"],"path":["/assets/*"]}],"handle":[]}]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ambiguousServer, err := staticEdgeAppHTTPServer(ambiguous, "public")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = staticEdgeAppAddEdgeRoute(ambiguous, ambiguousServer, "template.example.test", "new.example.test", "/"); err == nil || !strings.Contains(err.Error(), "path-specific") {
 		t.Fatalf("expected path-specific template route rejection, got %v", err)
 	}
@@ -261,13 +229,9 @@ func TestStaticEdgeAppRouteRejectsDuplicateHostsAndMalformedConfig(t *testing.T)
 
 func TestStaticEdgeAppRouteClonesHostOnlyRouteSet(t *testing.T) {
 	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["template.example.test"]}],"handle":[{"handler":"headers"}]},{"match":[{"host":["template.example.test"]}],"handle":[{"handler":"reverse_proxy"}]}]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server, err := staticEdgeAppHTTPServer(config, "public")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = staticEdgeAppAddEdgeRoute(config, server, "template.example.test", "new.example.test", "/"); err != nil {
 		t.Fatal(err)
 	}
@@ -289,13 +253,9 @@ func TestStaticEdgeAppRouteClonesHostOnlyRouteSet(t *testing.T) {
 
 func TestStaticEdgeAppExistingRoutesMustMatchRequestedAttachment(t *testing.T) {
 	edgeConfig, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"routes":[{"match":[{"host":["template.example.test"]}],"handle":[{"handler":"headers"}]},{"match":[{"host":["template.example.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"127.0.0.1:18480"}]}]},{"match":[{"host":["new.example.test"]}],"handle":[{"handler":"headers"}]},{"match":[{"host":["new.example.test"]}],"handle":[{"handler":"reverse_proxy","upstreams":[{"dial":"127.0.0.1:18480"}]}]}]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server, err := staticEdgeAppHTTPServer(edgeConfig, "public")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	matched, err := staticEdgeAppExistingEdgeRoutesMatch(server, "template.example.test", "new.example.test", "/")
 	if err != nil || !matched {
 		t.Fatalf("expected matching existing edge route, matched=%v err=%v", matched, err)
@@ -307,16 +267,10 @@ func TestStaticEdgeAppExistingRoutesMustMatchRequestedAttachment(t *testing.T) {
 	}
 
 	originConfig, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"routes":[]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	origin, err := staticEdgeAppHTTPServer(originConfig, "origin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := staticEdgeAppAddOriginRoute(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, staticEdgeAppAddOriginRoute(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000"))
 	if !staticEdgeAppExistingOriginRouteMatches(origin, "new.example.test", "/", "app.ns.svc.cluster.local:3000") {
 		t.Fatal("expected matching existing origin route")
 	}
@@ -327,13 +281,9 @@ func TestStaticEdgeAppExistingRoutesMustMatchRequestedAttachment(t *testing.T) {
 
 func TestStaticEdgeAppHTTPServersSelectsAllPublicRouteServers(t *testing.T) {
 	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"https":{"routes":[{"match":[{"host":["template.example.test"]}]}]},"redirect":{"routes":[{"match":[{"host":["template.example.test"]}]}]},"loopback":{"routes":[{"handle":[]}]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	servers, err := staticEdgeAppHTTPServers(config, "", "template.example.test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(servers) != 2 {
 		t.Fatalf("expected two public route servers, got %d", len(servers))
 	}
@@ -354,17 +304,13 @@ func TestStaticEdgeAppTargetAndUpstreamValidation(t *testing.T) {
 			t.Fatalf("invalid upstream %q was accepted", upstream)
 		}
 	}
-	if err := validateStaticEdgeAppUpstream("app-123.ns.svc.cluster.local:8080"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateStaticEdgeAppUpstream("app-123.ns.svc.cluster.local:8080"))
 }
 
 func TestStaticEdgeAppBundleBaselineRequiresExactActiveDigest(t *testing.T) {
 	bundle := c.Bundle{Generation: 3, BundleDigest: "sha256:active"}
 	observed := c.Observed{ActiveGeneration: 3, ActiveDigest: "sha256:active"}
-	if err := matchStaticEdgeAppBaseline(bundle, observed); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, matchStaticEdgeAppBaseline(bundle, observed))
 	observed.ActiveGeneration++
 	if err := matchStaticEdgeAppBaseline(bundle, observed); err == nil {
 		t.Fatal("stale bundle generation was accepted")
@@ -378,13 +324,9 @@ func TestStaticEdgeAppBundleBaselineRequiresExactActiveDigest(t *testing.T) {
 
 func TestStaticEdgeAppCaddyConfigRoundTripPreservesJSONNumbers(t *testing.T) {
 	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"public":{"read_timeout":9007199254740993,"routes":[]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(config)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(raw), "9007199254740993") {
 		t.Fatalf("large number was changed by config round trip: %s", raw)
 	}
@@ -396,28 +338,20 @@ func TestStaticEdgeAppGeneratedOriginRoutePassesCaddyValidation(t *testing.T) {
 		t.Skip("FUGUE_TEST_CADDY is not configured")
 	}
 	config, err := decodeStaticEdgeAppCaddyConfig([]byte(`{"apps":{"http":{"servers":{"origin":{"listen":["127.0.0.1:19880"],"routes":[]}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server, err := staticEdgeAppHTTPServer(config, "origin")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = staticEdgeAppAddOriginRoute(server, "app.example.test", "/api", "app-123.namespace.svc.cluster.local:8080"); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := json.Marshal(config)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	configPath := filepath.Join(t.TempDir(), "caddy.json")
 	if err = os.WriteFile(configPath, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(caddy, "validate", "--config", configPath)
 	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+t.TempDir(), "XDG_DATA_HOME="+t.TempDir())
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Caddy rejected generated origin route: %v\n%s", err, output)
-	}
+	_, err = cmd.CombinedOutput()
+	mustNoErr(t, err)
 }

@@ -58,9 +58,7 @@ func TestRunLogsQueryEmitsStructuredEntriesAndCorrelations(t *testing.T) {
 		"--request-id", "req-123",
 		"--since", "2026-04-19T23:00:00Z",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run logs query: %v", err)
-	}
+	mustNoErr(t, err)
 
 	out := stdout.String()
 	for _, want := range []string{
@@ -108,9 +106,7 @@ func TestRunLogsQueryDistinguishesEmptyResults(t *testing.T) {
 		"--json",
 		"logs", "query", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run logs query empty: %v", err)
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{
 		`"backend_status": "ok"`,

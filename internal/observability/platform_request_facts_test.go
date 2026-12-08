@@ -28,9 +28,7 @@ func TestPlatformRequestFactRetainsErrorsWithoutInventingTenantOwnership(t *test
 		"event_type": "request_fact", "trace_id": "trace-platform", "edge_id": "edge-a", "route_id": "platform-route-a",
 		"hostname": "api.example.test", "path_template": "/healthz", "status_code": "503", "summary_json": `{"route_kind":"control-plane-api"}`,
 	}}
-	if err := NewClickHouseExporter(server.URL, server.Client()).Export(context.Background(), []Event{event}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, NewClickHouseExporter(server.URL, server.Client()).Export(context.Background(), []Event{event}))
 	if !strings.Contains(query, ".request_facts ") || row["status_code"] != float64(503) || row["app_id"] != "" || row["tenant_id"] != "" {
 		t.Fatalf("platform fact lost/misattributed: %s %+v", query, row)
 	}

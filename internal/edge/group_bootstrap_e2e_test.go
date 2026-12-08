@@ -42,9 +42,7 @@ func TestEmptyGroupBootstrapsSignedBundleThenServesRealRoute(t *testing.T) {
 		t.Fatalf("real route canary failed: status=%d body=%q", response.Code, response.Body.String())
 	}
 	service.RouteBundleSource.URL = "https://" + net.JoinHostPort("wrong-authority.invalid", authorityPort) + edgecontrol.GroupBundleReadPathV1
-	if err := service.installRouteBundleBootstrap(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.installRouteBundleBootstrap())
 	if err := service.SyncOnce(t.Context()); err == nil || !strings.Contains(err.Error(), "certificate") {
 		t.Fatalf("bootstrap accepted a wrong TLS identity (%s): %v", authorityName, err)
 	}
@@ -80,33 +78,25 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 		if request.Method == http.MethodGet {
 			return inventoryJSONResponse(http.StatusServiceUnavailable, edgecontrol.AuthorityGroupStatus{GroupID: groupID}), nil
 		}
-		if err := json.NewDecoder(request.Body).Decode(&heartbeat); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(request.Body).Decode(&heartbeat))
 		return inventoryJSONResponse(http.StatusCreated, edgecontrol.GroupInventoryHeartbeatReceipt{
 			Schema: edgecontrol.GroupInventoryHeartbeatReceiptSchemaV1, GroupID: groupID, Sequence: 1,
 			Generation: edgecontrol.ProducerInventoryEnvelopeGeneration(1), InventoryDigest: "sha256:" + strings.Repeat("1", 64),
 			Authority: "edge-control", Publication: true, ProducerNodeID: edgeID, ProducerGeneration: 1,
 		}), nil
 	})}
-	if err := service.InventoryHeartbeatOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.InventoryHeartbeatOnce(context.Background()))
 	instance := heartbeat.Inventory.Instances[0]
 	if instance.ServingHealthy == nil || *instance.ServingHealthy || instance.EffectiveHealthy || instance.BootstrapEligibility == nil {
 		t.Fatalf("worker without a bundle claimed serving health: %+v", instance)
 	}
 
 	store, err := edgecontrol.OpenPersistentGroupStore(privateBootstrapStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = store.StoreGroupInventoryProducerHeartbeat(context.Background(), edgecontrol.GroupInventoryProducerIdentity{
 		CredentialID: "bootstrap-inventory", TokenID: "bootstrap-token", NodeID: edgeID, GroupID: groupID,
 	}, heartbeat, time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	route.Generation, route.PathPrefix = "route-bootstrap-1", "/"
 	route.TargetGroupMode, route.PinnedEdgeGroupID, route.MinHealthyEdgeNodes = model.EdgeRouteIntentGroupModePinnedGroup, groupID, 1
 	route.RoutePolicy, route.TLSPolicy, route.OriginStatus = model.EdgeRoutePolicyEnabled, model.EdgeRouteTLSPolicyPlatform, model.EdgeRouteStatusActive
@@ -140,27 +130,19 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 	}
 	writePrivateJSON(t, filepath.Join(readerDir, groupID+".json"), readerKeyring)
 	bundleHandler, err := edgecontrol.NewGroupBundleHandler(edgecontrol.GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bundleServer := httptest.NewTLSServer(bundleHandler)
 	t.Cleanup(bundleServer.Close)
 	credentialDir := t.TempDir()
 	tokenFile := filepath.Join(credentialDir, "token")
-	if err := os.WriteFile(tokenFile, []byte(readerToken), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte(readerToken), 0o600))
 	verifierFile := filepath.Join(credentialDir, "verifier.json")
 	writeEdgeVerifierKeyring(t, verifierFile, groupID, keyID, signingKey)
 	address, port, err := net.SplitHostPort(bundleServer.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	caFile := filepath.Join(credentialDir, "authority-ca.crt")
 	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: bundleServer.Certificate().Raw})
-	if err := os.WriteFile(caFile, ca, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(caFile, ca, 0o600))
 	// The certificate has this test SAN, which is not a resolvable name.
 	// The Worker must reach the server by the literal bootstrap address.
 	name := bundleServer.Certificate().DNSNames[0]
@@ -174,12 +156,8 @@ func bootstrapSignedGroupRoute(t *testing.T, route model.EdgeRouteIntent, config
 	} else {
 		configure(service)
 	}
-	if err := service.installRouteBundleBootstrap(); err != nil {
-		t.Fatal(err)
-	}
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.installRouteBundleBootstrap())
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	nodeStatus, nodeHealthy, servingHealthy, bootstrapEligible := inventoryProducerHealth(service.Status(), service.Config)
 	if nodeStatus != model.EdgeHealthHealthy || !nodeHealthy || !servingHealthy || bootstrapEligible {
 		t.Fatalf("worker did not become serving only after signed bundle sync: status=%+v", service.Status())
@@ -199,19 +177,13 @@ func (signer bootstrapBundleSigner) SignGroupBundle(_ context.Context, _ string,
 func privateBootstrapStateDir(t *testing.T) string {
 	t.Helper()
 	directory := filepath.Join(t.TempDir(), "state")
-	if err := os.Mkdir(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(directory, 0o700))
 	return directory
 }
 
 func writePrivateJSON(t *testing.T, path string, value any) {
 	t.Helper()
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 }

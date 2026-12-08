@@ -20,15 +20,10 @@ func TestEdgeTLSAskUsesVerifiedTLSArtifact(t *testing.T) {
 			}},
 		},
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create TLS artifact: %d %s", create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
-	validate := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false})
-	if validate.Code != http.StatusOK {
-		t.Fatalf("validate TLS artifact: %d %s", validate.Code, validate.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false}, http.StatusOK)
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	allowed, found, err := server.edgeTLSAskFromVerifiedArtifact("artifact.fugue.pro")
 	if err != nil || !found || !allowed {

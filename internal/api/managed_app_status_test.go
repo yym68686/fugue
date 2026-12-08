@@ -80,26 +80,15 @@ func TestOverlayManagedAppStatusesPublishesCompleteRuntimeEvidence(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("runtime evidence")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "runtime evidence")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "nginx:1.27",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	metadata := managed["metadata"].(map[string]any)
 	metadata["generation"] = float64(3)
@@ -192,26 +181,15 @@ func TestOverlayManagedAppStatusesObservesImplicitCanonicalStableRelease(t *test
 func testOverlayManagedAppReleaseIdentity(t *testing.T, implicit bool) {
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("serving release observation")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "serving release observation")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "nginx:1.28",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed["metadata"].(map[string]any)["generation"] = float64(8)
 	managed["status"] = map[string]any{
@@ -242,9 +220,7 @@ func testOverlayManagedAppReleaseIdentity(t *testing.T, implicit bool) {
 		Status:           model.AppReleaseStatusServing,
 		ReadyAt:          releaseReady,
 	})
-	if err != nil {
-		t.Fatalf("create serving release: %v", err)
-	}
+	mustNoErr(t, err)
 	if implicit {
 		release.RuntimeID = app.Spec.RuntimeID
 		release.DeploymentName = ""
@@ -253,9 +229,7 @@ func testOverlayManagedAppReleaseIdentity(t *testing.T, implicit bool) {
 		spec := app.Spec
 		release.SpecSnapshot = &spec
 		release, err = stateStore.UpdateAppRelease(release)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	if _, err := stateStore.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID:        app.TenantID,
@@ -359,9 +333,7 @@ func TestFetchManagedAppInventorySequenceOmitsUnperformedStages(t *testing.T) {
 		},
 	}
 	entry, err := apiServer.fetchManagedAppInventory(context.Background())
-	if err != nil {
-		t.Fatalf("fetch inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	sequence := entry.Sequence
 	if !(sequence.RefreshStarted > 0 && sequence.RefreshStarted < sequence.ManagedAppsRead && sequence.ManagedAppsRead < sequence.RefreshCompleted) {
 		t.Fatalf("inventory sequence is not ordered: %+v", sequence)
@@ -417,9 +389,6 @@ func TestOverlayManagedAppStatusesUsesEndpointSlicesWhenLegacyEndpointsAreUnavai
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	app := model.App{ID: "app_endpoint_slice", TenantID: "tenant_slice", Name: "slice", Spec: model.AppSpec{
 		Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 	}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
@@ -479,17 +448,12 @@ func TestManagedAppEvidenceDoesNotORStaleLegacyEndpointsWithEmptyEndpointSlices(
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	app := model.App{ID: "app_slice_empty", TenantID: "tenant_slice_empty", Spec: model.AppSpec{
 		Image: "nginx:1.27", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 	}}
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managedObject, err := runtime.ManagedAppObjectFromMap(managed)
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	namespace := runtime.NamespaceForTenant(app.TenantID)
 	serviceKey := kubeNamespacedKey(namespace, runtime.RuntimeAppServiceName(app))
 	ready := kubeEndpointRuntimeEvidence{Present: true, ReadyAddresses: 1}
@@ -500,9 +464,7 @@ func TestManagedAppEvidenceDoesNotORStaleLegacyEndpointsWithEmptyEndpointSlices(
 		endpointSlices:          map[string]kubeEndpointRuntimeEvidence{},
 		endpointSlicesAvailable: true,
 	})
-	if err != nil {
-		t.Fatalf("build runtime evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if evidence.EndpointReady == nil || *evidence.EndpointReady {
 		t.Fatalf("empty current EndpointSlice inventory must override stale legacy readiness: %+v", evidence)
 	}
@@ -517,18 +479,13 @@ func TestManagedAppEvidenceTreatsConfiguredRegistryPushAndPullRefsAsSameImage(t 
 		imagePath = "/fugue-apps/demo:image-abc123"
 	)
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	app := model.App{
 		ID: "app_image_alias", TenantID: "tenant_image_alias", Name: "demo",
 		Spec:   model.AppSpec{Image: pullBase + imagePath, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Source: &model.AppSource{ResolvedImageRef: pushBase + imagePath},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	var deployment kubeDeploymentRuntimeEvidence
 	if err := decodeKubeObject(map[string]any{
 		"metadata": map[string]any{
@@ -552,9 +509,7 @@ func TestManagedAppEvidenceTreatsConfiguredRegistryPushAndPullRefsAsSameImage(t 
 			kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment,
 		},
 	})
-	if err != nil {
-		t.Fatalf("build runtime evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if evidence.ImagePresent == nil || !*evidence.ImagePresent || slices.Contains(evidence.InvariantViolations, "current_image_mismatch") {
 		t.Fatalf("configured registry aliases must identify the same image: %+v", evidence)
 	}
@@ -569,9 +524,7 @@ func TestManagedAppEvidenceDoesNotCountReadyReplicasFromPreviousRevision(t *test
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 2
 	managed.Status = runtime.ManagedAppStatus{
 		Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2,
@@ -602,9 +555,7 @@ func TestManagedAppEvidenceDoesNotCountReadyReplicasFromPreviousRevision(t *test
 			kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment,
 		},
 	})
-	if err != nil {
-		t.Fatalf("build runtime evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if evidence.PhysicalReplicas == nil || *evidence.PhysicalReplicas != 0 {
 		t.Fatalf("old-revision ready replicas must not count as current physical evidence: %+v", evidence)
 	}
@@ -633,9 +584,7 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 	managedApp := app
 	managedApp.Spec.RuntimeID = "runtime-target"
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(managedApp, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 2
 	managed.Status = runtime.ManagedAppStatus{
 		Phase: runtime.ManagedAppPhaseError, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 2,
@@ -665,9 +614,7 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 		},
 	}
 	evidence, err := (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, snapshot)
-	if err != nil {
-		t.Fatalf("build incomplete handoff evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if evidence.CurrentRuntimeID != "runtime-source" {
 		t.Fatalf("incomplete target cohort must retain source runtime, got %q", evidence.CurrentRuntimeID)
 	}
@@ -678,9 +625,7 @@ func TestManagedAppEvidenceKeepsSourceRuntimeUntilTargetCohortIsReady(t *testing
 	deployment.Status.AvailableReplicas = 1
 	snapshot.deployments[kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app))] = deployment
 	evidence, err = (&Server{}).buildManagedAppRuntimeEvidence(app, managed, true, snapshot)
-	if err != nil {
-		t.Fatalf("build complete handoff evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if evidence.CurrentRuntimeID != "runtime-target" {
 		t.Fatalf("complete target cohort must publish target runtime, got %q", evidence.CurrentRuntimeID)
 	}
@@ -707,9 +652,7 @@ func TestManagedAppEvidenceChecksImageOnlyForCompleteCurrentCohort(t *testing.T)
 			Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 3},
 		}
 		managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-		if err != nil {
-			t.Fatalf("decode managed app: %v", err)
-		}
+		mustNoErr(t, err)
 		managed.Spec.AppSpec.Image = newImage
 		managed.Metadata.Generation = 2
 		managed.Status = runtime.ManagedAppStatus{
@@ -743,9 +686,7 @@ func TestManagedAppEvidenceChecksImageOnlyForCompleteCurrentCohort(t *testing.T)
 				kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment,
 			},
 		})
-		if err != nil {
-			t.Fatalf("build runtime evidence: %v", err)
-		}
+		mustNoErr(t, err)
 		return app, managed, evidence
 	}
 
@@ -810,23 +751,15 @@ func TestManagedAppEvidenceDoesNotOverrideFreshImageLocationFailure(t *testing.T
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	imageRef := "registry.fugue.internal:5000/fugue-apps/image-location@sha256:" + strings.Repeat("d", 64)
-	tenant, err := stateStore.CreateTenant("Image Location Failure")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Location Failure")
 	app := model.App{
 		ID: "app_image_location_failure", TenantID: tenant.ID, Name: "image-location-failure",
 		Spec:   model.AppSpec{Image: imageRef, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 1
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, DesiredReplicas: 1, ReadyReplicas: 1, ObservedGeneration: 1}
 	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
@@ -848,9 +781,7 @@ func TestManagedAppEvidenceDoesNotOverrideFreshImageLocationFailure(t *testing.T
 		namespaces:  map[string]struct{}{namespace: {}},
 		deployments: map[string]kubeDeploymentRuntimeEvidence{kubeNamespacedKey(namespace, runtime.RuntimeAppResourceName(app)): deployment},
 	})
-	if err != nil {
-		t.Fatalf("build runtime evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if evidence.ImagePresent == nil || *evidence.ImagePresent || evidence.ImageLocationStatus != model.ImageLocationStatusFailed {
 		t.Fatalf("matching deployment overwrote fresh negative image-location evidence: %+v", evidence)
 	}
@@ -872,9 +803,6 @@ func TestOverlayManagedAppStatusesTreatsChildQueryFailureAsUnknown(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	app := model.App{ID: "app_child_failure", TenantID: "tenant_demo", Name: "child-failure", Spec: model.AppSpec{Image: "nginx:1.27", Ports: []int{80}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1}}
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed["status"] = map[string]any{"phase": runtime.ManagedAppPhaseReady, "readyReplicas": 1, "desiredReplicas": 1, "observedGeneration": 1}
@@ -922,22 +850,14 @@ func TestCurrentManagedImagePresenceRequiresFreshExplicitEvidence(t *testing.T) 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Evidence")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Evidence")
 	app := model.App{ID: "app_image_evidence", TenantID: tenant.ID}
 	imageRef := "registry.fugue.internal:5000/fugue-apps/demo@sha256:" + strings.Repeat("a", 64)
 	apiServer := &Server{store: stateStore}
 
 	app.Spec.RuntimeID = "runtime-target"
 	present, err := apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
-	if err != nil {
-		t.Fatalf("read empty image evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if present != nil {
 		t.Fatalf("absence of a report must remain unknown, got %v", *present)
 	}
@@ -952,9 +872,7 @@ func TestCurrentManagedImagePresenceRequiresFreshExplicitEvidence(t *testing.T) 
 		t.Fatalf("record missing image: %v", err)
 	}
 	present, err = apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
-	if err != nil {
-		t.Fatalf("read missing image evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if present == nil || *present {
 		t.Fatalf("fresh explicit missing report must be false, got %v", present)
 	}
@@ -969,9 +887,7 @@ func TestCurrentManagedImagePresenceRequiresFreshExplicitEvidence(t *testing.T) 
 		t.Fatalf("record present image: %v", err)
 	}
 	present, err = apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
-	if err != nil {
-		t.Fatalf("read present image evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if present == nil || !*present {
 		t.Fatalf("fresh present report must be true, got %v", present)
 	}
@@ -981,13 +897,7 @@ func TestCurrentManagedImagePresenceDoesNotUseSourceRuntimeEvidence(t *testing.T
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Migration")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Migration")
 	app := model.App{ID: "app_image_migration", TenantID: tenant.ID, Spec: model.AppSpec{RuntimeID: "runtime-target"}}
 	imageRef := "registry.fugue.internal:5000/fugue-apps/demo@sha256:" + strings.Repeat("b", 64)
 	if _, err := stateStore.UpsertImageLocation(model.ImageLocation{
@@ -998,9 +908,7 @@ func TestCurrentManagedImagePresenceDoesNotUseSourceRuntimeEvidence(t *testing.T
 	}
 	apiServer := &Server{store: stateStore}
 	present, err := apiServer.currentManagedImagePresence(app, imageRef, app.Spec.RuntimeID)
-	if err != nil {
-		t.Fatalf("read target image evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if present != nil {
 		t.Fatalf("source-runtime evidence must not prove target image presence, got %v", *present)
 	}
@@ -1010,9 +918,6 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	app := model.App{
 		ID:       "app_generation_guard",
 		TenantID: "tenant_demo",
@@ -1025,9 +930,7 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 3
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseReady,
@@ -1057,9 +960,7 @@ func TestManagedAppRuntimeEvidenceRejectsUnobservedDeploymentGeneration(t *testi
 		services:    map[string]struct{}{},
 		endpoints:   map[string]kubeEndpointRuntimeEvidence{},
 	})
-	if err != nil {
-		t.Fatalf("build evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if !slices.Contains(evidence.InvariantViolations, "deployment_generation_unobserved") {
 		t.Fatalf("missing deployment generation invariant: %+v", evidence.InvariantViolations)
 	}
@@ -1085,17 +986,12 @@ func TestManagedAppRuntimeEvidenceRejectsForeignManagedAppIdentity(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	app := model.App{
 		ID: "app_identity_guard", TenantID: "tenant_identity", Name: "identity-guard",
 		Spec: model.AppSpec{Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("decode managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Spec.AppID = "app-foreign"
 	managed.Metadata.Generation = 1
 	managed.Status = runtime.ManagedAppStatus{Phase: runtime.ManagedAppPhaseReady, ReadyReplicas: 1, ObservedGeneration: 1}
@@ -1106,9 +1002,7 @@ func TestManagedAppRuntimeEvidenceRejectsForeignManagedAppIdentity(t *testing.T)
 		services:    map[string]struct{}{},
 		endpoints:   map[string]kubeEndpointRuntimeEvidence{},
 	})
-	if err != nil {
-		t.Fatalf("build identity evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	status := runtime.CalculateAppObservedStatus(app, runtime.AppRuntimeObservation{
 		ManagedApp: managed, Found: true, Complete: true, Fresh: true,
 		ObservedAt: time.Now().UTC(), ClusterID: "cluster-identity",
@@ -1435,27 +1329,16 @@ func TestLoadConsoleAppsUsesManagedAppOverlay(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Console Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Console Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: tenantSharedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	managed := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed["status"] = map[string]any{
@@ -1485,9 +1368,7 @@ func TestLoadConsoleAppsUsesManagedAppOverlay(t *testing.T) {
 	apps, err := apiServer.loadConsoleApps(context.Background(), model.Principal{
 		TenantID: tenant.ID,
 	}, true, false)
-	if err != nil {
-		t.Fatalf("load console apps: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(apps) != 1 {
 		t.Fatalf("expected one console app, got %d", len(apps))
 	}
@@ -1592,9 +1473,7 @@ func TestFetchManagedAppStatusesClosesIdleKubeConnections(t *testing.T) {
 	}
 
 	entry, err := apiServer.fetchManagedAppStatuses(context.Background())
-	if err != nil {
-		t.Fatalf("fetch managed app statuses: %v", err)
-	}
+	mustNoErr(t, err)
 	if !entry.OK || entry.ManagedCount() != 1 {
 		t.Fatalf("expected fetched managed app status entry, got %#v", entry)
 	}
@@ -1940,9 +1819,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesKeepsVerifiedErrorServingAndMarks
 	missing.Name = "missing"
 
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(present, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseError,
 		Message:            "deploy image preflight failed",
@@ -2002,9 +1879,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesKeepsRecentExpiredObservationActi
 		},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 1
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseReady,
@@ -2075,9 +1950,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 	current.Status.Phase = "deployed"
 
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(current, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 2
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseReady,
@@ -2117,9 +1990,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 		managedAppStatusCache: newManagedAppStatusCache(time.Minute, time.Second),
 	}
 	previousEvidence, err := apiServer.buildManagedAppRuntimeEvidence(previous, managed, true, snapshot)
-	if err != nil {
-		t.Fatalf("build previous-revision evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if slices.Contains(previousEvidence.InvariantViolations, "current_image_mismatch") || previousEvidence.ImagePresent == nil || !*previousEvidence.ImagePresent {
 		t.Fatalf("managed target and complete deployment must stay clean while the durable image lags: %+v", previousEvidence)
 	}
@@ -2156,9 +2027,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsEvidenceFromPreviousAppRev
 	}
 
 	currentEvidence, err := apiServer.buildManagedAppRuntimeEvidence(current, managed, true, snapshot)
-	if err != nil {
-		t.Fatalf("build current-revision evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	apiServer.managedAppStatusCache.SetList(managedAppStatusListData{
 		Items:       map[string]runtime.ManagedAppObject{current.ID: managed},
 		Evidence:    map[string]managedAppRuntimeEvidence{current.ID: currentEvidence},
@@ -2199,9 +2068,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRejectsAgedExpiredObservation(t *
 		},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 1
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseReady,
@@ -2247,9 +2114,7 @@ func TestOverlayManagedAppStatusesForEdgeRoutesRetainsStoreStateUntilGenerationO
 		Status: model.AppStatus{Phase: "deployed", CurrentReplicas: 1},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 2
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:              runtime.ManagedAppPhaseError,
@@ -2407,9 +2272,7 @@ func newManagedAppTestServer(t *testing.T, payload any) *httptest.Server {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if err := json.NewEncoder(w).Encode(payload); err != nil {
-			t.Fatalf("encode payload: %v", err)
-		}
+		mustNoErr(t, json.NewEncoder(w).Encode(payload))
 	}))
 }
 

@@ -16,9 +16,7 @@ func TestAppMemoryResizeFencesMutationsAndPreservesVerifiedTarget(t *testing.T) 
 	desired.Resources.MemoryLimitMebibytes = 999
 	desired.Image = "registry.example/unrelated:other"
 	op, err := s.CreateAppRequestResizeOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeAppMemoryResize, DesiredSpec: &desired}, app.Spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec.Resources.CPUMilliCores != 100 || op.DesiredSpec.Resources.MemoryLimitMebibytes != 256 || op.DesiredSpec.Image != app.Spec.Image {
 		t.Fatal("accepted unrelated mutation")
 	}
@@ -29,9 +27,7 @@ func TestAppMemoryResizeFencesMutationsAndPreservesVerifiedTarget(t *testing.T) 
 		t.Fatal("observation overwrote active resize", err)
 	}
 	op, _, err = s.TryClaimPendingOperation(op.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.RequeueManagedOperationGuarded(op, "restart"); !errors.Is(err, ErrConflict) {
 		t.Fatal("accepted resize became cancellable", err)
 	}

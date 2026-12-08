@@ -10,9 +10,7 @@ func TestObjectAPIPathSupportsNetworkPolicy(t *testing.T) {
 			"name": "app-demo-net",
 		},
 	})
-	if err != nil {
-		t.Fatalf("network policy object API path: %v", err)
-	}
+	mustNoErr(t, err)
 
 	want := "/apis/networking.k8s.io/v1/namespaces/tenant-demo/networkpolicies/app-demo-net"
 	if path != want {
@@ -28,9 +26,7 @@ func TestObjectAPIPathSupportsRoleAndRoleBinding(t *testing.T) {
 			"name": "fugue-drain-agent-event-recorder",
 		},
 	})
-	if err != nil {
-		t.Fatalf("role object API path: %v", err)
-	}
+	mustNoErr(t, err)
 	if want := "/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/roles/fugue-drain-agent-event-recorder"; rolePath != want {
 		t.Fatalf("unexpected role API path %q, want %q", rolePath, want)
 	}
@@ -42,9 +38,7 @@ func TestObjectAPIPathSupportsRoleAndRoleBinding(t *testing.T) {
 			"name": "fugue-drain-agent-event-recorder",
 		},
 	})
-	if err != nil {
-		t.Fatalf("rolebinding object API path: %v", err)
-	}
+	mustNoErr(t, err)
 	if want := "/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/rolebindings/fugue-drain-agent-event-recorder"; roleBindingPath != want {
 		t.Fatalf("unexpected rolebinding API path %q, want %q", roleBindingPath, want)
 	}

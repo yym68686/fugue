@@ -403,9 +403,7 @@ func TestEdgeHealthProbeTargetsIncludeScopedCandidatesAndNormalizeWildcards(t *t
 func TestProbeEdgeTargetDefaultsToTCPWithoutHTTP(t *testing.T) {
 	t.Parallel()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer ln.Close()
 	go func() {
 		c, err := ln.Accept()
@@ -837,9 +835,7 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 	}
 
 	records, err := localwal.ReadAll(walPath)
-	if err != nil {
-		t.Fatalf("read dns autonomy wal: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(records) != 1 {
 		t.Fatalf("expected one temporary filter WAL record, got %+v", records)
 	}
@@ -873,9 +869,7 @@ func TestServiceFiltersUnhealthyLiveCandidateAndLogsDNSAnswerAudit(t *testing.T)
 
 	_ = dnsQuery(t, service, "app.dns.fugue.pro.", miekgdns.TypeA)
 	records, err = localwal.ReadAll(walPath)
-	if err != nil {
-		t.Fatalf("read dns autonomy wal after duplicate query: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(records) != 1 {
 		t.Fatalf("expected duplicate temporary filter to be WAL-deduped, got %+v", records)
 	}
@@ -943,9 +937,7 @@ func TestServiceFiltersPeerHealthTemporaryFilteredCandidatesAtAnswerTime(t *test
 		}
 	}
 	records, err := localwal.ReadAll(walPath)
-	if err != nil {
-		t.Fatalf("read wal: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(records) != 1 || records[0].Evidence["reason"] != "peer_health_temporary_filter" {
 		t.Fatalf("expected peer health temporary filter WAL, got %+v", records)
 	}
@@ -970,19 +962,11 @@ func TestLoadCacheFallsBackToPreviousVerifiedDNSGeneration(t *testing.T) {
 	}
 	newBundle := oldBundle
 	newBundle.Version = "dnsgen_new"
-	if err := service.writeCache(cacheFile{Version: cacheFileVersion, ETag: `"dnsgen_old"`, CachedAt: time.Now().UTC(), Bundle: oldBundle}); err != nil {
-		t.Fatalf("write old dns cache: %v", err)
-	}
-	if err := service.writeCache(cacheFile{Version: cacheFileVersion, ETag: `"dnsgen_new"`, CachedAt: time.Now().UTC(), Bundle: newBundle}); err != nil {
-		t.Fatalf("write new dns cache: %v", err)
-	}
-	if err := os.WriteFile(cachePath, []byte("{corrupt"), 0o600); err != nil {
-		t.Fatalf("corrupt current dns cache: %v", err)
-	}
+	mustNoErr(t, service.writeCache(cacheFile{Version: cacheFileVersion, ETag: `"dnsgen_old"`, CachedAt: time.Now().UTC(), Bundle: oldBundle}))
+	mustNoErr(t, service.writeCache(cacheFile{Version: cacheFileVersion, ETag: `"dnsgen_new"`, CachedAt: time.Now().UTC(), Bundle: newBundle}))
+	mustNoErr(t, os.WriteFile(cachePath, []byte("{corrupt"), 0o600))
 
-	if err := service.LoadCache(); err != nil {
-		t.Fatalf("load dns cache with fallback: %v", err)
-	}
+	mustNoErr(t, service.LoadCache())
 	status := service.Status()
 	if status.ServingGeneration != "dnsgen_old" || status.CacheCorruptGeneration != "unknown" {
 		t.Fatalf("expected previous DNS LKG after corrupt current cache, got %+v", status)
@@ -1133,9 +1117,7 @@ func TestServiceSyncWritesCacheLoadsCacheAndUsesNotModified(t *testing.T) {
 		TTL:             60,
 	}
 	service := NewService(cfg, log.New(ioDiscard{}, "", 0))
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("first sync failed: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	if status := service.Status(); !status.Healthy || status.BundleVersion != "dnsgen_test" || status.RecordCount != 1 {
 		t.Fatalf("unexpected healthy status after first sync: %+v", status)
 	}
@@ -1143,37 +1125,27 @@ func TestServiceSyncWritesCacheLoadsCacheAndUsesNotModified(t *testing.T) {
 		t.Fatalf("expected cache file to be written: %v", err)
 	}
 	cacheBody, err := os.ReadFile(cachePath)
-	if err != nil {
-		t.Fatalf("read cache file: %v", err)
-	}
+	mustNoErr(t, err)
 	envelope, err := lkgcache.DecodeEnvelope(cacheBody, lkgcache.ReadEnvelopeOptions{
 		Now:          time.Now().UTC(),
 		ExpectedKind: dnsCacheEnvelopeKind,
 	})
-	if err != nil {
-		t.Fatalf("expected dns cache envelope: %v", err)
-	}
+	mustNoErr(t, err)
 	if envelope.Kind != dnsCacheEnvelopeKind || envelope.Generation != "dnsgen_test" || envelope.ContentHash == "" || envelope.ExpiresAt.IsZero() {
 		t.Fatalf("unexpected dns cache envelope: %+v", envelope)
 	}
 	var cached cacheFile
-	if err := json.Unmarshal(envelope.Payload, &cached); err != nil {
-		t.Fatalf("decode envelope payload: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(envelope.Payload, &cached))
 	if cached.Version != cacheFileVersion || cached.Bundle.Version != "dnsgen_test" {
 		t.Fatalf("unexpected envelope payload: %+v", cached)
 	}
 
 	reloaded := NewService(cfg, log.New(ioDiscard{}, "", 0))
-	if err := reloaded.LoadCache(); err != nil {
-		t.Fatalf("load cache failed: %v", err)
-	}
+	mustNoErr(t, reloaded.LoadCache())
 	if status := reloaded.Status(); !status.Healthy || !status.StaleCache || status.BundleVersion != "dnsgen_test" {
 		t.Fatalf("unexpected status after cache load: %+v", status)
 	}
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("second sync failed: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	snapshot := service.metricSnapshot()
 	if snapshot.Metrics.BundleSyncSuccess != 1 || snapshot.Metrics.BundleSyncNotModified != 1 || snapshot.Metrics.CacheWriteSuccess != 1 {
 		t.Fatalf("unexpected sync/cache metrics: %+v", snapshot.Metrics)
@@ -1225,9 +1197,7 @@ func TestServiceSyncUnavailableArtifactRetainsVerifiedLKG(t *testing.T) {
 		ListenAddr:  "127.0.0.1:0",
 		UDPAddr:     "127.0.0.1:0",
 	}, log.New(ioDiscard{}, "", 0))
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("activate initial DNS artifact: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	if err := service.SyncOnce(context.Background()); err == nil {
 		t.Fatal("expected unavailable artifact sync to fail")
 	}
@@ -1266,12 +1236,8 @@ func TestLoadCacheRejectsLegacyRawDNSCacheFile(t *testing.T) {
 		},
 	}
 	body, err := json.MarshalIndent(legacy, "", "  ")
-	if err != nil {
-		t.Fatalf("marshal legacy cache: %v", err)
-	}
-	if err := os.WriteFile(cachePath, body, 0o600); err != nil {
-		t.Fatalf("write legacy cache: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(cachePath, body, 0o600))
 
 	err = service.LoadCache()
 	if err == nil || !strings.Contains(err.Error(), "unsupported lkg envelope schema_version") {
@@ -1297,9 +1263,7 @@ func TestHeartbeatOnceReportsDNSInventory(t *testing.T) {
 			t.Fatalf("unexpected path %s", r.URL.Path)
 		}
 		gotToken = r.URL.Query().Get("token")
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Fatalf("decode heartbeat: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": true, "node": gotBody})
 	}))
 	defer server.Close()
@@ -1338,9 +1302,7 @@ func TestHeartbeatOnceReportsDNSInventory(t *testing.T) {
 	_ = dnsQuery(t, service, "missing.dns.fugue.pro.", miekgdns.TypeA)
 	service.recordCacheWrite(false)
 
-	if err := service.HeartbeatOnce(context.Background()); err != nil {
-		t.Fatalf("heartbeat once: %v", err)
-	}
+	mustNoErr(t, service.HeartbeatOnce(context.Background()))
 	if gotToken != "edge-secret" {
 		t.Fatalf("expected edge token, got %q", gotToken)
 	}

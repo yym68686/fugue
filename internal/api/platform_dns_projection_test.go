@@ -133,9 +133,7 @@ func TestManagedHostedDNSProjectsAllSameProjectPathsWithoutChangingRecord(t *tes
 				t.Fatalf("record policy or owner changed: %+v", got)
 			}
 			routes := []platformconfig.CompiledRoute{{RouteIntent: result.Intent.Routes[0]}, {RouteIntent: result.Intent.Routes[1]}}
-			if err := platformconfig.ValidateDNSRouteOwners(got, routes); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, platformconfig.ValidateDNSRouteOwners(got, routes))
 			if err := platformconfig.ValidateDNSRouteOwners(got, routes[:1]); err == nil {
 				t.Fatal("a missing API path was accepted")
 			}

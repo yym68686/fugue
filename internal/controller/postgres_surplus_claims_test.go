@@ -15,9 +15,7 @@ func TestSurplusUnboundClaimRetentionPreservesServingPrimaryAndData(t *testing.T
 	for _, scenario := range []string{"surplus", "bound", "used-pod", "used-job", "initialized", "foreign-pvc", "foreign-cluster", "foreign-pod", "primary-unready", "scaling", "switchover", "deleting", "generation-changed", "identity-changed", "conflict"} {
 		t.Run(scenario, func(t *testing.T) {
 			var cluster kubeCloudNativePGCluster
-			if err := json.Unmarshal([]byte(`{"metadata":{"name":"database","uid":"cluster-id","generation":3,"ownerReferences":[{"apiVersion":"fugue.pro/v1alpha1","kind":"ManagedApp","name":"app","uid":"app-id"}]},"spec":{"instances":1,"storage":{"storageClass":"database-storage"}},"status":{"instances":2,"readyInstances":1,"currentPrimary":"database-1","targetPrimary":"database-1","danglingPVC":["database-2"]}}`), &cluster); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal([]byte(`{"metadata":{"name":"database","uid":"cluster-id","generation":3,"ownerReferences":[{"apiVersion":"fugue.pro/v1alpha1","kind":"ManagedApp","name":"app","uid":"app-id"}]},"spec":{"instances":1,"storage":{"storageClass":"database-storage"}},"status":{"instances":2,"readyInstances":1,"currentPrimary":"database-1","targetPrimary":"database-1","danglingPVC":["database-2"]}}`), &cluster))
 			managed := runtime.ManagedAppObject{}
 			managed.Metadata.Name, managed.Metadata.UID = "app", "app-id"
 			if scenario == "foreign-cluster" {
@@ -33,9 +31,7 @@ func TestSurplusUnboundClaimRetentionPreservesServingPrimaryAndData(t *testing.T
 				cluster.Metadata.DeletionTimestamp = "2026-01-01T00:00:00Z"
 			}
 			var primary kubePod
-			if err := json.Unmarshal([]byte(`{"metadata":{"name":"database-1","ownerReferences":[{"apiVersion":"postgresql.cnpg.io/v1","kind":"Cluster","uid":"cluster-id"}]},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}`), &primary); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal([]byte(`{"metadata":{"name":"database-1","ownerReferences":[{"apiVersion":"postgresql.cnpg.io/v1","kind":"Cluster","uid":"cluster-id"}]},"status":{"phase":"Running","conditions":[{"type":"Ready","status":"True"}]}}`), &primary))
 			if scenario == "primary-unready" {
 				primary.Status.Conditions[0].Status = "False"
 			}

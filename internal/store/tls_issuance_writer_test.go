@@ -16,9 +16,7 @@ func TestPostgresTLSIssuanceWriterRequiresDurableDrain(t *testing.T) {
 	open := func() *Store {
 		t.Helper()
 		db, err := openPostgresDatabase(address)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		t.Cleanup(func() { _ = db.Close() })
 		return &Store{db: db}
 	}
@@ -66,9 +64,7 @@ func TestPostgresTLSIssuanceWriterRequiresDurableDrain(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }
 
 func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T) {
@@ -90,9 +86,7 @@ func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T
 	policy := tlsissuance.Policy{Schema: "fugue.tls-issuance-policy/v1", Generation: 1, Enabled: true,
 		DirectoryURL: "https://ca.example.test/directory", IssuerID: "test-issuer", RenewBeforeHours: 720,
 		RetryBaseSeconds: 3600, Domains: []tlsissuance.DomainPolicy{domain}}
-	if err := s.PutTLSIssuancePolicy(ctx, policy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.PutTLSIssuancePolicy(ctx, policy))
 	now := time.Now().UTC()
 	lease := func(writer TLSIssuanceWriter, owner string, until time.Time) {
 		t.Helper()
@@ -109,9 +103,7 @@ func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T
 	challenge := model.DNSACMEChallenge{Zone: zone, Name: "_acme-challenge." + host, Value: "proof", Owner: policy.IssuerID,
 		CreatedBy: "tls-issuer", ExpiresAt: now.Add(time.Hour)}
 	first, err := s.PresentIssuerDNSChallenge(ctx, challenge, api)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.PresentIssuerDNSChallenge(ctx, challenge, worker); !errors.Is(err, tlsissuance.ErrDeferred) {
 		t.Fatalf("standby presented proof: %v", err)
 	}
@@ -121,9 +113,7 @@ func TestPostgresTLSIssuanceSideEffectsRequireCurrentWriterAndLease(t *testing.T
 	}
 	lease(TLSIssuanceWorkerWriter, "worker", now.Add(time.Hour))
 	second, err := s.PresentIssuerDNSChallenge(ctx, challenge, worker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.RemoveIssuerDNSChallenge(ctx, first, api); !errors.Is(err, tlsissuance.ErrDeferred) {
 		t.Fatalf("old API removed DNS proof: %v", err)
 	}

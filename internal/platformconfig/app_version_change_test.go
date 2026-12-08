@@ -25,9 +25,7 @@ func TestValidateAppVersionRouteEdit(t *testing.T) {
 		UpstreamKind: service, UpstreamURL: "http://new:8080", ServicePort: 8080, RuntimeID: "local", DeploymentGeneration: "new-image"})
 	accept := func(generation string, from, to CompiledRoute) {
 		t.Helper()
-		if err := ValidateAppVersionRouteEdit("tenant", "app", "local", generation, []CompiledRoute{from}, []CompiledRoute{to}); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, ValidateAppVersionRouteEdit("tenant", "app", "local", generation, []CompiledRoute{from}, []CompiledRoute{to}))
 	}
 	accept("next", stable, canary)
 	promoted := canary

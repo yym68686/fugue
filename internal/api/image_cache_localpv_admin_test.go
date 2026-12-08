@@ -18,21 +18,10 @@ func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Cache Admin Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Cache Admin Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
-	_, adminSecret, err := stateStore.CreateAPIKey(tenant.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, adminSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	updaterToken := enrollImageCacheTestUpdater(t, server, nodeSecret)
 
@@ -59,19 +48,13 @@ func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 			"unique_blob_bytes_observed": 500,
 		}},
 	})
-	if report.Code != http.StatusOK {
-		t.Fatalf("report inventory status=%d body=%s", report.Code, report.Body.String())
-	}
+	mustStatus(t, report, http.StatusOK)
 
 	forbidden := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory", updaterToken, nil)
-	if forbidden.Code != http.StatusForbidden {
-		t.Fatalf("expected updater token forbidden from admin inventory, got %d body=%s", forbidden.Code, forbidden.Body.String())
-	}
+	mustStatus(t, forbidden, http.StatusForbidden)
 
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
-	if inventory.Code != http.StatusOK {
-		t.Fatalf("admin inventory status=%d body=%s", inventory.Code, inventory.Body.String())
-	}
+	mustStatus(t, inventory, http.StatusOK)
 	var inventoryResponse struct {
 		Nodes     []model.ImageCacheNodeInventory `json:"nodes"`
 		Manifests []model.ImageCacheManifest      `json:"manifests"`
@@ -90,9 +73,7 @@ func TestImageCacheInventoryAndDryRunPrunePlanAPI(t *testing.T) {
 		"mode":              "dry-run",
 		"max_delete_bytes":  100,
 	})
-	if planRequest.Code != http.StatusCreated {
-		t.Fatalf("create prune plan status=%d body=%s", planRequest.Code, planRequest.Body.String())
-	}
+	mustStatus(t, planRequest, http.StatusCreated)
 	var planResponse struct {
 		Plan model.ImageCachePrunePlan `json:"plan"`
 		Task model.NodeUpdateTask      `json:"task"`
@@ -135,14 +116,10 @@ func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCand
 			"present":                    true,
 		}},
 	})
-	if report.Code != http.StatusOK {
-		t.Fatalf("report incomplete inventory status=%d body=%s", report.Code, report.Body.String())
-	}
+	mustStatus(t, report, http.StatusOK)
 
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
-	if inventory.Code != http.StatusOK {
-		t.Fatalf("admin incomplete inventory status=%d body=%s", inventory.Code, inventory.Body.String())
-	}
+	mustStatus(t, inventory, http.StatusOK)
 	var response struct {
 		Nodes     []model.ImageCacheNodeInventory `json:"nodes"`
 		Manifests []map[string]any                `json:"manifests"`
@@ -171,9 +148,7 @@ func TestImageCacheInventoryPreservesBoundedGraphFailureEvidenceWithoutPruneCand
 		"cluster_node_name": "worker-1",
 		"mode":              "dry-run",
 	})
-	if planRequest.Code != http.StatusCreated {
-		t.Fatalf("create prune plan status=%d body=%s", planRequest.Code, planRequest.Body.String())
-	}
+	mustStatus(t, planRequest, http.StatusCreated)
 	var planResponse struct {
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
@@ -216,14 +191,10 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 			},
 		},
 	})
-	if report.Code != http.StatusOK {
-		t.Fatalf("report inventory status=%d body=%s", report.Code, report.Body.String())
-	}
+	mustStatus(t, report, http.StatusOK)
 
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
-	if inventory.Code != http.StatusOK {
-		t.Fatalf("admin inventory status=%d body=%s", inventory.Code, inventory.Body.String())
-	}
+	mustStatus(t, inventory, http.StatusOK)
 	var inventoryResponse struct {
 		Nodes []model.ImageCacheNodeInventory `json:"nodes"`
 	}
@@ -237,9 +208,7 @@ func TestImageCacheInventoryUnreferencedBlobsUseBlobListTotals(t *testing.T) {
 	}
 
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
-	if planRequest.Code != http.StatusOK {
-		t.Fatalf("get prune plan status=%d body=%s", planRequest.Code, planRequest.Body.String())
-	}
+	mustStatus(t, planRequest, http.StatusOK)
 	var planResponse struct {
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
@@ -262,14 +231,10 @@ func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T
 			"used_percent": 70,
 		},
 	})
-	if report.Code != http.StatusOK {
-		t.Fatalf("report inventory status=%d body=%s", report.Code, report.Body.String())
-	}
+	mustStatus(t, report, http.StatusOK)
 
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
-	if inventory.Code != http.StatusOK {
-		t.Fatalf("admin inventory status=%d body=%s", inventory.Code, inventory.Body.String())
-	}
+	mustStatus(t, inventory, http.StatusOK)
 	var inventoryResponse struct {
 		Nodes []model.ImageCacheNodeInventory `json:"nodes"`
 	}
@@ -279,9 +244,7 @@ func TestImageCacheInventoryCorrectsUnderreportedFilesystemPressure(t *testing.T
 	}
 
 	plan := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
-	if plan.Code != http.StatusOK {
-		t.Fatalf("get prune plan status=%d body=%s", plan.Code, plan.Body.String())
-	}
+	mustStatus(t, plan, http.StatusOK)
 	var planResponse struct {
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
@@ -295,23 +258,12 @@ func TestImageCacheInventoryAndLocalPVAdminListsReturnEmptyArrays(t *testing.T) 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Empty Storage Admin Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, adminSecret, err := stateStore.CreateAPIKey(tenant.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Empty Storage Admin Tenant")
+	_, adminSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 
 	imageInventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=missing-node", adminSecret, nil)
-	if imageInventory.Code != http.StatusOK {
-		t.Fatalf("image inventory status=%d body=%s", imageInventory.Code, imageInventory.Body.String())
-	}
+	mustStatus(t, imageInventory, http.StatusOK)
 	var imageResponse struct {
 		Nodes     []model.ImageCacheNodeInventory `json:"nodes"`
 		Manifests []model.ImageCacheManifest      `json:"manifests"`
@@ -322,9 +274,7 @@ func TestImageCacheInventoryAndLocalPVAdminListsReturnEmptyArrays(t *testing.T) 
 	}
 
 	localPVInventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/localpv/inventory?cluster_node_name=missing-node", adminSecret, nil)
-	if localPVInventory.Code != http.StatusOK {
-		t.Fatalf("localpv inventory status=%d body=%s", localPVInventory.Code, localPVInventory.Body.String())
-	}
+	mustStatus(t, localPVInventory, http.StatusOK)
 	var localPVResponse struct {
 		Inventories []model.LocalPVInventory `json:"inventories"`
 	}
@@ -338,21 +288,10 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("LocalPV Admin Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "LocalPV Admin Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
-	_, adminSecret, err := stateStore.CreateAPIKey(tenant.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, adminSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	updaterToken := enrollImageCacheTestUpdater(t, server, nodeSecret)
 
@@ -372,14 +311,10 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 			"observed_at":          time.Now().UTC().Format(time.RFC3339),
 		},
 	})
-	if report.Code != http.StatusOK {
-		t.Fatalf("report localpv status=%d body=%s", report.Code, report.Body.String())
-	}
+	mustStatus(t, report, http.StatusOK)
 
 	list := performFormRequest(t, server, http.MethodGet, "/v1/admin/localpv/inventory?cluster_node_name=worker-1", adminSecret, nil)
-	if list.Code != http.StatusOK {
-		t.Fatalf("list localpv status=%d body=%s", list.Code, list.Body.String())
-	}
+	mustStatus(t, list, http.StatusOK)
 	var response struct {
 		Inventories []model.LocalPVInventory `json:"inventories"`
 	}
@@ -400,9 +335,7 @@ func TestLocalPVInventoryAPIRecomputesEligibility(t *testing.T) {
 		t.Fatalf("upsert stale LocalPV inventory: %v", err)
 	}
 	staleList := performFormRequest(t, server, http.MethodGet, "/v1/admin/localpv/inventory?cluster_node_name=worker-stale", adminSecret, nil)
-	if staleList.Code != http.StatusOK {
-		t.Fatalf("list stale localpv status=%d body=%s", staleList.Code, staleList.Body.String())
-	}
+	mustStatus(t, staleList, http.StatusOK)
 	var staleResponse struct {
 		Inventories []model.LocalPVInventory `json:"inventories"`
 	}
@@ -431,9 +364,7 @@ func TestImageCachePrunePlanClassifiesStaleReplicaAPI(t *testing.T) {
 		CanonicalDigest: digest,
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        image.TenantID,
@@ -448,9 +379,7 @@ func TestImageCachePrunePlanClassifiesStaleReplicaAPI(t *testing.T) {
 	}
 
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
-	if planRequest.Code != http.StatusOK {
-		t.Fatalf("get prune plan status=%d body=%s", planRequest.Code, planRequest.Body.String())
-	}
+	mustStatus(t, planRequest, http.StatusOK)
 	var response struct {
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
@@ -554,9 +483,7 @@ func TestImageCachePrunePlanClassifiesDeletedGenerationAPI(t *testing.T) {
 	}
 
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
-	if planRequest.Code != http.StatusOK {
-		t.Fatalf("get prune plan status=%d body=%s", planRequest.Code, planRequest.Body.String())
-	}
+	mustStatus(t, planRequest, http.StatusOK)
 	var response struct {
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
@@ -574,10 +501,7 @@ func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *test
 	if err != nil || len(tenants) != 1 {
 		t.Fatalf("list tenants: tenants=%+v err=%v", tenants, err)
 	}
-	project, err := stateStore.CreateProject(tenants[0].ID, "default", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	project := mustCreateProject(t, stateStore, tenants[0].ID, "default", "")
 	currentDigest := "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
 	oldDigest := "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 	app, err := stateStore.CreateApp(tenants[0].ID, project.ID, "demo", "", model.AppSpec{
@@ -585,9 +509,7 @@ func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *test
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.UpsertImage(model.Image{
 		TenantID:        app.TenantID,
 		AppID:           app.ID,
@@ -609,9 +531,7 @@ func TestImageCachePrunePlanActiveAppDoesNotProtectDeletingGenerationAPI(t *test
 	reportImageCacheTestManifest(t, server, updaterToken, oldDigest)
 
 	planRequest := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/prune-plan?cluster_node_name=worker-1", adminSecret, nil)
-	if planRequest.Code != http.StatusOK {
-		t.Fatalf("get prune plan status=%d body=%s", planRequest.Code, planRequest.Body.String())
-	}
+	mustStatus(t, planRequest, http.StatusOK)
 	var response struct {
 		Plan model.ImageCachePrunePlan `json:"plan"`
 	}
@@ -659,10 +579,7 @@ func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testin
 
 	report := func(body map[string]any) {
 		t.Helper()
-		recorder := performJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, body)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("report inventory status=%d body=%s", recorder.Code, recorder.Body.String())
-		}
+		mustJSONRequest(t, server, http.MethodPost, "/v1/node-updater/image-cache/inventory", updaterToken, body, http.StatusOK)
 	}
 	manifest := func(target, digest string) map[string]any {
 		return map[string]any{
@@ -706,9 +623,7 @@ func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testin
 		Manifests []model.ImageCacheManifest      `json:"manifests"`
 	}
 	inventory := performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
-	if inventory.Code != http.StatusOK {
-		t.Fatalf("admin inventory after first chunk status=%d body=%s", inventory.Code, inventory.Body.String())
-	}
+	mustStatus(t, inventory, http.StatusOK)
 	mustDecodeJSON(t, inventory, &inventoryResponse)
 	if len(inventoryResponse.Manifests) != 3 {
 		t.Fatalf("first chunk should not mark old manifests absent: %+v", inventoryResponse.Manifests)
@@ -718,9 +633,7 @@ func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testin
 		manifest("keep-b", "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
 	}))
 	inventory = performFormRequest(t, server, http.MethodGet, "/v1/admin/image-cache/inventory?cluster_node_name=worker-1", adminSecret, nil)
-	if inventory.Code != http.StatusOK {
-		t.Fatalf("admin inventory after final chunk status=%d body=%s", inventory.Code, inventory.Body.String())
-	}
+	mustStatus(t, inventory, http.StatusOK)
 	inventoryResponse = struct {
 		Nodes     []model.ImageCacheNodeInventory `json:"nodes"`
 		Manifests []model.ImageCacheManifest      `json:"manifests"`
@@ -739,21 +652,10 @@ func TestImageCacheInventoryChunkedSnapshotMarksMissingManifestsAbsent(t *testin
 func newImageCacheAdminAPITest(t *testing.T, tenantName string) (*store.Store, string, string, *Server) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant(tenantName)
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, tenantName)
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
-	_, adminSecret, err := stateStore.CreateAPIKey(tenant.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, adminSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "platform-admin", []string{"platform.admin"})
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	updaterToken := enrollImageCacheTestUpdater(t, server, nodeSecret)
 	return stateStore, adminSecret, updaterToken, server
@@ -783,9 +685,7 @@ func reportImageCacheTestManifest(t *testing.T, server *Server, updaterToken, di
 			"unique_blob_bytes_observed": 500,
 		}},
 	})
-	if report.Code != http.StatusOK {
-		t.Fatalf("report inventory status=%d body=%s", report.Code, report.Body.String())
-	}
+	mustStatus(t, report, http.StatusOK)
 }
 
 func enrollImageCacheTestUpdater(t *testing.T, server *Server, nodeSecret string) string {
@@ -800,9 +700,7 @@ func enrollImageCacheTestUpdater(t *testing.T, server *Server, nodeSecret string
 	form.Set("join_script_version", "join-v10")
 	form.Set("capabilities", "heartbeat,tasks,report-image-cache-inventory,prune-image-cache,report-lvm-localpv-inventory,decommission-lvm-localpv")
 	recorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/enroll", "", form)
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("enroll updater status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusCreated)
 	token := parseEnvResponse(recorder.Body.String())["FUGUE_NODE_UPDATER_TOKEN"]
 	if token == "" {
 		t.Fatalf("missing updater token in %q", recorder.Body.String())

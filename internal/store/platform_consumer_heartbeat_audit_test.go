@@ -17,9 +17,6 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditIsAtomicAndChained(t *te
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	now := time.Now().UTC().Add(-2 * time.Second).Truncate(time.Microsecond)
 	set := trustedHeartbeatExpectedSet(t, now)
 	if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
@@ -32,40 +29,30 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditIsAtomicAndChained(t *te
 	first, err := s.AcceptTrustedPlatformConsumerHeartbeatWithAudit(
 		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, keyring,
 	)
-	if err != nil {
-		t.Fatalf("accept first audited heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 
 	heartbeat.Sequence++
 	heartbeat.IssuedAt = now.Add(time.Second)
 	heartbeat.Nonce = "nonce-value-0002"
 	heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-	if err != nil {
-		t.Fatalf("hash second heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	second, err := s.AcceptTrustedPlatformConsumerHeartbeatWithAudit(
 		claims, set.ID, heartbeat, now.Add(time.Second), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, keyring,
 	)
-	if err != nil {
-		t.Fatalf("accept second audited heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	if first.ID != second.ID || second.Sequence != first.Sequence+1 {
 		t.Fatalf("unexpected audited heartbeat state: first=%+v second=%+v", first, second)
 	}
 
 	events, err := s.ListAuditEvents("", true, 100)
-	if err != nil {
-		t.Fatalf("list heartbeat audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	chainID := platformConsumerHeartbeatAuditChainID(second)
 	chain := auditEventsForChain(events, chainID)
 	if len(chain) != 2 || chain[0].ChainSequence != 1 || chain[1].ChainSequence != 2 ||
 		chain[1].PreviousHash != chain[0].EventHash {
 		t.Fatalf("unexpected heartbeat audit chain: %+v", chain)
 	}
-	if err := platformsafety.VerifyTamperEvidentAuditChain(chain, chainID, keyring); err != nil {
-		t.Fatalf("verify heartbeat audit chain: %v", err)
-	}
+	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(chain, chainID, keyring))
 	if chain[1].Metadata["heartbeat_sequence"] != "13" ||
 		chain[1].Metadata["evidence_hash"] != second.EvidenceHash ||
 		chain[1].ActorID != claims.CredentialID || chain[1].TargetID != second.ID {
@@ -77,9 +64,6 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditRollsBackWhenSigningFail
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	set := trustedHeartbeatExpectedSet(t, now)
 	if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
@@ -136,16 +120,12 @@ func TestPlatformConsumerHeartbeatAuditSupportsOverlappingKeyRotation(t *testing
 	}
 	previous := testPlatformConsumerHeartbeatAuditKeyring("audit-v1", "heartbeat-audit:key-v1", "", "")
 	first, err := buildPlatformConsumerHeartbeatAuditEvent(consumer, 1, "", previous)
-	if err != nil {
-		t.Fatalf("build previous-key heartbeat audit: %v", err)
-	}
+	mustNoErr(t, err)
 	rotated := testPlatformConsumerHeartbeatAuditKeyring("audit-v2", "heartbeat-audit:key-v2", "audit-v1", "heartbeat-audit:key-v1")
 	consumer.Sequence = 2
 	consumer.LastHeartbeatAt = now.Add(time.Second)
 	second, err := buildPlatformConsumerHeartbeatAuditEvent(consumer, 2, first.EventHash, rotated)
-	if err != nil {
-		t.Fatalf("build active-key heartbeat audit: %v", err)
-	}
+	mustNoErr(t, err)
 	if err := platformsafety.VerifyTamperEvidentAuditChain(
 		[]model.AuditEvent{first, second}, platformConsumerHeartbeatAuditChainID(consumer), rotated,
 	); err != nil {
@@ -181,9 +161,7 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 			ID: nodeID, EdgeGroupID: "edge-group-" + suffix, Country: "US",
 		}}},
 	})
-	if err != nil {
-		t.Fatalf("build postgres expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CreatePlatformExpectedConsumerSet(set); err != nil {
 		t.Fatalf("create postgres expected consumer set: %v", err)
 	}
@@ -200,13 +178,9 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 		ScopeKey:      "global",
 		ArtifactKinds: []string{model.PlatformArtifactKindEdgeRankingPolicy},
 	}, now.Add(-time.Second), 5*time.Minute)
-	if err != nil {
-		t.Fatalf("issue postgres component identity: %v", err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(identityKeyring, token, now)
-	if err != nil {
-		t.Fatalf("parse postgres component identity: %v", err)
-	}
+	mustNoErr(t, err)
 	heartbeat, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
 		ArtifactKind:       set.ArtifactKind,
 		FencingToken:       1,
@@ -221,28 +195,20 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 		ApplyStatus:        model.PlatformConsumerApplyStatusApplied,
 		ProbeStatus:        model.PlatformConsumerProbeStatusPassed,
 	})
-	if err != nil {
-		t.Fatalf("bind postgres heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-	if err != nil {
-		t.Fatalf("hash postgres heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	auditKeyring := testPlatformConsumerHeartbeatAuditKeyring("audit-"+suffix, "heartbeat-audit:"+suffix, "", "")
 	consumer, err := s.AcceptTrustedPlatformConsumerHeartbeatWithAudit(
 		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, auditKeyring,
 	)
-	if err != nil {
-		t.Fatalf("accept postgres audited heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	failedHeartbeat := heartbeat
 	failedHeartbeat.Sequence++
 	failedHeartbeat.IssuedAt = now.Add(time.Second)
 	failedHeartbeat.Nonce = "nonce-failed-" + suffix
 	failedHeartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(failedHeartbeat)
-	if err != nil {
-		t.Fatalf("hash postgres failed heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.AcceptTrustedPlatformConsumerHeartbeatWithAudit(
 		claims,
 		set.ID,
@@ -255,9 +221,7 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 	}
 
 	consumers, err := s.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	if err != nil {
-		t.Fatalf("list postgres consumers: %v", err)
-	}
+	mustNoErr(t, err)
 	foundConsumer := false
 	for _, candidate := range consumers {
 		if candidate.ID == consumer.ID && candidate.IdentityVerified && candidate.Sequence == heartbeat.Sequence {
@@ -269,17 +233,13 @@ func TestAcceptTrustedPlatformConsumerHeartbeatWithAuditPostgres(t *testing.T) {
 		t.Fatalf("postgres trusted consumer was not persisted: %+v", consumers)
 	}
 	events, err := s.ListAuditEvents("", true, 200)
-	if err != nil {
-		t.Fatalf("list postgres heartbeat audit: %v", err)
-	}
+	mustNoErr(t, err)
 	chainID := platformConsumerHeartbeatAuditChainID(consumer)
 	chain := auditEventsForChain(events, chainID)
 	if len(chain) != 1 || chain[0].TargetID != consumer.ID {
 		t.Fatalf("postgres heartbeat audit was not committed atomically: %+v", chain)
 	}
-	if err := platformsafety.VerifyTamperEvidentAuditChain(chain, chainID, auditKeyring); err != nil {
-		t.Fatalf("verify postgres heartbeat audit chain: %v", err)
-	}
+	mustNoErr(t, platformsafety.VerifyTamperEvidentAuditChain(chain, chainID, auditKeyring))
 }
 
 func testPlatformConsumerHeartbeatAuditKeyring(primaryKey, primaryID, previousKey, previousID string) bundleauth.Keyring {

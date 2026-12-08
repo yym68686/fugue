@@ -17,13 +17,9 @@ func TestDNSAvailabilityBaselineRetainsIndependentConstraintsAndNoQualityEvidenc
 	strategy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
 	policy := &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-b", "edge-a", "foreign"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 	strategy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: *policy}}
-	if err := projectDirectDNSQueries(&projection, strategy, nodes, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, strategy, nodes, now))
 	before, _ := json.Marshal(projection.Intent)
-	if err := applyDNSAvailabilityBaseline(&projection, "app.example.test", policy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, applyDNSAvailabilityBaseline(&projection, "app.example.test", policy))
 	for _, rule := range projection.Policy.DNSAnswerRules {
 		if rule.Hostname != "app.example.test" {
 			continue
@@ -60,9 +56,7 @@ func TestContinuityAvailabilityRetainsBoundedVerifiedOrderWithoutRenewal(t *test
 		strategy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultPairedContinuityPolicy(), RefreshQueriesPerCycle: 16, RefreshConcurrency: 4}
 		policy := &model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 		strategy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: *policy}}
-		if err := projectDirectDNSQueries(&projection, strategy, nodes, now); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, projectDirectDNSQueries(&projection, strategy, nodes, now))
 		original := time.Now().UTC().Add(-2 * time.Hour)
 		if expired {
 			original = original.Add(-24 * time.Hour)
@@ -74,9 +68,7 @@ func TestContinuityAvailabilityRetainsBoundedVerifiedOrderWithoutRenewal(t *test
 			}
 		}
 		for iteration := 0; iteration < 2; iteration++ {
-			if err := applyDNSAvailabilityBaseline(&projection, "app.example.test", policy); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, applyDNSAvailabilityBaseline(&projection, "app.example.test", policy))
 			for _, rule := range projection.Policy.DNSAnswerRules {
 				if rule.Hostname != "app.example.test" || rule.Type != "A" {
 					continue
@@ -90,9 +82,7 @@ func TestContinuityAvailabilityRetainsBoundedVerifiedOrderWithoutRenewal(t *test
 				}
 			}
 			raw, _ := json.Marshal(projection)
-			if err := json.Unmarshal(raw, &projection); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &projection))
 		}
 	}
 }

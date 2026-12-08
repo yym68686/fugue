@@ -26,9 +26,7 @@ func TestHostedAddressServingUsesLockedSignedBaseline(t *testing.T) {
 	p.Reference.ReleaseSetDigest = p.Parent.ContentHash
 	fixref := func(ref pc.PreviousTrafficPublicationReference, a *model.PlatformArtifact) {
 		raw, err := json.Marshal(ref)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a.Metadata[pc.HostedAddressSourceMetadata] = string(raw)
 		a.Metadata[pc.HostedAddressReservationsDigestMetadata] = "sha256:" + strings.Repeat("b", 64)
 	}

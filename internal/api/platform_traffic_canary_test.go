@@ -20,17 +20,13 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, response, &compiled)
 	_, released, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first"}, model.Principal{ActorType: "test", ActorID: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	topology := platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "node-a", EdgeGroupID: "edge-group-a"}, {ID: "node-b", EdgeGroupID: "edge-group-b"}}, DNSNodes: []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test"}, {ID: "dns-b", PhysicalNodeID: "dns-b", EdgeGroupID: "edge-group-b", Zone: "example.test"}}}
 	keyring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-canary-identity-secret"}}
 	server.auth.PlatformComponentIdentityKeyring = keyring
 	for i, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.TLSArtifact, compiled.DNSArtifact} {
 		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: released.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(i + 1), PreparedAt: time.Now().UTC(), Topology: topology})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if set.RequiredCardinality != 2 {
 			t.Fatal("expected topology shrank")
 		}
@@ -40,9 +36,7 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 		for _, expected := range set.Consumers {
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "reader", Component: expected.Component, NodeID: expected.NodeID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}
 			token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, claims, time.Now().UTC(), time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			selected := expected.Cohort == "edge-group-a"
 			code := 404
 			if selected {
@@ -82,21 +76,15 @@ func TestTrafficCanaryAssignmentsDownloadAndHeartbeatAreGroupBound(t *testing.T)
 		// An unselected group still receives its explicitly published shadow
 		// channel. Gray selection must not hide independent assignments.
 		_, shadow, _, _, err := state.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: "retained-shadow"}, model.Principal{ActorType: "test", ActorID: "test"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		shadowSet, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: shadow.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(i + 10), Topology: topology})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err = state.CreatePlatformExpectedConsumerSet(shadowSet); err != nil {
 			t.Fatal(err)
 		}
 		unselected := set.Consumers[1]
 		token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "reader", Component: unselected.Component, NodeID: unselected.NodeID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}, time.Now().UTC(), time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		result := performJSONRequest(t, server, http.MethodGet, "/v1/platform-state/consumers/assignment", token, nil)
 		var assignments model.PlatformConsumerAssignmentResponse
 		mustDecodeJSON(t, result, &assignments)

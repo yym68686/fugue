@@ -26,33 +26,23 @@ func TestGroupAuthorityRejectsShadowReleaseAndPreservesServing(t *testing.T) {
 	now := time.Date(2026, 8, 5, 2, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	state, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := state.StoreGroupInventoryCAS(ctx, groupID, 0, groupInventoryFixture(groupID, "b", "epoch", "inventory", false)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, state.StoreGroupInventoryCAS(ctx, groupID, 0, groupInventoryFixture(groupID, "b", "epoch", "inventory", false)))
 	dir := privateFixtureDir(t)
 	writeGroupSigningFixture(t, dir, groupID, bytes.Repeat([]byte{0x33}, 32), now)
 	signer, err := NewProjectedGroupBundleSigner(dir, 30*time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	compiler := GroupShadowCompiler{Inventory: state, Ledger: state, Now: func() time.Time { return now }}
 	publisher := GroupAuthorityPublisher{Store: state, Signer: signer, Now: func() time.Time { return now }}
 	snapshot := routeIntentFixture()
 	compiled, err := compiler.Reconcile(ctx, snapshot, []string{groupID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result, err := publisher.Publish(ctx, compiled)
 	if err != nil || result.Published != 1 {
 		t.Fatalf("initial publication failed: %+v %v", result, err)
 	}
 	before, err := state.ReadGroupAuthority(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	d := "sha256:" + strings.Repeat("a", 64)
 	snapshot.TrafficRelease = &model.TrafficReleaseBinding{Schema: trafficbinding.Schema, ReleaseSetID: "parent", ReleaseSetDigest: d, ReleaseSetGeneration: "parent-gen", RouteArtifactID: "route", RouteArtifactDigest: d, RouteArtifactGeneration: snapshot.Generation, RouteArtifactSequence: 1, ReleaseID: "release", ReleaseChannel: "shadow", FencingToken: 1, ScopeKey: "global", IntentDigest: d, PolicyDigest: d, InputSnapshotDigest: d, CompilerVersion: "compiler", ProjectionDigest: trafficbinding.ProjectionDigest(snapshot)}
 	compiled, err = compiler.Reconcile(ctx, snapshot, []string{groupID})
@@ -76,35 +66,23 @@ func TestGroupAuthorityPublishesAndPreservesLKGWithoutCrossGroupTransaction(t *t
 	now := time.Date(2026, 8, 5, 2, 0, 0, 0, time.UTC)
 	groups := []string{"edge-group-country-de", "edge-group-country-us"}
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, groupID := range groups {
 		inventory := groupInventoryFixture(groupID, "b", "epoch-"+groupID+"-b", "inventory-"+groupID+"-1", false)
-		if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
 
 	signingDir := privateFixtureDir(t)
 	writeGroupSigningFixture(t, signingDir, groups[1], bytes.Repeat([]byte{0x22}, 32), now)
-	if err := os.WriteFile(filepath.Join(signingDir, groups[0]+".json"), []byte("{malformed"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(signingDir, groups[0]+".json"), []byte("{malformed"), 0o600))
 	signer, err := NewProjectedGroupBundleSigner(signingDir, 30*time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), groups)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	first, err := publisher.Publish(ctx, compiled)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	byGroup := authorityResultsByGroup(first.Results)
 	if first.Published != 1 || first.Failed != 1 || byGroup[groups[0]].FailureCode != GroupAuthorityFailureSigning || byGroup[groups[1]].Status != GroupAuthorityStatusPublished {
 		t.Fatalf("isolated signing batch = %+v", first)
@@ -117,13 +95,9 @@ func TestGroupAuthorityPublishesAndPreservesLKGWithoutCrossGroupTransaction(t *t
 	if err != nil || !us.PublishedExists || us.Published.Bundle.EdgeGroupID != groups[1] || us.Published.Bundle.KeyID == "" {
 		t.Fatalf("US authority state = %+v, %v", us, err)
 	}
-	if err := bundleauth.VerifyEdgeRouteBundle(us.Published.Bundle, string(bytes.Repeat([]byte{0x22}, 32)), us.Published.Bundle.KeyID, now); err != nil {
-		t.Fatalf("US published bundle signature: %v", err)
-	}
+	mustNoErr(t, bundleauth.VerifyEdgeRouteBundle(us.Published.Bundle, string(bytes.Repeat([]byte{0x22}, 32)), us.Published.Bundle.KeyID, now))
 	statusHandler, err := NewAuthorityStatusHandler(store, groups, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	globalReady := httptest.NewRecorder()
 	statusHandler.ServeHTTP(globalReady, httptest.NewRequest(http.MethodGet, "/readyz", nil))
 	if globalReady.Code != http.StatusOK || !strings.Contains(globalReady.Body.String(), `"status":"ready"`) {
@@ -148,9 +122,7 @@ func TestGroupAuthorityPublishesAndPreservesLKGWithoutCrossGroupTransaction(t *t
 	secondIntent.Generation = "route-intents-43"
 	secondIntent.Routes[0].Generation = "route-all-2"
 	compiled, err = compiler.Reconcile(ctx, secondIntent, groups)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	second, err := publisher.Publish(ctx, compiled)
 	if err != nil || second.Published != 2 || second.Failed != 0 {
 		t.Fatalf("second publication = %+v, %v", second, err)
@@ -174,9 +146,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	groupID := "edge-group-country-us"
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	serving := false
 	faultDomainID := "fault-domain-primary"
 	edgePoolID := "edge-pool-public"
@@ -189,9 +159,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 			BootstrapEligibility: &GroupBootstrapEligibility{GroupID: groupID, ReleaseEpoch: "worker-epoch-1", ProducerGeneration: 1, ValidUntil: now.Add(time.Minute)},
 		}},
 	}
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, bootstrapInventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, bootstrapInventory))
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }, InventoryMaxAge: GroupInventoryHeartbeatMaxAge}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Succeeded != 1 || compiled.Results[0].Status != GroupShadowStatusCompiled {
@@ -218,9 +186,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	bootstrapInventory.ObservedAt = now
 	bootstrapInventory.Instances[0].BootstrapEligibility.ProducerGeneration = 2
 	bootstrapInventory.Instances[0].BootstrapEligibility.ValidUntil = now.Add(time.Minute)
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 1, bootstrapInventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 1, bootstrapInventory))
 	compiled, err = compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Failed != 1 || compiled.Results[0].FailureCode != GroupShadowFailureNoHealthyActive {
 		t.Fatalf("bootstrap eligibility was reused after first publication: %+v, %v", compiled, err)
@@ -240,9 +206,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	bootstrapInventory.ObservedAt = now
 	bootstrapInventory.Instances[0].BootstrapEligibility.ProducerGeneration = 3
 	bootstrapInventory.Instances[0].BootstrapEligibility.ValidUntil = now.Add(time.Minute)
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 2, bootstrapInventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 2, bootstrapInventory))
 	compiled, err = compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Failed != 1 || compiled.Results[0].FailureCode != GroupShadowFailureNoHealthyActive {
 		t.Fatalf("expired LKG precondition = %+v, %v", compiled, err)
@@ -253,9 +217,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	}
 
 	restarted, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	restartedState, err := restarted.ReadGroupAuthority(ctx, groupID)
 	if err != nil || !restartedState.PublishedExists || restartedState.Published.Digest == firstState.Published.Digest ||
 		restartedState.Published.Bundle.Generation != firstState.Published.Bundle.Generation || restartedState.Published.RecoveryEpoch != 1 ||
@@ -263,9 +225,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 		t.Fatalf("restarted control lost its signed group LKG: %+v, %v", restartedState, err)
 	}
 	statusHandler, err := NewAuthorityStatusHandler(restarted, []string{groupID}, NewAuthorityRuntimeState(func() time.Time { return now }), func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
 	if recorder.Code != http.StatusServiceUnavailable || !strings.Contains(recorder.Body.String(), `"status":"publication_ready"`) ||
@@ -280,9 +240,7 @@ func TestGroupAuthorityConsumesBootstrapEligibilityOnlyForFirstPublicationAndRes
 	bootstrapInventory.Instances[0].ServingHealthy = &serving
 	bootstrapInventory.Instances[0].EffectiveHealthy = true
 	bootstrapInventory.Instances[0].BootstrapEligibility = nil
-	if err := restarted.StoreGroupInventoryCAS(ctx, groupID, 3, bootstrapInventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restarted.StoreGroupInventoryCAS(ctx, groupID, 3, bootstrapInventory))
 	recorder = httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, authorityGroupReadyPath(groupID), nil))
 	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"status":"ready"`) ||
@@ -298,21 +256,15 @@ func TestGroupAuthorityReconcileIsIdempotentUntilSignatureRefreshWindow(t *testi
 	now := time.Date(2026, 8, 5, 2, 45, 0, 0, time.UTC)
 	groupID := "edge-group-country-us"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "b", "epoch-us-b", "inventory-us-1", false)
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	signer := &fixtureGroupSigner{keys: map[string][]byte{groupID: bytes.Repeat([]byte{0x29}, 32)}, validFor: 30 * time.Minute}
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	for iteration := 0; iteration < 2; iteration++ {
 		compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if published, err := publisher.Publish(ctx, compiled); err != nil || published.Published != 1 || published.Failed != 0 {
 			t.Fatalf("iteration %d publication=%+v err=%v", iteration, published, err)
 		}
@@ -335,15 +287,11 @@ func TestGroupAuthorityConfigurationPublicationRetiresSupersededWorkerCandidate(
 	}
 
 	inventory, err := store.ReadGroupInventory(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory.Sequence++
 	inventory.Generation = "inventory-configuration-successor"
 	inventory.ObservedAt = now.Add(2 * time.Minute)
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory))
 	intent := routeIntentFixture()
 	intent.Generation = "route-intents-configuration-successor"
 	intent.Routes[0].Generation = "route-configuration-successor"
@@ -377,14 +325,10 @@ func TestGroupAuthorityClassifiesPublishedLKGRecoveryFailure(t *testing.T) {
 	now := time.Date(2026, 8, 18, 1, 30, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "a", "epoch-de-a", "inventory-de-healthy", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Succeeded != 1 {
@@ -402,9 +346,7 @@ func TestGroupAuthorityClassifiesPublishedLKGRecoveryFailure(t *testing.T) {
 	inventory.ObservedAt = now
 	inventory.Instances[0].ServingHealthy = &serving
 	inventory.Instances[0].EffectiveHealthy = false
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory))
 	compiled, err = compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Failed != 1 || compiled.Results[0].FailureCode != GroupShadowFailureNoHealthyActive {
 		t.Fatalf("recovery precondition: batch=%+v err=%v", compiled, err)
@@ -423,14 +365,10 @@ func TestGroupAuthorityClassifiesPublishedLKGValidationFailure(t *testing.T) {
 	now := time.Date(2026, 8, 18, 1, 30, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "a", "epoch-de-a", "inventory-de-healthy", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Succeeded != 1 {
@@ -448,9 +386,7 @@ func TestGroupAuthorityClassifiesPublishedLKGValidationFailure(t *testing.T) {
 	inventory.ObservedAt = now
 	inventory.Instances[0].ServingHealthy = &serving
 	inventory.Instances[0].EffectiveHealthy = false
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory))
 	compiled, err = compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Failed != 1 {
 		t.Fatalf("recovery precondition: batch=%+v err=%v", compiled, err)
@@ -490,14 +426,10 @@ func TestGroupCompilerAndPublisherLetHealthyGroupProgressWhilePeerStalls(t *test
 	now := time.Date(2026, 8, 5, 2, 55, 0, 0, time.UTC)
 	de, us := "edge-group-country-de", "edge-group-country-us"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, groupID := range []string{de, us} {
 		inventory := groupInventoryFixture(groupID, "b", "epoch-"+groupID+"-b", "inventory-"+groupID+"-1", false)
-		if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
 
 	readerRelease := make(chan struct{})
@@ -551,14 +483,10 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	groups := []string{"edge-group-country-de", "edge-group-country-us"}
 	stateDir := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, groupID := range groups {
 		inventory := groupInventoryFixture(groupID, "b", "epoch-"+groupID+"-b", "inventory-"+groupID+"-1", false)
-		if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
 	signer := &fixtureGroupSigner{keys: map[string][]byte{
 		groups[0]: bytes.Repeat([]byte{0x31}, 32), groups[1]: bytes.Repeat([]byte{0x32}, 32),
@@ -566,9 +494,7 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), groups)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if batch, err := publisher.Publish(ctx, compiled); err != nil || batch.Published != 2 {
 		t.Fatalf("initial publication = %+v, %v", batch, err)
 	}
@@ -582,13 +508,9 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	secondIntent.Generation = "route-intents-43"
 	secondIntent.Routes[0].Generation = "route-all-2"
 	compiled, err = compiler.Reconcile(ctx, secondIntent, groups)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	batch, err := publisher.Publish(ctx, compiled)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	results := authorityResultsByGroup(batch.Results)
 	if results[groups[1]].Status != GroupAuthorityStatusFailed || results[groups[0]].Status != GroupAuthorityStatusPublished {
 		t.Fatalf("group failure contaminated publication: %+v", batch)
@@ -601,23 +523,17 @@ func TestGroupAuthorityFailureServesOnlyThatGroupsDurableLKGAfterRestart(t *test
 	}
 
 	restarted, err := OpenPersistentGroupStore(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	runtimeState := NewAuthorityRuntimeState(func() time.Time { return now })
 	statusHandler, err := NewAuthorityStatusHandler(restarted, groups, runtimeState, func() time.Time { return now })
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	statusHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, AuthorityStatusPathV1, nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("restart readiness=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	var status AuthorityStatusSnapshot
-	if err := json.Unmarshal(recorder.Body.Bytes(), &status); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &status))
 	statusByGroup := authorityStatusByGroup(status.Groups)
 	if status.Status != "degraded" || !status.Ready || !status.ServingReady || statusByGroup[groups[1]].Status != GroupAuthorityHealthServingLKG ||
 		statusByGroup[groups[1]].LKGState != GroupAuthorityLKGPreserved || statusByGroup[groups[0]].Status != GroupAuthorityHealthReady {
@@ -632,14 +548,10 @@ func TestGroupAuthorityRefreshesExpiredPublishedLKGWhenInventoryHeartbeatIsStale
 	now := time.Date(2026, 8, 18, 10, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "a", "epoch-de-a", "inventory-de-healthy", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }, InventoryMaxAge: GroupInventoryHeartbeatMaxAge}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Succeeded != 1 {
@@ -679,14 +591,10 @@ func TestGroupBundleReaderAndRecoveryAreAuthenticatedGroupScopedCAS(t *testing.T
 	now := time.Date(2026, 8, 5, 4, 0, 0, 0, time.UTC)
 	groups := []string{"edge-group-country-de", "edge-group-country-us"}
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, groupID := range groups {
 		inventory := groupInventoryFixture(groupID, "b", "epoch-"+groupID+"-b", "inventory-"+groupID+"-1", false)
-		if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
 	signer := &fixtureGroupSigner{keys: map[string][]byte{
 		groups[0]: bytes.Repeat([]byte{0x41}, 32), groups[1]: bytes.Repeat([]byte{0x42}, 32),
@@ -720,9 +628,7 @@ func TestGroupBundleReaderAndRecoveryAreAuthenticatedGroupScopedCAS(t *testing.T
 	writeGroupReaderFixture(t, readerDir, groups[1], readerToken, now)
 	writeGroupReaderFixture(t, readerDir, groups[0], strings.Repeat("d", 48), now)
 	reader, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: groups, KeyringDir: readerDir, Now: func() time.Time { return now }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := httptest.NewRequest(http.MethodGet, GroupBundleReadPathV1+"?edge_group_id="+groups[1]+"&edge_id=edge-us-1", nil)
 	request.Header.Set("Authorization", "Bearer "+readerToken)
 	recorder := httptest.NewRecorder()
@@ -775,9 +681,7 @@ func TestGroupBundleReaderAndRecoveryAreAuthenticatedGroupScopedCAS(t *testing.T
 	recovery, err := NewGroupRecoveryHandler(GroupRecoveryHandlerConfig{
 		Store: store, Signer: signer, GroupIDs: groups, KeyringDir: recoveryDir, Metrics: recoveryMetrics, Now: func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failedAudit := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groups[1], Status: GroupAuthorityStatusFailed,
 		CandidateLedgerSequence: usCurrent.Published.CandidateLedgerSequence, RouteIntentGeneration: "recovery-audit-tail",
 		LastPublishedBundleGeneration: usCurrent.Published.Bundle.Generation, FailureCode: GroupShadowFailureInventoryInvalid,
@@ -792,9 +696,7 @@ func TestGroupBundleReaderAndRecoveryAreAuthenticatedGroupScopedCAS(t *testing.T
 		TargetBundleGeneration: firstUS.BundleGeneration, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(),
 		Nonce: "recovery-nonce-00000001", Reason: "rollback after failed semantic probe",
 	}
-	if err := SignGroupRecoveryRequest(&recoveryRequest, recoverySecret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupRecoveryRequest(&recoveryRequest, recoverySecret))
 	raw, _ := json.Marshal(recoveryRequest)
 	httpRequest := httptest.NewRequest(http.MethodPost, GroupRecoveryPathV1, bytes.NewReader(raw))
 	httpRequest.Header.Set("Content-Type", "application/json")
@@ -836,9 +738,7 @@ func TestGroupRecoveryRenewsCurrentPublishedBundleWithoutCandidateHistory(t *tes
 	groupID := "edge-group-country-us"
 	persistent, signer, _, _ := groupPromotionFixture(t, groupID, now.Add(-time.Minute))
 	before, err := persistent.ReadGroupAuthority(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	keyringDir := privateFixtureDir(t)
 	secret := bytes.Repeat([]byte{0x61}, 32)
 	writeGroupRecoveryFixture(t, keyringDir, groupID, secret, now)
@@ -846,18 +746,14 @@ func TestGroupRecoveryRenewsCurrentPublishedBundleWithoutCandidateHistory(t *tes
 		Store: &prunedCurrentRecoveryStore{PersistentGroupStore: persistent}, Signer: signer,
 		GroupIDs: []string{groupID}, KeyringDir: keyringDir, Now: func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	value := GroupRecoveryRequest{
 		Schema: GroupRecoveryRequestSchemaV1, KeyID: "recovery-us-1", GroupID: groupID,
 		ExpectedPublicationSequence: before.Published.PublicationSequence, ExpectedRecoveryEpoch: before.Published.RecoveryEpoch,
 		TargetBundleGeneration: before.Published.Bundle.Generation, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(),
 		Nonce: "current-recovery-nonce-01", Reason: "refresh current published LKG after pruned candidate history",
 	}
-	if err := SignGroupRecoveryRequest(&value, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupRecoveryRequest(&value, secret))
 	raw, _ := json.Marshal(value)
 	request := httptest.NewRequest(http.MethodPost, GroupRecoveryPathV1, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
@@ -958,9 +854,7 @@ func (reader *selectiveInventoryReader) ReadGroupInventory(ctx context.Context, 
 func privateFixtureDir(t *testing.T) string {
 	t.Helper()
 	directory := filepath.Join(t.TempDir(), "projected")
-	if err := os.Mkdir(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(directory, 0o700))
 	return directory
 }
 
@@ -1002,12 +896,8 @@ func writeGroupRecoveryFixture(t *testing.T, directory, groupID string, secret [
 func writePrivateJSONFixture(t *testing.T, path string, value any) {
 	t.Helper()
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 }
 
 func authorityResultsByGroup(values []GroupAuthorityResult) map[string]GroupAuthorityResult {

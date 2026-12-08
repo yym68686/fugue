@@ -28,16 +28,10 @@ func TestStaticEdgeSummaryReachesAuthenticatedStructuredReceiver(t *testing.T) {
 	defer server.Close()
 	root := t.TempDir()
 	ca, credential := filepath.Join(root, "ca.pem"), filepath.Join(root, "credential")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(credential, []byte("fixture-export-credential"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600))
+	mustNoErr(t, os.WriteFile(credential, []byte("fixture-export-credential"), 0600))
 	sink, err := o.NewRemoteSink(o.RemoteConfig{URL: server.URL + "/v1/logs", CAFile: ca, TokenFile: credential})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); sink.Run(ctx) }()
@@ -50,9 +44,7 @@ func TestStaticEdgeSummaryReachesAuthenticatedStructuredReceiver(t *testing.T) {
 	var event Event
 	select {
 	case queued := <-pipeline.queue:
-		if err := json.Unmarshal(queued.payload, &event); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(queued.payload, &event))
 	case <-time.After(3 * time.Second):
 		t.Fatalf("receiver did not retain summary: %+v", sink.Status())
 	}

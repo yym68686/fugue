@@ -56,9 +56,7 @@ func TestDNSRouteSourcesValidateImmutablePolicyAndExactActivationLedger(t *testi
 				}
 				err := validateDNSRouteProducerBindings(state, c.DNSArtifact, celldns.Keys())
 				if scenario == "valid" || scenario == "superseded activation" {
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 				} else if !errors.Is(err, ErrConflict) {
 					t.Fatal("invalid producer binding accepted", err)
 				}

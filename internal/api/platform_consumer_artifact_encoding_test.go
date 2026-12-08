@@ -31,9 +31,7 @@ func TestAssignedArtifactContentCodingPreservesEntireEnvelope(t *testing.T) {
 		t.Run(tc.kind+"/"+tc.accept, func(t *testing.T) {
 			value := consumerArtifactLookup{Artifact: model.PlatformArtifact{ArtifactKind: tc.kind, ID: "signed-child", ContentHash: "digest", Content: map[string]any{"rows": strings.Repeat("record-with-lease;", 5000)}}, Assignment: model.PlatformConsumerAssignment{ExpectedConsumerSetID: "set", Revision: 3}, Release: model.PlatformArtifactRelease{ID: "full", FencingToken: 8}}
 			var want bytes.Buffer
-			if err := json.NewEncoder(&want).Encode(value); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.NewEncoder(&want).Encode(value))
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodGet, "/", nil)
 			if tc.accept != "" {
@@ -55,13 +53,9 @@ func TestAssignedArtifactContentCodingPreservesEntireEnvelope(t *testing.T) {
 					t.Fatal("not a separate compressed representation")
 				}
 				reader, err := gzip.NewReader(bytes.NewReader(raw))
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				raw, err = io.ReadAll(reader)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if err = reader.Close(); err != nil {
 					t.Fatal(err)
 				}
@@ -94,9 +88,7 @@ func TestAssignedDNSArtifactGoTransportAndContention(t *testing.T) {
 				}()
 			}
 			resp, err := srv.Client().Get(srv.URL)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer resp.Body.Close()
 			var decoded consumerArtifactLookup
 			if err := json.NewDecoder(resp.Body).Decode(&decoded); err != nil || decoded.Assignment.ExpectedConsumerSetID != "one-set" || decoded.Artifact.Content["signed"] != "same" || resp.Uncompressed == busy {
@@ -127,13 +119,9 @@ func TestConsumerArtifactResponsePayloadMatchesModelByteForByte(t *testing.T) {
 		Release:    model.PlatformArtifactRelease{ID: "rel_1", FencingToken: 7},
 	}
 	want, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := json.Marshal(consumerArtifactResponsePayload(value))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !bytes.Equal(want, got) {
 		t.Fatalf("byte mismatch:\nwant=%s\ngot=%s", string(want), string(got))
 	}

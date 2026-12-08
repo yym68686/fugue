@@ -25,9 +25,7 @@ func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {
 	snapshot := func() string {
 		t.Helper()
 		var result string
-		if err := s.db.QueryRow(`SELECT row_to_json(b)::text || ':' || (SELECT count(*)::text FROM fugue_billing_events WHERE tenant_id=$1) || ':' || (SELECT count(*)::text FROM fugue_operations WHERE app_id=$2) FROM fugue_tenant_billing b WHERE tenant_id=$1`, app.TenantID, app.ID).Scan(&result); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.db.QueryRow(`SELECT row_to_json(b)::text || ':' || (SELECT count(*)::text FROM fugue_billing_events WHERE tenant_id=$1) || ':' || (SELECT count(*)::text FROM fugue_operations WHERE app_id=$2) FROM fugue_tenant_billing b WHERE tenant_id=$1`, app.TenantID, app.ID).Scan(&result))
 		return result
 	}
 	before := snapshot()
@@ -44,9 +42,7 @@ func TestDeployBillingPreviewPostgresReadOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	before = snapshot()
-	if err := s.CheckDeployBilling(context.Background(), app.ID, spec); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.CheckDeployBilling(context.Background(), app.ID, spec))
 	if snapshot() != before {
 		t.Fatal("funded preview wrote billing")
 	}

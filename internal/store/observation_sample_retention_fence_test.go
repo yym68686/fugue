@@ -16,9 +16,7 @@ import (
 func TestPostgresSampleRetentionFenceAllowsIngestAndTenantCascade(t *testing.T) {
 	address := testpostgres.Database(t, "")
 	db, err := openPostgresDatabase(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	adminExec := func(query string) {
@@ -61,24 +59,18 @@ INSERT INTO public.fugue_edge_network_samples (edge_id,id,hostname,observed_at,s
 INSERT INTO public.fugue_edge_performance_samples (id,sampled_at)
     VALUES ('old',now()-interval '10 days');`, role))
 	legacy, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer legacy.Close()
 	if _, err := legacy.ExecContext(ctx, `SET ROLE `+role); err != nil {
 		t.Fatal(err)
 	}
 	defer legacy.ExecContext(ctx, `RESET ROLE`)
 	foreground, err := legacy.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer foreground.Rollback()
 	for _, table := range retainedObservationTables {
 		result, err := foreground.ExecContext(ctx, fmt.Sprintf(`DELETE FROM public.%s WHERE %s<clock_timestamp()`, table.table, table.timestamp))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if rows, err := result.RowsAffected(); err != nil || rows != 0 {
 			t.Fatalf("legacy delete affected %d rows in %s: %v", rows, table.table, err)
 		}
@@ -87,9 +79,7 @@ INSERT INTO public.fugue_edge_performance_samples (id,sampled_at)
         VALUES ('synthetic','fresh','example.test',now(),'{}')`); err != nil {
 		t.Fatalf("fenced legacy delete broke same-transaction sample ingestion: %v", err)
 	}
-	if err := foreground.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, foreground.Commit())
 	if _, err := legacy.ExecContext(ctx, `DELETE FROM public.fugue_tenants WHERE id='synthetic'`); err != nil {
 		t.Fatalf("fence prohibited a legitimate tenant cascade: %v", err)
 	}
@@ -108,9 +98,7 @@ INSERT INTO public.fugue_edge_performance_samples (id,sampled_at)
 func TestPostgresSampleRetentionWorkerUsesDurableFencedBatches(t *testing.T) {
 	address := testpostgres.Database(t, "")
 	db, err := openPostgresDatabase(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	adminExec := func(query string, args ...any) {
@@ -138,9 +126,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 	openWorker := func() *sql.Conn {
 		t.Helper()
 		conn, err := db.Conn(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err = conn.ExecContext(ctx, `SET ROLE `+role); err != nil {
 			_ = conn.Close()
 			t.Fatal(err)
@@ -196,9 +182,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 	}
 	adminExec(`DELETE FROM public.fugue_meta WHERE key=$1`, key)
 	activation, err := db.Conn(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer activation.Close()
 	for _, q := range []string{
 		`SELECT pg_advisory_xact_lock(315609238744311::bigint)`,
@@ -206,9 +190,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 	} {
 		func() {
 			inFlight, err := db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer inFlight.Rollback()
 			var args []any
 			if strings.Contains(q, "$1") {
@@ -232,17 +214,13 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 	}
 	pass(worker, false, "completed", 0) // A quiet producer did not advance its demand.
 	tx, err := worker.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	pass(tx, true, "completed", 1)
 	competing := openWorker()
 	defer closeWorker(competing)
 	pass(competing, true, "busy", 0)
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Rollback())
 	pass(competing, true, "completed", 1)
 	pass(competing, true, "completed", 0) // Without demand, the two-hour row remains.
 	demand := observationCheckpointKey(observationSampleRetentionDemand + networkSampleRetention)
@@ -267,9 +245,7 @@ GRANT SELECT ON fugue_observation_maintenance.sample_worker_progress TO %[1]s;`,
 func TestPostgresSampleRetentionWorkerCapacityPreservesProtectedHistory(t *testing.T) {
 	address := testpostgres.Database(t, "")
 	db, err := openPostgresDatabase(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	exec := func(query string) {

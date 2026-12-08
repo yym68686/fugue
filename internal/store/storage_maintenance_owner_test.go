@@ -39,18 +39,11 @@ func TestPostgresWorkspaceRetirementCannotCommitAfterMaintenanceSessionDies(t *t
 	const fixture = "workspace-retirement-session-loss"
 	api := newStoreTestDatabase(t, fixture)
 	peer := newStoreTestDatabase(t, fixture)
-	tenant, err := api.CreateTenant("retirement-fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, api, "retirement-fixture")
 	workspace, err := api.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	job, err := api.BeginDataWorkspaceRetirement(workspace, model.DataWorkspaceRetirementOptions{}, "api-key", "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	err = api.WithAPIWorkspaceMaintenance(ctx, func(q APIStorageMaintenanceQueue, _ bool) error {
@@ -91,9 +84,7 @@ func TestPostgresWorkspaceRetirementCannotCommitAfterMaintenanceSessionDies(t *t
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := peer.GetDataWorkspace(workspace.ID, "", true); err != nil {
 		t.Fatal("stale API removed workspace metadata:", err)
 	}
@@ -108,14 +99,9 @@ func TestPostgresWorkspaceRetirementCannotCommitAfterMaintenanceSessionDies(t *t
 func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.T) {
 	api := newStoreTestDatabase(t, "")
 	ctx := t.Context()
-	tenant, err := api.CreateTenant("idle-transfer-fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, api, "idle-transfer-fixture")
 	ws, err := api.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 	before := now.Add(-30 * 24 * time.Hour)
 	old := before.Add(-time.Hour)
@@ -123,9 +109,7 @@ func TestPostgresWorkspaceIdleCleanupOnlyAdvancesTheObservedTransfer(t *testing.
 	create := func(direction, status string, expires *time.Time) model.DataTransfer {
 		t.Helper()
 		transfer, err := api.CreateDataTransfer(model.DataTransfer{WorkspaceID: ws.ID, Direction: direction, Status: status, ExpiresAt: expires, PlanBlobs: plan})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err := api.db.ExecContext(ctx, "UPDATE fugue_data_transfers SET updated_at=$2 WHERE id=$1", transfer.ID, old); err != nil {
 			t.Fatal(err)
 		}
@@ -234,9 +218,7 @@ func TestPostgresStorageMaintenanceOwnerPreservesIntents(t *testing.T) {
 		t.Fatalf("API ran after simulated transfer: runs=%d err=%v", runs, err)
 	}
 	created, err := api.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "backup-cleanup", Execute: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if observed, err := peer.GetStorageMaintenanceJob(created.ID); err != nil || observed.Status != "queued" || observed.Attempts != 0 {
 		t.Fatalf("foreground intent was not persisted intact: job=%+v err=%v", observed, err)
 	}
@@ -253,9 +235,7 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	job, err := api.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "backup-cleanup", Execute: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := api.WithAPIStorageMaintenance(ctx, func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
 		if !includeBackup {
 			t.Fatal("API should initially own backup maintenance")
@@ -310,9 +290,7 @@ func TestPostgresAPIStorageMaintenanceCannotWriteAfterLockSessionDies(t *testing
 func TestPostgresAPIWorkspaceQueueCannotAdvanceBackupMaintenance(t *testing.T) {
 	api := newStoreTestDatabase(t, "")
 	job, err := api.CreateStorageMaintenanceJob(model.StorageMaintenanceJob{Kind: "retention"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := api.WithAPIWorkspaceMaintenance(t.Context(), func(queue APIStorageMaintenanceQueue, includeBackup bool) error {
 		if includeBackup {
 			t.Fatal("workspace-only executor was admitted to the backup queue")

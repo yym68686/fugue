@@ -9,9 +9,7 @@ import (
 
 func TestAppMailAPIRequiresOwnershipCASAndReportsUnreconciledIntent(t *testing.T) {
 	s, server, writer, admin, app, _ := setupAppDomainTestServer(t)
-	if err := s.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}))
 	for _, input := range []any{map[string]any{"state": "active"}, map[string]any{"state": "active", "expected_generation": 0, "local_part": "invalid@name"}, map[string]any{"state": "active", "expected_generation": 0, "extra": true}} {
 		if res := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/mail", writer, input); res.Code != 400 {
 			t.Fatal(res.Code, res.Body.String())
@@ -40,10 +38,7 @@ func TestAppMailAPIRequiresOwnershipCASAndReportsUnreconciledIntent(t *testing.T
 		t.Fatal(res.Code, res.Body.String())
 	}
 	other, _ := s.CreateTenant("Other mail tenant")
-	_, key, err := s.CreateAPIKey(other.ID, "other", []string{"app.read", "app.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, key := mustCreateAPIKey(t, s, other.ID, "other", []string{"app.read", "app.write"})
 	if res = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/mail", key, nil); res.Code != 403 && res.Code != 404 {
 		t.Fatal("cross tenant mail read", res.Code)
 	}
@@ -54,9 +49,7 @@ func TestAppMailAPIRequiresOwnershipCASAndReportsUnreconciledIntent(t *testing.T
 
 func TestMailboxLoginRequiresExplicitActionExactGenerationAndOwnership(t *testing.T) {
 	s, server, writer, _, app, _ := setupAppDomainTestServer(t)
-	if err := s.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.AppMailIntent().SaveMailPlatformConfig(model.MailPlatformConfig{MailflareAppID: app.ID, Enabled: true}))
 	res := performJSONRequest(t, server, http.MethodPut, "/v1/apps/"+app.ID+"/mail", writer, map[string]any{"state": "active", "expected_generation": 0})
 	if res.Code != 200 {
 		t.Fatal(res.Code, res.Body.String())
@@ -72,10 +65,7 @@ func TestMailboxLoginRequiresExplicitActionExactGenerationAndOwnership(t *testin
 		t.Fatal(r.Code, r.Body.String())
 	}
 	other, _ := s.CreateTenant("Mailbox peer")
-	_, key, err := s.CreateAPIKey(other.ID, "peer", []string{"app.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, key := mustCreateAPIKey(t, s, other.ID, "peer", []string{"app.write"})
 	input["generation"] = 1
 	if r := performJSONRequest(t, server, http.MethodPost, path, key, input); r.Code != 403 && r.Code != 404 {
 		t.Fatal("cross-tenant mailbox login", r.Code)

@@ -19,16 +19,11 @@ func TestReleaseGuardStatusDetectsPlatformConsumerDrift(t *testing.T) {
 		Generation:   "traffic_safety_gen_1",
 		Content:      map[string]any{"min_healthy_edges": 1},
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("expected create status %d, got %d body=%s", http.StatusCreated, create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
 
-	validate := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, model.PlatformArtifactValidateRequest{DryRun: false})
-	if validate.Code != http.StatusOK {
-		t.Fatalf("expected validate status %d, got %d body=%s", http.StatusOK, validate.Code, validate.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, model.PlatformArtifactValidateRequest{DryRun: false}, http.StatusOK)
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	releaseAndVerifyFullPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 
@@ -42,14 +37,9 @@ func TestReleaseGuardStatusDetectsPlatformConsumerDrift(t *testing.T) {
 		ApplyStatus:       "applied",
 		ProbeStatus:       "passed",
 	})
-	if heartbeat.Code != http.StatusOK {
-		t.Fatalf("expected heartbeat status %d, got %d body=%s", http.StatusOK, heartbeat.Code, heartbeat.Body.String())
-	}
+	mustStatus(t, heartbeat, http.StatusOK)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected release guard status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil, http.StatusOK)
 	var response model.ReleaseGuardStatusResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.Status.PlatformConsumerDrift != 1 || !response.Status.BlockRollout {
@@ -138,9 +128,7 @@ func TestPlatformSafetyKernelTreatsForcePublishAsBoundedSoftOverride(t *testing.
 		Generation:   "route_bundle_invalid",
 		Content:      map[string]any{"metadata": "missing routes"},
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("expected create status %d, got %d body=%s", http.StatusCreated, create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
 
@@ -149,9 +137,7 @@ func TestPlatformSafetyKernelTreatsForcePublishAsBoundedSoftOverride(t *testing.
 		ForcePublish:   true,
 		Reason:         "test legacy force publish is bounded soft override",
 	})
-	if release.Code != http.StatusOK {
-		t.Fatalf("force_publish compatibility alias should bypass ordinary validation status, got %d body=%s", release.Code, release.Body.String())
-	}
+	mustStatus(t, release, http.StatusOK)
 	var released model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, release, &released)
 	if released.Release.OverrideMode != model.PlatformArtifactOverrideModeSoft ||
@@ -166,9 +152,7 @@ func TestPlatformSafetyKernelTreatsForcePublishAsBoundedSoftOverride(t *testing.
 		ForcePublish:   true,
 		Reason:         "test legacy force publish cannot bypass canary isolation",
 	})
-	if hardInvariant.Code != http.StatusConflict {
-		t.Fatalf("force_publish must not bypass immutable canary isolation, got %d body=%s", hardInvariant.Code, hardInvariant.Body.String())
-	}
+	mustStatus(t, hardInvariant, http.StatusConflict)
 }
 
 func TestReleaseGuardStatusIncludesExplicitReleaseSignals(t *testing.T) {
@@ -194,16 +178,11 @@ func TestReleaseGuardStatusIncludesExplicitReleaseSignals(t *testing.T) {
 			}},
 		},
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("expected create status %d, got %d body=%s", http.StatusCreated, create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
 
-	validate := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, model.PlatformArtifactValidateRequest{DryRun: false})
-	if validate.Code != http.StatusOK {
-		t.Fatalf("expected validate status %d, got %d body=%s", http.StatusOK, validate.Code, validate.Body.String())
-	}
+	validate := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, model.PlatformArtifactValidateRequest{DryRun: false}, http.StatusOK)
 	var validation model.PlatformArtifactValidationResponse
 	mustDecodeJSON(t, validate, &validation)
 	if !validation.Pass {
@@ -213,10 +192,7 @@ func TestReleaseGuardStatusIncludesExplicitReleaseSignals(t *testing.T) {
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	releaseAndVerifyFullPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected release guard status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil, http.StatusOK)
 	var response model.ReleaseGuardStatusResponse
 	mustDecodeJSON(t, recorder, &response)
 	if len(response.Status.ReleaseSignals) != 1 || response.Status.ReleaseSignals[0].ID != "sig_missing_app" {
@@ -235,10 +211,7 @@ func TestGatePolicyRegistryPromotionAndReleaseGuard(t *testing.T) {
 
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 
-	listRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/gates", platformAdminKey, nil)
-	if listRecorder.Code != http.StatusOK {
-		t.Fatalf("expected gate list status %d, got %d body=%s", http.StatusOK, listRecorder.Code, listRecorder.Body.String())
-	}
+	listRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/gates", platformAdminKey, nil, http.StatusOK)
 	var listed model.GatePolicyListResponse
 	mustDecodeJSON(t, listRecorder, &listed)
 	if _, ok := gatePolicyByID(listed.Policies, "node.kubernetes_service_dns"); !ok {
@@ -248,18 +221,14 @@ func TestGatePolicyRegistryPromotionAndReleaseGuard(t *testing.T) {
 	rejected := performJSONRequest(t, server, http.MethodPost, "/v1/admin/gates/node.kube_proxy_rules/promote", platformAdminKey, model.GatePolicyPromoteRequest{
 		Mode: model.GatePolicyModeEnforced,
 	})
-	if rejected.Code != http.StatusBadRequest {
-		t.Fatalf("expected enforced promotion without reason to be rejected, got %d body=%s", rejected.Code, rejected.Body.String())
-	}
+	mustStatus(t, rejected, http.StatusBadRequest)
 
 	promoted := performJSONRequest(t, server, http.MethodPost, "/v1/admin/gates/node.kube_proxy_rules/promote", platformAdminKey, model.GatePolicyPromoteRequest{
 		Mode:         model.GatePolicyModeCanary,
 		Reason:       "test canary promotion",
 		CanaryScopes: []string{"node:test-canary"},
 	})
-	if promoted.Code != http.StatusOK {
-		t.Fatalf("expected gate promotion status %d, got %d body=%s", http.StatusOK, promoted.Code, promoted.Body.String())
-	}
+	mustStatus(t, promoted, http.StatusOK)
 	var promotion model.GatePolicyPromotionResponse
 	mustDecodeJSON(t, promoted, &promotion)
 	if promotion.Policy.Mode != model.GatePolicyModeCanary || promotion.Artifact.ArtifactKind != model.PlatformArtifactKindGatePolicyRegistry || promotion.Release.ID == "" {
@@ -269,20 +238,14 @@ func TestGatePolicyRegistryPromotionAndReleaseGuard(t *testing.T) {
 		t.Fatalf("first gate policy artifact must bootstrap through shadow, got %+v", promotion.Release)
 	}
 	verifyPlatformArtifactReleaseAPI(t, server, platformAdminKey, promotion.Release, true)
-	activeGate := performJSONRequest(t, server, http.MethodGet, "/v1/admin/gates/node.kube_proxy_rules", platformAdminKey, nil)
-	if activeGate.Code != http.StatusOK {
-		t.Fatalf("expected active gate status %d, got %d body=%s", http.StatusOK, activeGate.Code, activeGate.Body.String())
-	}
+	activeGate := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/gates/node.kube_proxy_rules", platformAdminKey, nil, http.StatusOK)
 	var activeGateResponse model.GatePolicyResponse
 	mustDecodeJSON(t, activeGate, &activeGateResponse)
 	if activeGateResponse.Policy.Mode != model.GatePolicyModeCanary {
 		t.Fatalf("verified gate policy did not become active: %+v", activeGateResponse.Policy)
 	}
 
-	statusRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil)
-	if statusRecorder.Code != http.StatusOK {
-		t.Fatalf("expected release guard status %d, got %d body=%s", http.StatusOK, statusRecorder.Code, statusRecorder.Body.String())
-	}
+	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/release-guard/status", platformAdminKey, nil, http.StatusOK)
 	var status model.ReleaseGuardStatusResponse
 	mustDecodeJSON(t, statusRecorder, &status)
 	if status.Status.GatePolicyCount == 0 || status.Status.EnforcedGateCount == 0 {
@@ -324,10 +287,7 @@ func TestTrafficSafetyExplainReportsUnroutedHostname(t *testing.T) {
 
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/traffic-safety/explain/missing.fugue.pro", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected traffic safety status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/traffic-safety/explain/missing.fugue.pro", platformAdminKey, nil, http.StatusOK)
 	var response model.TrafficSafetyExplainResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.State.Pass || response.State.RouteExplain.ServingMode != "unrouted" {

@@ -13,16 +13,12 @@ import (
 
 func TestPostgresImportIndexBootstrapWithoutQueueOwnership(t *testing.T) {
 	db, err := openPostgresDatabase(testpostgres.Database(t, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	role := quotePostgresIntegrationIdentifier(t, model.NewID("import_request_fixture"))
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	exec := func(query string) {
 		t.Helper()
@@ -68,18 +64,14 @@ CREATE INDEX idx_fugue_app_database_import_jobs_status_created
 
 func TestPostgresSchemaReplayWithSeparateImportQueueOwner(t *testing.T) {
 	db, err := openPostgresDatabase(testpostgres.Database(t, ""))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
 	runtimeRole := quotePostgresIntegrationIdentifier(t, model.NewID("import_runtime"))
 	ddlRole := quotePostgresIntegrationIdentifier(t, model.NewID("import_ddl"))
 	schema := quotePostgresIntegrationIdentifier(t, model.NewID("import_schema"))
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	exec := func(query string) {
 		t.Helper()
@@ -100,9 +92,7 @@ ALTER TABLE fugue_meta OWNER TO ` + ddlRole + `;
 GRANT SELECT, INSERT ON fugue_app_database_import_jobs TO ` + runtimeRole + `;
 GRANT SELECT, INSERT, UPDATE, DELETE ON fugue_meta TO ` + runtimeRole + `;
 SET LOCAL ROLE ` + runtimeRole)
-	if err := s.upsertMetaTx(ctx, tx, postgresSchemaFingerprintMetaKey, "prior-schema"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.upsertMetaTx(ctx, tx, postgresSchemaFingerprintMetaKey, "prior-schema"))
 	if applied, err := s.applyPostgresSchemaTx(ctx, tx); err != nil || !applied {
 		t.Fatalf("replay with separate queue owner: applied=%t err=%v", applied, err)
 	}

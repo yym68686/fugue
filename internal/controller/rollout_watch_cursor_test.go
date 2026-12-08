@@ -44,9 +44,7 @@ func TestPodRolloutWatchContinuesListIncludingEmptyList(t *testing.T) {
 			defer server.Close()
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
 			list, err := client.listPodSnapshotBySelector(context.Background(), "tenant-a", "app=demo")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app := model.App{ID: "app-demo"}
 			targets := managedAppPodRolloutWatchTargets("tenant-a", app, list.Metadata.ResourceVersion)
 			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -66,9 +64,7 @@ func TestPodRolloutWatchContinuesListIncludingEmptyList(t *testing.T) {
 			close(changed)
 			select {
 			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			case <-ctx.Done():
 				t.Fatal("real ADDED did not wake")
 			}

@@ -26,9 +26,7 @@ func (f runtimeEvidenceExec) Run(ctx context.Context, namespace, pod, container 
 }
 func TestRuntimeInspectionUsesProcessAndFileHashesWithoutLeakingValues(t *testing.T) {
 	var pod kubePodInfo
-	if err := json.Unmarshal([]byte(`{"metadata":{"name":"pod-test","uid":"uid-test"},"status":{"containerStatuses":[{"name":"app","ready":true,"imageID":"containerd://sha256:abc"}]}}`), &pod); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(`{"metadata":{"name":"pod-test","uid":"uid-test"},"status":{"containerStatuses":[{"name":"app","ready":true,"imageID":"containerd://sha256:abc"}]}}`), &pod))
 	server := &Server{filesystemExecRunner: runtimeEvidenceExec{"/proc/1/environ": []byte("TOKEN=private-marker\x00PATH=/bin\x00"), "/proc/1/cmdline": []byte("worker\x00--serve\x00"), "/proc/1/mountinfo": []byte("1 2 0:1 / /data rw - ext4 /dev/test rw\n"), "/app/config": []byte("secret-config")}}
 	spec := model.AppSpec{Image: "demo@sha256:abc", Command: []string{"worker"}, Args: []string{"--serve"}, Files: []model.AppFile{{Path: "/app/config", Content: "secret-config", Secret: true}}, PersistentStorage: &model.AppPersistentStorageSpec{Mounts: []model.AppPersistentStorageMount{{Path: "/data"}}}}
 	checks := server.inspectRuntimePod(context.Background(), "tenant-test", "app", pod, spec, map[string]string{"TOKEN": "private-marker"}, "sha256:abc")
@@ -56,27 +54,14 @@ func TestRuntimeInspectionMissingEvidenceNeverPasses(t *testing.T) {
 }
 func TestImagePinsAreTenantScoped(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	owner, _ := st.CreateTenant("Owner")
 	other, _ := st.CreateTenant("Other")
-	_, ownerKey, err := st.CreateAPIKey(owner.ID, "read", []string{"app.read"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, otherKey, err := st.CreateAPIKey(other.ID, "read", []string{"app.read"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ownerKey := mustCreateAPIKey(t, st, owner.ID, "read", []string{"app.read"})
+	_, otherKey := mustCreateAPIKey(t, st, other.ID, "read", []string{"app.read"})
 	image, err := st.UpsertImage(model.Image{TenantID: owner.ID, AppID: "app_test", ImageRef: "registry.example.com/demo:v1", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleAvailable})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = st.UpsertImagePin(model.ImagePin{ImageID: image.ID, TenantID: owner.ID, Reason: "user_pin", ExpiresAt: timePtrTest(time.Now().Add(time.Hour))})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(st, auth.New(st, ""), nil, ServerConfig{})
 	for _, tc := range []struct {
 		key  string

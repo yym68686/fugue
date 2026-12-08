@@ -23,23 +23,17 @@ func TestRetainedProofKeepsNewSourcePlanAndOriginalCheckpointDeadline(t *testing
 	assignment := model.PlatformConsumerAssignment{ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ArtifactReleaseID: release.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: "dns-expected", Revision: 1, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: 1, ReleaseChannel: "full"}
 	candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
 	payload, _, err := s.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := celldns.SourceSnapshot(t, req, compiled.DNSArtifact, policies, activations, now)
 	choose := func(snapshot model.PlatformDNSRouteSourceSnapshot) (*dnsroutesource.Context, *platformconfig.DNSReadinessPlan) {
 		plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		context := plans.Choose(func(id string) bool {
 			p := plans.Probes[id]
 			return (p.PreviousAuthority != nil) == (p.EdgeID == "edge-a")
 		})
 		plan, err := plans.Replay(context)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return context, plan
 	}
 	oldContext, oldPlan := choose(snapshot)
@@ -71,9 +65,7 @@ func TestRetainedProofKeepsNewSourcePlanAndOriginalCheckpointDeadline(t *testing
 	next.AppliedAt = now
 	retained := preserveDNSCheckpointAge(next, old, []dnsReadinessFact{{Reason: "retained_valid_proof"}})
 	restored, _, err := s.verifiedDNSCheckpointPayload(retained)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(restored.Plan, newPlan) {
 		t.Fatal("checkpoint replays old source plan while runtime serves new plan")
 	}

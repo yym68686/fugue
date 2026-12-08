@@ -17,10 +17,7 @@ func TestAutomationInventoryRequiresPlatformAdmin(t *testing.T) {
 		"/v1/admin/automations",
 		"/v1/admin/automations/system.dns.answer_filter",
 	} {
-		recorder := performJSONRequest(t, server, http.MethodGet, path, tenantKey, nil)
-		if recorder.Code != http.StatusForbidden {
-			t.Fatalf("GET %s: expected status %d, got %d body=%s", path, http.StatusForbidden, recorder.Code, recorder.Body.String())
-		}
+		mustJSONRequest(t, server, http.MethodGet, path, tenantKey, nil, http.StatusForbidden)
 	}
 }
 
@@ -28,10 +25,7 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 	t.Parallel()
 
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/admin/automations", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("list automations: expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations", platformAdminKey, nil, http.StatusOK)
 	var response model.AutomationPolicyListResponse
 	mustDecodeJSON(t, recorder, &response)
 	contracts := platformcontrol.AutomaticActionContracts()
@@ -62,10 +56,7 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 	}
 
 	policyID := "system." + platformcontrol.ActionContractDNSAnswerFilter
-	show := performJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/"+policyID, platformAdminKey, nil)
-	if show.Code != http.StatusOK {
-		t.Fatalf("show automation: expected status %d, got %d body=%s", http.StatusOK, show.Code, show.Body.String())
-	}
+	show := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/"+policyID, platformAdminKey, nil, http.StatusOK)
 	var policyResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, show, &policyResponse)
 	if policyResponse.Policy.ID != policyID ||
@@ -74,10 +65,7 @@ func TestAutomationInventoryProjectsManagedPolicies(t *testing.T) {
 		t.Fatalf("unexpected automation policy response: %+v", policyResponse.Policy)
 	}
 
-	missing := performJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/system.missing", platformAdminKey, nil)
-	if missing.Code != http.StatusNotFound {
-		t.Fatalf("missing automation: expected status %d, got %d body=%s", http.StatusNotFound, missing.Code, missing.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/automations/system.missing", platformAdminKey, nil, http.StatusNotFound)
 }
 
 func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing.T) {
@@ -92,9 +80,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		fixture.writeKey,
 		automationCreateRequest(fixture.app),
 	)
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create automation: expected status %d, got %d body=%s", http.StatusCreated, create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var createdResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &createdResponse)
 	created := createdResponse.Policy
@@ -131,34 +117,22 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 	}
 
 	for _, key := range []string{fixture.readKey, fixture.writeKey} {
-		list := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", key, nil)
-		if list.Code != http.StatusOK {
-			t.Fatalf("list automation with authorized key: status=%d body=%s", list.Code, list.Body.String())
-		}
+		list := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", key, nil, http.StatusOK)
 		var response model.AutomationPolicyListResponse
 		mustDecodeJSON(t, list, &response)
 		if len(response.Policies) != 1 || response.Policies[0].ID != created.ID {
 			t.Fatalf("unexpected tenant automation list: %+v", response.Policies)
 		}
 	}
-	show := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil)
-	if show.Code != http.StatusOK {
-		t.Fatalf("show automation: status=%d body=%s", show.Code, show.Body.String())
-	}
+	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil, http.StatusOK)
 
-	adminUsers := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations?owner_type=user", fixture.platformAdminKey, nil)
-	if adminUsers.Code != http.StatusOK {
-		t.Fatalf("admin user inventory: status=%d body=%s", adminUsers.Code, adminUsers.Body.String())
-	}
+	adminUsers := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations?owner_type=user", fixture.platformAdminKey, nil, http.StatusOK)
 	var adminUserResponse model.AutomationPolicyListResponse
 	mustDecodeJSON(t, adminUsers, &adminUserResponse)
 	if len(adminUserResponse.Policies) != 1 || adminUserResponse.Policies[0].ID != created.ID {
 		t.Fatalf("admin inventory did not include persisted user policy: %+v", adminUserResponse.Policies)
 	}
-	adminShow := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations/"+created.ID, fixture.platformAdminKey, nil)
-	if adminShow.Code != http.StatusOK {
-		t.Fatalf("admin show user automation: status=%d body=%s", adminShow.Code, adminShow.Body.String())
-	}
+	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/admin/automations/"+created.ID, fixture.platformAdminKey, nil, http.StatusOK)
 
 	updateRequest := automationUpdateRequest(created.Generation)
 	update := performJSONRequest(
@@ -169,9 +143,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		fixture.writeKey,
 		updateRequest,
 	)
-	if update.Code != http.StatusOK {
-		t.Fatalf("update automation: expected status %d, got %d body=%s", http.StatusOK, update.Code, update.Body.String())
-	}
+	mustStatus(t, update, http.StatusOK)
 	var updatedResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, update, &updatedResponse)
 	updated := updatedResponse.Policy
@@ -187,9 +159,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		fixture.writeKey,
 		updateRequest,
 	)
-	if staleUpdate.Code != http.StatusConflict {
-		t.Fatalf("stale update: expected status %d, got %d body=%s", http.StatusConflict, staleUpdate.Code, staleUpdate.Body.String())
-	}
+	mustStatus(t, staleUpdate, http.StatusConflict)
 	staleDelete := performJSONRequest(
 		t,
 		fixture.server,
@@ -198,9 +168,7 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		fixture.writeKey,
 		nil,
 	)
-	if staleDelete.Code != http.StatusConflict {
-		t.Fatalf("stale delete: expected status %d, got %d body=%s", http.StatusConflict, staleDelete.Code, staleDelete.Body.String())
-	}
+	mustStatus(t, staleDelete, http.StatusConflict)
 	remove := performJSONRequest(
 		t,
 		fixture.server,
@@ -209,23 +177,16 @@ func TestUserAutomationPolicyLifecycleDerivesSafetyAndAuditsMutations(t *testing
 		fixture.writeKey,
 		nil,
 	)
-	if remove.Code != http.StatusOK {
-		t.Fatalf("delete automation: expected status %d, got %d body=%s", http.StatusOK, remove.Code, remove.Body.String())
-	}
+	mustStatus(t, remove, http.StatusOK)
 	var removed model.DeleteAutomationPolicyResponse
 	mustDecodeJSON(t, remove, &removed)
 	if !removed.Deleted || removed.Policy.ID != created.ID || removed.Policy.Generation != 2 {
 		t.Fatalf("unexpected delete response: %+v", removed)
 	}
-	missing := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil)
-	if missing.Code != http.StatusNotFound {
-		t.Fatalf("deleted automation: expected status %d, got %d body=%s", http.StatusNotFound, missing.Code, missing.Body.String())
-	}
+	mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations/"+created.ID, fixture.readKey, nil, http.StatusNotFound)
 
 	events, err := fixture.store.ListAuditEvents(fixture.app.TenantID, false, 100)
-	if err != nil {
-		t.Fatalf("list automation audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	actions := map[string]bool{}
 	for _, event := range events {
 		if event.TargetType == "automation_policy" && event.TargetID == created.ID {
@@ -253,10 +214,7 @@ func TestUserAutomationPolicyAuthorizationIsolationAndInputBoundary(t *testing.T
 
 	fixture := setupAutomationAPITestServer(t)
 	validRequest := automationCreateRequest(fixture.app)
-	create := performJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, validRequest)
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create fixture automation: status=%d body=%s", create.Code, create.Body.String())
-	}
+	create := mustJSONRequest(t, fixture.server, http.MethodPost, "/v1/automations", fixture.writeKey, validRequest, http.StatusCreated)
 	var createdResponse model.AutomationPolicyResponse
 	mustDecodeJSON(t, create, &createdResponse)
 	policyID := createdResponse.Policy.ID
@@ -282,10 +240,7 @@ func TestUserAutomationPolicyAuthorizationIsolationAndInputBoundary(t *testing.T
 		})
 	}
 
-	otherList := performJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", fixture.otherReadKey, nil)
-	if otherList.Code != http.StatusOK {
-		t.Fatalf("other tenant list: status=%d body=%s", otherList.Code, otherList.Body.String())
-	}
+	otherList := mustJSONRequest(t, fixture.server, http.MethodGet, "/v1/automations", fixture.otherReadKey, nil, http.StatusOK)
 	var otherListResponse model.AutomationPolicyListResponse
 	mustDecodeJSON(t, otherList, &otherListResponse)
 	if len(otherListResponse.Policies) != 0 {
@@ -384,39 +339,19 @@ func setupAutomationAPITestServer(t *testing.T) automationAPIFixture {
 	t.Helper()
 
 	stateStore, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
-	_, readKey, err := stateStore.CreateAPIKey(app.TenantID, "automation-reader", []string{automationReadScope})
-	if err != nil {
-		t.Fatalf("create automation read key: %v", err)
-	}
-	_, writeKey, err := stateStore.CreateAPIKey(app.TenantID, "automation-writer", []string{automationWriteScope})
-	if err != nil {
-		t.Fatalf("create automation write key: %v", err)
-	}
-	_, noScopeKey, err := stateStore.CreateAPIKey(app.TenantID, "automation-no-scope", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create automation no-scope key: %v", err)
-	}
-	otherTenant, err := stateStore.CreateTenant("Other Automation Tenant")
-	if err != nil {
-		t.Fatalf("create other automation tenant: %v", err)
-	}
-	otherProject, err := stateStore.CreateProject(otherTenant.ID, "other", "")
-	if err != nil {
-		t.Fatalf("create other automation project: %v", err)
-	}
+	_, readKey := mustCreateAPIKey(t, stateStore, app.TenantID, "automation-reader", []string{automationReadScope})
+	_, writeKey := mustCreateAPIKey(t, stateStore, app.TenantID, "automation-writer", []string{automationWriteScope})
+	_, noScopeKey := mustCreateAPIKey(t, stateStore, app.TenantID, "automation-no-scope", []string{"app.read"})
+	otherTenant := mustCreateTenant(t, stateStore, "Other Automation Tenant")
+	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "other", "")
 	otherApp, err := stateStore.CreateApp(otherTenant.ID, otherProject.ID, "other", "", model.AppSpec{
 		Image:     "ghcr.io/example/other:latest",
 		Ports:     []int{8080},
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create other automation app: %v", err)
-	}
-	_, otherReadKey, err := stateStore.CreateAPIKey(otherTenant.ID, "other-automation-reader", []string{automationReadScope})
-	if err != nil {
-		t.Fatalf("create other automation read key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, otherReadKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "other-automation-reader", []string{automationReadScope})
 	return automationAPIFixture{
 		store:            stateStore,
 		server:           server,

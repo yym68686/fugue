@@ -45,9 +45,7 @@ func TestWriteRobustnessStatusShowsLKGServingConsumers(t *testing.T) {
 		},
 	}
 	var out bytes.Buffer
-	if err := writeRobustnessStatus(&out, status); err != nil {
-		t.Fatalf("write robustness status: %v", err)
-	}
+	mustNoErr(t, writeRobustnessStatus(&out, status))
 	body := out.String()
 	if !strings.Contains(body, "SERVING_LKG") || !strings.Contains(body, "consumer-lkg") {
 		t.Fatalf("expected LKG consumer table, got:\n%s", body)

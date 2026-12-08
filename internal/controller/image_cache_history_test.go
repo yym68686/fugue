@@ -22,25 +22,12 @@ func TestHistoricalImageAttributionRequiresCompletedImmutableReference(t *testin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := newStoreTestDatabase(t, "")
-			if err := s.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := s.CreateTenant("history")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := s.CreateProject(tenant.ID, "sample", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, s, "history")
+			project := mustCreateProject(t, s, tenant.ID, "sample", "")
 			app, err := s.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Image: "registry.example/fugue-apps/sample:current", Replicas: 1})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: tc.ref}, DesiredSpec: &model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Image: tc.ref, Replicas: 1}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, _, err := s.ClaimNextPendingOperation(); err != nil {
 				t.Fatal(err)
 			}
@@ -49,25 +36,17 @@ func TestHistoricalImageAttributionRequiresCompletedImmutableReference(t *testin
 			} else {
 				_, err = s.FailOperation(op.ID, "failed")
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			now := time.Now()
 			old := now.Add(-72 * time.Hour)
 			_, err = s.UpsertImageCacheInventory(model.ImageCacheNodeInventory{NodeID: "node", ClusterNodeName: "worker", ObservedAt: now}, []model.ImageCacheManifest{{Repo: "fugue-apps/sample", Target: "old", Digest: "sha256:" + strings.Repeat("a", 64), Present: true, TotalBlobBytes: 100, ReferencedBlobs: []string{"sha256:" + strings.Repeat("b", 64)}, LastSeenAt: now, CreatedAtObserved: &old}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if tc.receipt {
 				_, err = s.SaveBuildArtifact(model.BuildArtifact{TenantID: tenant.ID, AppID: app.ID, OperationID: op.ID, JobName: "build", ImageRef: tc.ref, Digest: "sha256:" + strings.Repeat("a", 64), CacheEndpoint: "http://worker:5000", ClusterNodeName: "worker", VerifiedAt: &now})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			svc := &Service{Store: s, registryPushBase: "registry.example", Config: config.ControllerConfig{ImageStoreMode: "distributed"}}
-			if err := svc.reconcileHistoricalImageProvenance(context.Background()); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.reconcileHistoricalImageProvenance(context.Background()))
 			images, err := s.ListImages(model.ImageFilter{PlatformAdmin: true})
 			if err != nil || len(images) != tc.want {
 				t.Fatalf("historical attribution: %+v %v", images, err)

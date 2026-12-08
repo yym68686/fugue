@@ -23,15 +23,11 @@ func TestPostgresMigrationReceiptDistinguishesNewRegistrationFromLostLegacyMappi
 		t.Skip("set FUGUE_TEST_DATABASE_URL for the isolated PostgreSQL receipt test")
 	}
 	db, err := openPostgresDatabase(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	for _, statement := range []string{
 		`CREATE TEMP TABLE fugue_meta (key text PRIMARY KEY, value text) ON COMMIT DROP`,
@@ -87,9 +83,7 @@ func TestVerifyEdgeInstanceMigrationReceiptRequiresImmutableSchemaReceipt(t *tes
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer database.Close()
 			markerRows := sqlmock.NewRows([]string{"value"})
 			if tc.marker != "" {
@@ -117,18 +111,14 @@ func TestVerifyEdgeInstanceMigrationReceiptRequiresImmutableSchemaReceipt(t *tes
 			case tc.wantErr != nil && !errors.Is(err, tc.wantErr):
 				t.Fatalf("verify receipt error = %v, want %v", err, tc.wantErr)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
 
 func TestPgReadEdgeControlNodesUsesMigratedInstanceIdentities(t *testing.T) {
 	database, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer database.Close()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT edge_id, edge_group_id
 FROM fugue_edge_node_instances
@@ -139,13 +129,9 @@ ORDER BY edge_id`)).WillReturnRows(
 			AddRow("edge-us-1", "edge-group-country-us"),
 	)
 	nodes, err := edgeactivationpg.ReadControlNodes(context.Background(), database)
-	if err != nil {
-		t.Fatalf("edgeactivationpg.ReadControlNodes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 2 || nodes[0].ID != "edge-de-1" || nodes[1].EdgeGroupID != "edge-group-country-us" {
 		t.Fatalf("unexpected control identities: %+v", nodes)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

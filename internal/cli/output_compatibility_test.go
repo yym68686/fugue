@@ -279,23 +279,17 @@ func TestOutputCompatibilityDiagnosticBundleRedactsByDefault(t *testing.T) {
 func readZipEntryForTest(t *testing.T, archivePath, entryName string) string {
 	t.Helper()
 	reader, err := zip.OpenReader(archivePath)
-	if err != nil {
-		t.Fatalf("open archive: %v", err)
-	}
+	mustNoErr(t, err)
 	defer reader.Close()
 	for _, file := range reader.File {
 		if file.Name != entryName {
 			continue
 		}
 		entry, err := file.Open()
-		if err != nil {
-			t.Fatalf("open zip entry %s: %v", entryName, err)
-		}
+		mustNoErr(t, err)
 		defer entry.Close()
 		payload, err := io.ReadAll(entry)
-		if err != nil {
-			t.Fatalf("read zip entry %s: %v", entryName, err)
-		}
+		mustNoErr(t, err)
 		return string(payload)
 	}
 	t.Fatalf("zip entry %s not found", entryName)
@@ -327,9 +321,7 @@ func runOutputCompatibilityCommand(t *testing.T, args ...string) (string, string
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
-	if err := runWithStreams(args, &stdout, &stderr); err != nil {
-		t.Fatalf("run %v: %v stderr=%s", args, err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 	return stdout.String(), stderr.String()
 }
 
@@ -344,9 +336,7 @@ func assertNoANSI(t *testing.T, name string, value string) {
 func decodeJSONOutput(t *testing.T, raw string, target any) {
 	t.Helper()
 
-	if err := json.Unmarshal([]byte(raw), target); err != nil {
-		t.Fatalf("decode JSON output: %v\n%s", err, raw)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(raw), target))
 }
 
 func keysOfAnyMap(values map[string]any) []string {

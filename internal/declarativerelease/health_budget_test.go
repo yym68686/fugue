@@ -17,9 +17,7 @@ func TestHealthBudgetIsBoundedAndCoveredByReleasePlan(t *testing.T) {
 		return BindIntents(registry, plan, map[string]Intent{"api": intent}, nil, nil)
 	}
 	baseline, err := boundPlan(registry)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, seconds := range []int{-1, 1, 119, 301, 1000000} {
 		registry.Components[0].Workload.HealthTimeoutSeconds = seconds
 		if err := registry.Validate(); err == nil {
@@ -28,13 +26,9 @@ func TestHealthBudgetIsBoundedAndCoveredByReleasePlan(t *testing.T) {
 	}
 	registry.Components[0].Workload.HealthTimeoutSeconds = 240
 	raw, err := CanonicalJSON(registry)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	decoded, err := DecodeRegistry(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan, err := boundPlan(decoded)
 	if err != nil || len(plan.Releases) != 1 || plan.Releases[0].Workload.HealthTimeoutSeconds != 240 || plan.PlanDigest == baseline.PlanDigest {
 		t.Fatal("health budget was lost or was not sealed by the plan", plan, err)

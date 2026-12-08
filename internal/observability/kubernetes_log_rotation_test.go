@@ -55,9 +55,7 @@ func TestCursorRecoversUnreadRotationTail(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: 10, KubernetesLogMaxLinesPerCycle: 10, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{
@@ -77,9 +75,7 @@ func TestCursorRecoversUnreadRotationTail(t *testing.T) {
 	var messages []string
 	for len(p.queue) > 0 {
 		var event Event
-		if err := json.Unmarshal((<-p.queue).payload, &event); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal((<-p.queue).payload, &event))
 		messages = append(messages, event.Message)
 	}
 	if !reflect.DeepEqual(messages, []string{"before", "retained", "after"}) {
@@ -122,9 +118,7 @@ func TestRotationInventoryChangeCannotReturnMixedFiles(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c.client = client
 	reader, err := c.openRotationLogs(t.Context(), target)
 	if reader != nil {
@@ -262,9 +256,7 @@ func rotationFixture(t *testing.T, tail int64, retained, current string) (*kuber
 	}))
 	t.Cleanup(server.Close)
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL, QPS: 1000, Burst: 1000})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 64, MemoryLimitBytes: 1 << 20, KubernetesLogTailLines: tail, KubernetesLogMaxLinesPerCycle: 64, KubernetesLogPollInterval: time.Second}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{
@@ -285,9 +277,7 @@ func rotationMessages(t *testing.T, p *Pipeline) []string {
 	var out []string
 	for len(p.queue) > 0 {
 		var event Event
-		if err := json.Unmarshal((<-p.queue).payload, &event); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal((<-p.queue).payload, &event))
 		out = append(out, event.Message)
 	}
 	return out
@@ -439,9 +429,7 @@ func rawRotationReader(t *testing.T, old, current string, maxLine int) *rotation
 	var compressed bytes.Buffer
 	z := gzip.NewWriter(&compressed)
 	fmt.Fprint(z, old)
-	if err := z.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, z.Close())
 	r := &rotationLogReader{
 		files:   []rotationLogFile{{"0.log.20260101-000001", "0.log.20260101-000001.gz"}, {"0.log", "0.log"}},
 		current: io.NopCloser(strings.NewReader(current)),

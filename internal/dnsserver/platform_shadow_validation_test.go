@@ -50,17 +50,11 @@ func TestIsolatedDNSShadowRevalidatesSourceBetweenRecoveringSweeps(t *testing.T)
 	parent.PlatformTokenFile = "unused"
 	worker := parent.newIsolatedDNSShadowValidator()
 	_, payload, err := worker.decodePlatformDNSCandidate(candidate, assignment)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	payload, _, err = worker.verifyDecodedDNSRelease(compiled.ReleaseArtifact, candidate, false, payload)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var reads, bodies, probes atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n := reads.Add(1)
@@ -239,9 +233,7 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 	dir := t.TempDir()
 	s := NewService(config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: assignment.ScopeKey, Zone: "example.test", CachePath: filepath.Join(dir, "dns"), BundleSigningKey: keys.PrimaryKey, BundleSigningKeyID: keys.PrimaryKeyID}, log.New(io.Discard, "", 0))
 	s.PlatformTokenFile = filepath.Join(dir, "token")
-	if err := os.WriteFile(s.PlatformTokenFile, []byte("pod"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod"), 0600))
 	s.platformServingBound.Store(true)
 	old := &dnsServingState{record: dnsServingCheckpoint{Positive: true, AppliedAt: now, Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{Generation: "old-serving"}}}, payload: dnsServingPayload{Plan: &platformconfig.DNSReadinessPlan{}, Policy: platformconfig.PolicySnapshot{MaxStaleSeconds: 3600, DNSReadiness: &platformconfig.DNSReadinessPolicy{ProbeIntervalSeconds: 30, MaxConcurrency: 1}}}}
 	s.platformServing.Store(old)
@@ -250,9 +242,7 @@ func TestIsolatedDNSShadowSucceedsWhileServingLockedAndPreservesCheckpoint(t *te
 	for _, suffix := range []string{".platform-serving.json", ".platform-source-cursor.json", ".platform-shadow.json"} {
 		path := s.Config.CachePath + suffix
 		retained[path] = []byte("retained-state" + suffix)
-		if err := os.WriteFile(path, retained[path], 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(path, retained[path], 0600))
 	}
 	worker := s.newIsolatedDNSShadowValidator()
 	if worker == nil || worker.Config.CachePath == s.Config.CachePath || worker.platformServing.Load() != nil {
@@ -322,14 +312,10 @@ func TestIsolatedDNSShadowSourceCursorCannotAdvanceServingCursor(t *testing.T) {
 	snapshot := celldns.SourceSnapshot(t, req, c.DNSArtifact, policies, activations, time.Now().UTC())
 	s := NewService(config.DNSConfig{DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: platformconfig.AuthorityCellScope("cell-dns"), CachePath: filepath.Join(t.TempDir(), "dns"), BundleSigningKey: keys.PrimaryKey, BundleSigningKeyID: keys.PrimaryKeyID}, log.New(io.Discard, "", 0))
 	s.PlatformTokenFile = "unused"
-	if err := s.advanceDNSRouteCursor(snapshot); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.advanceDNSRouteCursor(snapshot))
 	path := s.Config.CachePath + ".platform-source-cursor.json"
 	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(snapshot)
 	var next model.PlatformDNSRouteSourceSnapshot
 	if json.Unmarshal(raw, &next) != nil {
@@ -343,16 +329,12 @@ func TestIsolatedDNSShadowSourceCursorCannotAdvanceServingCursor(t *testing.T) {
 	}
 	next.SelectionDigest, _ = dnsroutesource.SelectionDigest(next)
 	worker := s.newIsolatedDNSShadowValidator()
-	if err := worker.advanceDNSRouteCursor(next); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, worker.advanceDNSRouteCursor(next))
 	after, err := os.ReadFile(path)
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatal("candidate advanced serving source cursor", err)
 	}
-	if err := s.advanceDNSRouteCursor(snapshot); err != nil {
-		t.Fatal("shadow prevented serving refresh", err)
-	}
+	mustNoErr(t, s.advanceDNSRouteCursor(snapshot))
 	if err := worker.advanceDNSRouteCursor(snapshot); err == nil {
 		t.Fatal("candidate source cursor rollback accepted")
 	}

@@ -27,9 +27,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			promoted := op.CompletedAt.Add(-time.Nanosecond)
 			previous.Role, previous.Status, previous.PromotedAt = model.AppReleaseRolePrevious, model.AppReleaseStatusDraining, &promoted
 			previous, err = s.Store.UpdateAppRelease(previous)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// The older failed candidate consumes the entire scan's budget on
 			// every attempt. Never allow missing drain evidence to delete it.
 			stalled := previous
@@ -37,13 +35,9 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			stalled.DeploymentName, stalled.ServiceName = "workload-unavailable", "service-unavailable"
 			stalled.CreatedAt, stalled.PromotedAt, stalled.RevisionWorkload = previous.CreatedAt.Add(-time.Hour), nil, nil
 			stalled, err = s.Store.CreateAppRelease(stalled)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			failedOp, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, claimed, err := s.Store.TryClaimPendingOperation(failedOp.ID); err != nil || !claimed {
 				t.Fatal("claim failed candidate operation", err)
 			}
@@ -52,14 +46,10 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			binding.DeploymentName, binding.ServiceName = stalled.DeploymentName, stalled.ServiceName
 			binding.DeploymentUID, binding.ServiceUID = "unavailable-deployment-uid", "unavailable-service-uid"
 			stalled, err = s.Store.BindAppReleaseWorkload(context.Background(), stalled, binding)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			stalled.Status = model.AppReleaseStatusFailed
 			stalled, err = s.Store.UpdateAppRelease(stalled)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := s.Store.FailOperation(failedOp.ID, "candidate observer unavailable"); err != nil {
 				t.Fatal(err)
 			}
@@ -77,9 +67,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 				}
 			}
 			policy, err := s.Store.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			switch scenario {
 			case "busy":
 				fixture.active = 1
@@ -102,9 +90,7 @@ func TestBackgroundRetirementResumesAfterUnavailableCandidateWithoutBypassingPro
 			}
 			run()
 			got, err := s.Store.GetAppRelease(app.TenantID, true, previous.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "idle" {
 				if got.Status != model.AppReleaseStatusRetired || fixture.deleteCalls != 2 || fixture.proxyCalls < 4 {
 					t.Fatalf("unavailable candidate starved guarded retirement: status=%s deletes=%d observations=%d", got.Status, fixture.deleteCalls, fixture.proxyCalls)

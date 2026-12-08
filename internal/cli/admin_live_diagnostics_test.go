@@ -16,9 +16,7 @@ func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		var request platformDiagnosticStartRequest
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 		if request.Target.Type != "platform_component" || request.Target.Component != "api" || request.Kind != "memory-profile" || request.DurationSeconds != 300 || request.SampleIntervalMilliseconds != 500 {
 			t.Fatalf("unexpected request: %+v", request)
 		}
@@ -33,9 +31,7 @@ func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 		"--base-url", server.URL, "--token", "bootstrap", "--json", "admin", "diagnostics", "start",
 		"--component", "api", "--kind", "memory-profile", "--duration", "300", "--sample-interval-ms", "500",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run diagnostics start: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stdout.String(), `"control_path": "api"`) {
 		t.Fatalf("unexpected output: %s", stdout.String())
 	}
@@ -44,9 +40,7 @@ func TestAdminDiagnosticsStartSendsPlatformMemoryProbe(t *testing.T) {
 func TestUnifiedRegisteredProbeSendsPinnedReferenceAndParameters(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req platformDiagnosticStartRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&req))
 		if req.Kind != "probe" || req.ProbeRef != "observer-test" || req.Parameters["scope"] != "status" || req.Target.Type != "node" {
 			t.Fatalf("wrong registered probe request: %+v", req)
 		}
@@ -54,9 +48,7 @@ func TestUnifiedRegisteredProbeSendsPinnedReferenceAndParameters(t *testing.T) {
 	}))
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap", "--json", "diagnostics", "run", "--probe", "observer-test", "--target-type", "node", "--node", "node-test", "--param", "scope=status"}, &stdout, &stderr); err != nil {
-		t.Fatal(err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "bootstrap", "--json", "diagnostics", "run", "--probe", "observer-test", "--target-type", "node", "--node", "node-test", "--param", "scope=status"}, &stdout, &stderr))
 	if !strings.Contains(stdout.String(), `"probe_ref": "observer-test"`) {
 		t.Fatal("missing probe identity", stdout.String())
 	}

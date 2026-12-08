@@ -105,9 +105,7 @@ func TestDNSRuntimeFactsGzipThroughHTTPProxyRetainsFreshVerification(t *testing.
 			request.Header.Set("Accept-Encoding", encoding)
 		}
 		response, err := client.Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		raw, err := io.ReadAll(response.Body)
 		response.Body.Close()
 		<-done
@@ -119,9 +117,7 @@ func TestDNSRuntimeFactsGzipThroughHTTPProxyRetainsFreshVerification(t *testing.
 			if response.Header.Get("Content-Type") != "application/json" || response.Header.Get("Cache-Control") != "private, no-store" || response.Header.Get("Vary") != "Accept-Encoding" {
 				t.Fatal("encoding changed response metadata", response.Header)
 			}
-			if err := json.Unmarshal(raw, &snapshot); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &snapshot))
 		}
 		return snapshot
 	}

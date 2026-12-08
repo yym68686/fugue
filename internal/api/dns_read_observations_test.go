@@ -53,9 +53,7 @@ func TestDNSReadDatabaseCorrelationSeparatesSiblingCaptures(t *testing.T) {
 		db.FinishQuery(fact, context.DeadlineExceeded)
 	}
 	snapshot, err := db.Snapshot(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failureView := snapshot.(map[string]any)["failures"].(map[string]any)
 	if failureView["total"] != uint64(2) {
 		t.Fatal("missing observed driver failures", failureView)

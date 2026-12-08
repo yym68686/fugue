@@ -28,14 +28,9 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 	}
 	st, server, key, app := setupAppConfigTestServer(t, spec)
 	path := "/v1/apps/" + app.ID + "/storage/unmount"
-	rep := performJSONRequest(t, server, http.MethodGet, path+"?path="+url.QueryEscape("/etc/app.conf"), key, nil)
-	if rep.Code != http.StatusOK {
-		t.Fatalf("preview HTTP %d: %s", rep.Code, rep.Body)
-	}
+	rep := mustJSONRequest(t, server, http.MethodGet, path+"?path="+url.QueryEscape("/etc/app.conf"), key, nil, http.StatusOK)
 	var plan model.AppStorageUnmountPlan
-	if err := json.Unmarshal(rep.Body.Bytes(), &plan); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(rep.Body.Bytes(), &plan))
 	if !plan.Allowed || !plan.ReusePVC || plan.ClaimName == "" || plan.Path != "/etc/app.conf" ||
 		!reflect.DeepEqual(plan.RetainedMounts, []string{"/data"}) || strings.Contains(rep.Body.String(), "do-not-expose") {
 		t.Fatalf("unexpected plan: %s", rep.Body)
@@ -75,9 +70,7 @@ func TestAppStorageUnmountPlanAndAtomicExecution(t *testing.T) {
 		}
 	}
 	first := post(tag, key, body)
-	if first.Code != http.StatusAccepted {
-		t.Fatalf("execute HTTP %d: %s", first.Code, first.Body)
-	}
+	mustStatus(t, first, http.StatusAccepted)
 	if strings.Contains(first.Body.String(), "opaque-probe-value") || strings.Contains(first.Body.String(), "not-for-api-output") || strings.Contains(first.Body.String(), "do-not-expose") {
 		t.Fatalf("execution returned private probe or app data")
 	}

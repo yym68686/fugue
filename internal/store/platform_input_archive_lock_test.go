@@ -21,9 +21,7 @@ func TestCompilerInputArchiveBarrierDoesNotRetryUnknownOrUnconfirmedRollback(t *
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			mock.ExpectBegin()
 			for _, q := range []string{`SET LOCAL lock_timeout='250ms'`, `SET LOCAL statement_timeout='5s'`, `SET LOCAL work_mem='1MB'`} {
@@ -35,9 +33,7 @@ func TestCompilerInputArchiveBarrierDoesNotRetryUnknownOrUnconfirmedRollback(t *
 			if tx, err := beginInputArchiveTx(context.Background(), db); tx != nil || !errors.Is(err, cause) {
 				t.Fatal("unsafe barrier error was retried or hidden", tx, err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

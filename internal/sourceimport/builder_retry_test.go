@@ -19,9 +19,7 @@ func TestRunBuilderJobWithRetryRetriesTransientFailures(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("expected transient builder error to recover, got %v", err)
-	}
+	mustNoErr(t, err)
 	if attempts != 2 {
 		t.Fatalf("expected two attempts, got %d", attempts)
 	}
@@ -38,9 +36,7 @@ func TestRunBuilderJobWithRetryEscalatesEphemeralFailures(t *testing.T) {
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatalf("expected ephemeral builder error to recover, got %v", err)
-	}
+	mustNoErr(t, err)
 	got := []int{attempts[0].EphemeralRetryCount, attempts[1].EphemeralRetryCount}
 	if want := []int{0, 1}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ephemeral retry counts = %v, want %v; attempts=%+v", got, want, attempts)

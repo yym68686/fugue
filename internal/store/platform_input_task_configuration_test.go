@@ -17,18 +17,14 @@ import (
 func insertTaskConfigurationLKG(t *testing.T, s *Store, artifact string) {
 	t.Helper()
 	a, err := s.GetPlatformArtifact(artifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	snapshot, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{
 		ID: "task-configuration-lkg", ArtifactID: a.ID, ArtifactKind: a.ArtifactKind, Scope: a.Scope, ScopeKey: a.ScopeKey,
 		SchemaVersion: a.SchemaVersion, Generation: a.Generation, GenerationSequence: a.GenerationSequence, ContentHash: a.ContentHash,
 		ArtifactProvenance: a.Provenance, VerifiedByReleaseID: "task-configuration-release", VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64),
 		ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, s.platformArtifactSigningKeyring())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := pgUpsertPlatformLKGSnapshot(t.Context(), s.db, snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -95,9 +91,7 @@ func TestActivationPostgresLateTaskSelectorChecksPreviouslyResolvedArtifact(t *t
 			if err != nil || len(proof.inputs) != 1 || proof.inputs[0] != pins[0].Digest {
 				t.Fatal("root ordering lost verified implicit dependencies", proof, err)
 			}
-			if err := s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(context.Context, *sql.Tx) error { return nil }); err != nil {
-				t.Fatal("late-selector proof could not be consumed", err)
-			}
+			mustNoErr(t, s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(context.Context, *sql.Tx) error { return nil }))
 		})
 	}
 }
@@ -124,9 +118,7 @@ func TestTaskClaimPostgresBindsConfigurationSelectorIncludingAbsentAndABA(t *tes
 				insertTaskConfigurationLKG(t, s, "activation-root")
 			}
 			proof, pins, err := s.prepareNodeTaskInputAdmission(t.Context(), "admission-task")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			switch change {
 			case "insert":
 				insertTaskConfigurationLKG(t, s, "activation-root")
@@ -171,9 +163,7 @@ func TestTaskClaimPostgresSelectorLockPreventsPhantomWithinShortTransaction(t *t
 		t.Fatal(err)
 	}
 	proof, pins, err := s.prepareNodeTaskInputAdmission(t.Context(), "admission-task")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	err = s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(ctx context.Context, tx *sql.Tx) error {
 		other, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -189,9 +179,7 @@ func TestTaskClaimPostgresSelectorLockPreventsPhantomWithinShortTransaction(t *t
 		}
 		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }
 
 func stringSQLState(err error) string {

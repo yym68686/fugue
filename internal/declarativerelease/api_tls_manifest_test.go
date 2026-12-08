@@ -10,20 +10,14 @@ import (
 
 func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/api/deployment.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := DecodeResourceSet(bytes.NewReader(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	service, err := ResourceSetItem(mustCanonical(set), ResourceIdentity{
 		APIVersion: "v1", Kind: "Service", Namespace: "fugue-system", Name: "fugue-api-tls",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	serviceSpec := apiTLSObject(t, service, "spec")
 	selector := apiTLSObject(t, serviceSpec, "selector")
 	wantSelector := map[string]any{
@@ -44,9 +38,7 @@ func TestDeclarativeAPIManifestOwnsTrustedRouteIntentTLS(t *testing.T) {
 	deployment, err := ResourceSetItem(mustCanonical(set), ResourceIdentity{
 		APIVersion: "apps/v1", Kind: "Deployment", Namespace: "fugue-system", Name: "fugue-fugue-api",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	template := apiTLSObject(t, apiTLSObject(t, deployment, "spec"), "template")
 	podSpec := apiTLSObject(t, template, "spec")
 	api := apiTLSNamedObject(t, apiTLSArray(t, podSpec, "containers"), "name", "api")

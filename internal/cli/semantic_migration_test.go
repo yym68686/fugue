@@ -14,9 +14,7 @@ import (
 
 func TestCanonicalReplacementsPreserveR1Baseline(t *testing.T) {
 	raw, err := os.ReadFile("../../docs/cli-refactor-audit-2026-09-08/migration-parity.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var baseline struct {
 		Cases []struct {
 			Old         string            `json:"old"`
@@ -77,13 +75,9 @@ func TestTrafficShowIsReadOnlyAndReleaseListUsesVersions(t *testing.T) {
 	for _, args := range [][]string{{"app", "traffic", "show", "demo"}, {"app", "release", "versions", "demo"}} {
 		var out, stderr bytes.Buffer
 		err := runWithStreams(append([]string{"--base-url", srv.URL, "--token", "test", "--json"}, args...), &out, &stderr)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var payload map[string]any
-		if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(out.Bytes(), &payload))
 		if args[1] == "traffic" && payload["observed_state"] != "unknown" {
 			t.Fatal(payload)
 		}
@@ -115,9 +109,7 @@ func TestCanarySecondStepFailurePreservesCreatedRelease(t *testing.T) {
 		t.Fatal("wanted failure")
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(out.Bytes(), &payload))
 	if payload["outcome"] != "partial" || payload["release"].(map[string]any)["id"] != "release_demo" {
 		t.Fatal(payload)
 	}

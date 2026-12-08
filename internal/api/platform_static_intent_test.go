@@ -18,13 +18,9 @@ func createTestStaticIntent(t *testing.T, s *Server, gen, upstream string) model
 	t.Helper()
 	intent := platformconfig.PlatformIntent{SchemaVersion: platformconfig.SchemaVersion, Scope: "global", Generation: gen, Routes: []platformconfig.RouteIntent{{Hostname: "static.example", UpstreamURL: upstream, Enabled: true}}, DNS: []platformconfig.DNSIntent{{Hostname: "text.example", Type: "TXT", Values: []string{"stable"}, TTL: 60, ValueExpirations: map[string]time.Time{"stable": time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)}}}}
 	a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPlatformIntent, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: "global"}, Generation: gen, Content: mustPlatformIntentContent(intent)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "static", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return a
 }
 
@@ -32,20 +28,14 @@ func TestStaticIntentCaptureIgnoresAmbientRoutesAndDNS(t *testing.T) {
 	_, s, tenant, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	base := createTestStaticIntent(t, s, "base", "http://static:8080")
 	input, err := s.loadStaticPlatformIntent(base.ID, base.ContentHash)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	principal := platformProducerPrincipal()
 	first, err := s.capturePlatformIntentWithStatic(context.Background(), principal, input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.platformRoutes = []model.PlatformRoute{{Hostname: "ambient.example", UpstreamURL: "http://wrong:9999"}}
 	s.dnsStaticRecords = []model.EdgeDNSRecord{{Name: "text.example", Type: "TXT", Values: []string{"wrong"}, TTL: 1}}
 	second, err := s.capturePlatformIntentWithStatic(context.Background(), principal, input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(first.Intent, second.Intent) || !reflect.DeepEqual(first.Policy, second.Policy) {
 		t.Fatal("ambient configuration changed pinned input")
 	}
@@ -90,9 +80,6 @@ func TestStaticIntentCaptureIgnoresAmbientRoutesAndDNS(t *testing.T) {
 
 func TestProducerUsesPinnedStaticIntentAndSwitchesVersions(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	s := NewServer(state, auth.New(state, ""), nil, ServerConfig{BundleSigningKey: "static-intent-test-key", BundleSigningKeyID: "static-key"})
 	// Retained legacy full-input replay is a reader compatibility fixture.
 	s.compilerInputOmitOriginal = false
@@ -106,13 +93,9 @@ func TestProducerUsesPinnedStaticIntentAndSwitchesVersions(t *testing.T) {
 		var content map[string]any
 		json.Unmarshal(raw, &content)
 		a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: p.Generation, Content: content})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "policy", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, _, _, _, err = state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
 			t.Fatal(err)
 		}
@@ -128,35 +111,25 @@ func TestProducerUsesPinnedStaticIntentAndSwitchesVersions(t *testing.T) {
 		}
 		previous = release
 		intent, err := state.GetPlatformArtifactByIdentity(model.PlatformArtifactKindPlatformIntent, "global", parent.Metadata["intent_generation"])
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var desired platformconfig.PlatformIntent
 		if decodeCompilerArtifactContent(intent, &desired) != nil || len(desired.Routes) != 1 || desired.Routes[0].Hostname != "static.example" {
 			t.Fatal("producer used ambient route")
 		}
 		frozen, err := state.GetPlatformArtifactContent(parent.Metadata["input_snapshot_digest"])
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		snapshot, err := platformconfig.DecodeRuntimeSnapshotContent(frozen.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		binding := snapshot.Facts["configuration_producer"].(map[string]any)
 		if binding["static_intent_artifact_id"] != base.ID || binding["static_intent_digest"] != base.ContentHash {
 			t.Fatal("replay lost source reference")
 		}
 		policy, err := state.GetPlatformArtifactByIdentity(model.PlatformArtifactKindPolicySnapshot, "global", parent.Metadata["policy_generation"])
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var typedPolicy platformconfig.PolicySnapshot
 		decodeCompilerArtifactContent(policy, &typedPolicy)
 		compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: desired, Policy: typedPolicy, RuntimeSnapshot: snapshot})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		replay, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), &platformConfigStoredInputs{Intent: intent, Policy: policy})
 		if err != nil || replay.ReleaseArtifact.ID != parent.ID {
 			t.Fatal("static binding not replayable", err)

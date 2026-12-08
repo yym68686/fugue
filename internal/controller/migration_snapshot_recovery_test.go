@@ -12,36 +12,19 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 	for _, running := range []bool{true, false} {
 		t.Run(map[bool]string{true: "running rollback", false: "failed retry"}[running], func(t *testing.T) {
 			st := newStoreTestDatabase(t, "")
-			if err := st.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := st.CreateTenant("snapshot fixture")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := st.CreateProject(tenant.ID, "fixture", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, st, "snapshot fixture")
+			project := mustCreateProject(t, st, tenant.ID, "fixture", "")
 			source, _, err := st.CreateRuntime("", "source", model.RuntimeTypeManagedShared, "", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			target, _, err := st.CreateRuntime("", "target", model.RuntimeTypeManagedShared, "", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "registry.example/worker:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: source.ID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/worker:v1"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			next := app
 			next.Spec = *cloneControllerAppSpec(&app.Spec)
 			next.Spec.RuntimeID = target.ID
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: target.ID, DesiredSpec: &next.Spec})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, claimed, err := st.TryClaimPendingOperation(op.ID)
 			if err != nil || !claimed {
 				t.Fatal(err, claimed)
@@ -51,9 +34,7 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 				started = *op.StartedAt
 			}
 			svc := &Service{Store: st, Renderer: runtime.Renderer{}}
-			if err := svc.applyManagedMigrationOnlineRolloutIntent(op, app, &next); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.applyManagedMigrationOnlineRolloutIntent(op, app, &next))
 			sched := runtime.SchedulingForRuntime(target)
 			key := svc.Renderer.ManagedAppReleaseKey(svc.Renderer.PrepareApp(next), sched)
 			managed := managedAppLiveGuardObject(t, app, runtime.SchedulingForRuntime(source))
@@ -70,9 +51,7 @@ func TestMigrationSnapshotRecoveryIncludesRunningRollbackAndFailedRetry(t *testi
 					t.Fatal("background adopted retained migration", ok, err)
 				}
 				retry, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, SourceRuntimeID: source.ID, TargetRuntimeID: target.ID, DesiredSpec: &next.Spec})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, ok, err := st.TryClaimPendingOperation(retry.ID); err != nil || !ok {
 					t.Fatal(err, ok)
 				}

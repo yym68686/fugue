@@ -35,32 +35,22 @@ func TestBusinessExplorationCLIIsOfflineAndRejectsUnknownFields(t *testing.T) {
 		Candidates: []edgequality.Candidate{{EdgeID: "edge-a"}, {EdgeID: "edge-b"}}}
 	raw, _ := json.Marshal(input)
 	path := filepath.Join(t.TempDir(), "input.json")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, raw, 0600))
 	var stdout, stderr bytes.Buffer
 	args := []string{"--base-url", server.URL, "--token", "invalid", "admin", "edge", "business-exploration", "evaluate", path}
-	if err := runWithStreams(args, &stdout, &stderr); err != nil {
-		t.Fatal(err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 	var receipt edgequality.BusinessExplorationReceipt
-	if err := json.Unmarshal(stdout.Bytes(), &receipt); err != nil {
-		t.Fatal(err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &receipt))
 	if receipt.Decision.ServingAuthority || calls.Load() != 0 {
 		t.Fatal("offline evaluation contacted a service or claimed authority")
 	}
-	if err := os.WriteFile(path, stdout.Bytes(), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, stdout.Bytes(), 0600))
 	stdout.Reset()
 	args[len(args)-2] = "replay"
 	if err := runWithStreams(args, &stdout, &stderr); err != nil || calls.Load() != 0 || !bytes.Contains(stdout.Bytes(), []byte(`"matched": true`)) {
 		t.Fatal(err, stdout.String())
 	}
-	if err := os.WriteFile(path, []byte(`{"unexpected":true}`), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(`{"unexpected":true}`), 0600))
 	if err := runWithStreams(args, &stdout, &stderr); err == nil {
 		t.Fatal("accepted unknown receipt fields")
 	}

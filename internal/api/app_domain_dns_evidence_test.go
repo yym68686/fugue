@@ -16,14 +16,10 @@ func TestManualDomainDiagnosisUsesCurrentDNSEvidenceAfterRecordReplacement(t *te
 	zone := putHostedDNSZoneForEdgeDNSTest(t, state, app.TenantID, host)
 	record, err := state.PutDNSRecord(zone, model.DNSRecord{Name: "@", Type: model.DNSRecordTypeFUGUEAPP,
 		Values: []string{app.ID}, FlattenMode: model.DNSRecordFlattenModeApp, Source: model.DNSRecordSourceUser}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	created := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", key,
 		map[string]any{"hostname": host, "dns_mode": "manual"})
-	if created.Code != http.StatusOK {
-		t.Fatal(created.Body.String())
-	}
+	mustStatus(t, created, http.StatusOK)
 	before, err := state.GetAppDomain(host)
 	if err != nil || before.DNSRecordID != record.ID {
 		t.Fatalf("initial manual association: %+v %v", before, err)

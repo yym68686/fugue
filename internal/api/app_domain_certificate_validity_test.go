@@ -32,9 +32,7 @@ func TestDomainCertificateValidityControlsDiagnosisRepairAndReports(t *testing.T
 			}
 			cert, private, metadata := generateTestTLSCertificateBundleAt(t, certHost, from, to)
 			domain, err := state.GetAppDomain(host)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			original := now.Add(-time.Hour)
 			domain.TLSStatus = "ready"
 			domain.TLSReadyAt = &original

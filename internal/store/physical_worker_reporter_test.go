@@ -23,9 +23,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 		t.Fatal("requires a disposable loopback database")
 	}
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	ctx := t.Context()
 	if _, err = db.ExecContext(ctx, schemamigrate.WorkerReporterHeadsSQL); err != nil {
@@ -80,9 +78,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 	}
 	claims.WorkerFrontServiceUID = ""
 	legacyInFlight, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer legacyInFlight.Rollback()
 	if err = s.acceptPhysicalWorker(ctx, legacyInFlight, claims); err != nil {
 		t.Fatal("staged legacy writer could not start", err)
@@ -97,9 +93,7 @@ func TestWorkerReporterPredecessorRejectsDelayedWriteAcrossRollback(t *testing.T
 		t.Fatal("aborted receipt advanced the node", err)
 	}
 	activeInFlight, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer activeInFlight.Rollback()
 	if err = s.acceptPhysicalWorker(ctx, activeInFlight, claims, original.Bind(ctx, digest(0), claims.CredentialID)); err != nil {
 		t.Fatal("active writer could not establish first head", err)

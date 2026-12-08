@@ -8,26 +8,14 @@ import (
 
 func TestQueueTerminalFailureCannotOverwriteClaimOrCancellation(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	tenant, err := s.CreateTenant("fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "fixture", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "fixture")
+	project := mustCreateProject(t, s, tenant.ID, "fixture", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "target", "", model.AppSpec{Image: "registry.example/workload:stable", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, err = s.GetOperation(op.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	queue := s.OperationQueue()
 	if _, ok, err := queue.TryClaimPendingOperation(op.ID); err != nil || !ok {
 		t.Fatalf("claim=%v err=%v", ok, err)
@@ -49,13 +37,9 @@ func TestQueueTerminalFailureCannotOverwriteClaimOrCancellation(t *testing.T) {
 	expectStatus(model.OperationStatusCanceled)
 
 	next, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next, err = s.GetOperation(next.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if failed, wrote, err := queue.FailBeforeClaim(next, "missing dependency"); err != nil || !wrote || failed.Status != model.OperationStatusFailed {
 		t.Fatalf("pending snapshot was not failed: %s %v %v", failed.Status, wrote, err)
 	}

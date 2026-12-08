@@ -18,12 +18,8 @@ func TestNeutralCellsCompileIndependentInventoriesWithoutGrantingAuthority(t *te
 	now := time.Date(2026, 8, 4, 9, 30, 0, 0, time.UTC)
 	intent := routeIntentFixture()
 	raw, err := json.Marshal(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), "edge-group-country-us", "cell-public-a"), "edge-group-country-de", "cell-public-b")), &intent); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, json.Unmarshal([]byte(strings.ReplaceAll(strings.ReplaceAll(string(raw), "edge-group-country-us", "cell-public-a"), "edge-group-country-de", "cell-public-b")), &intent))
 	reader := &shadowInventoryReader{snapshots: map[string]GroupInventorySnapshot{}}
 	for _, cell := range []string{"cell-public-a", "cell-public-b"} {
 		reader.snapshots[cell] = groupInventoryFixture(cell, "b", "epoch-b", "inventory-7", false)
@@ -71,9 +67,7 @@ func TestGroupShadowCompilerIsolatesMixedGroupFailures(t *testing.T) {
 		"edge-group-country-de",
 		"edge-group-country-us",
 	})
-	if err != nil {
-		t.Fatalf("Reconcile() error = %v", err)
-	}
+	mustNoErr(t, err)
 	if batch.Schema != GroupShadowBatchSchemaV1 || batch.RouteIntentGeneration != "route-intents-42" || batch.Succeeded != 2 || batch.Failed != 2 {
 		t.Fatalf("unexpected batch: %+v", batch)
 	}
@@ -154,9 +148,7 @@ func TestGroupShadowCompilerKeepsLastSuccessAfterGroupFailure(t *testing.T) {
 	reader.errors = map[string]error{groupID: errors.New("inventory unavailable")}
 
 	second, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{groupID})
-	if err != nil {
-		t.Fatalf("failed Reconcile() error = %v", err)
-	}
+	mustNoErr(t, err)
 	if second.Failed != 1 || second.Results[0].FailureCode != GroupShadowFailureInventoryRead || second.Results[0].LastSuccessfulBundleGeneration != firstGeneration {
 		t.Fatalf("failed reconcile lost LKG evidence: %+v", second)
 	}
@@ -178,9 +170,7 @@ func TestGroupShadowCompilerLedgerCASFailureIsGroupScoped(t *testing.T) {
 	compiler := GroupShadowCompiler{Inventory: reader, Ledger: ledger}
 
 	batch, err := compiler.Reconcile(context.Background(), routeIntentFixture(), []string{"edge-group-country-us", "edge-group-country-de"})
-	if err != nil {
-		t.Fatalf("Reconcile() error = %v", err)
-	}
+	mustNoErr(t, err)
 	byGroup := shadowResultsByGroup(batch.Results)
 	if byGroup["edge-group-country-us"].Status != GroupShadowStatusCompiled || len(inner.History("edge-group-country-us")) != 1 {
 		t.Fatalf("US was contaminated by DE CAS failure: result=%+v history=%+v", byGroup["edge-group-country-us"], inner.History("edge-group-country-us"))

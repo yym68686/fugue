@@ -14,9 +14,6 @@ import (
 
 func TestCleanupZombieBuildJobsRecoversReservationsAfterPodsStop(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	jobPresent, podRunning, leasePresent := true, true, true
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -78,16 +75,12 @@ func TestCleanupZombieBuildJobsRecoversReservationsAfterPodsStop(t *testing.T) {
 	svc := &Service{Store: state, Logger: log.New(io.Discard, "", 0), newKubeClient: func(string) (*kubeClient, error) {
 		return &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "test-system"}, nil
 	}}
-	if err := svc.cleanupZombieBuildJobs(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.cleanupZombieBuildJobs(context.Background()))
 	if jobPresent || !leasePresent {
 		t.Fatal("cleanup failed to preserve terminating workload capacity")
 	}
 	podRunning = false
-	if err := svc.cleanupZombieBuildJobs(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.cleanupZombieBuildJobs(context.Background()))
 	if leasePresent {
 		t.Fatal("orphan reservation survived the next controller recovery sweep")
 	}

@@ -56,9 +56,7 @@ func TestNodeUpdaterSelfUpgradePreservesInstalledScriptOnFailure(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			destination := filepath.Join(dir, "fugue-node-updater")
-			if err := os.WriteFile(destination, []byte("original updater\n"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(destination, []byte("original updater\n"), 0o700))
 			harness := `
 set +e
 log_task() { printf '%s\n' "$*"; }
@@ -90,9 +88,7 @@ upgrade_node_updater() (
 				t.Fatalf("unexpected self-upgrade status: %v\n%s", err, out)
 			}
 			installed, err := os.ReadFile(destination)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if name != "success" && string(installed) != "original updater\n" {
 				t.Fatal("self-upgrade failure damaged the installed updater")
 			}

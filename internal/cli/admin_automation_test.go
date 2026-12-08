@@ -82,9 +82,7 @@ func TestAdminAutomationCommands(t *testing.T) {
 			args := append([]string{"--base-url", server.URL, "--token", "token"}, test.args...)
 			var stdout bytes.Buffer
 			var stderr bytes.Buffer
-			if err := runWithStreams(args, &stdout, &stderr); err != nil {
-				t.Fatalf("run %v: %v stderr=%s", test.args, err, stderr.String())
-			}
+			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 			if output := stdout.String(); !strings.Contains(output, test.want) {
 				t.Fatalf("expected output to contain %q, got %q", test.want, output)
 			}
@@ -101,9 +99,7 @@ func TestAdminAutomationCommands(t *testing.T) {
 		t.Fatalf("json list: %v stderr=%s", err, stderr.String())
 	}
 	var jsonResponse model.AutomationPolicyListResponse
-	if err := json.Unmarshal(stdout.Bytes(), &jsonResponse); err != nil {
-		t.Fatalf("decode json list: %v output=%q", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &jsonResponse))
 	if len(jsonResponse.Policies) != 1 || jsonResponse.GeneratedAt.IsZero() {
 		t.Fatalf("unexpected json list response: %+v", jsonResponse)
 	}

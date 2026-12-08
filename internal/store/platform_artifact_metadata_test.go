@@ -38,13 +38,9 @@ func verifyPlatformArtifactMetadata(t *testing.T, s *Store) {
 	for _, limit := range []int{1, 10} {
 		filter := model.PlatformArtifactFilter{ArtifactKind: model.PlatformArtifactKindEdgeRouteBundle, ScopeKey: " " + strings.ToUpper(scope) + " ", Limit: limit}
 		full, err := s.ListPlatformArtifacts(filter)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		metadata, err := s.ListPlatformArtifactMetadata(filter)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if len(full) == 0 || len(metadata) != len(full) {
 			t.Fatalf("full=%d metadata=%d", len(full), len(metadata))
 		}

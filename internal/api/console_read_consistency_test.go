@@ -14,15 +14,9 @@ import (
 func TestPlatformAppListPreservesPaginationAndSubsequentWrites(t *testing.T) {
 	t.Parallel()
 	stateStore, server, _, app := setupSearchTestServer(t)
-	_, key, err := stateStore.CreateAPIKey(app.TenantID, "platform-reader", []string{"platform.admin"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, key := mustCreateAPIKey(t, stateStore, app.TenantID, "platform-reader", []string{"platform.admin"})
 	path := "/v1/apps?include_resource_usage=false&include_live_status=false"
-	initial := performJSONRequest(t, server, http.MethodGet, path, key, nil)
-	if initial.Code != http.StatusOK {
-		t.Fatalf("initial response: %d", initial.Code)
-	}
+	mustJSONRequest(t, server, http.MethodGet, path, key, nil, http.StatusOK)
 	if _, err := stateStore.CreateApp(app.TenantID, app.ProjectID, "second-service", "", model.AppSpec{
 		Image: "ghcr.io/example/second:latest", Ports: []int{8080}, Replicas: 1,
 	}); err != nil {
@@ -45,24 +39,16 @@ func TestPlatformAppListPreservesPaginationAndSubsequentWrites(t *testing.T) {
 	if len(paged.Apps) != 1 || paged.Page == nil || !paged.Page.HasNextPage {
 		t.Fatalf("platform pagination ignored: count=%d page=%+v", len(paged.Apps), paged.Page)
 	}
-	invalid := performJSONRequest(t, server, http.MethodGet, path+"&limit=201", key, nil)
-	if invalid.Code != http.StatusBadRequest {
-		t.Fatalf("invalid platform limit: expected 400, got %d", invalid.Code)
-	}
+	mustJSONRequest(t, server, http.MethodGet, path+"&limit=201", key, nil, http.StatusBadRequest)
 }
 
 func TestBillingReadsChangesWrittenByAnotherProcess(t *testing.T) {
 	t.Parallel()
 	stateStore, server, key, app := setupSearchTestServer(t)
 	path := "/v1/billing?include_current_usage=false"
-	initial := performJSONRequest(t, server, http.MethodGet, path, key, nil)
-	if initial.Code != http.StatusOK {
-		t.Fatalf("initial billing response: %d", initial.Code)
-	}
+	mustJSONRequest(t, server, http.MethodGet, path, key, nil, http.StatusOK)
 	updated, err := stateStore.SetTenantBillingBalance(app.TenantID, 12345, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	latest := performJSONRequest(t, server, http.MethodGet, path, key, nil)
 	var response struct {
 		Billing model.TenantBillingSummary `json:"billing"`
@@ -86,9 +72,7 @@ func TestGalleryDoesNotServeExpiredSummaryIndefinitely(t *testing.T) {
 	server.consoleGalleryCache.Set(key, consoleGalleryResponse{Projects: []consoleProjectSummary{{ID: "expired-project"}}})
 	clock = time.Now()
 	response, err := server.cachedConsoleGalleryResponse(context.Background(), principal, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(response.Projects) != 1 || response.Projects[0].ID != app.ProjectID {
 		t.Fatalf("expired summary substituted for current projects: %+v", response.Projects)
 	}
@@ -97,10 +81,7 @@ func TestGalleryDoesNotServeExpiredSummaryIndefinitely(t *testing.T) {
 func TestBillingServerTimingDistinguishesLedgerAndUsage(t *testing.T) {
 	t.Parallel()
 	_, server, key, _ := setupSearchTestServer(t)
-	response := performJSONRequest(t, server, http.MethodGet, "/v1/billing?include_current_usage=true", key, nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("billing response: %d", response.Code)
-	}
+	response := mustJSONRequest(t, server, http.MethodGet, "/v1/billing?include_current_usage=true", key, nil, http.StatusOK)
 	header := response.Header().Get("Server-Timing")
 	for _, name := range []string{"billing_summary", "billing_current_usage"} {
 		if !strings.Contains(header, name+";dur=") {

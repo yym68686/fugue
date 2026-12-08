@@ -40,9 +40,7 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 	base := &DNSReadinessPlan{Probes: []DNSReadinessProbe{v4, v6, sibling}, Records: records()}
 	edit := AppVersionReadinessEdit{host, "/api", group, before, after}
 	got, err := ComposeAppVersionReadiness(base, policy, []AppVersionReadinessEdit{edit})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p4, p6 := v4, v6
 	for _, p := range []*DNSReadinessProbe{&p4, &p6} {
 		p.RouteDigest = after
@@ -89,9 +87,7 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 		t.Run(alter.name, func(t *testing.T) {
 			foreign := cloneAppVersionReadinessPlan(base)
 			alter.edit(foreign)
-			if err := ValidateDNSReadinessPlan(foreign, policy); err != nil {
-				t.Fatal("invalid test fixture:", err)
-			}
+			mustNoErr(t, ValidateDNSReadinessPlan(foreign, policy))
 			if next, observe, err := ApplyAppVersionDNSDelta(foreign, policy, *delta); next != nil || observe != nil ||
 				!errors.Is(err, ErrAppVersionChangeNotIsolated) {
 				t.Fatalf("incomplete predecessor accepted: %v %v %v", next, observe, err)
@@ -147,9 +143,7 @@ func TestAppVersionReadinessReplacesExactProofAcrossAliasesAndFamilies(t *testin
 	foreign.ID, _ = DNSReadinessProbeID(foreign)
 	base.Probes[1] = foreign
 	base.Records[0].Targets[1].ProbeIDs[0] = foreign.ID
-	if err := ValidateDNSReadinessPlan(base, policy); err != nil {
-		t.Fatalf("invalid mixed-authority test fixture: %v", err)
-	}
+	mustNoErr(t, ValidateDNSReadinessPlan(base, policy))
 	if out, err := ComposeAppVersionReadiness(base, policy, []AppVersionReadinessEdit{edit}); out != nil || !errors.Is(err, ErrAppVersionChangeNotIsolated) {
 		t.Fatalf("independent cell proof replaced: %v %v", out, err)
 	}
@@ -170,18 +164,12 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 	compile := func() ([]CompiledRoute, DNSArtifactPayload, CompileResult) {
 		t.Helper()
 		result, err := Compile(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		artifact, err := globalProposalArtifact(result.DNSArtifact, model.PlatformArtifactKindDNSAnswerBundle)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		result.DNSArtifact = artifact
 		dns, err := DecodeDNSArtifact(artifact)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		raw, err := json.Marshal(result.RouteArtifact.Content["routes"])
 		var rows []CompiledRoute
 		if err != nil || json.Unmarshal(raw, &rows) != nil || len(rows) != 2 || rows[1].AppID != route.AppID {
@@ -253,9 +241,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			nextRows, next, successor := compile()
 			full := next.ReadinessPlan
 			proofs, err := PlanAppVersionProofs(priorIntent, baseline.RouteArtifact, prior, phase.policy, route.RuntimeID, phase.epoch, rows, nextRows)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			delta := proofs.DNS
 			if !reflect.DeepEqual(delta, full) {
 				t.Fatalf("scoped requirements differ from full compiler\n got %+v\nwant %+v", delta, full)
@@ -309,9 +295,7 @@ func TestPlanAppVersionReadinessMatchesFullCompiler(t *testing.T) {
 			}
 			candidate, err := CompileAppVersionCandidate(baseRequest, baseline.RouteArtifact, baseline.DNSArtifact, baseline.TLSArtifact,
 				phase.policy, route.RuntimeID, phase.epoch, rows, nextRows, facts, at)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if !reflect.DeepEqual(candidate.InputSnapshot.DNSEdgeEndpoints, baseline.InputSnapshot.DNSEdgeEndpoints) ||
 				!reflect.DeepEqual(candidate.InputSnapshot.DNSSelections, baseline.InputSnapshot.DNSSelections) {
 				t.Fatal("app compile renewed unrelated observation evidence")

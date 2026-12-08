@@ -19,9 +19,7 @@ import (
 func coreReadWire(t *testing.T, obj kuberuntime.Object) []byte {
 	t.Helper()
 	var wire bytes.Buffer
-	if err := clusterCoreProtobuf.Encode(obj, &wire); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, clusterCoreProtobuf.Encode(obj, &wire))
 	return wire.Bytes()
 }
 

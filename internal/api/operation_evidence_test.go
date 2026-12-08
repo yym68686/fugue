@@ -13,13 +13,7 @@ import (
 func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string, model.App, model.Operation) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Evidence API Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Evidence API Tenant")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
 	if _, err := stateStore.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    4000,
@@ -28,14 +22,8 @@ func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string,
 	}); err != nil {
 		t.Fatalf("raise evidence test billing cap: %v", err)
 	}
-	project, err := stateStore.CreateProject(tenant.ID, "ops", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := stateStore.CreateAPIKey(tenant.ID, "reader", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	project := mustCreateProject(t, stateStore, tenant.ID, "ops", "")
+	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "reader", []string{"app.read"})
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "api", "", model.AppSpec{
 		Image:     "ghcr.io/example/api",
 		Replicas:  1,
@@ -65,9 +53,7 @@ func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string,
 		},
 		RestartToken: "debug-bundle-restart-secret",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	service, err := stateStore.CreateBackingService(tenant.ID, project.ID, "shared-db", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			Database:    "shared",
@@ -77,9 +63,7 @@ func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string,
 			RuntimeID:   "runtime_managed_shared",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.BindBackingService(tenant.ID, app.ID, service.ID, "shared", map[string]string{
 		"DATABASE_URL": "postgres://debug-bundle-binding-secret",
 	}); err != nil {
@@ -89,9 +73,7 @@ func setupOperationEvidenceAPITest(t *testing.T) (*store.Store, *Server, string,
 	spec.Env["OP_TOKEN"] = "debug-bundle-operation-env-secret"
 	spec.RestartToken = "debug-bundle-operation-restart-secret"
 	op, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	return stateStore, server, apiKey, app, op
 }
@@ -128,14 +110,9 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("record evidence: %v", err)
-	}
+	mustNoErr(t, err)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected evidence status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence", apiKey, nil, http.StatusOK)
 	var evidenceResponse struct {
 		Evidence []model.OperationEvidence `json:"evidence"`
 	}
@@ -147,10 +124,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 		t.Fatalf("expected payload omitted by default, got %+v", evidenceResponse.Evidence[0].Payload)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence?include_payload=true", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected evidence payload status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence?include_payload=true", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &evidenceResponse)
 	if evidenceResponse.Evidence[0].Payload["log_tail"] != "startup failed: apply schema" {
 		t.Fatalf("expected payload when requested, got %+v", evidenceResponse.Evidence[0].Payload)
@@ -159,10 +133,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 		t.Fatalf("operation evidence payload was not deeply redacted: %s", recorder.Body.String())
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/timeline", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected timeline status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/timeline", apiKey, nil, http.StatusOK)
 	if !strings.Contains(recorder.Body.String(), model.OperationEvidenceTypeOperationCreated) || !strings.Contains(recorder.Body.String(), recorded.ID) {
 		t.Fatalf("expected timeline to include operation and evidence, got %s", recorder.Body.String())
 	}
@@ -171,10 +142,7 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 		t.Fatalf("operation timeline payload was not deeply redacted: status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/debug-bundle", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected debug bundle status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/debug-bundle", apiKey, nil, http.StatusOK)
 	if !strings.Contains(recorder.Body.String(), "operation_debug_bundle") || !strings.Contains(recorder.Body.String(), recorded.ID) {
 		t.Fatalf("expected debug bundle metadata/evidence, got %s", recorder.Body.String())
 	}
@@ -196,30 +164,16 @@ func TestOperationEvidenceAPIListsTimelineBundleAndEnforcesTenant(t *testing.T) 
 		Summary:           "completed",
 		DesiredSource:     map[string]any{"values": "redacted"},
 	})
-	if err != nil {
-		t.Fatalf("create release attempt: %v", err)
-	}
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/release-attempts/"+attempt.ID+"/debug-bundle", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected release debug bundle status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustNoErr(t, err)
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/release-attempts/"+attempt.ID+"/debug-bundle", apiKey, nil, http.StatusOK)
 	if !strings.Contains(recorder.Body.String(), "release_debug_bundle") || !strings.Contains(recorder.Body.String(), attempt.ID) {
 		t.Fatalf("expected release debug bundle metadata/attempt, got %s", recorder.Body.String())
 	}
 	assertDebugBundleSecretsRedacted(t, recorder.Body.String())
 
-	otherTenant, err := stateStore.CreateTenant("Other Tenant")
-	if err != nil {
-		t.Fatalf("create other tenant: %v", err)
-	}
-	_, otherKey, err := stateStore.CreateAPIKey(otherTenant.ID, "reader", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create other api key: %v", err)
-	}
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence", otherKey, nil)
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("expected tenant isolation status 403, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	otherTenant := mustCreateTenant(t, stateStore, "Other Tenant")
+	_, otherKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "reader", []string{"app.read"})
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence", otherKey, nil, http.StatusForbidden)
 }
 
 func assertDebugBundleSecretsRedacted(t *testing.T, body string) {
@@ -250,13 +204,8 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 
 	stateStore, server, apiKey, app, op := setupOperationEvidenceAPITest(t)
 	failed, err := stateStore.FailOperation(op.ID, "managed app rollout failed")
-	if err != nil {
-		t.Fatalf("fail operation: %v", err)
-	}
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected diagnosis status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustNoErr(t, err)
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var diagnosisResponse struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
@@ -270,13 +219,9 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 
 	secondSpec := app.Spec
 	secondOp, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &secondSpec})
-	if err != nil {
-		t.Fatalf("create second operation: %v", err)
-	}
+	mustNoErr(t, err)
 	failed, err = stateStore.FailOperation(secondOp.ID, "managed app rollout failed")
-	if err != nil {
-		t.Fatalf("fail second operation: %v", err)
-	}
+	mustNoErr(t, err)
 	evidence, err := stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
@@ -291,16 +236,11 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 		RedactionStatus: model.OperationEvidenceRedactionRedacted,
 		Payload:         map[string]any{"log_tail": "startup failed: apply schema: ERROR: deadlock detected"},
 	})
-	if err != nil {
-		t.Fatalf("record previous log evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	diagnosisResponse = struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}{}
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected confirmed diagnosis status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &diagnosisResponse)
 	if diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceConfirmed || diagnosisResponse.Diagnosis.PrimaryEvidenceID != evidence.ID {
 		t.Fatalf("expected confirmed diagnosis with primary evidence, got %+v", diagnosisResponse.Diagnosis)
@@ -311,13 +251,9 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 
 	thirdSpec := app.Spec
 	thirdOp, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &thirdSpec})
-	if err != nil {
-		t.Fatalf("create third operation: %v", err)
-	}
+	mustNoErr(t, err)
 	failed, err = stateStore.FailOperation(thirdOp.ID, "managed app rollout failed")
-	if err != nil {
-		t.Fatalf("fail third operation: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
@@ -331,9 +267,7 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 		Reason:          "Error",
 		RedactionStatus: model.OperationEvidenceRedactionNone,
 	})
-	if err != nil {
-		t.Fatalf("record container evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	currentLogEvidence, err := stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
@@ -348,16 +282,11 @@ func TestOperationDiagnosisConfidenceUsesEvidenceAndMissingEvidence(t *testing.T
 		RedactionStatus: model.OperationEvidenceRedactionRedacted,
 		Payload:         map[string]any{"log_tail": "startup failed: apply schema: ERROR: deadlock detected"},
 	})
-	if err != nil {
-		t.Fatalf("record current log evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	diagnosisResponse = struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}{}
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected current log diagnosis status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &diagnosisResponse)
 	if diagnosisResponse.Diagnosis.PrimaryEvidenceID != currentLogEvidence.ID {
 		t.Fatalf("expected current log evidence to beat container termination, got %+v", diagnosisResponse.Diagnosis)
@@ -381,9 +310,7 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 
 	stateStore, server, apiKey, app, op := setupOperationEvidenceAPITest(t)
 	failed, err := stateStore.FailOperation(op.ID, "managed app rollout failed")
-	if err != nil {
-		t.Fatalf("fail operation: %v", err)
-	}
+	mustNoErr(t, err)
 	evidence, err := stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
@@ -398,13 +325,8 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 		Reason:          "ErrImagePull",
 		RedactionStatus: model.OperationEvidenceRedactionNone,
 	})
-	if err != nil {
-		t.Fatalf("record image pull evidence: %v", err)
-	}
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected diagnosis status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustNoErr(t, err)
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var diagnosisResponse struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
@@ -418,13 +340,9 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 
 	spec := app.Spec
 	secondOp, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &spec})
-	if err != nil {
-		t.Fatalf("create second operation: %v", err)
-	}
+	mustNoErr(t, err)
 	failed, err = stateStore.FailOperation(secondOp.ID, "managed app rollout failed")
-	if err != nil {
-		t.Fatalf("fail second operation: %v", err)
-	}
+	mustNoErr(t, err)
 	evidence, err = stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID:        app.TenantID,
 		ProjectID:       app.ProjectID,
@@ -437,16 +355,11 @@ func TestOperationDiagnosisConfidenceUsesKubernetesEventAndProbableEvidence(t *t
 		Summary:         "pod failed without previous logs",
 		RedactionStatus: model.OperationEvidenceRedactionNone,
 	})
-	if err != nil {
-		t.Fatalf("record probable evidence: %v", err)
-	}
+	mustNoErr(t, err)
 	diagnosisResponse = struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}{}
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected probable diagnosis status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+failed.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &diagnosisResponse)
 	if diagnosisResponse.Diagnosis.Confidence != model.OperationEvidenceConfidenceEvidenceBacked || diagnosisResponse.Diagnosis.PrimaryEvidenceID != evidence.ID {
 		t.Fatalf("expected evidence-backed diagnosis, got %+v", diagnosisResponse.Diagnosis)

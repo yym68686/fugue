@@ -31,9 +31,7 @@ func TestFlattenCompileUsesOnlyFixedFacts(t *testing.T) {
 	r := flattenCompileFixture()
 	before, _ := json.Marshal(r)
 	a, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	records := flattenedRecords(t, a)
 	if len(records) != 2 || records[0].Type != "A" || records[1].Type != "AAAA" || records[0].TTL != 60 || records[0].Flatten != nil {
 		t.Fatalf("bad compiled DNS: %+v", records)
@@ -49,9 +47,7 @@ func TestFlattenCompileUsesOnlyFixedFacts(t *testing.T) {
 	}
 	r.RuntimeSnapshot.DNSFlatten[0].A = []string{"93.184.216.35"}
 	b, err = Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if a.Lineage.IntentDigest != b.Lineage.IntentDigest || a.Lineage.PolicyDigest != b.Lineage.PolicyDigest || a.Lineage.InputSnapshotDigest == b.Lineage.InputSnapshotDigest || reflect.DeepEqual(a.DNSArtifact.Content, b.DNSArtifact.Content) {
 		t.Fatal("facts and intent were not separated")
 	}
@@ -143,9 +139,7 @@ func TestFlattenPolicyControlsFallbackFamiliesAndTTL(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			records := flattenedRecords(t, result)
 			if len(records) != test.wantRecords || records[0].TTL != test.wantTTL {
 				t.Fatalf("unexpected output: %+v", records)
@@ -158,9 +152,7 @@ func TestFlattenApexCanCoexistWithMXAndTXT(t *testing.T) {
 	r := flattenCompileFixture()
 	r.Intent.DNS = append(r.Intent.DNS, DNSIntent{Hostname: "alias.example", Type: "MX", Values: []string{"10 mail.example."}, TTL: 60}, DNSIntent{Hostname: "alias.example", Type: "TXT", Values: []string{"verification"}, TTL: 60})
 	result, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(flattenedRecords(t, result)) != 4 {
 		t.Fatal("flatten lost non-address apex RRsets")
 	}

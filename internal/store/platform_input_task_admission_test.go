@@ -132,9 +132,7 @@ func TestTaskClaimPostgresRejectsChangesBetweenPrepareAndClaim(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			s, _ := inputTaskAdmissionFixture(t, 1)
 			proof, pins, err := s.prepareNodeTaskInputAdmission(t.Context(), "admission-task")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			query := map[string]string{
 				"payload":  `UPDATE fugue_node_update_tasks SET payload_json='{}'`,
 				"owner":    `INSERT INTO fugue_node_updaters(id,status,token_prefix,token_hash,created_at,updated_at) VALUES('other','ready','other','other',now(),now()); UPDATE fugue_node_update_tasks SET node_updater_id='other'`,
@@ -325,9 +323,7 @@ func TestTaskPreparationPostgresColdRestoreFullPinThenFreshClaimWithoutOldTable(
 	// A new pool/Store has no prepared graph or body cache. Archive is now
 	// unavailable; exact persistent pins and independent bytes suffice.
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())

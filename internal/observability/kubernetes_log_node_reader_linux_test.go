@@ -29,13 +29,9 @@ func newNodeReaderFixture(t *testing.T) (*nodeLogReader, kubernetesLogTarget, st
 			LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{}}}}},
 	}, container: "app"}
 	dir := filepath.Join(root, "fixture-ns_fixture-pod_fixture-uid", "app")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(dir, 0700))
 	reader, err := newNodeLogReader(root, "fixture-node")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = reader.Close() })
 	return reader, target, dir
 }
@@ -46,9 +42,7 @@ func TestNodeCRICollectorKeepsReceiptFrontierAcrossRotationWithoutAPILogRequests
 	firstAt, secondAt := currentAt.Add(-time.Second), currentAt
 	write := func(name, body string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0600))
 	}
 	line := func(at time.Time, msg string) string {
 		return at.Format(time.RFC3339Nano) + " stdout F " + msg + "\n"
@@ -152,14 +146,10 @@ func TestNodeLogReadsLocalCurrentPreviousAndGzipOrder(t *testing.T) {
 		"1.log": "2026-01-01T00:00:01Z stderr F tail\n2026-01-01T00:00:02Z stdout F now\n",
 		"2.log": "2026-01-01T00:00:03Z stderr F different restart\n",
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(line), 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filepath.Join(dir, name), []byte(line), 0600))
 	}
 	file, err := os.Create(filepath.Join(dir, "1.log.20260101-000001.gz"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	z := gzip.NewWriter(file)
 	_, err = io.WriteString(z, "2026-01-01T00:00:00Z stderr P rotated-\n")
 	if err != nil || z.Close() != nil || file.Close() != nil {
@@ -168,14 +158,10 @@ func TestNodeLogReadsLocalCurrentPreviousAndGzipOrder(t *testing.T) {
 	read := func(target kubernetesLogTarget) string {
 		t.Helper()
 		stream, err := reader.open(t.Context(), target, 1024)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer stream.Close()
 		body, err := io.ReadAll(stream)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return string(body)
 	}
 	if got := read(target); got != "2026-01-01T00:00:00Z rotated-tail\n2026-01-01T00:00:02Z now\n" {
@@ -195,9 +181,7 @@ func TestHybridNodeCollectorPreservesRemoteSourcesWithoutLocalAPIFallback(t *tes
 	remote := *local.pod.DeepCopy()
 	remote.Name, remote.UID, remote.Spec.NodeName = "remote-pod", "remote-uid", "remote-node"
 	at := time.Now().UTC().Add(-time.Second)
-	if err := os.WriteFile(filepath.Join(dir, "1.log"), []byte(at.Format(time.RFC3339Nano)+" stdout F local\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "1.log"), []byte(at.Format(time.RFC3339Nano)+" stdout F local\n"), 0600))
 	var remoteReads, unexpectedReads atomic.Int32
 	c, p := coverageCollector(t, Config{
 		Enabled: true, KubernetesLogNodeName: local.pod.Spec.NodeName, KubernetesLogOtherNodesViaAPI: true,
@@ -228,9 +212,7 @@ func TestHybridNodeCollectorPreservesRemoteSourcesWithoutLocalAPIFallback(t *tes
 	if p.kubernetesLogLocalLines.Load() != 1 || p.kubernetesLogAPILines.Load() != 1 {
 		t.Fatal("transport counters do not distinguish local and remote admissions")
 	}
-	if err := os.Remove(filepath.Join(dir, "1.log")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Remove(filepath.Join(dir, "1.log")))
 	c.collectOnce(t.Context())
 	if unexpectedReads.Load() != 0 || remoteReads.Load() < 1 || p.kubernetesLogSelectedTargets.Load() != 2 {
 		t.Fatalf("local fallback or remote coverage regression: unexpected=%d remote=%d", unexpectedReads.Load(), remoteReads.Load())
@@ -240,22 +222,14 @@ func TestHybridNodeCollectorPreservesRemoteSourcesWithoutLocalAPIFallback(t *tes
 func TestNodeLogDoesNotFollowSymlinksOrOpenNonRegularLogFiles(t *testing.T) {
 	reader, target, dir := newNodeReaderFixture(t)
 	outside := filepath.Join(t.TempDir(), "unrelated.log")
-	if err := os.WriteFile(outside, []byte("unrelated"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(outside, []byte("unrelated"), 0600))
 	name := filepath.Join(dir, "1.log")
-	if err := os.Symlink(outside, name); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Symlink(outside, name))
 	if stream, err := reader.open(t.Context(), target, 1024); err == nil || stream != nil {
 		t.Fatal("reader followed a symbolic link")
 	}
-	if err := os.Remove(name); err != nil {
-		t.Fatal(err)
-	}
-	if err := unix.Mkfifo(name, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Remove(name))
+	mustNoErr(t, unix.Mkfifo(name, 0600))
 	if stream, err := reader.open(t.Context(), target, 1024); err == nil || stream != nil {
 		t.Fatal("reader accepted a non-regular log source")
 	}

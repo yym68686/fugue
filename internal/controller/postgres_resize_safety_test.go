@@ -88,9 +88,7 @@ func TestManagedPostgresEffectivePodRequestsMatchesRestartableInitSemantics(t *t
 	}
 
 	requests, err := managedPostgresEffectivePodRequests(observation, observation.DesiredResources)
-	if err != nil {
-		t.Fatalf("calculate effective requests: %v", err)
-	}
+	mustNoErr(t, err)
 	cpu := requests["cpu"]
 	if got := cpu.MilliValue(); got != 325 {
 		t.Fatalf("expected restartable init CPU accumulation of 325m, got %dm", got)
@@ -213,9 +211,7 @@ func TestMergePodResizeResourcesPreservesUnownedDimensions(t *testing.T) {
 		},
 		kubeResourceRequirements{Requests: map[string]string{"cpu": "150m"}},
 	)
-	if err != nil {
-		t.Fatalf("merge resize resources: %v", err)
-	}
+	mustNoErr(t, err)
 	if merged.Requests["cpu"] != "150m" || merged.Requests["memory"] != "512Mi" || merged.Requests["ephemeral-storage"] != "2Gi" {
 		t.Fatalf("unowned request dimensions were not preserved: %+v", merged)
 	}

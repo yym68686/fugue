@@ -12,23 +12,15 @@ import (
 
 func TestNeutralWorkerCandidateCannotReplaceLegacyIdentityOrTransport(t *testing.T) {
 	f, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	registry, err := DecodeRegistry(f)
 	f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f, err = os.Open("../../deploy/edge/topology.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	topology, err := edgetopology.Decode(f)
 	f.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checked := 0
 	for _, component := range registry.Components {
 		if !strings.HasPrefix(component.ID, "edge-worker-") {

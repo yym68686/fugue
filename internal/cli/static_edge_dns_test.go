@@ -52,17 +52,13 @@ func TestStaticEdgeCutoverUsesFugueDNSBackend(t *testing.T) {
 		t.Fatalf("API echo incorrectly completed cutover: %v", err)
 	}
 	normalized, err := normalizeStaticEdgeCutover(o)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	journal, err := readStaticEdgeCutoverJournal(staticEdgeCutoverID(normalized))
 	if err != nil || journal.Phase != "dns_propagating" {
 		t.Fatalf("missing resumable propagation state: %v %+v", err, journal)
 	}
 	waitErr = nil
-	if err := cli.runStaticEdgeCutoverWithDNSChecks(context.Background(), o, goodCutoverCheck, goodCutoverCheck, goodCutoverCheck, wait); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cli.runStaticEdgeCutoverWithDNSChecks(context.Background(), o, goodCutoverCheck, goodCutoverCheck, goodCutoverCheck, wait))
 	journal, err = readStaticEdgeCutoverJournal(staticEdgeCutoverID(normalized))
 	if err != nil || journal.Phase != "completed_old_retained" {
 		t.Fatalf("did not resume after convergence: %v %+v", err, journal)
@@ -95,9 +91,7 @@ func TestStaticEdgeCutoverUsesFugueDNSBackend(t *testing.T) {
 		t.Fatal("rollback intent not restored")
 	}
 	rollbackWaitErr = nil
-	if err := cli.staticEdgeExistingCutoverWithChecks(context.Background(), rollback, "rollback", recoveryProbe, rollbackWait); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cli.staticEdgeExistingCutoverWithChecks(context.Background(), rollback, "rollback", recoveryProbe, rollbackWait))
 	journal, err = readStaticEdgeCutoverJournal(journal.Operation)
 	if err != nil || journal.Phase != "rolled_back" {
 		t.Fatalf("rollback did not complete: %v %+v", err, journal)
@@ -129,9 +123,7 @@ func TestHostedDNSStaticEdgeBackendReadPatch(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	backend := &fugueHostedDNSClient{client: client}
 	zoneID, err := backend.ensureZoneID(nil, "example.test")
 	if err != nil || zoneID != zone.ID {
@@ -141,9 +133,7 @@ func TestHostedDNSStaticEdgeBackendReadPatch(t *testing.T) {
 	if err != nil || before.str("content") != "192.0.2.10" {
 		t.Fatalf("read record: %v %#v", err, before)
 	}
-	if err := backend.staticEdgePatch(nil, zoneID, before, "192.0.2.20"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, backend.staticEdgePatch(nil, zoneID, before, "192.0.2.20"))
 }
 
 func TestHostedDNSStaticEdgeBackendRejectsUnreadyZone(t *testing.T) {
@@ -152,9 +142,7 @@ func TestHostedDNSStaticEdgeBackendRejectsUnreadyZone(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	backend := &fugueHostedDNSClient{client: client}
 	if _, err := backend.ensureZoneID(nil, "example.test"); err != nil {
 		t.Fatalf("zone lookup should remain readable: %v", err)
@@ -179,14 +167,10 @@ func TestHostedDNSStaticEdgeBackendIgnoresNonRoutingRecords(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	backend := &fugueHostedDNSClient{client: client}
 	zoneID, err := backend.ensureZoneID(nil, zone.ZoneName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := backend.staticEdgeA(nil, zoneID, zone.ZoneName)
 	if err != nil || got.str("content") != "192.0.2.10" {
 		t.Fatalf("expected A record alongside TXT, got=%v err=%v", got, err)
@@ -205,13 +189,9 @@ func TestStaticEdgeCutoverCloudflareProviderKeepsLegacyOperationIdentity(t *test
 	explicit := base
 	explicit.DNSProvider = staticEdgeDNSProviderCloudflare
 	normalBase, err := normalizeStaticEdgeCutover(base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	normalExplicit, err := normalizeStaticEdgeCutover(explicit)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if normalExplicit.DNSProvider != "" || staticEdgeCutoverID(normalBase) != staticEdgeCutoverID(normalExplicit) {
 		t.Fatalf("explicit Cloudflare changed legacy operation identity: base=%q explicit=%q", staticEdgeCutoverID(normalBase), staticEdgeCutoverID(normalExplicit))
 	}

@@ -27,9 +27,7 @@ func TestAppVersionPublicationRejectsChangedPredecessorAndExpiredProof(t *testin
 	check := func(v platformconfig.AppVersionPublication) error {
 		return validateAppVersionPublicationBaseline(&state, parent, guard, policy, v, now)
 	}
-	if err := check(binding); err != nil {
-		t.Fatalf("exact baseline: %v", err)
-	}
+	mustNoErr(t, check(binding))
 	for name, mutate := range map[string]func(*platformconfig.AppVersionPublication){
 		"different LKG":         func(v *platformconfig.AppVersionPublication) { v.LKGID = "replacement" },
 		"different fence":       func(v *platformconfig.AppVersionPublication) { v.Predecessor.FencingToken-- },
@@ -58,9 +56,7 @@ func TestAppTrafficPublicationInputDigestIncludesRuntimeAndTarget(t *testing.T) 
 	b := model.AppRelease{ID: "candidate", ServiceName: "candidate-service"}
 	digest := func(rt model.Runtime, releases ...model.AppRelease) string {
 		d, err := AppTrafficPublicationInputDigest(app, rt, policy, releases)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return d
 	}
 	want := digest(rt, a, b)

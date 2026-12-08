@@ -94,9 +94,7 @@ func TestManagedAppLiveGuardPreservesConfigFileUpdate(t *testing.T) {
 		context.Background(), client, managed.Metadata.Namespace, managed, desired,
 		model.OperationTypeDeploy, managed.Spec.Scheduling,
 	)
-	if err != nil {
-		t.Fatalf("valid online file update must pass the live release guard: %v", err)
-	}
+	mustNoErr(t, err)
 	if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineConfigUpdate {
 		t.Fatalf("unexpected rollout intent %q", prepared.Spec.RolloutIntent)
 	}

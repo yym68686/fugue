@@ -11,9 +11,6 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	now := time.Date(2026, 5, 18, 10, 0, 0, 0, time.UTC)
 	if err := s.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{
@@ -84,14 +81,10 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 	}, time.Time{}); err != nil {
 		t.Fatalf("record samples: %v", err)
 	}
-	if err := s.RecordEdgePerformanceSamples(nil, now.Add(-2*time.Hour)); err != nil {
-		t.Fatalf("prune samples: %v", err)
-	}
+	mustNoErr(t, s.RecordEdgePerformanceSamples(nil, now.Add(-2*time.Hour)))
 
 	samples, err := s.ListEdgePerformanceSamples("demo.fugue.pro", time.Time{})
-	if err != nil {
-		t.Fatalf("list samples: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(samples) != 1 {
 		t.Fatalf("expected one recent demo sample, got %+v", samples)
 	}
@@ -119,9 +112,7 @@ func TestRecordEdgePerformanceSamplesPrunesAndListsByHostname(t *testing.T) {
 		t.Fatalf("unexpected normalized sample: %+v", samples[0])
 	}
 	edgeSamples, err := s.ListEdgePerformanceSamplesForEdge("edge-hk-1", time.Time{})
-	if err != nil {
-		t.Fatalf("list samples for edge: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(edgeSamples) != 1 || edgeSamples[0].ID != "recent-hk" {
 		t.Fatalf("expected edge-scoped sample list, got %+v", edgeSamples)
 	}
@@ -131,16 +122,11 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	now := time.Date(2026, 6, 23, 12, 0, 0, 0, time.UTC)
 	writeRollups := func(rollups []model.EdgeQualityRollup, retention map[string]time.Time) error {
 		t.Helper()
 		session, err := s.BeginEdgeQualityRollupBuild(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer session.Rollback()
 		if owned, err := session.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
 			t.Fatalf("acquire rollup writer: owned=%t err=%v", owned, err)
@@ -182,14 +168,10 @@ func TestUpsertEdgeQualityRollupsPrunesAndListsByHostname(t *testing.T) {
 	}, nil); err != nil {
 		t.Fatalf("upsert rollups: %v", err)
 	}
-	if err := writeRollups(nil, map[string]time.Time{"5m": now.Add(-2 * time.Minute)}); err != nil {
-		t.Fatalf("prune rollups: %v", err)
-	}
+	mustNoErr(t, writeRollups(nil, map[string]time.Time{"5m": now.Add(-2 * time.Minute)}))
 
 	rollups, err := s.ListEdgeQualityRollups("demo.fugue.pro", "5m", now.Add(-time.Minute))
-	if err != nil {
-		t.Fatalf("list rollups: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(rollups) != 1 {
 		t.Fatalf("expected one retained rollup, got %+v", rollups)
 	}

@@ -22,9 +22,7 @@ func TestCompilerInputCodecEncoderBoundsAndFallback(t *testing.T) {
 	e := inputChunkEncoder{}
 	for _, raw := range [][]byte{[]byte("x"), bytes.Repeat([]byte("evidence"), 30000), random} {
 		got, err := e.encode(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		decoded, err := decodeInputChunk(inputFormatCodecV2, got, len(raw))
 		if err != nil || !bytes.Equal(raw, decoded) {
 			t.Fatal("codec roundtrip", err)
@@ -44,16 +42,12 @@ func TestCompilerInputCodecEncoderBoundsAndFallback(t *testing.T) {
 }
 func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 	s := boundedContentTestStore(t)
-	if err := schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL))
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
 	})
 	snapshot, digest := compilerDNSFixture(t)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	t.Cleanup(func() {
 		s.db.Exec(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1`, digest)
 		s.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest)
@@ -74,9 +68,7 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 			s.compilerDNSInputs = compilerdnsindex.Cache{}
 		}
 		got, err := s.GetPlatformCompilerInputDNSSelections(digest, func(f CompilerDNSSelectionSummary) bool { return f.Hostname == "service-2.example.test" })
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, _ := json.Marshal(got.DNSSelections)
 		b, _ := json.Marshal(snapshot.DNSSelections[2:3])
 		if !bytes.Equal(a, b) || len(got.Omitted) != 4 {
@@ -92,9 +84,7 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 		settings.Codec.Policy.Enabled = false
 	})
 	got, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	actual, _ := platformconfig.RuntimeSnapshotDigest(got)
 	if actual != digest {
 		t.Fatal("disabled writer changed reader")
@@ -114,9 +104,7 @@ func TestCompilerInputCodecProductionWriterPostgres(t *testing.T) {
 }
 func TestCompilerInputCodecWriterRollsBackChangedStoredBytes(t *testing.T) {
 	s := boundedContentTestStore(t)
-	if err := schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputCodec(t.Context(), s.databaseURL))
 	updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
 		settings.Codec.Policy = compilerInputCodecPolicy{Version: 1, Enabled: true}
 	})
@@ -166,9 +154,7 @@ func TestCompilerInputCodecPhysicalWitness(t *testing.T) {
 	e := inputChunkEncoder{}
 	raw := []byte(strings.Repeat("payload", 100))
 	out, err := e.encode(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a := sha256.Sum256(raw)
 	b := sha256.Sum256(out)
 	if hex.EncodeToString(a[:]) == hex.EncodeToString(b[:]) {

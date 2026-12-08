@@ -62,21 +62,11 @@ func TestPostgresMigrationPreflightAndRollbackRequireLiveService(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := state.CreateTenant("Migration Tenant")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, state, "Migration Tenant")
 			source, _, err := state.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			target, _, err := state.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app := model.App{TenantID: tenant.ID, Spec: model.AppSpec{RuntimeID: source.ID}}
 			namespace := runtimepkg.NamespaceForTenant(tenant.ID)
 			postgres := model.AppPostgresSpec{ServiceName: "sample-postgres", RuntimeID: source.ID, Instances: 1}

@@ -50,66 +50,46 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 		},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2),
 	})
-	if err != nil {
-		t.Fatalf("create R2 backend: %v", err)
-	}
+	mustNoErr(t, err)
 	ctx := context.Background()
 	sourcePath := filepathForR2IntegrationSource(t, objectstorage.MultipartPartSize+1024)
 	digest, err := sha256FileForR2Integration(sourcePath)
-	if err != nil {
-		t.Fatalf("hash source: %v", err)
-	}
+	mustNoErr(t, err)
 	objectKey := model.DataObjectKey(digest)
 	defer func() {
 		_ = backend.DeleteObjects(ctx, []string{backend.ObjectKey(objectKey)})
 	}()
 	uploadID, err := backend.CreateMultipartUpload(ctx, objectKey)
-	if err != nil {
-		t.Fatalf("create multipart upload: %v", err)
-	}
+	mustNoErr(t, err)
 	defer func() {
 		_ = backend.AbortMultipartUpload(ctx, objectKey, uploadID)
 	}()
 	parts, err := (&Server{}).presignDataUploadParts(ctx, backend, objectKey, uploadID, objectstorage.MultipartPartSize+1024, objectstorage.MultipartPartSize)
-	if err != nil {
-		t.Fatalf("presign parts: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(parts) != 2 {
 		t.Fatalf("expected two multipart parts, got %+v", parts)
 	}
 	firstETag, err := uploadR2IntegrationPart(parts[0].UploadURL, sourcePath, parts[0].Offset, parts[0].Size)
-	if err != nil {
-		t.Fatalf("upload first part: %v", err)
-	}
+	mustNoErr(t, err)
 	listed, err := backend.ListMultipartParts(ctx, objectKey, uploadID)
-	if err != nil {
-		t.Fatalf("list uploaded parts: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 1 || listed[0].PartNumber != 1 || listed[0].ETag == "" {
 		t.Fatalf("expected only first uploaded part, got %+v", listed)
 	}
 	parts[0].ETag = firstETag
 	parts[0].Completed = true
 	secondETag, err := uploadR2IntegrationPart(parts[1].UploadURL, sourcePath, parts[1].Offset, parts[1].Size)
-	if err != nil {
-		t.Fatalf("upload second part: %v", err)
-	}
+	mustNoErr(t, err)
 	parts[1].ETag = secondETag
 	parts[1].Completed = true
-	if err := backend.CompleteMultipartUpload(ctx, objectKey, uploadID, parts); err != nil {
-		t.Fatalf("complete multipart upload: %v", err)
-	}
+	mustNoErr(t, backend.CompleteMultipartUpload(ctx, objectKey, uploadID, parts))
 	exists, err := backend.HeadObject(ctx, objectKey)
-	if err != nil {
-		t.Fatalf("head completed object: %v", err)
-	}
+	mustNoErr(t, err)
 	if !exists {
 		t.Fatal("completed object does not exist")
 	}
 	body, _, err := backend.GetObject(ctx, objectKey)
-	if err != nil {
-		t.Fatalf("get completed object: %v", err)
-	}
+	mustNoErr(t, err)
 	defer body.Close()
 	hash := sha256.New()
 	if _, err := io.Copy(hash, body); err != nil {
@@ -123,9 +103,7 @@ func TestCloudflareR2MultipartResumeIntegration(t *testing.T) {
 func filepathForR2IntegrationSource(t *testing.T, size int64) string {
 	t.Helper()
 	file, err := os.CreateTemp(t.TempDir(), "fugue-r2-source-*")
-	if err != nil {
-		t.Fatalf("create source: %v", err)
-	}
+	mustNoErr(t, err)
 	defer file.Close()
 	chunk := []byte("fugue-r2-integration-data\n")
 	var written int64

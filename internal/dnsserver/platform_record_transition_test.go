@@ -63,9 +63,7 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			var oldPayload, newPayload dnsServingPayload
 			for _, dst := range []*dnsServingPayload{&oldPayload, &newPayload} {
-				if err := json.Unmarshal(mustDNSJSON(t, payload), dst); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(mustDNSJSON(t, payload), dst))
 			}
 			oldPayload.Plan = &single
 			switch scenario {
@@ -110,15 +108,11 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 				t.Fatal("path changes also authorized old-proof rebinding")
 			}
 			base, err := buildDNSServingState(old.record, oldPayload, "route", view.NodeID, view.EdgeGroupID, nil, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			s := NewService(config.DNSConfig{Zone: view.Zone, DNSNodeID: view.NodeID, EdgeGroupID: view.EdgeGroupID}, nil)
 			s.platformServingBound.Store(true)
 			udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			tcp, err := net.Listen("tcp", "127.0.0.1:0")
 			if err != nil {
 				udp.Close()
@@ -152,9 +146,7 @@ func TestHostedDNSPathTransitionRequiresEverySuccessorPath(t *testing.T) {
 					}})
 				}
 				next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt, Candidate: bridge.candidate}, newPayload, "route", view.NodeID, view.EdgeGroupID, facts, now)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				active := *base
 				active.transition = &dnsRecordTransition{state: next, hosts: hosts}
 				s.platformServing.Store(&active)
@@ -242,9 +234,7 @@ func TestDNSRecordTransitionPreservesAuthorizationAndCompleteQuorum(t *testing.T
 				return
 			}
 			old, err := buildDNSServingState(old.record, before, "route", view.NodeID, view.EdgeGroupID, nil, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			nextFacts := append([]dnsReadinessFact(nil), facts...)
 			for i := range nextFacts {
 				nextFacts[i].ProbeID = remap[nextFacts[i].ProbeID]
@@ -252,9 +242,7 @@ func TestDNSRecordTransitionPreservesAuthorizationAndCompleteQuorum(t *testing.T
 			}
 			makeNext := func(f []dnsReadinessFact) *dnsServingState {
 				next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: old.record.AppliedAt}, after, "route", view.NodeID, view.EdgeGroupID, f, now)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return next
 			}
 			q := new(dns.Msg)
@@ -280,9 +268,7 @@ func TestDNSRecordTransitionPreservesAuthorizationAndCompleteQuorum(t *testing.T
 				}
 			}
 			mixed, err := buildDNSServingState(old.record, before, "route", view.NodeID, view.EdgeGroupID, facts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			mixed.transition = old.transition
 			if got := mixed.answer(q, "", now); got.Rcode != dns.RcodeServerFailure {
 				t.Fatal("mixed publications fabricated quorum", got)
@@ -311,9 +297,7 @@ func TestDNSRecordTransitionIsolatesChangedAliasSharingRouteProofs(t *testing.T)
 	}}
 	raw := mustDNSJSON(t, previous)
 	var next dnsServingPayload
-	if err := json.Unmarshal(raw, &next); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &next))
 	next.Policy.DNSAnswerRules[1].PhysicalOrder.OrderedEdgeIDs = []string{"edge-b", "edge-a"}
 	next.Queries[0].Records[len(view.Records)-1].AnswerPolicy.PhysicalOrder.OrderedEdgeIDs = []string{"edge-b", "edge-a"}
 	next.Queries[0].Records[len(view.Records)-1].AnswerPolicy.TTLSeconds++
@@ -330,13 +314,9 @@ func TestDNSRecordTransitionIsolatesChangedAliasSharingRouteProofs(t *testing.T)
 		t.Fatal("changed alias incorrectly disabled its unchanged shared-route sibling", hosts)
 	}
 	old, err := buildDNSServingState(record, previous, "route", view.NodeID, view.EdgeGroupID, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	transition, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: record.AppliedAt}, next, "route", view.NodeID, view.EdgeGroupID, facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	old.transition = &dnsRecordTransition{state: transition, hosts: hosts}
 	for _, candidate := range []string{hostname, alias.Name} {
 		question := new(dns.Msg)
@@ -504,17 +484,11 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	cfg := config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "cache"), BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}
 	s := NewService(cfg, nil)
 	s.PlatformTokenFile = cfg.CachePath + ".token"
-	if err := os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600))
 	oldPayload, oldRoute, err := s.verifyDNSServingRelease(previousParent, previous)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	nextPayload, nextRoute, err := s.verifyDNSServingRelease(parent, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	proof := func(p dnsServingPayload, parent model.PlatformArtifact, c dnsPlatformCandidate, route string, host, address string) (routeprobe.Proof, error) {
 		for _, requirement := range p.Plan.Probes {
 			if requirement.Hostname == host && requirement.Address == address {
@@ -551,13 +525,9 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 		return proof(oldPayload, previousParent, previous, oldRoute, host, address)
 	}
 	checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: cfg.DNSNodeID, GroupID: cfg.EdgeGroupID, Parent: previousParent, Candidate: previous, AppliedAt: stamp.Add(-time.Minute), Positive: true}
-	if err := s.signDNSCheckpoint(&checkpoint); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.signDNSCheckpoint(&checkpoint))
 	saved := mustDNSJSON(t, checkpoint)
-	if err := os.WriteFile(cfg.CachePath+".platform-serving.json", saved, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(cfg.CachePath+".platform-serving.json", saved, 0600))
 	facts := collectDNSReadinessFacts(context.Background(), oldPayload.Plan, oldPayload.Policy.DNSReadiness, probe)
 	old, err := buildDNSServingState(checkpoint, oldPayload, oldRoute, cfg.DNSNodeID, cfg.EdgeGroupID, facts, stamp)
 	if err != nil || !dnsServingReady(old, stamp) {
@@ -566,13 +536,9 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	s.platformServing.Store(old)
 	s.platformServingBound.Store(true)
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.Config.UDPAddr, s.Config.TCPAddr = udp.LocalAddr().String(), tcp.Addr().String()
 	u, v := &dns.Server{PacketConn: udp, Handler: s}, &dns.Server{Listener: tcp, Handler: s}
 	go u.ActivateAndServe()
@@ -764,9 +730,7 @@ func testDNSDeploymentTransition(t *testing.T, phase string) {
 	}
 	offline.Store(false)
 	complete.Store(true)
-	if err := s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.syncPlatformDNSServingOnce(context.Background(), probe, s.probeDNSServingListener))
 	if reports.Load() != 1 || !dnsServingReady(s.platformServing.Load(), time.Now()) || !reflect.DeepEqual(s.platformServing.Load().record.Candidate.Assignment, candidate.Assignment) {
 		t.Fatal("complete candidate failed normal positive activation")
 	}

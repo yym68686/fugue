@@ -35,40 +35,26 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 	if err := state.Init(); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
-	if err := schemamigrate.MigrateEdgeInstanceFencing(t.Context(), address); err != nil {
-		t.Fatal(err)
-	}
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(t.Context(), address))
+	mustNoErr(t, state.Init())
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	apps := []model.App{}
 	for i := 0; i < 2; i++ {
-		tenant, err := state.CreateTenant(model.NewID("monitor"))
-		if err != nil {
-			t.Fatal(err)
-		}
+		tenant := mustCreateTenant(t, state, model.NewID("monitor"))
 		defer func(id string) {
 			if _, err := db.Exec(`DELETE FROM fugue_tenants WHERE id=$1`, id); err != nil {
 				t.Error(err)
 			}
 		}(tenant.ID)
 		raiseManagedTestCap(t, state, tenant.ID)
-		project, err := state.CreateProject(tenant.ID, "apps", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		project := mustCreateProject(t, state, tenant.ID, "apps", "")
 		app, err := state.CreateApp(tenant.ID, project.ID, "demo", "unneeded description", model.AppSpec{Image: "registry.example/demo:v1", Ports: []int{8080}, Replicas: 2, RuntimeID: model.DefaultManagedRuntimeID, Env: map[string]string{"UNNEEDED": strings.Repeat("private-input-", 20000)}, Files: []model.AppFile{{Path: "/config", Content: strings.Repeat("synthetic-config-", 20000), Secret: true}}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		apps = append(apps, app)
 	}
-	for i, entry := range []struct {
+	for _, entry := range []struct {
 		app               int
 		mode, status, dns string
 	}{
@@ -79,34 +65,24 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 	} {
 		app := apps[entry.app]
 		_, err := state.PutAppDomain(model.AppDomain{AppID: app.ID, TenantID: app.TenantID, Hostname: strings.ToLower(model.NewID("monitor")) + ".example.test", DNSMode: entry.mode, Status: entry.status, DNSStatus: entry.dns})
-		if err != nil {
-			t.Fatal(i, err)
-		}
+		mustNoErr(t, err)
 	}
 	facts := func() []runtimeobservation.DatabaseQueryFact {
 		value, err := runtimeobservation.DatabaseObservations.Snapshot(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var snapshot struct {
 			Queries []runtimeobservation.DatabaseQueryFact `json:"queries"`
 		}
-		if err := json.Unmarshal(raw, &snapshot); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &snapshot))
 		return snapshot.Queries
 	}
 	// Derive the allowed query fingerprint from the real projection, avoiding a
 	// test that only mirrors SQL construction or checks the method's name.
 	began := time.Now()
 	identities, _, err := state.ListAppWorkloadIdentitiesWithTiming("", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	fingerprint := ""
 	for _, f := range facts() {
 		if !f.Started.Before(began) && strings.HasSuffix(f.Caller, ".pgReadAppRows") {
@@ -160,9 +136,7 @@ func TestMonitoringReadsOnlyAppIdentityPostgres(t *testing.T) {
 	}
 	server.clusterNodeInventoryCache.Set(snapshots)
 	began = time.Now()
-	if err := server.recordCurrentResourceUsageSamples(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.recordCurrentResourceUsageSamples(context.Background()))
 	assertIdentityRead(began)
 	for _, app := range apps {
 		samples, err := state.ListResourceUsageSamples(app.TenantID, rightSizingSampleTargetKindAppV1, app.ID, began.Add(-time.Second))

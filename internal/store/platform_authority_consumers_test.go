@@ -10,9 +10,7 @@ import (
 
 func TestPostgresAuthorityConsumerObservationIsBounded(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	for _, tc := range []struct {
@@ -26,7 +24,5 @@ func TestPostgresAuthorityConsumerObservationIsBounded(t *testing.T) {
 			t.Fatal(got, err)
 		}
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

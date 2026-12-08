@@ -13,17 +13,13 @@ import (
 func TestAdmissionWriterContentionPreservesBudgetAndDoesNotAbortTransaction(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
 	holder, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer holder.Rollback()
 	if _, err := holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(t.Context(), `SET LOCAL lock_timeout='50ms'`); err != nil {
 		t.Fatal(err)
@@ -53,17 +49,13 @@ func TestAdmissionBarrierSeparatesActualAndSyntheticLockTimeouts(t *testing.T) {
 	} {
 		t.Run(pair.want, func(t *testing.T) {
 			holder, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer holder.Rollback()
 			if _, err := holder.ExecContext(t.Context(), pair.lock); err != nil {
 				t.Fatal(err)
 			}
 			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			if _, err := tx.ExecContext(t.Context(), `SET LOCAL lock_timeout='50ms'`); err != nil {
 				t.Fatal(err)
@@ -97,13 +89,9 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 			})
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("append-reader-%t-%d", chunks, time.Now().UnixNano()), PolicyGeneration: "policy"}
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-			if err := s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest))
 			guard, err := s.db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer guard.Rollback()
 			table := "fugue_platform_input_manifests"
 			if _, err = guard.Exec("LOCK TABLE " + table + " IN SHARE MODE"); err != nil {
@@ -121,9 +109,7 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 				err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks q JOIN pg_locks b USING(pid)
  WHERE q.locktype='advisory' AND q.classid=73483 AND q.objid=2156932323 AND q.granted
  AND b.locktype='advisory' AND b.classid=73483 AND b.objid=2156932322 AND b.mode='ShareLock' AND b.granted)`).Scan(&held)
-				if err != nil {
-					t.Fatal("append did not enter its protected write", err)
-				}
+				mustNoErr(t, err)
 				if held {
 					break
 				}
@@ -136,9 +122,7 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 				}
 			}
 			reader, err := s.db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer reader.Rollback()
 			if err = waitCompilerInputAdmissionWriter(ctx, reader); err != nil {
 				t.Fatal("append blocked committed input admission", err)
@@ -182,17 +166,13 @@ func TestAppendWriterAllowsCommittedReadersButSerializesWritersAndMaintenance(t 
 func TestAdmissionWriterAcquiresAfterReleaseAndHoldsUntilRollback(t *testing.T) {
 	db, _, _ := hotInventoryTestDatabase(t)
 	holder, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer holder.Rollback()
 	if _, err := holder.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	result := make(chan error, 1)
 	go func() { result <- waitCompilerInputAdmissionWriter(t.Context(), tx) }()
@@ -201,24 +181,16 @@ func TestAdmissionWriterAcquiresAfterReleaseAndHoldsUntilRollback(t *testing.T) 
 		t.Fatal("admission passed a live exclusive writer", err)
 	case <-time.After(50 * time.Millisecond):
 	}
-	if err := holder.Rollback(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-result; err != nil {
-		t.Fatal("admission did not resume after release", err)
-	}
+	mustNoErr(t, holder.Rollback())
+	mustNoErr(t, <-result)
 	other, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer other.Rollback()
 	var acquired bool
 	if err := other.QueryRowContext(t.Context(), `SELECT pg_try_advisory_xact_lock(315609238744290)`).Scan(&acquired); err != nil || acquired {
 		t.Fatal("admission did not hold its fence until rollback", acquired, err)
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Rollback())
 	if err := other.QueryRowContext(t.Context(), `SELECT pg_try_advisory_xact_lock(315609238744290)`).Scan(&acquired); err != nil || !acquired {
 		t.Fatal("admission leaked its fence", acquired, err)
 	}

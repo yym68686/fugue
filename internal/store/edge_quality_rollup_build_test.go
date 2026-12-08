@@ -18,9 +18,7 @@ func TestEdgeQualityPercentilesPostgresMatchGroupedReference(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	schemaDB, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatalf("open disposable Postgres schema: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = schemaDB.Close() })
 	stateStore := &Store{databaseURL: dsn, db: schemaDB, dbReady: true}
 	now := time.Date(2026, 9, 5, 12, 0, 0, 0, time.UTC)
@@ -43,9 +41,7 @@ INSERT INTO fugue_edge_performance_samples (
 		t.Fatalf("insert exact-dimension sample: %v", err)
 	}
 	session, err := stateStore.BeginEdgeQualityRollupBuild(ctx)
-	if err != nil {
-		t.Fatalf("begin Postgres build: %v", err)
-	}
+	mustNoErr(t, err)
 	defer session.Rollback()
 	if err := session.Commit(nil, nil, map[string]time.Time{"5m": now}); err == nil {
 		t.Fatal("unfenced session committed a watermark")
@@ -65,9 +61,7 @@ INSERT INTO fugue_edge_performance_samples (
 	}
 	session.SetPercentileWindows([]contract.EdgeQualityPercentileWindow{{ID: 0, Window: "5m", StartedAt: now.Add(-5 * time.Minute), EndedAt: now}})
 	got, err := session.Percentiles()
-	if err != nil {
-		t.Fatalf("calculate Postgres percentiles: %v", err)
-	}
+	mustNoErr(t, err)
 	bucketKey := "0\x00" + strings.Join([]string{"service.example.test", "", "", "", "global", "global", "edge-group-a", ""}, "\x00")
 	want := contract.EdgeQualityPercentiles{P10: 100, P50: 200, P95: 300, P99: 300}
 	if got := got[bucketKey][contract.EdgeQualityPercentileTTFB]; got != want {
@@ -89,25 +83,19 @@ INSERT INTO fugue_edge_performance_samples (
 		Score:            1,
 		UpdatedAt:        now,
 	}
-	if err := session.Commit([]model.EdgeQualityRollup{oldRollup}, nil, map[string]time.Time{"5m": now}); err != nil {
-		t.Fatalf("seed Postgres rollup LKG: %v", err)
-	}
+	mustNoErr(t, session.Commit([]model.EdgeQualityRollup{oldRollup}, nil, map[string]time.Time{"5m": now}))
 	if _, err := schemaDB.ExecContext(ctx, `ALTER TABLE fugue_edge_quality_rollup_watermarks ADD CHECK (window_ended_at <= '2026-09-05T12:00:00Z')`); err != nil {
 		t.Fatalf("install test constraint for future watermarks: %v", err)
 	}
 
 	failed, err := stateStore.BeginEdgeQualityRollupBuild(ctx)
-	if err != nil {
-		t.Fatalf("begin failing Postgres build: %v", err)
-	}
+	mustNoErr(t, err)
 	defer failed.Rollback()
 	if owned, err := failed.AcquireWriter(EdgeQualityRollupAPIWriter); !owned || err != nil {
 		t.Fatalf("acquire failing API writer: owned=%t err=%v", owned, err)
 	}
 	fallbackWatermarks, err := failed.Watermarks()
-	if err != nil {
-		t.Fatalf("read Postgres fallback watermarks: %v", err)
-	}
+	mustNoErr(t, err)
 	if !fallbackWatermarks["5m"].Equal(now) {
 		t.Fatalf("Postgres watermark did not fall back to rollup LKG: %+v", fallbackWatermarks)
 	}
@@ -118,9 +106,7 @@ INSERT INTO fugue_edge_performance_samples (
 	}
 	failed.Rollback()
 	rollups, err := stateStore.ListEdgeQualityRollups("service.example.test", "5m", time.Time{})
-	if err != nil {
-		t.Fatalf("list Postgres rollup LKG: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(rollups) != 1 || rollups[0].Score != 1 {
 		t.Fatalf("failed Postgres build changed rollup LKG: %+v", rollups)
 	}

@@ -21,9 +21,7 @@ func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
 		t.Fatal("canceled capture did not stop", err)
 	}
 	projection, err := server.capturePlatformIntent(context.Background(), principal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if projection.BusinessSnapshotRevision == "" || projection.MigrationReady {
 		t.Fatal("capture lost provenance or claimed promotion readiness")
 	}
@@ -37,13 +35,9 @@ func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
 		Intent: platformconfig.PlatformIntent{Generation: "intent", Scope: "materialization-test", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}},
 		Policy: platformconfig.PolicySnapshot{Generation: "policy", Scope: "materialization-test"},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	before, err := state.ListPlatformArtifacts(model.PlatformArtifactFilter{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := server.materializePlatformCompilation(ctx, compiled, principal, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal("canceled materialization did not stop", err)
 	}
@@ -55,9 +49,7 @@ func TestPlatformCaptureAndMaterializeWithoutHTTPRequest(t *testing.T) {
 	partialInput := compiled.RouteArtifact
 	partialInput.CreatedByType, partialInput.CreatedByID = principal.ActorType, principal.ActorID
 	partial, _, err := state.EnsurePlatformArtifact(partialInput)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	first, err := server.materializePlatformCompilation(context.Background(), compiled, principal, nil)
 	if err != nil || first.RouteArtifact.ID != partial.ID {
 		t.Fatal("partial compiler output was not recovered", err)

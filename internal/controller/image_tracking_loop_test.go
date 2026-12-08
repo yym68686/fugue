@@ -25,9 +25,7 @@ func newImageTrackingLoopFixture(t *testing.T) (*store.Store, model.App) {
 	image := "registry.example.test/service:image-111111111111"
 	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "ghcr.io/example/service:main", ResolvedImageRef: image}
 	app, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "tracked-service", "", model.AppSpec{Image: image, Replicas: 1, RuntimeID: "runtime_managed_shared"}, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := st.ImageTracking().UpsertAppImageTracking(model.AppImageTracking{TenantID: tenant.ID, AppID: app.ID, ImageRef: source.ImageRef, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -180,20 +178,14 @@ func TestImageTrackingWorkerCoalescesTicksAndJoinsCanceledCheck(t *testing.T) {
 		t.Fatalf("calls=%d triggers=%d; canceled scan must not wake operation workers", calls.Load(), triggers.Load())
 	}
 	checks, err := st.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: app.TenantID, AppID: app.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(checks) != 1 || checks[0].Decision != model.AppImageTrackingDecisionAlreadyDeployed {
 		t.Fatalf("leadership cancellation recorded an image decision: %+v", checks)
 	}
 	tracking, err := st.ImageTracking().GetAppImageTracking(app.TenantID, false, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ops, err := st.ListOperationsByApp(app.TenantID, true, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	running, _, _, _, errorAt, _ := svc.imageTrackingMetrics.SyncSnapshot()
 	if tracking.LastError != "" || len(ops) != 0 || !errorAt.IsZero() || running {
 		t.Fatalf("cancellation left failure or work behind: tracking=%+v operations=%+v", tracking, ops)
@@ -230,9 +222,7 @@ func TestImageTrackingWorkerRetriesAfterRegistryTimeout(t *testing.T) {
 	}
 	stop()
 	checks, err := st.ImageTracking().ListAppImageTrackingChecks(model.AppImageTrackingCheckFilter{TenantID: app.TenantID, AppID: app.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	seen := map[string]bool{}
 	for _, check := range checks {
 		seen[check.Decision] = true

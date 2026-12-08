@@ -14,10 +14,7 @@ import (
 
 func resourceAdministratorTestKey(t *testing.T, stateStore *store.Store) string {
 	t.Helper()
-	_, key, err := stateStore.CreateAPIKey("", "platform resources", []string{"platform.admin"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, key := mustCreateAPIKey(t, stateStore, "", "platform resources", []string{"platform.admin"})
 	return key
 }
 
@@ -96,10 +93,7 @@ func TestServiceResourceAuthorityAtAPI(t *testing.T) {
 		{http.MethodPost, base + "/resources/apply-recommendation", nil, nil, nil},
 		{http.MethodPatch, base, map[string]any{"right_sizing": map[string]any{"mode": "disabled"}}, nil, nil},
 	} {
-		response := performJSONRequest(t, server, tc.method, tc.path, tenantKey, tc.body)
-		if response.Code != http.StatusForbidden {
-			t.Fatalf("%s %s: got %d: %s", tc.method, tc.path, response.Code, response.Body.String())
-		}
+		response := mustJSONRequest(t, server, tc.method, tc.path, tenantKey, tc.body, http.StatusForbidden)
 		if tc.fields != nil {
 			assertResourceConflictDetails(t, response, tc.fields, tc.omit)
 		}
@@ -108,10 +102,7 @@ func TestServiceResourceAuthorityAtAPI(t *testing.T) {
 	spec.Image = "example/app:next"
 	spec.Resources = nil
 	spec.RightSizing = nil
-	response := performJSONRequest(t, server, http.MethodPost, base+"/deploy", tenantKey, map[string]any{"spec": spec})
-	if response.Code != http.StatusAccepted {
-		t.Fatalf("ordinary deployment returned %d: %s", response.Code, response.Body.String())
-	}
+	response := mustJSONRequest(t, server, http.MethodPost, base+"/deploy", tenantKey, map[string]any{"spec": spec}, http.StatusAccepted)
 	var payload struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -121,10 +112,7 @@ func TestServiceResourceAuthorityAtAPI(t *testing.T) {
 	}
 
 	spec.Resources = &override
-	response = performJSONRequest(t, server, http.MethodPost, base+"/deploy", resourceAdministratorTestKey(t, stateStore), map[string]any{"spec": spec})
-	if response.Code != http.StatusAccepted {
-		t.Fatalf("platform key deployment returned %d: %s", response.Code, response.Body.String())
-	}
+	response = mustJSONRequest(t, server, http.MethodPost, base+"/deploy", resourceAdministratorTestKey(t, stateStore), map[string]any{"spec": spec}, http.StatusAccepted)
 	mustDecodeJSON(t, response, &payload)
 	if got := payload.Operation.DesiredSpec; got == nil || !resourceSpecsEqual(got.Resources, &override) {
 		t.Fatalf("platform key could not override the allocation: %+v", got)

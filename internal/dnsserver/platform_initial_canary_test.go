@@ -26,9 +26,7 @@ func initialCanaryDNSFixture(t *testing.T) (*dnsServingState, *dnsReleaseBridge,
 			UnavailableCandidate: "stable", StickyCookie: "Fugue-Release-Stickiness"}},
 	}}
 	var next dnsServingPayload
-	if err := json.Unmarshal(mustDNSJSON(t, previous), &next); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(mustDNSJSON(t, previous), &next))
 	policy := &next.Policy.TrafficConstraints[0]
 	policy.Mode, policy.CandidateReleaseID = model.AppTrafficModeCanary, "candidate-a"
 	policy.StableWeight, policy.CandidateWeight = 99, 1
@@ -54,9 +52,7 @@ func initialCanaryDNSFixture(t *testing.T) (*dnsServingState, *dnsReleaseBridge,
 	checkpoint := dnsServingCheckpoint{Positive: true, AppliedAt: now.Add(-time.Minute),
 		Candidate: dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "old", ReleasedAt: now.Add(-time.Minute)}}}
 	old, err := buildDNSServingState(checkpoint, previous, "old-route", view.NodeID, view.EdgeGroupID, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bridge := &dnsReleaseBridge{payload: next, candidate: dnsPlatformCandidate{
 		Artifact: model.PlatformArtifact{ID: "next-artifact"},
 		Release:  model.PlatformArtifactRelease{ID: "next", ReleasedAt: now}}}
@@ -81,9 +77,7 @@ func TestDNSInitialCanaryUsesCompleteSuccessorWithoutReplacingPositiveCheckpoint
 		view := bridge.payload.Queries[0]
 		next, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: checkpoint.AppliedAt, Candidate: bridge.candidate},
 			bridge.payload, "next-route", view.NodeID, view.EdgeGroupID, observations, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return next
 	}
 	old.transition = &dnsRecordTransition{state: makeNext(facts), hosts: hosts}

@@ -26,13 +26,9 @@ func TestWaitForTerminalSurvivesTransportLossAfterPublication(t *testing.T) {
 	status, err := (ReleaseStatus{Component: key.Component, Group: key.Group, State: StateStable,
 		CurrentRecordDigest: testDigest, TargetRecordDigest: testDigest, LastSuccessfulLKG: testDigest,
 		Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now), Reason: "healthy", ObservedAt: now.Format(time.RFC3339Nano)}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := declarativerelease.CanonicalJSON(status)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -52,9 +48,7 @@ func TestWaitForTerminalSurvivesTransportLossAfterPublication(t *testing.T) {
 				return reads == 1, nil, tc.err
 			})
 			store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "system", MonitorComponent: key.Component, DependencyService: "dependency"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			store.now = func() time.Time { return now }
 			ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
 			defer cancel()
@@ -105,9 +99,7 @@ func TestWaitForTerminalCommittedTargetRequiresFreshHealthyEvidence(t *testing.T
 				return true, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: statusName(key), Namespace: "fugue-system"}, Data: map[string]string{"status.json": string(raw)}}, err
 			})
 			store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "fugue-system", MonitorComponent: key.Component, DependencyService: "dependency"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			store.now = func() time.Time { return now }
 			limit := 3 * time.Second
 			if scenario != "recovers" {
@@ -140,9 +132,7 @@ func TestWaitForTerminalRecognizesLKGAfterRollbackReceiptIsReplaced(t *testing.T
 			now := time.Now().UTC()
 			key := Key{Component: "api", Group: "global"}
 			record, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			expected := DesiredRelease{APIVersion: APIVersion, Kind: DesiredReleaseKind, Component: key.Component, Group: key.Group, RecordDigest: record.RecordDigest, Generation: 4}
 			desired := expected
 			desired.Generation, desired.RecordDigest = 5, otherDigest
@@ -161,9 +151,7 @@ func TestWaitForTerminalRecognizesLKGAfterRollbackReceiptIsReplaced(t *testing.T
 				immutable = false
 			}
 			sealed, err := status.Seal()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			statusRaw, _ := declarativerelease.CanonicalJSON(sealed)
 			desiredRaw, _ := declarativerelease.CanonicalJSON(desired)
 			recordRaw, _ := declarativerelease.CanonicalJSON(record)
@@ -176,9 +164,7 @@ func TestWaitForTerminalRecognizesLKGAfterRollbackReceiptIsReplaced(t *testing.T
 			}
 			client := kubernetesfake.NewSimpleClientset(objects...)
 			store, err := NewKubeStore(client, []TargetConfig{{Key: key, Namespace: "system", MonitorComponent: key.Component, DependencyService: "dependency"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			store.now = func() time.Time { return now }
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 			defer cancel()

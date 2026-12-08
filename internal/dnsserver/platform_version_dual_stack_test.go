@@ -63,17 +63,13 @@ func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.
 	next.Plan, err = platformconfig.ComposeAppVersionReadiness(p.Plan, &policy, []platformconfig.AppVersionReadinessEdit{
 		{Hostname: host, Path: "/api", EdgeGroupID: group, BeforeDigest: priorDigest, AfterDigest: nextDigest},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	previous := dnsServingCheckpoint{Positive: true, AppliedAt: now.Add(-time.Minute), Candidate: dnsPlatformCandidate{
 		Release: model.PlatformArtifactRelease{ID: "previous", ReleasedAt: now.Add(-time.Minute)},
 	}}
 	successor := dnsPlatformCandidate{Release: model.PlatformArtifactRelease{ID: "successor", ReleasedAt: now}}
 	old, err := buildDNSServingState(previous, p, "route-before", node, group, nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	hosts := dnsTransitionRecords(old, &dnsReleaseBridge{payload: next, candidate: successor})
 	if !hosts[host] || !hosts[alias] {
 		t.Fatalf("signed version-only successor did not cover direct and alias records: %v", hosts)
@@ -95,9 +91,7 @@ func TestDNSApplicationVersionTransitionRequiresAliasAndBothFamilies(t *testing.
 				}})
 			}
 			state, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: now, Candidate: successor}, next, "route-after", node, group, facts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			retained := *old
 			retained.transition = &dnsRecordTransition{state: state, hosts: hosts}
 			for _, name := range []string{host, alias} {

@@ -20,9 +20,6 @@ func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {
 		t.Run(fmt.Sprint(minute), func(t *testing.T) {
 			now := time.Date(2026, 9, 5, 12, minute, 0, 0, time.UTC)
 			st := newStoreTestDatabase(t, "")
-			if err := st.Init(); err != nil {
-				t.Fatal(err)
-			}
 			samples := rolluptest.Samples(4096, now, 1)
 			// Distinct group performance makes rank, cooldown and degradation visible.
 			for i := range samples {
@@ -32,13 +29,9 @@ func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {
 					samples[i].ErrorCount = 0
 				}
 			}
-			if err := st.RecordEdgePerformanceSamples(samples, time.Time{}); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, st.RecordEdgePerformanceSamples(samples, time.Time{}))
 			ordered, err := st.ListEdgePerformanceSamples("", now.Add(-edgeDNSLatencyWindow))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			_, decisions := legacyMaterializedDNSProfiles(ordered, nil, now.Add(-time.Minute))
 			if len(decisions) == 0 {
 				t.Fatal("fixture must exercise enabled routing profiles")
@@ -50,9 +43,7 @@ func TestStreamedDNSProfilesMatchMaterializedEveryField(t *testing.T) {
 			server := &Server{store: st}
 			for _, severe := range []bool{false, true} {
 				builder, degradation, err := server.loadEdgeDNSLatencyProfileBuilder(context.Background(), now, severe)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				got, gotUpdates := builder.finish(decisions, now)
 				want, wantUpdates := legacyMaterializedDNSProfiles(ordered, decisions, now)
 				if severe {
@@ -80,13 +71,9 @@ func TestStreamedDNSProfilesPostgresParity(t *testing.T) {
 	samples := rolluptest.Samples(8192, now, 1)
 	st := rolluptest.PostgresStore(t, samples)
 	ordered, err := st.ListEdgePerformanceSamples("", now.Add(-24*time.Hour))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	builder, degraded, err := (&Server{store: st}).loadEdgeDNSLatencyProfileBuilder(context.Background(), now, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want, updates := legacyMaterializedDNSProfiles(ordered, nil, now)
 	edgeDNSApplySevereDegradeToCatalog(&want, ordered, now)
 	got, gotUpdates := builder.finish(nil, now)

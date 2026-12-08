@@ -16,14 +16,10 @@ func cachedCellPublicationFixture(t testing.TB, padding int) CellRoutePublicatio
 	req.Intent.DNSConsumers, req.RuntimeSnapshot.DNSConsumers = nil, nil
 	req.Policy.TLSReadiness = &ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 5, FactFreshnessSeconds: 120, MaxProbes: 4096, MaxConcurrency: 8}
 	topology, err := TrafficConsumerTopologyFromIntent(req.Intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	req.Policy.ConsumerTopologyDigest, _ = Digest(topology)
 	out, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent := BuildReleaseSetArtifact(out.ReleaseSet, []string{"route", "tls"}, req.CreatedAt)
 	p := CellRoutePublicationInput{Parent: parent, Route: out.RouteArtifact, TLS: out.TLSArtifact}
 	for i, a := range []*model.PlatformArtifact{&p.Parent, &p.Route, &p.TLS} {
@@ -36,24 +32,16 @@ func cachedCellPublicationFixture(t testing.TB, padding int) CellRoutePublicatio
 	}
 	p.Reference = CellRoutePublicationReference{AuthorityCellID: req.Intent.AuthorityCellID, ReleaseSetID: p.Parent.ID, ReleaseSetDigest: p.Parent.ContentHash, ReleaseID: "release", ReleaseChannel: "full", FencingToken: 1, RouteArtifactID: p.Route.ID, RouteArtifactDigest: p.Route.ContentHash, TLSArtifactID: p.TLS.ID, TLSArtifactDigest: p.TLS.ContentHash}
 	raw, err := json.Marshal(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &p); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidateCellRoutePublication(p); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, json.Unmarshal(raw, &p))
+	mustNoErr(t, ValidateCellRoutePublication(p))
 	return p
 }
 
 func TestCellPublicationCacheRechecksCompleteInput(t *testing.T) {
 	p := cachedCellPublicationFixture(t, 32<<10)
 	raw, _ := json.Marshal(p)
-	if err := validateDNSCellRoutePublication(p, len(raw)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateDNSCellRoutePublication(p, len(raw)))
 	key, ok := dnsCellPublicationValidationKey(p)
 	if !ok || !dnsCellPublicationValidations.contains(key) {
 		t.Fatal("valid large publication not remembered")
@@ -62,9 +50,7 @@ func TestCellPublicationCacheRechecksCompleteInput(t *testing.T) {
 		for _, change := range []string{"content", "digest", "id", "kind", "scope", "scope object", "status", "schema", "sequence", "generation", "lineage", "release metadata"} {
 			t.Run(member+"/"+change, func(t *testing.T) {
 				var v CellRoutePublicationInput
-				if err := json.Unmarshal(raw, &v); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &v))
 				a := map[string]*model.PlatformArtifact{"parent": &v.Parent, "route": &v.Route, "tls": &v.TLS}[member]
 				switch change {
 				case "content":
@@ -119,9 +105,7 @@ func TestCellPublicationCacheRechecksCompleteInput(t *testing.T) {
 		},
 	} {
 		var v CellRoutePublicationInput
-		if err := json.Unmarshal(raw, &v); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &v))
 		change(&v)
 		got, want := validateDNSCellRoutePublication(v, len(raw)), ValidateCellRoutePublication(v)
 		if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -151,9 +135,7 @@ func TestCellPublicationCacheSmallAndThresholdBoundary(t *testing.T) {
 		if !ok || dnsCellPublicationValidations.contains(key) {
 			t.Fatal("test identity already remembered")
 		}
-		if err := validateDNSCellRoutePublication(p, size); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, validateDNSCellRoutePublication(p, size))
 		if dnsCellPublicationValidations.contains(key) != (size >= 64<<10) {
 			t.Fatal("small envelope entered cache")
 		}
@@ -163,9 +145,7 @@ func TestCellPublicationCacheSmallAndThresholdBoundary(t *testing.T) {
 	p.Route.Content["padding"] = strings.Repeat("y", 32<<10)
 	p.Route.ContentHash, _ = Digest(p.Route.Content)
 	p.Reference.RouteArtifactDigest = p.Route.ContentHash
-	if err := validateDNSCellRoutePublication(p, 128<<10); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateDNSCellRoutePublication(p, 128<<10))
 }
 
 func BenchmarkCellPublicationValidationReuse(b *testing.B) {

@@ -21,9 +21,7 @@ func TestDetectAutoImportInputsPrefersReadyBuildOutputOverRootFrontendSource(t *
 	writeTestFile(t, filepath.Join(repoDir, "dist", "index.html"), `<!doctype html><script type="module" src="/assets/app.js"></script>`)
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
-	if err != nil {
-		t.Fatalf("detect auto inputs: %v", err)
-	}
+	mustNoErr(t, err)
 	if buildStrategy != "static-site" {
 		t.Fatalf("expected static-site strategy, got %q", buildStrategy)
 	}
@@ -48,9 +46,7 @@ func TestPlanStaticSiteImportBuildsFrontendSource(t *testing.T) {
 	writeTestFile(t, filepath.Join(repoDir, "vite.config.ts"), `export default {}`)
 
 	plan, err := planStaticSiteImport(repoDir, ".")
-	if err != nil {
-		t.Fatalf("plan static-site import: %v", err)
-	}
+	mustNoErr(t, err)
 	if plan.SourceDir != "" {
 		t.Fatalf("expected root source dir to normalize to empty string, got %q", plan.SourceDir)
 	}
@@ -83,9 +79,7 @@ func TestPlanStaticSiteImportLeavesReadyOutputUnbuilt(t *testing.T) {
 	writeTestFile(t, filepath.Join(repoDir, "dist", "index.html"), `<!doctype html>`)
 
 	plan, err := planStaticSiteImport(repoDir, "dist")
-	if err != nil {
-		t.Fatalf("plan static-site import: %v", err)
-	}
+	mustNoErr(t, err)
 	if plan.SourceDir != "dist" {
 		t.Fatalf("expected dist source dir, got %q", plan.SourceDir)
 	}
@@ -110,10 +104,6 @@ func TestShouldBuildStaticSiteSourceSkipsPlainRootStaticSite(t *testing.T) {
 
 func writeTestFile(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	mustNoErr(t, os.WriteFile(path, []byte(content), 0o644))
 }

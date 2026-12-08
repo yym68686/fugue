@@ -16,9 +16,7 @@ func consumerInputEnvelope(t *testing.T, s *Store, release model.PlatformArtifac
 	t.Helper()
 	now := time.Now().UTC()
 	a, err := s.GetPlatformArtifact(release.ArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{
 		ReleaseSetID: a.ID, ArtifactReleaseID: release.ID, ArtifactKind: a.ArtifactKind,
 		Scope: a.Scope, ScopeKey: a.ScopeKey, Generation: a.Generation, PreparedAt: now,
@@ -31,24 +29,16 @@ func consumerInputEnvelope(t *testing.T, s *Store, release model.PlatformArtifac
 	token, err := platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{
 		CredentialID: "neutral-credential", Component: set.Consumers[0].Component, NodeID: set.Consumers[0].NodeID, ScopeKey: a.ScopeKey, ArtifactKinds: []string{a.ArtifactKind},
 	}, now.Add(-time.Second), time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	h, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{
 		FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 1, IssuedAt: now,
 		Nonce: model.NewID("nonce"), GenerationSequence: a.GenerationSequence, ActualGeneration: a.Generation, LKGGeneration: a.Generation, ApplyStatus: "applied", ProbeStatus: "passed",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return set, claims, h
 }
 
@@ -56,9 +46,7 @@ func consumerInputCounts(t *testing.T, s *Store) [4]int64 {
 	t.Helper()
 	var out [4]int64
 	err := s.db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_expected_consumer_sets),(SELECT count(*) FROM fugue_platform_consumer_instances),(SELECT count(*) FROM fugue_platform_shadow_consumers),(SELECT count(*) FROM fugue_audit_events)`).Scan(&out[0], &out[1], &out[2], &out[3])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return out
 }
 
@@ -78,9 +66,7 @@ func TestConsumerInputPostgresColdRegistrationAndFreshAuditedHeartbeat(t *testin
 	}
 	objects.failGet = true
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -168,9 +154,7 @@ func TestConsumerInputPostgresRechecksBeforeBusinessAndAudit(t *testing.T) {
 				t.Fatal(err)
 			}
 			proof, pins, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			q := map[string]string{
 				"expectation": `UPDATE fugue_platform_expected_consumer_sets SET updated_at=updated_at`,
 				"artifact":    `UPDATE fugue_platform_artifacts SET updated_at=updated_at`,
@@ -206,9 +190,7 @@ func TestConsumerInputPostgresKeyRotationDuringAuditRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	proof, pins, err := s.prepareCompilerInputConsumer(t.Context(), compilerInputConsumerIntent{expectedID: set.ID, heartbeat: &h})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	before := consumerInputCounts(t, s)
 	audit := bundleauth.NewKeyring("neutral-audit", "neutral-audit", "", "", nil)
 	rollback := false

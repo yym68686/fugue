@@ -64,9 +64,7 @@ func TestAdminConsumerExpectedFiltersAndPrintsTopology(t *testing.T) {
 		"--scope", "global",
 		"--limit", "10",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run expected consumer command: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	for _, expected := range []string{
 		"expectedconsumerset-cli-test",
 		"release-set-cli-test",

@@ -11,27 +11,14 @@ import (
 func migrationLedgerFixture(t *testing.T) (*Store, model.App, model.Operation, model.Runtime) {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("migration-ledger")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "migration-ledger")
+	project := mustCreateProject(t, s, tenant.ID, "project", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "app", "", model.AppSpec{
 		Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeExternalOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.RuntimeID = target.ID
 	op, err := s.CreateOperation(model.Operation{
@@ -85,12 +72,8 @@ func TestVerifiedMigrationLedgerAllowsCompletion(t *testing.T) {
 		PhysicalReplicas: &physical, DesiredReplicas: 1, Generation: 2, ObservedGeneration: 2,
 		CutoverStatus: model.AppMigrationCutoverVerified, OldArtifactsProtected: true,
 	})
-	if err != nil {
-		t.Fatalf("record verified ledger: %v", err)
-	}
-	if err := ValidateAppMigrationCutover(verified); err != nil {
-		t.Fatalf("verified ledger rejected: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, ValidateAppMigrationCutover(verified))
 	completed, err := s.CompleteAgentOperation(op.ID, target.ID, "", "migrated")
 	if err != nil || completed.Status != model.OperationStatusCompleted {
 		t.Fatalf("complete verified migration: op=%+v err=%v", completed, err)
@@ -103,16 +86,12 @@ func TestMigrationArtifactsStayProtectedUntilVerifiedCutover(t *testing.T) {
 	if err != nil || !blocked || reason == "" {
 		t.Fatalf("pending migration must protect artifacts: blocked=%v reason=%q err=%v", blocked, reason, err)
 	}
-	if err := s.RecordMigrationArtifactRetirementBlocked(app.ID, "target endpoint not ready"); err != nil {
-		t.Fatalf("record blocked retirement attempt: %v", err)
-	}
+	mustNoErr(t, s.RecordMigrationArtifactRetirementBlocked(app.ID, "target endpoint not ready"))
 	latest, found, err := s.LatestAppMigrationLedger(op.ID)
 	if err != nil || !found || latest.CutoverStatus != model.AppMigrationCutoverBlocked || latest.FailureReason != "target endpoint not ready" {
 		t.Fatalf("expected blocked ledger event, got found=%v ledger=%+v err=%v", found, latest, err)
 	}
-	if err := s.RecordMigrationArtifactRetirementBlocked(app.ID, "distributed image retention blocked: target endpoint not ready"); err != nil {
-		t.Fatalf("repeat blocked retirement attempt: %v", err)
-	}
+	mustNoErr(t, s.RecordMigrationArtifactRetirementBlocked(app.ID, "distributed image retention blocked: target endpoint not ready"))
 	latest, found, err = s.LatestAppMigrationLedger(op.ID)
 	if err != nil || !found || latest.FailureReason != "target endpoint not ready" {
 		t.Fatalf("repeat cleanup must not rewrite the blocked authority: found=%v ledger=%+v err=%v", found, latest, err)
@@ -152,9 +131,7 @@ func TestMigrationArtifactRetirementGatesMatchPerAppDecision(t *testing.T) {
 
 	s, app, op, target := migrationLedgerFixture(t)
 	gates, err := s.MigrationArtifactRetirementGates()
-	if err != nil {
-		t.Fatalf("snapshot pending migration gates: %v", err)
-	}
+	mustNoErr(t, err)
 	if gate, ok := gates[app.ID]; !ok || !gate.Blocked || gate.Reason == "" {
 		t.Fatalf("pending migration missing from gate snapshot: %+v", gates)
 	}
@@ -177,9 +154,7 @@ func TestMigrationArtifactRetirementGatesMatchPerAppDecision(t *testing.T) {
 		t.Fatalf("complete verified migration: %v", err)
 	}
 	gates, err = s.MigrationArtifactRetirementGates()
-	if err != nil {
-		t.Fatalf("snapshot completed migration gates: %v", err)
-	}
+	mustNoErr(t, err)
 	if gate, blocked := gates[app.ID]; blocked {
 		t.Fatalf("verified completed migration remained blocked: %+v", gate)
 	}
@@ -199,9 +174,7 @@ func TestCompletedMigrationRetirementGateAcceptsHistoricalVerifiedEvidence(t *te
 		Generation: 1, ObservedGeneration: 1, CutoverStatus: model.AppMigrationCutoverVerified,
 		OldArtifactsProtected: true, ObservedAt: time.Now().UTC(),
 	})
-	if err != nil {
-		t.Fatalf("record verified migration: %v", err)
-	}
+	mustNoErr(t, err)
 	if claimed, found, claimErr := s.ClaimNextPendingOperation(); claimErr != nil || !found || claimed.ID != op.ID {
 		t.Fatalf("claim migration: found=%v op=%+v err=%v", found, claimed, claimErr)
 	}
@@ -297,9 +270,7 @@ func TestMigrationCutoverGateRejectsMissingOrStaleEvidence(t *testing.T) {
 		EvidenceSource:         model.OperationEvidenceSourceKubernetesAPI,
 		ObservedAt:             now,
 	}
-	if err := ValidateAppMigrationCutover(base); err != nil {
-		t.Fatalf("fresh complete evidence rejected: %v", err)
-	}
+	mustNoErr(t, ValidateAppMigrationCutover(base))
 	missingTimestamp := base
 	missingTimestamp.ObservedAt = time.Time{}
 	if err := ValidateAppMigrationCutover(missingTimestamp); err == nil {

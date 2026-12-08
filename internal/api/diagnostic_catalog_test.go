@@ -47,10 +47,7 @@ func registeredDiagnosticFixture(t *testing.T) (*Server, *fakeRegisteredDiagnost
 }
 func TestRegisteredDiagnosticUsesApprovedImageAndExactRunningPod(t *testing.T) {
 	server, backend, _ := registeredDiagnosticFixture(t)
-	response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"probe_ref": "object-observer", "target": map[string]any{"type": "platform_component", "namespace": "system-test", "pod": "operator-test"}, "duration_seconds": 15})
-	if response.Code != http.StatusAccepted {
-		t.Fatalf("registered probe failed: %d %s", response.Code, response.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"probe_ref": "object-observer", "target": map[string]any{"type": "platform_component", "namespace": "system-test", "pod": "operator-test"}, "duration_seconds": 15}, http.StatusAccepted)
 	if backend.created.Spec.Template.Spec.Containers[0].Image != backend.catalog.Probes[0].Image || backend.created.Annotations[livediagnostics.ProbeDigestAnnotation] != backend.catalog.Probes[0].Digest() {
 		t.Fatal("probe was not pinned to the independent package")
 	}
@@ -63,18 +60,12 @@ func TestRegisteredDiagnosticUsesApprovedImageAndExactRunningPod(t *testing.T) {
 }
 func TestRegisteredDiagnosticCatalogRemainsAdminOnly(t *testing.T) {
 	server, backend, tenantKey := registeredDiagnosticFixture(t)
-	response := performJSONRequest(t, server, http.MethodGet, "/v1/admin/diagnostics/probes", tenantKey, nil)
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("tenant catalog read: %d %s", response.Code, response.Body.String())
-	}
+	response := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/diagnostics/probes", tenantKey, nil, http.StatusForbidden)
 	response = performJSONRequest(t, server, http.MethodGet, "/v1/admin/diagnostics/probes", "bootstrap-secret", nil)
 	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), backend.catalog.Probes[0].Digest()) {
 		t.Fatalf("catalog unavailable: %d %s", response.Code, response.Body.String())
 	}
-	response = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"probe_ref": "object-observer", "kind": "cpu-profile", "target": map[string]any{"type": "platform_component", "pod": "operator-test"}})
-	if response.Code != http.StatusBadRequest {
-		t.Fatalf("ambiguous probe selector accepted: %d", response.Code)
-	}
+	response = mustJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"probe_ref": "object-observer", "kind": "cpu-profile", "target": map[string]any{"type": "platform_component", "pod": "operator-test"}}, http.StatusBadRequest)
 	response = performJSONRequest(t, server, http.MethodPost, "/v1/admin/diagnostics/sessions", "bootstrap-secret", map[string]any{"probe_ref": "object-observer", "target": map[string]any{"type": "platform_component", "namespace": "tenant-other", "pod": "operator-test"}})
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "not authorized") {
 		t.Fatalf("namespace policy bypassed: %d %s", response.Code, response.Body.String())
@@ -83,13 +74,9 @@ func TestRegisteredDiagnosticCatalogRemainsAdminOnly(t *testing.T) {
 
 func TestDiagnosticEvidencePreservesLargeIntegerCounters(t *testing.T) {
 	report, err := decodeDiagnosticReport(`{"counter":9007199254740993}`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	encoded, err := json.Marshal(report)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if string(encoded) != `{"counter":9007199254740993}` {
 		t.Fatalf("diagnostic counter was rounded: %s", encoded)
 	}

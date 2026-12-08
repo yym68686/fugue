@@ -13,9 +13,7 @@ import (
 func TestRoutePathCompilerPreservesLegacyIntentDigest(t *testing.T) {
 	legacy := []byte(`{"schema_version":"fugue.platform.config/v1","generation":"legacy","scope":"global","routes":[{"hostname":"app.example","upstream_url":"http://origin","enabled":true}],"created_at":"0001-01-01T00:00:00Z"}`)
 	var input PlatformIntent
-	if err := json.Unmarshal(legacy, &input); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(legacy, &input))
 	encoded, err := json.Marshal(NormalizePlatformIntent(input))
 	if err != nil || string(encoded) != string(legacy) {
 		t.Fatalf("legacy intent digest input changed: %s, error: %v", encoded, err)
@@ -34,14 +32,10 @@ func TestEdgeTopologyIsSignedIntentWithoutChangingServingContent(t *testing.T) {
 		Policy: PolicySnapshot{Generation: "policy-a"},
 	}
 	without, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request.Intent.EdgeTopology = &topology
 	with, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if reflect.DeepEqual(with.Lineage.IntentDigest, without.Lineage.IntentDigest) ||
 		!reflect.DeepEqual(with.RouteArtifact.Content["routes"], without.RouteArtifact.Content["routes"]) ||
 		!reflect.DeepEqual(with.DNSArtifact.Content["records"], without.DNSArtifact.Content["records"]) ||
@@ -67,18 +61,14 @@ func TestCompileOriginsAreFixedFactsAndNeverMutateIntent(t *testing.T) {
 		RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &captured, Origins: []OriginObservation{{Ref: "origin-a", ObservedAt: captured.Add(-time.Second), Status: "unavailable", StatusReason: "endpoint pending", RuntimeID: "runtime-a", RuntimeType: "managed", RuntimeEdgeGroupID: "edge-group-test", RuntimeClusterNode: "node-test"}}},
 	}
 	failed, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if request.Intent.Routes[0].Status != "" || !request.Intent.Routes[0].Enabled {
 		t.Fatal("runtime facts mutated intent")
 	}
 	readRoutes := func(artifact map[string]any) []CompiledRoute {
 		raw, _ := json.Marshal(artifact["routes"])
 		var routes []CompiledRoute
-		if err := json.Unmarshal(raw, &routes); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &routes))
 		return routes
 	}
 	if route := readRoutes(failed.RouteArtifact.Content)[0]; route.Status != "unavailable" || route.RuntimeClusterNode != "node-test" {
@@ -91,9 +81,7 @@ func TestCompileOriginsAreFixedFactsAndNeverMutateIntent(t *testing.T) {
 	}
 	request.RuntimeSnapshot.Origins[0].Status = "active"
 	healthy, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if healthy.Lineage.IntentDigest != failed.Lineage.IntentDigest || healthy.Lineage.PolicyDigest != failed.Lineage.PolicyDigest || healthy.Lineage.InputSnapshotDigest == failed.Lineage.InputSnapshotDigest || reflect.DeepEqual(healthy.RouteArtifact.Content, failed.RouteArtifact.Content) {
 		t.Fatal("origin facts did not remain separate in lineage")
 	}
@@ -128,9 +116,7 @@ func TestRoutePathCompilerDeterminismAndValidation(t *testing.T) {
 		}}, Policy: PolicySnapshot{Generation: "paths-policy"},
 	}
 	first, err := Compile(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	input.Intent.Routes[0], input.Intent.Routes[1] = input.Intent.Routes[1], input.Intent.Routes[0]
 	second, err := Compile(input)
 	if err != nil || !reflect.DeepEqual(first.RouteArtifact.Content, second.RouteArtifact.Content) {
@@ -161,9 +147,7 @@ func TestRouteIntentWeightedUpstreamsAreCanonicalAndBounded(t *testing.T) {
 		Policy: PolicySnapshot{Generation: "weighted-policy"},
 	}
 	first, err := Compile(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	input.Intent.Routes[0].Upstreams[0], input.Intent.Routes[0].Upstreams[1] = input.Intent.Routes[0].Upstreams[1], input.Intent.Routes[0].Upstreams[0]
 	second, err := Compile(input)
 	if err != nil || reflect.DeepEqual(first.RouteArtifact.Content, second.RouteArtifact.Content) {
@@ -198,21 +182,13 @@ func TestCompileIsDeterministicAndCarriesLineage(t *testing.T) {
 		},
 	}
 	first, err := Compile(request)
-	if err != nil {
-		t.Fatalf("compile first: %v", err)
-	}
+	mustNoErr(t, err)
 	second, err := Compile(request)
-	if err != nil {
-		t.Fatalf("compile second: %v", err)
-	}
+	mustNoErr(t, err)
 	firstDigest, err := Digest(first.RouteArtifact.Content)
-	if err != nil {
-		t.Fatalf("digest first: %v", err)
-	}
+	mustNoErr(t, err)
 	secondDigest, err := Digest(second.RouteArtifact.Content)
-	if err != nil {
-		t.Fatalf("digest second: %v", err)
-	}
+	mustNoErr(t, err)
 	if firstDigest != secondDigest {
 		t.Fatalf("route compiler is not deterministic: %s != %s", firstDigest, secondDigest)
 	}
@@ -269,22 +245,14 @@ func TestCompileFixedRuntimeSnapshotIsStableAcrossWallClockChanges(t *testing.T)
 		CreatedAt:       time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 	}
 	first, err := Compile(request)
-	if err != nil {
-		t.Fatalf("compile first: %v", err)
-	}
+	mustNoErr(t, err)
 	request.CreatedAt = request.CreatedAt.Add(24 * time.Hour)
 	second, err := Compile(request)
-	if err != nil {
-		t.Fatalf("compile second: %v", err)
-	}
+	mustNoErr(t, err)
 	firstDigest, err := Digest(first.RouteArtifact.Content)
-	if err != nil {
-		t.Fatalf("first digest: %v", err)
-	}
+	mustNoErr(t, err)
 	secondDigest, err := Digest(second.RouteArtifact.Content)
-	if err != nil {
-		t.Fatalf("second digest: %v", err)
-	}
+	mustNoErr(t, err)
 	if firstDigest != secondDigest {
 		t.Fatalf("fixed runtime snapshot produced different artifact digest: %s != %s", firstDigest, secondDigest)
 	}
@@ -296,9 +264,7 @@ func TestImportEnvironmentBuildsAuditableIntent(t *testing.T) {
 		"FUGUE_DNS_STATIC_RECORDS_JSON": `[{"name":"App.Example.","type":"A","values":["203.0.113.10"],"ttl":60}]`,
 		"FUGUE_BUNDLE_SIGNING_KEY":      "must-not-be-imported",
 	}, "env-import-1")
-	if err != nil {
-		t.Fatalf("import environment: %v", err)
-	}
+	mustNoErr(t, err)
 	if result.SourceDigest == "" || len(result.ImportedKeys) != 2 || len(result.Intent.Routes) != 1 || len(result.Intent.DNS) != 1 {
 		t.Fatalf("unexpected import result: %+v", result)
 	}
@@ -312,9 +278,7 @@ func TestImportEnvironmentAcceptsLegacyEnvelopesAndPreservesRouteState(t *testin
 		"FUGUE_PLATFORM_ROUTES_JSON":    `{"routes":[{"hostname":"Active.Example.","upstream_url":"http://active:8080"},{"hostname":"Disabled.Example.","upstream_url":"http://disabled:8080","status":"disabled","edge_group_id":"edge-group-country-us"}]}`,
 		"FUGUE_DNS_STATIC_RECORDS_JSON": `{"records":[{"name":"Active.Example.","type":"A","values":["203.0.113.10"],"ttl":60}]}`,
 	}, "env-envelope-1")
-	if err != nil {
-		t.Fatalf("import legacy envelopes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(result.Intent.Routes) != 2 || len(result.Intent.DNS) != 1 {
 		t.Fatalf("legacy envelope records were lost: %+v", result.Intent)
 	}

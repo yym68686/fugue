@@ -14,9 +14,6 @@ import (
 func routeDiagnosticFixture(t *testing.T) *Server {
 	t.Helper()
 	state := newStoreTestDatabase(t, "route-diagnostics")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	s := NewServer(state, auth.New(state, "diagnostic-admin"), nil, ServerConfig{BundleSigningKey: "synthetic-route-diagnostic", BundleSigningKeyID: "key"})
 	now := time.Now().UTC()
 	for i, suffix := range []string{"a", "b"} {
@@ -31,17 +28,11 @@ func TestAdminRouteDiagnosticsDoNotCombineFullAndGrayPublications(t *testing.T) 
 	s := routeDiagnosticFixture(t)
 	seedVerifiedDNSDelegationFixture(t, s, "example.test")
 	baseline, _, _, err := s.store.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "gray")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	oldSets, err := s.currentReleaseSetExpectations(baseline)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, full, _, _, err := s.store.ReleasePlatformArtifact(baseline.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, set := range oldSets {
 		set.ID, set.ArtifactReleaseID, set.Revision = model.NewID("expectedset"), full.ID, set.Revision+1
 		if _, err := s.store.CreatePlatformExpectedConsumerSet(set); err != nil {
@@ -62,17 +53,13 @@ func TestAdminRouteDiagnosticsDoNotCombineFullAndGrayPublications(t *testing.T) 
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, r, &compiled)
 	_, gray, _, _, err := s.store.ReleasePlatformArtifact(compiled.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=first"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	topology := platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a"}, {ID: "edge-b", EdgeGroupID: "edge-group-b"}}, DNSNodes: []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test"}, {ID: "dns-b", PhysicalNodeID: "dns-b", EdgeGroupID: "edge-group-b", Zone: "example.test"}}}
 	prepare := func(release model.PlatformArtifactRelease, revision int64) {
 		t.Helper()
 		for i, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: revision + int64(i), Topology: topology})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := s.store.CreatePlatformExpectedConsumerSet(set); err != nil {
 				t.Fatal(err)
 			}

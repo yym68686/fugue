@@ -27,9 +27,7 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 			_, _ = w.Write([]byte(`{"backing_service":{"id":"svc_pg","tenant_id":"tenant_123","project_id":"project_123","name":"main-db","type":"postgres","provisioner":"managed","status":"active","spec":{"postgres":{"runtime_id":"runtime_a","database":"demo","user":"demo","password":"final-secret","service_name":"demo-postgres","instances":1,"suspended":true}},"runtime_status":{"phase":"suspended","message":"database hibernated; storage retained","ready_instances":0,"desired_instances":0},"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:02Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backing-services/svc_pg/suspend":
 			body, err := io.ReadAll(r.Body)
-			if err != nil {
-				t.Fatalf("read suspend body: %v", err)
-			}
+			mustNoErr(t, err)
 			if len(bytes.TrimSpace(body)) != 0 && string(bytes.TrimSpace(body)) != "null" {
 				t.Fatalf("expected empty suspend body, got %q", body)
 			}
@@ -51,9 +49,7 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 		"--json",
 		"service", "suspend", "main-db",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run service suspend: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if detailCalls != 2 || operationCalls != 1 {
 		t.Fatalf("expected default wait and final service refresh, detail_calls=%d operation_calls=%d", detailCalls, operationCalls)
 	}
@@ -83,9 +79,7 @@ func TestRunServiceSuspendWaitsByDefaultAndRedactsJSON(t *testing.T) {
 		} `json:"operation"`
 		AlreadyCurrent bool `json:"already_current"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
-		t.Fatalf("decode suspend JSON: %v body=%s", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &response))
 	if !response.BackingService.Spec.Postgres.Suspended || response.BackingService.RuntimeStatus.Phase != "suspended" {
 		t.Fatalf("unexpected final backing service state: %+v", response.BackingService)
 	}
@@ -124,9 +118,7 @@ func TestRunServiceResumeWithoutWaitRendersDesiredAndRuntimeState(t *testing.T) 
 		"service", "resume", "main-db",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run service resume: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{
 		"operation_id=op_resume",
 		"operation_status=pending",
@@ -158,9 +150,7 @@ func TestRunServicePostgresOrphanList(t *testing.T) {
 		"--token", "token",
 		"service", "postgres", "orphan", "ls",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run orphan ls: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	for _, want := range []string{"APP_ID", "MANAGED_APP", "ACTIONABLE", "VALIDATION", "app_a", "ember-postgres", "true", "ready", "1/1", "app_b", "river-postgres", "false", "conflict", "0/1", "retained for audit"} {
 		if !strings.Contains(out, want) {
@@ -180,9 +170,7 @@ func TestRunServicePostgresOrphanListJSONPreservesObservedZeroInstances(t *testi
 	}))
 	defer server.Close()
 	var stdout, stderr bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "ls"}, &stdout, &stderr); err != nil {
-		t.Fatalf("run orphan JSON list: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "postgres", "orphan", "ls"}, &stdout, &stderr))
 	if !strings.Contains(stdout.String(), `"ready_instances": 0`) {
 		t.Fatalf("expected observed zero ready instances to survive CLI JSON encoding, got %s", stdout.String())
 	}
@@ -206,9 +194,7 @@ func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
 		"--json",
 		"service", "postgres", "orphan", "adopt", "app_123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run orphan adopt: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	for _, secret := range []string{"app-secret", "app-db-secret", "nested-service-secret", "service-secret"} {
 		if strings.Contains(stdout.String(), secret) {
 			t.Fatalf("adopt JSON leaked %q: %s", secret, stdout.String())
@@ -223,9 +209,7 @@ func TestRunServicePostgresOrphanAdoptRedactsJSON(t *testing.T) {
 		} `json:"app"`
 		AlreadyAdopted bool `json:"already_adopted"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
-		t.Fatalf("decode adopt JSON: %v body=%s", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &response))
 	if response.App.ID != "app_123" || response.AlreadyAdopted {
 		t.Fatalf("unexpected adopt response: %+v", response)
 	}
@@ -248,9 +232,7 @@ func TestRunServicePostgresOrphanSuspendWithoutWait(t *testing.T) {
 		"--token", "token",
 		"service", "postgres", "orphan", "suspend", "app_123", "--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run orphan suspend: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{"app_id=app_123", "already_current=false", "retained-db", "suspending"} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("expected orphan suspend output to contain %q, got %s", want, stdout.String())
@@ -282,9 +264,7 @@ func TestRunServicePostgresOrphanSuspendAlreadyCurrentStillWaits(t *testing.T) {
 		"--json",
 		"service", "postgres", "orphan", "suspend", "app_123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run already-current orphan suspend: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if listRequests != 1 {
 		t.Fatalf("--wait must observe runtime even when intent is already current, got %d list requests", listRequests)
 	}
@@ -303,9 +283,7 @@ func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *tes
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		var body map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Fatalf("decode orphan delete request: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 		if body["confirm_app_id"] != "app_123" || body["backup_artifact_id"] != "backup_artifact_123" {
 			t.Fatalf("unexpected orphan delete request: %+v", body)
 		}
@@ -334,9 +312,7 @@ func TestRunServicePostgresOrphanDeleteRequiresExactConfirmationAndBackup(t *tes
 		"--confirm", "app_123",
 		"--backup-artifact-id", "backup_artifact_123",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run confirmed orphan delete: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stdout.String(), "deletion_requested=true") {
 		t.Fatalf("expected deletion request output, got %s", stdout.String())
 	}
@@ -359,9 +335,7 @@ func TestServiceLifecycleAndOrphanHelp(t *testing.T) {
 	}
 	for _, tc := range cases {
 		var stdout, stderr bytes.Buffer
-		if err := runWithStreams(tc.args, &stdout, &stderr); err != nil {
-			t.Fatalf("run %v: %v stderr=%s", tc.args, err, stderr.String())
-		}
+		mustNoErr(t, runWithStreams(tc.args, &stdout, &stderr))
 		for _, want := range tc.want {
 			if !strings.Contains(stdout.String(), want) {
 				t.Fatalf("help %v missing %q: %s", tc.args, want, stdout.String())

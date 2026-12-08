@@ -21,9 +21,7 @@ func TestExpectedSafeRolloutOriginInRoutes(t *testing.T) {
 			route := platformconfig.CompiledRoute{RouteIntent: platformconfig.RouteIntent{Hostname: app.Route.Hostname, PathPrefix: app.Route.PathPrefix, AppID: app.ID, TenantID: app.TenantID, RuntimeID: release.RuntimeID, Enabled: true, UpstreamKind: upstream.UpstreamKind, UpstreamScope: upstream.UpstreamScope, ServicePort: 8080, Upstreams: []platformconfig.UpstreamIntent{upstream}}}
 			logical := model.EdgeRouteBinding{Hostname: app.Route.Hostname, PathPrefix: app.Route.PathPrefix, AppID: app.ID, TenantID: app.TenantID, Upstreams: platformconfig.ProjectUpstreamIntents(route.Upstreams)}
 			digest, err := routeproof.AppTrafficDigest(logical)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := routeproof.OriginDispatchIdentity(logical, logical.Upstreams[0])
 			switch name {
 			case "missing":
@@ -44,13 +42,9 @@ func TestExpectedSafeRolloutOriginInRoutes(t *testing.T) {
 				routes = append(routes, route)
 			}
 			raw, err := json.Marshal(routes)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var rows []any
-			if err := json.Unmarshal(raw, &rows); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &rows))
 			got, err := expectedSafeRolloutOriginInRoutes(rows, app, release, digest, now)
 			if name == "valid" && (err != nil || got != want) || name != "valid" && got != "" {
 				t.Fatalf("identity=%q, error=%v", got, err)

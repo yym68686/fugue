@@ -47,9 +47,6 @@ func TestColdRecoveryPreflightsReplicaStorageBeforeAnyMutation(t *testing.T) {
 	for _, scenario := range []string{"ready", "csi-only-replica", "unready-replica", "same-node", "capacity", "local-storage"} {
 		t.Run(scenario, func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
 			tenant, _ := state.CreateTenant("Storage recovery")
 			primary, _, _ := state.CreateRuntime(tenant.ID, "primary", model.RuntimeTypeManagedOwned, "", nil)
 			replica, _, _ := state.CreateRuntime(tenant.ID, "replica", model.RuntimeTypeManagedOwned, "", nil)

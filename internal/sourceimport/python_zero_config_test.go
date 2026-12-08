@@ -26,17 +26,11 @@ uvicorn.run(app, host="0.0.0.0", port=4684)
 `), 0o644); err != nil {
 		t.Fatalf("write proxy_server.py: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(repoDir, "token_manager.py"), []byte("class TokenManager: pass\n"), 0o644); err != nil {
-		t.Fatalf("write token_manager.py: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "immersive_glm_manager.py"), []byte("import cloudscraper\n"), 0o644); err != nil {
-		t.Fatalf("write immersive_glm_manager.py: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "token_manager.py"), []byte("class TokenManager: pass\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "immersive_glm_manager.py"), []byte("import cloudscraper\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")
-	if err != nil {
-		t.Fatalf("analyze python project: %v", err)
-	}
+	mustNoErr(t, err)
 	if !analysis.IsPythonProject {
 		t.Fatal("expected python project to be detected")
 	}
@@ -57,14 +51,10 @@ func TestBuildPythonOverlayFilesGeneratesRequirementsManifest(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("import requests\n"), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("import requests\n"), 0o644))
 
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build python overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if !analysis.IsPythonProject {
 		t.Fatal("expected python project analysis")
 	}
@@ -105,21 +95,13 @@ func TestBuildPythonOverlayFilesSkipsTestOnlyImports(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("from fastapi import FastAPI\n"), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("from fastapi import FastAPI\n"), 0o644))
 	testsDir := filepath.Join(repoDir, "tests")
-	if err := os.MkdirAll(testsDir, 0o755); err != nil {
-		t.Fatalf("create tests dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(testsDir, "test_compliance_checks.py"), []byte("from check_constraints import check_constraints\n"), 0o644); err != nil {
-		t.Fatalf("write test file: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(testsDir, 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(testsDir, "test_compliance_checks.py"), []byte("from check_constraints import check_constraints\n"), 0o644))
 
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build python overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if !slices.Equal(analysis.InferredRequirements, []string{"fastapi"}) {
 		t.Fatalf("unexpected inferred requirements: got %v want %v", analysis.InferredRequirements, []string{"fastapi"})
 	}
@@ -135,21 +117,13 @@ func TestBuildPythonOverlayFilesSkipsArchivedRuntimeImports(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("from fastapi import FastAPI\n"), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("from fastapi import FastAPI\n"), 0o644))
 	oldDir := filepath.Join(repoDir, "old")
-	if err := os.MkdirAll(oldDir, 0o755); err != nil {
-		t.Fatalf("create old dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(oldDir, "legacy_service.py"), []byte("import missing_legacy_dependency\n"), 0o644); err != nil {
-		t.Fatalf("write archived service: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(oldDir, 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(oldDir, "legacy_service.py"), []byte("import missing_legacy_dependency\n"), 0o644))
 
 	_, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build python overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if !slices.Equal(analysis.InferredRequirements, []string{"fastapi"}) {
 		t.Fatalf("unexpected inferred requirements: got %v want %v", analysis.InferredRequirements, []string{"fastapi"})
 	}
@@ -160,20 +134,12 @@ func TestBuildPythonOverlayFilesTreatsNestedSrcPackagesAsLocal(t *testing.T) {
 
 	repoDir := t.TempDir()
 	packageDir := filepath.Join(repoDir, "services", "api", "src", "local_service")
-	if err := os.MkdirAll(packageDir, 0o755); err != nil {
-		t.Fatalf("create package dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(packageDir, "__init__.py"), []byte(""), 0o644); err != nil {
-		t.Fatalf("write package init: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(packageDir, "main.py"), []byte("from local_service.api import router\nfrom fastapi import FastAPI\n"), 0o644); err != nil {
-		t.Fatalf("write package main: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(packageDir, 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(packageDir, "__init__.py"), []byte(""), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(packageDir, "main.py"), []byte("from local_service.api import router\nfrom fastapi import FastAPI\n"), 0o644))
 
 	_, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build python overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if !slices.Equal(analysis.InferredRequirements, []string{"fastapi"}) {
 		t.Fatalf("unexpected inferred requirements: got %v want %v", analysis.InferredRequirements, []string{"fastapi"})
 	}
@@ -183,17 +149,11 @@ func TestBuildPythonOverlayFilesSkipsProjectsWithExplicitManifest(t *testing.T) 
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("fastapi\n"), 0o644); err != nil {
-		t.Fatalf("write requirements.txt: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("import fastapi\n"), 0o644); err != nil {
-		t.Fatalf("write main.py: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("fastapi\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "main.py"), []byte("import fastapi\n"), 0o644))
 
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build python overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if !analysis.HasDependencyManifest {
 		t.Fatal("expected explicit manifest to be detected")
 	}
@@ -206,9 +166,7 @@ func TestBuildPythonOverlayFilesGeneratesProcfileForPollingEntrypointWithManifes
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram==3.25.0\n"), 0o644); err != nil {
-		t.Fatalf("write requirements.txt: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram==3.25.0\n"), 0o644))
 	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`import asyncio
 
 async def main():
@@ -221,9 +179,7 @@ if __name__ == "__main__":
 	}
 
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build python overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := analysis.SuggestedStartCommand; got != "python main.py" {
 		t.Fatalf("expected suggested startup command %q, got %q", "python main.py", got)
 	}
@@ -245,12 +201,8 @@ func TestBuildPythonOverlayFilesKeepsExplicitProcfile(t *testing.T) {
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram==3.25.0\n"), 0o644); err != nil {
-		t.Fatalf("write requirements.txt: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "Procfile"), []byte("web: custom\n"), 0o644); err != nil {
-		t.Fatalf("write Procfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram==3.25.0\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Procfile"), []byte("web: custom\n"), 0o644))
 	if err := os.WriteFile(filepath.Join(repoDir, "main.py"), []byte(`if __name__ == "__main__":
     app.run_polling()
 `), 0o644); err != nil {
@@ -258,9 +210,7 @@ func TestBuildPythonOverlayFilesKeepsExplicitProcfile(t *testing.T) {
 	}
 
 	files, analysis, err := buildPythonOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build python overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if !analysis.HasProcfile {
 		t.Fatal("expected explicit Procfile to be detected")
 	}
@@ -286,14 +236,10 @@ if __name__ == "__main__":
 `), 0o644); err != nil {
 		t.Fatalf("write app.py: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644); err != nil {
-		t.Fatalf("write requirements.txt: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")
-	if err != nil {
-		t.Fatalf("analyze python project: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := analysis.SuggestedStartCommand; got != "python app.py" {
 		t.Fatalf("expected suggested startup command %q, got %q", "python app.py", got)
 	}
@@ -316,14 +262,10 @@ if __name__ == "__main__":
 `), 0o644); err != nil {
 		t.Fatalf("write main.py: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram\n"), 0o644); err != nil {
-		t.Fatalf("write requirements.txt: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("aiogram\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")
-	if err != nil {
-		t.Fatalf("analyze python project: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := analysis.SuggestedStartCommand; got != "python main.py" {
 		t.Fatalf("expected suggested startup command %q, got %q", "python main.py", got)
 	}
@@ -346,14 +288,10 @@ def index():
 `), 0o644); err != nil {
 		t.Fatalf("write service.py: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644); err != nil {
-		t.Fatalf("write requirements.txt: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "requirements.txt"), []byte("flask\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")
-	if err != nil {
-		t.Fatalf("analyze python project: %v", err)
-	}
+	mustNoErr(t, err)
 	want := "python -m flask --app service:application run --host 0.0.0.0 --port ${PORT:-8000}"
 	if got := analysis.SuggestedStartCommand; got != want {
 		t.Fatalf("expected suggested startup command %q, got %q", want, got)
@@ -375,14 +313,10 @@ else:
 `), 0o644); err != nil {
 		t.Fatalf("write bot.py: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(repoDir, "pyproject.toml"), []byte("[project]\nname='demo-bot'\n"), 0o644); err != nil {
-		t.Fatalf("write pyproject.toml: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "pyproject.toml"), []byte("[project]\nname='demo-bot'\n"), 0o644))
 
 	analysis, err := analyzePythonProject(repoDir, ".")
-	if err != nil {
-		t.Fatalf("analyze python project: %v", err)
-	}
+	mustNoErr(t, err)
 	if !analysis.HasWebhookEntrypoint {
 		t.Fatal("expected webhook entrypoint to be detected")
 	}

@@ -21,9 +21,6 @@ import (
 func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 	const fixtureName = "dns-decisions"
 	state := newStoreTestDatabase(t, fixtureName)
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	server := NewServer(state, auth.New(state, "decision-admin"), nil, ServerConfig{BundleSigningKey: "synthetic-key", BundleSigningKeyID: "key"})
 	fixture := newDNSBackendFixture(t)
 	if _, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: fixture.claims.NodeID, EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "192.0.2.10"}); err != nil {
@@ -35,9 +32,7 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 		t.Fatal(err)
 	}
 	sets, err := server.currentReleaseSetExpectations(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var expected model.PlatformExpectedConsumerSet
 	for _, set := range sets {
 		if set.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle {
@@ -45,19 +40,13 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 		}
 	}
 	child, err := server.consumerAssignmentChild(parent, expected.ArtifactKind)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	ring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "test", Keys: map[string]string{"test": "synthetic-identity"}}
 	token, err := platformcontrol.IssuePlatformComponentIdentity(ring, fixture.claims, now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	heartbeat := trustedPlatformHeartbeatRequest(t, claims, expected, now, 20, child.GenerationSequence, release.FencingToken, "decision-receipt")
 	heartbeat.LKGGeneration = child.Generation
 	heartbeat.EvidenceHash, _ = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
@@ -77,9 +66,7 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 	fixture.install(t, server)
 	db := openStoreTestSQL(t, fixtureName)
 	var before int64
-	if err := db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&before))
 	endpoint := "/v1/admin/platform-state/dns-decisions/" + fixture.claims.NodeID + "?hostname=target.example.test&limit=2"
 	response := performJSONRequest(t, server, http.MethodGet, endpoint, "decision-admin", nil)
 	var result platformDNSDecisionResponse
@@ -91,9 +78,7 @@ func TestDNSDecisionsBackendBindingAndNoPublicationSubstitution(t *testing.T) {
 		t.Fatal("cacheable private data")
 	}
 	var after int64
-	if err := db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&after); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages`).Scan(&after))
 	if before != after {
 		t.Fatal("read changed stored publication")
 	}

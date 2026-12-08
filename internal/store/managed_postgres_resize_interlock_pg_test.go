@@ -17,9 +17,7 @@ import (
 func TestPGActiveManagedPostgresResizeBlocksLaterAppOperation(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create resize interlock sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, time.July, 28, 12, 0, 0, 0, time.UTC)
@@ -76,9 +74,7 @@ func TestPGActiveManagedPostgresResizeBlocksObservedSpecSynchronization(t *testi
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("create resize sync sqlmock db: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			serviceRow := pgLifecycleBoundServiceRow(now, tenantID, projectID, appID, serviceID, false)
@@ -145,9 +141,7 @@ func TestPGManagedPostgresResizeReportsExactActiveDependency(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("create resize dependency sqlmock db: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			serviceRow := pgResizeBoundServiceRow(now, tenantID, projectID, appID, serviceID, bootstrap, nil)
@@ -266,9 +260,7 @@ func TestPGCreateBackupRestoreRunUsesAppFenceAndAtomicPlanTransition(t *testing.
 
 	t.Run("active resize rejects run under app lock", func(t *testing.T) {
 		db, mock, err := sqlmock.New()
-		if err != nil {
-			t.Fatalf("create restore conflict sqlmock db: %v", err)
-		}
+		mustNoErr(t, err)
 		defer db.Close()
 		s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 		mock.ExpectBegin()
@@ -285,9 +277,7 @@ func TestPGCreateBackupRestoreRunUsesAppFenceAndAtomicPlanTransition(t *testing.
 
 	t.Run("successful run and plan transition commit together", func(t *testing.T) {
 		db, mock, err := sqlmock.New()
-		if err != nil {
-			t.Fatalf("create restore success sqlmock db: %v", err)
-		}
+		mustNoErr(t, err)
 		defer db.Close()
 		s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 		createdAt := now.Add(time.Minute)
@@ -318,9 +308,7 @@ func TestPGCreateBackupRestoreRunUsesAppFenceAndAtomicPlanTransition(t *testing.
 		mock.ExpectCommit()
 
 		created, err := s.CreateBackupRestoreRun(input)
-		if err != nil {
-			t.Fatalf("create fenced restore run: %v", err)
-		}
+		mustNoErr(t, err)
 		if created.ID != input.ID || created.AppID != appID || created.TenantID != tenantID ||
 			created.ArtifactID != plan.ArtifactID || created.Mode != plan.Mode ||
 			created.Status != model.BackupRestoreStatusPlanned {
@@ -392,7 +380,5 @@ func pgResizeRestoreRunRows(run model.BackupRestoreRun) *sqlmock.Rows {
 
 func assertResizeInterlockPGExpectations(t *testing.T, mock sqlmock.Sqlmock) {
 	t.Helper()
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("resize interlock sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

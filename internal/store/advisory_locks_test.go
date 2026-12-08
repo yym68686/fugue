@@ -44,9 +44,7 @@ func TestPostgresAdvisoryLocksPreserveIndependentWriters(t *testing.T) {
 		t.Fatal("error retained lock", err)
 	}
 	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, <-done)
 	if acquired, err := peer.WithAdvisoryLock(ctx, "producer", nil); !acquired || err != nil {
 		t.Fatal("producer did not release lock", err)
 	}

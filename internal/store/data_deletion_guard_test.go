@@ -50,9 +50,7 @@ func TestDataDeletionProtectsReferences(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			tx, err := s.db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			if c.seed != "" {
 				if _, err := tx.ExecContext(t.Context(), c.seed); err != nil {

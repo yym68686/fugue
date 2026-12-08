@@ -52,17 +52,11 @@ func TestDynamicQualityCoverageOnlyQueuesEligibleQueries(t *testing.T) {
 					projection.Intent.DNS[0].Route.IPv4Policy, projection.Intent.DNS[0].Route.IPv6Policy = "ipv6_only", "ipv6_only"
 				}
 			}
-			if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 			before, err := json.Marshal(projection)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			jobs, states, err := dynamicQualityRoutes(projection, policy)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if len(jobs) != scenario.jobs || states["app.example.test"] != scenario.state {
 				t.Fatalf("coverage misrepresents eligible observation work: jobs=%d state=%s; want jobs=%d state=%s", len(jobs), states["app.example.test"], scenario.jobs, scenario.state)
 			}

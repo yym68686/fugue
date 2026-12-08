@@ -23,9 +23,7 @@ func deployBillingUsageTestApp(
 	t.Helper()
 
 	app, err := s.CreateApp(tenantID, projectID, name, "", spec)
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deploySpec := app.Spec
 	op, err := s.CreateOperation(model.Operation{
@@ -34,18 +32,14 @@ func deployBillingUsageTestApp(
 		AppID:       app.ID,
 		DesiredSpec: &deploySpec,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := s.CompleteManagedOperation(op.ID, "/tmp/"+name+".yaml", "done"); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
 
 	deployed, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get deployed app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	return deployed
 }
@@ -54,26 +48,12 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Billing Usage Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Billing Usage Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	managedOwnedRuntime, _, err := s.CreateRuntime(tenant.ID, "tenant-vps", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create managed-owned runtime: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "billing-viewer", []string{"billing.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "billing-viewer", []string{"billing.write"})
 
 	sharedApp := deployBillingUsageTestApp(t, s, tenant.ID, project.ID, "shared-app", model.AppSpec{
 		Image:     "ghcr.io/example/shared:latest",
@@ -245,33 +225,23 @@ func TestHandleGetBillingCurrentUsageOnlyCountsInternalClusterWorkloads(t *testi
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/billing", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Billing model.TenantBillingSummary `json:"billing"`
 	}
 	mustDecodeJSON(t, recorder, &response)
 	assertResourceUsage(t, response.Billing.CurrentUsage, 100, 128*1024*1024, 1*1024*1024*1024)
-	_, bootstrapKey, err := s.CreateAPIKey(tenant.ID, "snapshot-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, bootstrapKey := mustCreateAPIKey(t, s, tenant.ID, "snapshot-admin", []string{"platform.admin"})
 	aggregateReq := httptest.NewRequest(http.MethodGet, "/v1/billing/summaries?tenant_ids="+tenant.ID, nil)
 	aggregateReq.Header.Set("Authorization", "Bearer "+bootstrapKey)
 	aggregateResponse := httptest.NewRecorder()
 	server.Handler().ServeHTTP(aggregateResponse, aggregateReq)
-	if aggregateResponse.Code != http.StatusOK {
-		t.Fatalf("batch billing status=%d body=%s", aggregateResponse.Code, aggregateResponse.Body.String())
-	}
+	mustStatus(t, aggregateResponse, http.StatusOK)
 	var aggregate struct {
 		Billings []model.TenantBillingSummary `json:"billings"`
 	}
-	if err := json.Unmarshal(aggregateResponse.Body.Bytes(), &aggregate); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(aggregateResponse.Body.Bytes(), &aggregate))
 	if len(aggregate.Billings) != 1 {
 		t.Fatalf("incomplete billing aggregate: %+v", aggregate)
 	}
@@ -282,18 +252,9 @@ func TestGetBillingAllowsSkippingCurrentUsageAggregation(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Billing No Usage Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "billing-viewer", []string{"billing.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Billing No Usage Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "billing-viewer", []string{"billing.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
@@ -307,9 +268,7 @@ func TestGetBillingAllowsSkippingCurrentUsageAggregation(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Billing model.TenantBillingSummary `json:"billing"`

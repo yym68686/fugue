@@ -72,9 +72,7 @@ func TestReadPodObservationAppliesBudgetAfterGzip(t *testing.T) {
 	if _, err := io.WriteString(writer, payload); err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, writer.Close())
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Accept-Encoding") != "gzip" {
 			t.Error("transport did not negotiate gzip")
@@ -142,9 +140,6 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 			selectedGroup := tc.group
 			const path = "dns-runtime-facts"
 			st := newStoreTestDatabase(t, path)
-			if err := st.Init(); err != nil {
-				t.Fatal(err)
-			}
 			s := NewServer(st, auth.New(st, "facts-admin"), nil, ServerConfig{BundleSigningKey: "synthetic-facts-key", BundleSigningKeyID: "key"})
 			f := newDNSBackendFixture(t)
 			f.setAuthority(platformcontrol.ConsumerAuthorityID(selectedGroup))
@@ -163,9 +158,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 				t.Fatal("missing publication", err)
 			}
 			sets, err := s.currentReleaseSetExpectations(parent)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var selectedSet model.PlatformExpectedConsumerSet
 			for _, set := range sets {
 				if set.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle {
@@ -173,21 +166,15 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 				}
 			}
 			child, err := s.consumerAssignmentChild(parent, selectedSet.ArtifactKind)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			now := time.Now().UTC()
 			ring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "test", Keys: map[string]string{"test": "synthetic-identity"}}
 			accept := func(claims platformcontrol.PlatformComponentIdentityClaims, set model.PlatformExpectedConsumerSet, sequence, generation, fence int64) {
 				t.Helper()
 				token, err := platformcontrol.IssuePlatformComponentIdentity(ring, claims, now, time.Minute)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				claims, err = platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				h := trustedPlatformHeartbeatRequest(t, claims, set, now, sequence, generation, fence, "independent-authority-receipt")
 				h.LKGGeneration = set.ExpectedGeneration
 				h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}
@@ -216,9 +203,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 				candidate.claims.CredentialID = "kubernetes:" + candidate.pod.Namespace + ":" + candidate.pod.Spec.ServiceAccountName + ":" + string(candidate.pod.UID)
 				f.extraPods = append(f.extraPods, candidate.pod)
 				set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "retained-" + group + suffix, ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "retained-generation", ScopeKey: candidate.claims.ScopeKey, PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{ID: f.claims.NodeID, EdgeGroupID: group}}}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err = st.CreatePlatformExpectedConsumerSet(set); err != nil {
 					t.Fatal(err)
 				}
@@ -239,9 +224,7 @@ func TestDNSRuntimeFactsChoosePublicBackendAcrossRetainedAuthorities(t *testing.
 			db := openStoreTestSQL(t, path)
 			before := convergenceStoreFacts(t, db)
 			consumers, err := st.ListPlatformConsumers(selectedSet.ArtifactKind, selectedSet.ScopeKey)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			binding := s.platformConvergenceBinding(selectedSet)
 			if status := s.evaluateLiveConsumerConvergence(context.Background(), selectedSet, consumers, binding); !status.Pass || status.RequiredPassing != 1 {
 				t.Fatal("selected authority did not converge", status)
@@ -300,9 +283,7 @@ func seedScopedDNSFactsFixture(t *testing.T, s *Server, node, cell string) {
 		DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: node, EdgeGroupID: cell, Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}},
 		Routes:       []platformconfig.RouteIntent{{Hostname: "disabled.example.test", UpstreamURL: "http://origin:8080", Enabled: false}}}
 	topology, err := platformconfig.TrafficConsumerTopologyFromIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, _ := platformconfig.Digest(topology)
 	policy := platformconfig.PolicySnapshot{Scope: scope, AuthorityCellID: cell, ConsumerTopologyDigest: digest, Generation: "cell-facts-policy",
 		TrafficRolloutCohorts: []platformconfig.TrafficRolloutCohort{{ID: "complete", EdgeGroupIDs: []string{cell}}},
@@ -310,17 +291,11 @@ func seedScopedDNSFactsFixture(t *testing.T, s *Server, node, cell string) {
 		DNSAuthorities:        []platformconfig.DNSAuthorityPolicy{{NodeID: node, Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60, RefreshSeconds: 300, RetrySeconds: 60, ExpireSeconds: 3600}},
 		DNSClientPolicies:     []platformconfig.DNSClientPolicy{{NodeID: node}}}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSConsumers: []platformconfig.DNSConsumerObservation{{NodeID: node, EdgeGroupID: cell, A: []string{"8.8.8.8"}, ObservedAt: now}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, gray, _, _, err := s.store.ReleasePlatformArtifact(c.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.preparePlatformReleaseSetConsumers(context.Background(), model.Principal{}, c.ReleaseArtifact, gray); err != nil {
 		t.Fatal(err)
 	}

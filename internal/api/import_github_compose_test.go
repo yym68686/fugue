@@ -116,9 +116,7 @@ func TestBuildQueuedGitHubSourcePreservesComposeMetadata(t *testing.T) {
 		"api",
 		"api",
 	)
-	if err != nil {
-		t.Fatalf("build queued source: %v", err)
-	}
+	mustNoErr(t, err)
 	if source.ImageNameSuffix != "api" {
 		t.Fatalf("expected image suffix api, got %q", source.ImageNameSuffix)
 	}
@@ -129,9 +127,7 @@ func TestBuildQueuedGitHubSourcePreservesComposeMetadata(t *testing.T) {
 
 func TestBuildQueuedImageSourcePreservesComposeMetadata(t *testing.T) {
 	source, err := buildQueuedImageSource("redis:7-alpine", "redis", "redis")
-	if err != nil {
-		t.Fatalf("build queued image source: %v", err)
-	}
+	mustNoErr(t, err)
 	if source.Type != model.AppSourceTypeDockerImage {
 		t.Fatalf("expected image source type %q, got %q", model.AppSourceTypeDockerImage, source.Type)
 	}
@@ -150,18 +146,9 @@ func TestImportResolvedGitHubTopologyHydratesGitHubRevisionMetadata(t *testing.T
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Revision Metadata Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Revision Metadata Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
@@ -201,9 +188,7 @@ func TestImportResolvedGitHubTopologyHydratesGitHubRevisionMetadata(t *testing.T
 			},
 		},
 	)
-	if err != nil {
-		t.Fatalf("import resolved topology: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(result.Operations) != 1 {
 		t.Fatalf("expected one operation, got %d", len(result.Operations))
 	}
@@ -254,9 +239,7 @@ func TestBuildImportedAppSpecAllowsGenericStatefulInputs(t *testing.T) {
 		},
 		map[string]string{"DATABASE_URL": "postgresql://demo:secret@demo-api-db-postgres:5432/demo"},
 	)
-	if err != nil {
-		t.Fatalf("build imported app spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.Postgres == nil {
 		t.Fatal("expected postgres spec to be preserved")
 	}
@@ -325,9 +308,7 @@ func TestBuildImportedAppSpecPreservesExplicitDedicatedPersistentStorage(t *test
 		nil,
 		nil,
 	)
-	if err != nil {
-		t.Fatalf("build imported app spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.PersistentStorage == nil {
 		t.Fatal("expected persistent storage")
 	}
@@ -354,9 +335,7 @@ func TestResolveTopologyPrimaryServiceUsesPreferredService(t *testing.T) {
 		{Name: "api", Kind: sourceimport.ComposeServiceKindApp, InternalPort: 8000},
 		{Name: "web", Kind: sourceimport.ComposeServiceKindApp, InternalPort: 3000},
 	}, "api")
-	if err != nil {
-		t.Fatalf("resolve topology primary service: %v", err)
-	}
+	mustNoErr(t, err)
 	if primary.Name != "api" {
 		t.Fatalf("expected api to be selected, got %q", primary.Name)
 	}
@@ -367,9 +346,7 @@ func TestResolveTopologyPrimaryServiceFallsBackWhenPreferredIsEmpty(t *testing.T
 		{Name: "api", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 8000},
 		{Name: "web", Kind: sourceimport.ComposeServiceKindApp, Published: true, InternalPort: 3000},
 	}, "")
-	if err != nil {
-		t.Fatalf("resolve topology primary service: %v", err)
-	}
+	mustNoErr(t, err)
 	if primary.Name != "web" {
 		t.Fatalf("expected auto-selected web, got %q", primary.Name)
 	}
@@ -399,18 +376,9 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Compose Import Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Compose Import Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
@@ -480,9 +448,7 @@ func TestImportResolvedGitHubTopologySupportsImageBackedComposeServices(t *testi
 			},
 		}},
 	)
-	if err != nil {
-		t.Fatalf("import resolved topology: %v", err)
-	}
+	mustNoErr(t, err)
 	if result.PrimaryService != "app" {
 		t.Fatalf("expected primary service app, got %q", result.PrimaryService)
 	}
@@ -559,18 +525,9 @@ func TestImportResolvedGitHubTopologyAppliesManagedPostgresOverridesToBackingSer
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Compose Postgres Override Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Compose Postgres Override Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
@@ -626,9 +583,7 @@ func TestImportResolvedGitHubTopologyAppliesManagedPostgresOverridesToBackingSer
 			},
 		},
 	)
-	if err != nil {
-		t.Fatalf("import resolved topology: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var webApp model.App
 	for _, app := range result.Apps {
@@ -662,18 +617,9 @@ func TestImportResolvedGitHubTopologyPreservesBackgroundWorkerNetworkMode(t *tes
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Background Topology Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Background Topology Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
@@ -717,9 +663,7 @@ func TestImportResolvedGitHubTopologyPreservesBackgroundWorkerNetworkMode(t *tes
 			},
 		},
 	)
-	if err != nil {
-		t.Fatalf("import topology: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var worker model.App
 	for _, app := range result.Apps {
@@ -752,18 +696,9 @@ func TestImportResolvedGitHubTopologyAssignsRoutesToAllPublishedServices(t *test
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Published Topology Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Published Topology Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
@@ -817,9 +752,7 @@ func TestImportResolvedGitHubTopologyAssignsRoutesToAllPublishedServices(t *test
 			},
 		},
 	)
-	if err != nil {
-		t.Fatalf("import resolved topology: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appsByService := map[string]model.App{}
 	for _, app := range result.Apps {
@@ -852,18 +785,9 @@ func TestImportResolvedGitHubTopologyCompilesDomainsAndEntrypoints(t *testing.T)
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Entrypoint Import Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Entrypoint Import Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
@@ -920,9 +844,7 @@ func TestImportResolvedGitHubTopologyCompilesDomainsAndEntrypoints(t *testing.T)
 			},
 		},
 	)
-	if err != nil {
-		t.Fatalf("import resolved topology: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appsByService := map[string]model.App{}
 	for _, app := range result.Apps {
@@ -959,18 +881,9 @@ func TestImportResolvedGitHubTopologyAppliesPersistentStorageSeedFileOverrides(t
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Persistent Storage Seed Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Persistent Storage Seed Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:    "apps.example.com",
@@ -1024,9 +937,7 @@ func TestImportResolvedGitHubTopologyAppliesPersistentStorageSeedFileOverrides(t
 			},
 		}},
 	)
-	if err != nil {
-		t.Fatalf("import resolved topology: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(result.Apps) != 1 {
 		t.Fatalf("expected 1 app, got %d", len(result.Apps))
 	}
@@ -1044,18 +955,9 @@ func TestImportResolvedGitHubTopologyAppliesServiceEnvOverridesPerService(t *tes
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Service Env Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Service Env Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
@@ -1103,9 +1005,7 @@ func TestImportResolvedGitHubTopologyAppliesServiceEnvOverridesPerService(t *tes
 			},
 		}},
 	)
-	if err != nil {
-		t.Fatalf("import resolved topology: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appsByService := map[string]model.App{}
 	for _, app := range result.Apps {
@@ -1150,9 +1050,7 @@ func TestComposePostgresSpecKeepsExplicitServiceName(t *testing.T) {
 			Password:    "secret",
 		},
 	}, "demo-api")
-	if err != nil {
-		t.Fatalf("compose postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.ServiceName != "custom-db" {
 		t.Fatalf("expected explicit service name to be preserved, got %q", spec.ServiceName)
 	}
@@ -1164,9 +1062,7 @@ func TestComposePostgresSpecDefaultsToAppScopedUser(t *testing.T) {
 		Kind:  sourceimport.ComposeServiceKindPostgres,
 		Image: "postgres:17.6-alpine",
 	}, "fugue-web")
-	if err != nil {
-		t.Fatalf("compose postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.Image != "" {
 		t.Fatalf("expected official postgres image to be stripped, got %q", spec.Image)
 	}
@@ -1181,9 +1077,7 @@ func TestComposePostgresSpecKeepsExplicitCNPGImage(t *testing.T) {
 		Kind:  sourceimport.ComposeServiceKindPostgres,
 		Image: "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie",
 	}, "fugue-web")
-	if err != nil {
-		t.Fatalf("compose postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.Image != "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie" {
 		t.Fatalf("expected CNPG image to be preserved, got %q", spec.Image)
 	}
@@ -1200,9 +1094,7 @@ func TestComposePostgresSpecNormalizesReservedComposeEnvUser(t *testing.T) {
 			"POSTGRES_PASSWORD": "postgres",
 		},
 	}, "claude-code-hub")
-	if err != nil {
-		t.Fatalf("compose postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.User != "claude_code_hub" {
 		t.Fatalf("expected reserved compose user to normalize to claude_code_hub, got %q", spec.User)
 	}

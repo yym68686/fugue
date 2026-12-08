@@ -9,13 +9,9 @@ import (
 
 func TestAPIAndDNSReleaseQueuesRetainPendingPredecessors(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	for name, group := range map[string]string{
 		"deploy_api":                 "fugue-production-controller",

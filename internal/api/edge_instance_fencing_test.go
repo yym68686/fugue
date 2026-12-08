@@ -37,9 +37,7 @@ func TestRouteInventoryConsumesOnlyCentrallyFencedActiveEpoch(t *testing.T) {
 		}
 	}
 	healthy, nodeIDs, _, _, err := server.edgeRouteGroupInventory(context.Background())
-	if err != nil {
-		t.Fatalf("route inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	if !healthy["edge-group-country-de"] || len(nodeIDs["edge-group-country-de"]) != 1 || nodeIDs["edge-group-country-de"][0] != "edge-shared" {
 		t.Fatalf("inactive A polluted healthy B: healthy=%v node_ids=%v", healthy, nodeIDs)
 	}
@@ -49,9 +47,7 @@ func TestRouteInventoryConsumesOnlyCentrallyFencedActiveEpoch(t *testing.T) {
 		t.Fatalf("record active signature failure: %v", err)
 	}
 	healthy, _, _, _, err = server.edgeRouteGroupInventory(context.Background())
-	if err != nil {
-		t.Fatalf("route inventory after active failure: %v", err)
-	}
+	mustNoErr(t, err)
 	if healthy["edge-group-country-de"] {
 		t.Fatalf("active signature failure must be immediately unavailable: %v", healthy)
 	}
@@ -76,9 +72,7 @@ func TestRouteInventoryPreservesLegacyAuthorityBeforeActiveEpochCutover(t *testi
 		}
 	}
 	healthy, nodeIDs, expected, minimum, err := server.edgeRouteGroupInventory(context.Background())
-	if err != nil {
-		t.Fatalf("missing active epoch must be represented as unavailable, not serving error: %v", err)
-	}
+	mustNoErr(t, err)
 	if healthy["edge-group-country-de"] || len(nodeIDs["edge-group-country-de"]) != 0 || expected["edge-group-country-de"] || minimum["edge-group-country-de"] != 0 {
 		t.Fatalf("phase0 legacy authority drifted: healthy=%v node_ids=%v expected=%v minimum=%v", healthy, nodeIDs, expected, minimum)
 	}

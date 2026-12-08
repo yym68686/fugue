@@ -10,15 +10,11 @@ func TestDNSAuthorityPolicyIsVersionedBoundAndDeterministic(t *testing.T) {
 	r.Policy.DNSAuthorities = []DNSAuthorityPolicy{{NodeID: "dns-a", Zone: "example.test", Nameservers: []string{"ns.example.test"}, TTLSeconds: 60, RefreshSeconds: 300, RetrySeconds: 60, ExpireSeconds: 3600}}
 	rebindPlacement(&r)
 	first, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r.Policy.DNSAuthorities[0].TTLSeconds = 30
 	rebindPlacement(&r)
 	changed, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if first.Lineage.PolicyDigest == changed.Lineage.PolicyDigest || first.Lineage.IntentDigest != changed.Lineage.IntentDigest {
 		t.Fatal("authority policy not separately versioned")
 	}

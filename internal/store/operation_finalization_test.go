@@ -12,9 +12,7 @@ func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *te
 	s, app, op := finalizationFixture(t)
 	ctx := context.Background()
 	message := model.OperationResultCanonicalEdgeConfirmation
-	if err := s.RecordManagedOperationStage(ctx, op, message); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RecordManagedOperationStage(ctx, op, message))
 	current, err := s.GetOperation(op.ID)
 	if err != nil || current.Status != model.OperationStatusRunning || current.ResultMessage != message {
 		t.Fatalf("running stage not visible: %s %s %v", current.Status, current.ResultMessage, err)
@@ -34,35 +32,20 @@ func TestManagedOperationStageDoesNotChangeAppStateOrSupersedeCancellation(t *te
 func finalizationFixture(t *testing.T) (*Store, model.App, model.Operation) {
 	t.Helper()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("Recovery Tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "recovery", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "Recovery Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "recovery", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:previous", Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Image = "registry.example/service:next"
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, ok, err := s.TryClaimPendingOperation(op.ID)
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s, app, op
 }
 func TestGuardedFinalizationCompletesAndNeverOverwritesCancellation(t *testing.T) {
@@ -102,9 +85,7 @@ func TestFinalizationGuardIgnoresProgressAndObservationButPreservesBackingIntent
 	observed := op
 	observed.UpdatedAt = time.Now().Add(time.Second)
 	observed.ResultMessage = "still alive"
-	if err := validateOperationFinalization(observed, current, guard); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateOperationFinalization(observed, current, guard))
 	s.UpdateOperationProgress(op.ID, "still alive")
 	if _, err := s.FailManagedOperationGuarded(op, "actual failure"); err != nil {
 		t.Fatal(err)
@@ -124,32 +105,20 @@ func TestOperationStartedAtDurablePrecision(t *testing.T) {
 
 func TestGuardedFinalizationPostgres(t *testing.T) {
 	s := platformStatePostgresFixture(t)
-	tenant, err := s.CreateTenant("Operation recovery")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "recovery", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "Operation recovery")
+	project := mustCreateProject(t, s, tenant.ID, "recovery", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:old", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Env: map[string]string{"CONFIG": "retain"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next := *cloneAppSpec(&app.Spec)
 	next.Image = "registry.example/service:next"
 	op, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &next})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, claimed, err := s.TryClaimPendingOperation(op.ID)
 	if err != nil || !claimed {
 		t.Fatal(err)
 	}
 	baseline, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.CompleteManagedOperationGuarded(op, &baseline, "", "runtime verified", &next, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -162,17 +131,13 @@ func TestGuardedFinalizationPostgres(t *testing.T) {
 	}
 	next.Image = "registry.example/service:another"
 	op, err = s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &next})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, claimed, err = s.TryClaimPendingOperation(op.ID)
 	if err != nil || !claimed {
 		t.Fatal(err)
 	}
 	baseline, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.db.Exec(`UPDATE fugue_apps SET spec_json=jsonb_set(spec_json,'{env,CONFIG}','"changed"') WHERE id=$1`, app.ID); err != nil {
 		t.Fatal(err)
 	}

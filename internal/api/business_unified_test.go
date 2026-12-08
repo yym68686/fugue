@@ -21,9 +21,7 @@ func TestUnifiedDNSUsesOneDecisionDespiteDifferentHistoricalBaselines(t *testing
 	policy.MinimumConnectionsPerBucket = 1
 	policy.Unified = &model.BusinessUnifiedPolicy{MinimumConnectionsPerCohort: 5, RTTAdvantageMS: 20, PromotionMinimumConnections: 8, PromotionMinimumCoverageBasisPoints: 9000}
 	compiled, err := captureUnifiedBusinessPublications([]edgequality.Receipt{second, first}, route, first.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	left, right := compiled["dns-a\x00"+route.Hostname], compiled["dns-b\x00"+route.Hostname]
 	if left.Selection.PrimaryEdgeID != "edge-a" || right.Selection.PrimaryEdgeID != "edge-b" || left.Selection.BusinessAllocation.ReceiptDigest != right.Selection.BusinessAllocation.ReceiptDigest || !reflect.DeepEqual(left.Selection.BusinessAllocation.State, right.Selection.BusinessAllocation.State) || left.Selection.BusinessAllocation.State.Unified.PrimaryEdgeID != "edge-a" {
 		t.Fatal("DNS identity selected independent business decision")
@@ -32,29 +30,19 @@ func TestUnifiedDNSUsesOneDecisionDespiteDifferentHistoricalBaselines(t *testing
 		t.Fatal("execution predecessor identity was discarded")
 	}
 	var evidence businessPublicationEvidence
-	if err := json.Unmarshal(left.Evidence, &evidence); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(left.Evidence, &evidence))
 	if _, err := compileBoundBusinessSelection(evidence, route, first.Snapshot.CapturedAt); err != nil {
 		t.Fatal("unified evidence does not replay", err)
 	}
 	coverage, err := businessExplorationCoverageFact(route, "dns-a", evidence)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := platformconfig.RuntimeSnapshot{Facts: map[string]any{"business_exploration_coverage": []map[string]any{coverage}}}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var encoded bytes.Buffer
-	if err := platformconfig.WriteRuntimeSnapshot(&encoded, snapshot); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, platformconfig.WriteRuntimeSnapshot(&encoded, snapshot))
 	stored, err := platformconfig.DecodeRuntimeSnapshotJSON(encoded.Bytes())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	storedDigest, err := platformconfig.RuntimeSnapshotDigest(stored)
 	if err != nil || storedDigest != digest {
 		t.Fatal("unified coverage changed compiler input identity after storage", err)

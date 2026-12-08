@@ -12,17 +12,11 @@ import (
 func imageMigrationOperation(t *testing.T, f managedPostgresResizeFixture) model.Operation {
 	t.Helper()
 	image, err := pgimage.Target("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app, err := f.store.GetApp(f.app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return model.Operation{TenantID: app.TenantID, AppID: app.ID, ServiceID: svc.ID, Type: pgimage.OperationType, DesiredSpec: &model.AppSpec{Image: "untrusted-image", Replicas: 99, Postgres: &model.AppPostgresSpec{Image: image, ImageMigrationConfigHash: PostgresImageMigrationConfigHash(app, svc, image), Database: "untrusted"}}}
 }
 
@@ -46,22 +40,16 @@ func independentImageMigrationStoreFixture(t *testing.T) managedPostgresResizeFi
 	t.Helper()
 	f := newManagedPostgresResizeFixture(t)
 	app, err := f.store.CreateApp(f.tenant.ID, f.project.ID, "independent-client", "", model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: f.app.Spec.RuntimeID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := model.CloneAppPostgresSpec(f.service.Spec.Postgres)
 	p.ServiceName = "independent-postgres"
 	svc, err := f.store.CreateBackingService(f.tenant.ID, f.project.ID, "independent-postgres", "", model.BackingServiceSpec{Postgres: p})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := f.store.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil); err != nil {
 		t.Fatal(err)
 	}
 	f.app, err = f.store.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.service = svc
 	return f
 }
@@ -80,25 +68,17 @@ func testPostgresImageMigrationCompletion(t *testing.T, independent, resized boo
 		})
 	}
 	before, err := f.store.GetApp(f.app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	serviceBefore, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := imageMigrationOperation(t, f)
 	local := request
-	if err := preparePostgresImageMigration(before, &local); err != nil {
-		t.Fatalf("local prepare: %v target=%+v", err, before.BackingServices)
-	}
+	mustNoErr(t, preparePostgresImageMigration(before, &local))
 	if PostgresImageMigrationConfigHash(before, serviceBefore, local.DesiredSpec.Postgres.Image) != request.DesiredSpec.Postgres.ImageMigrationConfigHash {
 		t.Fatal("public-read defaults changed the config fingerprint")
 	}
 	op, _, err := f.store.CreateOperationWithResult(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if op.ExecutionMode != model.ExecutionModeManaged || op.DesiredSpec.Image != before.Spec.Image || op.DesiredSpec.Replicas != before.Spec.Replicas || op.DesiredSpec.Postgres.Database != serviceBefore.Spec.Postgres.Database {
 		t.Fatalf("untrusted fields accepted: %+v", op)
 	}
@@ -214,15 +194,11 @@ func TestIndependentImageMigrationRejectsBindingAndIdentityDrift(t *testing.T) {
 				mutatePostgresResizeService(t, f, func(svc *model.BackingService) { svc.OwnerAppID = other.ID })
 			case "cross-project":
 				project, err := f.store.CreateProject(f.tenant.ID, "another-project", "")
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				exec(`UPDATE fugue_backing_services SET project_id=$2 WHERE id=$1`, f.service.ID, project.ID)
 			case "foreign-tenant":
 				tenant, err := f.store.CreateTenant("another-tenant")
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				exec(`UPDATE fugue_backing_services SET tenant_id=$2 WHERE id=$1`, f.service.ID, tenant.ID)
 			case "binding-replaced":
 				exec(`UPDATE fugue_service_bindings SET id='replacement-binding' WHERE service_id=$1`, f.service.ID)
@@ -244,9 +220,7 @@ func TestPostgresImageMigrationRejectsStalePlanAndDeduplicates(t *testing.T) {
 		t.Fatalf("stale plan accepted: %v", err)
 	}
 	op, _, err := f.store.CreateOperationWithResult(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	again, result, err := f.store.CreateOperationWithResult(request)
 	if err != nil || again.ID != op.ID || result.Created {
 		t.Fatalf("duplicate migration: %+v %v", again, err)

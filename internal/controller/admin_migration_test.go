@@ -12,21 +12,11 @@ import (
 func TestAdministratorMigrationAuthorityAndSafetyBoundary(t *testing.T) {
 	t.Parallel()
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("Operations")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "Operations")
 	admin, _, err := state.CreateAPIKey(tenant.ID, "operator", []string{"platform.admin"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	regular, _, err := state.CreateAPIKey(tenant.ID, "deployer", []string{"app.migrate"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	current := zeroDowntimeGuardTestApp(model.AppStorageClassFugueWorkspaceRWO)
 	desired := current
@@ -139,23 +129,16 @@ func TestRevisionServiceSelectorAcceptsOnlyKnownSchemas(t *testing.T) {
 func TestAdministratorMigrationResumptionRequiresStoredActiveAuthority(t *testing.T) {
 	t.Parallel()
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := st.CreateTenant("Maintenance")
 	project, _ := st.CreateProject(tenant.ID, "applications", "")
 	rt, _, _ := st.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
 	target, _, _ := st.CreateRuntime(tenant.ID, "destination", model.RuntimeTypeManagedOwned, "", nil)
 	app, err := st.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: rt.ID, Image: "example/sample:stable", Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.RuntimeID = target.ID
 	op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeMigrate, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", SourceRuntimeID: rt.ID, TargetRuntimeID: target.ID, DesiredSpec: &desired})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: st}
 	svc.newKubeClient = func(string) (*kubeClient, error) {
 		t.Fatal("administrator destination was pinned back to the current node")
@@ -194,9 +177,7 @@ func TestAdministratorMigrationResumptionRequiresStoredActiveAuthority(t *testin
 	}
 	zero := 0
 	stop, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, RequestedByType: model.ActorTypeBootstrap, RequestedByID: "bootstrap-admin", DesiredReplicas: &zero})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, ok := svc.activeAdministratorMigration(context.Background(), app); ok {
 		t.Fatal("queued stop authorized applying a serving snapshot")
 	}

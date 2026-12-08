@@ -15,30 +15,13 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Operation Security Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Operation Security Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	projectA, err := s.CreateProject(tenant.ID, "project-a", "")
-	if err != nil {
-		t.Fatalf("create project A: %v", err)
-	}
-	projectB, err := s.CreateProject(tenant.ID, "project-b", "")
-	if err != nil {
-		t.Fatalf("create project B: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "reader", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create API key: %v", err)
-	}
+	projectA := mustCreateProject(t, s, tenant.ID, "project-a", "")
+	projectB := mustCreateProject(t, s, tenant.ID, "project-b", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "reader", []string{"app.read"})
 	appA, err := s.CreateApp(tenant.ID, projectA.ID, "app-a", "", model.AppSpec{Image: "ghcr.io/example/a", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	if err != nil {
-		t.Fatalf("create app A: %v", err)
-	}
+	mustNoErr(t, err)
 	appB, err := s.CreateApp(tenant.ID, projectB.ID, "app-b", "", model.AppSpec{
 		Image:     "ghcr.io/example/b",
 		Replicas:  1,
@@ -54,28 +37,20 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app B: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(appB.BackingServices) != 1 {
 		t.Fatalf("expected app B managed postgres, got %+v", appB.BackingServices)
 	}
 	zero := 0
 	scaleB, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: appB.ID, DesiredReplicas: &zero})
-	if err != nil {
-		t.Fatalf("queue app B disable: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteManagedOperation(scaleB.ID, "", "disabled for lifecycle operation access test"); err != nil {
 		t.Fatalf("complete app B disable: %v", err)
 	}
 	appB, err = s.GetApp(appB.ID)
-	if err != nil {
-		t.Fatalf("reload disabled app B: %v", err)
-	}
+	mustNoErr(t, err)
 	serviceB, err := s.GetBackingService(appB.BackingServices[0].ID)
-	if err != nil {
-		t.Fatalf("reload app B managed postgres service: %v", err)
-	}
+	mustNoErr(t, err)
 	if serviceB.Spec.Postgres == nil {
 		t.Fatalf("app B managed postgres service is missing postgres spec: %+v", serviceB)
 	}
@@ -124,9 +99,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 			RepoAuthToken: originSecret,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create operation A: %v", err)
-	}
+	mustNoErr(t, err)
 	specB := appB.Spec
 	postgresB := *serviceB.Spec.Postgres
 	postgresB.Suspended = true
@@ -138,9 +111,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 		ServiceID:   serviceB.ID,
 		DesiredSpec: &specB,
 	})
-	if err != nil {
-		t.Fatalf("create operation B: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	projectPrincipal := model.Principal{TenantID: tenant.ID, ProjectID: projectA.ID}
@@ -161,10 +132,7 @@ func TestOperationReadSecurityConfinesProjectsAndDeepRedactsDesiredState(t *test
 		"/v1/operations/" + opA.ID,
 		"/v1/operations?app_id=" + appA.ID + "&include_desired=true",
 	} {
-		recorder := performJSONRequest(t, server, http.MethodGet, path, apiKey, nil)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("expected operation read %s status 200, got %d body=%s", path, recorder.Code, recorder.Body.String())
-		}
+		recorder := mustJSONRequest(t, server, http.MethodGet, path, apiKey, nil, http.StatusOK)
 		for _, secret := range []string{envSecret, fileSecret, mountSecret, postgresSecret, repositorySecret, repoQuerySecret, originSecret, restartSecret, "embedded-user", "embedded-password", "origin-user", "origin-password", "persistent-reset-secret-sentinel"} {
 			if strings.Contains(recorder.Body.String(), secret) {
 				t.Fatalf("operation read %s leaked %q: %s", path, secret, recorder.Body.String())
@@ -182,30 +150,16 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Operation Summary Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Operation Summary Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	project, err := s.CreateProject(tenant.ID, "ops", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "reader", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "ops", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "reader", []string{"app.read"})
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:old",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "ghcr.io/example/demo:new"
@@ -224,15 +178,10 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 		DesiredSpec:   &desiredSpec,
 		DesiredSource: &desiredSource,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	listRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations?app_id="+app.ID, apiKey, nil)
-	if listRecorder.Code != http.StatusOK {
-		t.Fatalf("expected list status 200, got %d body=%s", listRecorder.Code, listRecorder.Body.String())
-	}
+	listRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations?app_id="+app.ID, apiKey, nil, http.StatusOK)
 	var listResponse struct {
 		Operations []model.Operation `json:"operations"`
 	}
@@ -245,10 +194,7 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 		t.Fatalf("expected list operation to omit desired state, got %s", string(encoded))
 	}
 
-	detailListRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations?app_id="+app.ID+"&include_desired=true", apiKey, nil)
-	if detailListRecorder.Code != http.StatusOK {
-		t.Fatalf("expected detailed list status 200, got %d body=%s", detailListRecorder.Code, detailListRecorder.Body.String())
-	}
+	detailListRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations?app_id="+app.ID+"&include_desired=true", apiKey, nil, http.StatusOK)
 	var detailListResponse struct {
 		Operations []model.Operation `json:"operations"`
 	}
@@ -257,10 +203,7 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 		t.Fatalf("expected include_desired list to include desired state, got %+v", detailListResponse.Operations)
 	}
 
-	getRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID, apiKey, nil)
-	if getRecorder.Code != http.StatusOK {
-		t.Fatalf("expected get status 200, got %d body=%s", getRecorder.Code, getRecorder.Body.String())
-	}
+	getRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID, apiKey, nil, http.StatusOK)
 	var getResponse struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -278,10 +221,7 @@ func TestListOperationsReturnsSummariesAndGetOperationReturnsDesiredState(t *tes
 	}); err != nil {
 		t.Fatalf("set controller timing: %v", err)
 	}
-	timingRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID, apiKey, nil)
-	if timingRecorder.Code != http.StatusOK {
-		t.Fatalf("expected timing get status 200, got %d body=%s", timingRecorder.Code, timingRecorder.Body.String())
-	}
+	timingRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID, apiKey, nil, http.StatusOK)
 	var timingResponse struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -295,65 +235,35 @@ func TestListOperationsAppliesServerSideFilters(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Filtered Operations Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Filtered Operations Tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	project, err := s.CreateProject(tenant.ID, "target", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	otherProject, err := s.CreateProject(tenant.ID, "other", "")
-	if err != nil {
-		t.Fatalf("create other project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "reader", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "target", "")
+	otherProject := mustCreateProject(t, s, tenant.ID, "other", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "reader", []string{"app.read"})
 	app, err := s.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{Image: "ghcr.io/example/demo", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	otherApp, err := s.CreateApp(tenant.ID, otherProject.ID, "other", "", model.AppSpec{Image: "ghcr.io/example/other", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	if err != nil {
-		t.Fatalf("create other app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	appSpec := app.Spec
 	older, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &appSpec})
-	if err != nil {
-		t.Fatalf("create older operation: %v", err)
-	}
+	mustNoErr(t, err)
 	replicas := 2
 	_, err = s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeScale, AppID: app.ID, DesiredReplicas: &replicas})
-	if err != nil {
-		t.Fatalf("create type-mismatched operation: %v", err)
-	}
+	mustNoErr(t, err)
 	otherSpec := otherApp.Spec
 	otherProjectOp, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: otherApp.ID, DesiredSpec: &otherSpec})
-	if err != nil {
-		t.Fatalf("create other project operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.FailOperation(otherProjectOp.ID, "not relevant"); err != nil {
 		t.Fatalf("fail other project operation: %v", err)
 	}
 	newerSpec := app.Spec
 	newer, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: app.ID, DesiredSpec: &newerSpec})
-	if err != nil {
-		t.Fatalf("create newer operation: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	url := "/v1/operations?tenant_id=" + tenant.ID + "&project_id=" + project.ID + "&type=deploy&status=pending&limit=1"
-	recorder := performJSONRequest(t, server, http.MethodGet, url, apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, url, apiKey, nil, http.StatusOK)
 	var response struct {
 		Operations []model.Operation `json:"operations"`
 	}

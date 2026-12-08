@@ -124,9 +124,7 @@ func TestBuildManagedAppObjectOmitsInjectedFugueEnvFromSnapshot(t *testing.T) {
 	}
 
 	managed, err := ManagedAppObjectFromMap(BuildManagedAppObject(app, SchedulingConstraints{}))
-	if err != nil {
-		t.Fatalf("decode managed app object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	env := managed.Spec.AppSpec.Env
 	if got := env["APP_ENV"]; got != "prod" {
@@ -164,9 +162,7 @@ func TestBuildManagedAppChildObjectsAddsOwnerReferences(t *testing.T) {
 			"uid":       "uid-demo",
 		},
 	})
-	if err != nil {
-		t.Fatalf("decode managed app object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	objects := BuildManagedAppChildObjects(app, SchedulingConstraints{}, ManagedAppOwnerReference(managed))
 	if len(objects) != 4 {
@@ -268,9 +264,7 @@ func TestManagedAppRoundTripPreservesSourceForComposeAliases(t *testing.T) {
 
 	managedMap := BuildManagedAppObject(app, SchedulingConstraints{})
 	managed, err := ManagedAppObjectFromMap(managedMap)
-	if err != nil {
-		t.Fatalf("decode managed app object: %v", err)
-	}
+	mustNoErr(t, err)
 
 	roundTrip := AppFromManagedApp(managed)
 	if roundTrip.Source == nil {

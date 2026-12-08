@@ -123,9 +123,7 @@ func TestRedundantAvailabilityActualAnswerReplaysAndKeepsProofGates(t *testing.T
 				}
 			}
 			state, err := buildDNSServingState(state.record, payload, "route", "dns-a", "edge-group-a", state.facts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			query := new(dns.Msg)
 			query.SetQuestion("target.example.test.", dns.TypeA)
 			receipt := captureDecision(t, state, query, "198.51.100.1:53", now)

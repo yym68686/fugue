@@ -35,9 +35,7 @@ func TestObserveLogTargetClassifiesUnknownTerminationWithoutLeakingRuntimeDetail
 		t.Fatalf("unexpected lifecycle classification: %+v", got)
 	}
 	raw, err := json.Marshal(got)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if strings.Contains(string(raw), "runtime-id") || strings.Contains(string(raw), "ContainerStatusUnknown") {
 		t.Fatalf("lifecycle projection leaked runtime identifier or arbitrary status reason: %s", raw)
 	}
@@ -86,9 +84,7 @@ func TestObserveLogTargetUsesPreviousTerminationAndRetainsErrorLifecycle(t *test
 		ObservedAt: time.Now().UTC(),
 	})
 	value, err := p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := value.(map[string]any)
 	row := snapshot["sources"].([]logSourceObservation)[0]
 	if row.LastErrorTarget != lifecycle {

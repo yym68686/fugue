@@ -19,9 +19,7 @@ func TestCanonicalSchedulingDeferralRequiresServingRevisionProof(t *testing.T) {
 			app.Spec.RuntimeID, app.Spec.Replicas = candidate.RuntimeID, 2
 			candidate.Role, candidate.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing
 			candidate, err := s.Store.UpdateAppRelease(candidate)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			policy := model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: candidate.ID, StableWeight: 100}
 			if _, err := s.Store.UpsertAppTrafficPolicy(policy); err != nil {
 				t.Fatal(err)

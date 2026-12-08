@@ -86,9 +86,7 @@ func TestLogBoundaryReceiptCapturesActualMissingWitnessWithoutBehaviorChange(t *
 			rotated.Store(true)
 			rotationPoll(t, c, target)
 			value, err := c.pipeline.DiagnosticSources(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			snapshot := value.(map[string]any)
 			fact := snapshot["sources"].([]logSourceObservation)[0].BoundaryCheck
 			hash := sha256.Sum256([]byte("before"))
@@ -159,9 +157,7 @@ func TestLogBoundaryObservationConcurrentProjectionAndResponseBudget(t *testing.
 	var decoded struct {
 		Sources []map[string]any `json:"sources"`
 	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &decoded))
 	for _, row := range decoded.Sources {
 		if _, exists := row["boundary_check"]; exists {
 			t.Fatal("witness multiplied across source projection instead of independent gap ring")

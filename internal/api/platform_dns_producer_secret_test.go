@@ -42,10 +42,7 @@ func TestDNSProducerDraftHTTPRecognizesOnlyTypedFence(t *testing.T) {
 			case "extra token":
 				content["token"] = "private"
 			}
-			created := performJSONRequest(t, s, http.MethodPost, "/v1/admin/artifacts", admin, model.PlatformArtifactCreateRequest{ArtifactKind: kind, Scope: model.PlatformArtifactScope{Key: scope}, Generation: p.Generation, Content: content})
-			if created.Code != http.StatusCreated {
-				t.Fatalf("create %d %s", created.Code, created.Body.String())
-			}
+			created := mustJSONRequest(t, s, http.MethodPost, "/v1/admin/artifacts", admin, model.PlatformArtifactCreateRequest{ArtifactKind: kind, Scope: model.PlatformArtifactScope{Key: scope}, Generation: p.Generation, Content: content}, http.StatusCreated)
 			var draft model.PlatformArtifactResponse
 			mustDecodeJSON(t, created, &draft)
 			before, _ := json.Marshal(draft.Artifact.Content)
@@ -58,9 +55,7 @@ func TestDNSProducerDraftHTTPRecognizesOnlyTypedFence(t *testing.T) {
 				t.Fatalf("unexpected validation: %d %s", result.Code, result.Body.String())
 			}
 			stored, err := s.store.GetPlatformArtifact(draft.Artifact.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			after, _ := json.Marshal(stored.Content)
 			if string(before) != string(after) {
 				t.Fatal("secret scan mutated signed input")

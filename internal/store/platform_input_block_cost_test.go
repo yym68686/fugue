@@ -32,9 +32,7 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/min-%d-bits-%d", churn, profile.MinimumBytes, profile.BoundaryBits), func(t *testing.T) {
 				db, address, _ := hotInventoryTestDatabase(t)
 				for _, migrate := range []func(context.Context, string) error{schemamigrate.MigrateCompilerInputCodec, schemamigrate.MigrateCompilerInputShared, schemamigrate.MigrateCompilerInputSeparated} {
-					if err := migrate(t.Context(), address); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, migrate(t.Context(), address))
 				}
 				s := &Store{db: db, databaseURL: address, dbReady: true}
 				updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {
@@ -43,9 +41,7 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 					settings.Blocks = profile
 				})
 				var wal string
-				if err := db.QueryRow(`SELECT pg_current_wal_insert_lsn()::text`).Scan(&wal); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, db.QueryRow(`SELECT pg_current_wal_insert_lsn()::text`).Scan(&wal))
 				var logical int
 				for generation := 0; generation < 6; generation++ {
 					items := make([]map[string]any, 0, 2000)
@@ -63,38 +59,24 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 					raw, _ := json.Marshal(map[string]any{"captured_at": generation, "records": items})
 					snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("cost-generation-%d", generation), PolicyGeneration: "cost-policy", DNSSelections: []platformconfig.DNSSelectionObservation{{Hostname: "service.example.test", Type: "A", PhysicalEvidence: raw}}}
 					encoded, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					logical += len(encoded)
 					digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					if err = s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
 						t.Fatal(err)
 					}
 					assertSeparatedEquivalent(t, s, snapshot, digest)
 				}
 				var heap, indexes, payload, objects, walBytes int64
-				if err := db.QueryRow(`SELECT sum(pg_table_size(oid)),sum(pg_indexes_size(oid)) FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname IN ('fugue_platform_input_manifests','fugue_platform_input_shared_packs','fugue_platform_input_shared_objects','fugue_platform_input_components','fugue_platform_input_component_recipes','fugue_platform_input_component_refs','fugue_platform_input_separated_roots','fugue_platform_input_separated_refs')`).Scan(&heap, &indexes); err != nil {
-					t.Fatal(err)
-				}
-				if err := db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs`).Scan(&payload); err != nil {
-					t.Fatal(err)
-				}
-				if err := db.QueryRow(`SELECT count(*) FROM fugue_platform_input_shared_objects`).Scan(&objects); err != nil {
-					t.Fatal(err)
-				}
-				if err := db.QueryRow(`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)::bigint`, wal).Scan(&walBytes); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, db.QueryRow(`SELECT sum(pg_table_size(oid)),sum(pg_indexes_size(oid)) FROM pg_class WHERE relnamespace=current_schema()::regnamespace AND relname IN ('fugue_platform_input_manifests','fugue_platform_input_shared_packs','fugue_platform_input_shared_objects','fugue_platform_input_components','fugue_platform_input_component_recipes','fugue_platform_input_component_refs','fugue_platform_input_separated_roots','fugue_platform_input_separated_refs')`).Scan(&heap, &indexes))
+				mustNoErr(t, db.QueryRow(`SELECT COALESCE(sum(octet_length(data)),0) FROM fugue_platform_input_shared_packs`).Scan(&payload))
+				mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_platform_input_shared_objects`).Scan(&objects))
+				mustNoErr(t, db.QueryRow(`SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)::bigint`, wal).Scan(&walBytes))
 				// Counterfactual varint recipe bytes, NOT a measured new codec/WAL.
 				var fixed, compact int
 				rows, err := db.Query(`SELECT recipe FROM fugue_platform_input_component_recipes`)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				for rows.Next() {
 					var raw []byte
 					if err = rows.Scan(&raw); err != nil {
@@ -103,9 +85,7 @@ func TestCompilerInputBlockTotalCost(t *testing.T) {
 					fixed += len(raw)
 					compact += 5
 					refs, err := decodeSharedRecipe(raw, int(binary.BigEndian.Uint32(raw[1:5])))
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					for _, ref := range refs {
 						compact += len(binary.AppendUvarint(nil, uint64(ref.ID))) + len(binary.AppendUvarint(nil, uint64(ref.Size)))
 					}

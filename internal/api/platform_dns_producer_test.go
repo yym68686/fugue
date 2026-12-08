@@ -52,9 +52,7 @@ func dnsProducerServer(t *testing.T) (*Server, *sql.DB, platformproducer.Policy,
 	add(r)
 	now := time.Now().UTC()
 	lkg, err := platformsafety.SignPlatformLKGSnapshot(model.PlatformLKGSnapshot{ID: "source-lkg", ArtifactID: previous.Parent.ID, ArtifactKind: previous.Parent.ArtifactKind, Scope: previous.Parent.Scope, ScopeKey: previous.Parent.ScopeKey, SchemaVersion: previous.Parent.SchemaVersion, Generation: previous.Parent.Generation, GenerationSequence: previous.Parent.GenerationSequence, ContentHash: previous.Parent.ContentHash, ArtifactProvenance: previous.Parent.Provenance, VerifiedByReleaseID: r.ID, VerificationEvidenceHash: "sha256:" + strings.Repeat("a", 64), ExpiresAt: now.Add(time.Hour), CreatedAt: now, UpdatedAt: now}, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state.lkgs = append(state.lkgs, lkg)
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "dns-producer", PublicationRole: platformconfig.PublicationRoleCellDNS, AuthorityCellID: "cell-dns", TargetScope: "authority-cell:cell-dns", Mode: "shadow", InputSource: platformproducer.DNSProducerInputSource, IntervalSeconds: 30, RefreshSeconds: 120,
 		DNSSource: &platformproducer.DNSProducerSource{ProducerPolicy: *previous.ProducerPolicy, PreviousTopology: req.Intent.RouteAuthorityTransition.PreviousTopology, DNSNodeIDs: []string{"dns-a"}}}
@@ -70,9 +68,7 @@ func dnsProducerServer(t *testing.T) (*Server, *sql.DB, platformproducer.Policy,
 	db := openStoreTestSQL(t, fixture)
 	state.seed(t, db)
 	for _, input := range inputs {
-		if err := s.store.EnsurePlatformCompilerInput(input.InputSnapshot, input.Lineage.InputSnapshotDigest); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.store.EnsurePlatformCompilerInput(input.InputSnapshot, input.Lineage.InputSnapshotDigest))
 	}
 	// Any live Kubernetes/Edge read is a regression: capture uses immutable input.
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -96,9 +92,7 @@ func TestDNSProducerWarmsOnlyExactPersistedOutput(t *testing.T) {
 		t.Fatal("missing fixture shadow", err)
 	}
 	child, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindDNSAnswerBundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy.Generation = model.NewID("warm-dns-producer") // A fresh cache key for this validation.
 	s.warmDNSProducerPublication(t.Context(), policy, parent)
 	var sawHit, decoded bool
@@ -127,17 +121,13 @@ func TestDNSProducerRefusesUnverifiedChangedOrUnavailableSource(t *testing.T) {
 			edit := func(query string, args ...any) {
 				t.Helper()
 				result, err := db.Exec(query, args...)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if n, err := result.RowsAffected(); err != nil || n != 1 {
 					t.Fatalf("expected one changed source record, got %d: %v", n, err)
 				}
 			}
 			parent, err := s.store.GetPlatformArtifact(state.releases[1].ArtifactID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			digest := parent.Metadata["runtime_input_snapshot_digest"]
 			if digest == "" {
 				digest = parent.Metadata["input_snapshot_digest"]
@@ -155,9 +145,7 @@ func TestDNSProducerRefusesUnverifiedChangedOrUnavailableSource(t *testing.T) {
 				edit(`UPDATE fugue_platform_lkg_snapshots SET snapshot_provenance_json=jsonb_set(snapshot_provenance_json,'{signature}','"corrupt"') WHERE id=$1`, state.lkgs[0].ID)
 			case "unsigned input", "missing input":
 				input, err := s.store.GetPlatformArtifactByIdentity(model.PlatformArtifactKindPlatformIntent, "global", parent.Metadata["intent_generation"])
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if scenario == "unsigned input" {
 					edit(`UPDATE fugue_platform_artifacts SET provenance_json=jsonb_set(provenance_json,'{signature}','"corrupt"') WHERE id=$1`, input.ID)
 				} else {
@@ -165,13 +153,9 @@ func TestDNSProducerRefusesUnverifiedChangedOrUnavailableSource(t *testing.T) {
 				}
 			case "missing producer dependency":
 				producer, err := s.store.GetPlatformArtifact(p.DNSSource.ProducerPolicy.ArtifactID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				policy, err := platformproducer.Decode(producer)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				edit(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, policy.DNSPolicyArtifactID)
 			case "missing runtime input":
 				edit(`DELETE FROM fugue_platform_input_hot_chunks WHERE content_hash=$1 AND ordinal=0`, digest)

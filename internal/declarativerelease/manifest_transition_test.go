@@ -28,9 +28,7 @@ func TestManifestTransitionRejectedBeforePrepareExecuteOrRecoveryWrites(t *testi
 	}
 	fake := &fakeCluster{observations: []Observation{prewrite, prewrite}, health: []Observation{prewrite}}
 	prepared, err := PrepareExecution(context.Background(), fake, plan, "api", receipt, rendered, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, action := range []string{"execute", "rollback", "repair"} {
 		t.Run(action, func(t *testing.T) {
 			b := &rejectingManifestBinder{fakeCluster: &fakeCluster{observations: []Observation{forward}, cas: []Observation{forward}, health: []Observation{forward}}}

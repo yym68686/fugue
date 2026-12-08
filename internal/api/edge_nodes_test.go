@@ -44,15 +44,11 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		"draining":             false,
 	}
 	payload, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(heartbeat, req)
-	if heartbeat.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, heartbeat.Code, heartbeat.Body.String())
-	}
+	mustStatus(t, heartbeat, http.StatusOK)
 	var heartbeatResponse struct {
 		Node     model.EdgeNode         `json:"node"`
 		Instance model.EdgeNodeInstance `json:"instance"`
@@ -74,10 +70,7 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		t.Fatalf("unexpected heartbeat response: %+v", heartbeatResponse)
 	}
 
-	list := performJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes", platformAdminKey, nil)
-	if list.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, list.Code, list.Body.String())
-	}
+	list := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {
 		Nodes  []model.EdgeNode  `json:"nodes"`
 		Groups []model.EdgeGroup `json:"groups"`
@@ -93,10 +86,7 @@ func TestEdgeHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		t.Fatalf("unexpected edge group summary: %+v", listResponse.Groups)
 	}
 
-	get := performJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes/edge-us-1", platformAdminKey, nil)
-	if get.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, get.Code, get.Body.String())
-	}
+	get := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes/edge-us-1", platformAdminKey, nil, http.StatusOK)
 	var getResponse struct {
 		Node  model.EdgeNode  `json:"node"`
 		Group model.EdgeGroup `json:"group"`
@@ -120,9 +110,7 @@ func TestStandbyHeartbeatCannotOverwriteServingLegacyProjection(t *testing.T) {
 			"tls_status": model.EdgeTLSStatusReady, "status": status, "healthy": healthy, "draining": false,
 		}
 		payload, err := json.Marshal(body)
-		if err != nil {
-			t.Fatalf("marshal heartbeat: %v", err)
-		}
+		mustNoErr(t, err)
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", bytes.NewReader(payload))
 		request.Header.Set("Content-Type", "application/json")
@@ -145,9 +133,7 @@ func TestStandbyHeartbeatCannotOverwriteServingLegacyProjection(t *testing.T) {
 	}
 
 	node, _, err := storeState.GetEdgeNode("edge-shared")
-	if err != nil {
-		t.Fatalf("get projected edge node: %v", err)
-	}
+	mustNoErr(t, err)
 	if !node.Healthy || node.Status != model.EdgeHealthHealthy || node.RouteBundleVersion != "bundle-serving" {
 		t.Fatalf("standby heartbeat overwrote serving projection: %+v", node)
 	}
@@ -155,9 +141,7 @@ func TestStandbyHeartbeatCannotOverwriteServingLegacyProjection(t *testing.T) {
 		t.Fatalf("legacy standby heartbeat failed: status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	node, _, err = storeState.GetEdgeNode("edge-shared")
-	if err != nil {
-		t.Fatalf("get projected edge node after legacy standby: %v", err)
-	}
+	mustNoErr(t, err)
 	if !node.Healthy || node.Status != model.EdgeHealthHealthy || node.RouteBundleVersion != "bundle-serving" {
 		t.Fatalf("legacy standby heartbeat overwrote serving projection: %+v", node)
 	}
@@ -172,15 +156,10 @@ func TestEdgeHeartbeatRouteSourceMetricsAreLowCardinality(t *testing.T) {
 		{"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "route_bundle_source": "core-api/v1", "status": model.EdgeHealthHealthy, "healthy": true},
 		{"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us", "status": model.EdgeHealthHealthy, "healthy": true},
 	} {
-		recorder := performJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", body)
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("edge heartbeat status=%d body=%s", recorder.Code, recorder.Body.String())
-		}
+		mustJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", body, http.StatusOK)
 	}
 	recorder := httptest.NewRecorder()
-	if err := server.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	metrics := recorder.Body.String()
 	for _, want := range []string{
@@ -202,9 +181,7 @@ func TestEdgeAuthenticationMethodMetricsAreLowCardinality(t *testing.T) {
 	_, scopedToken, err := storeState.CreateEdgeNodeToken(model.EdgeNode{
 		ID: "edge-auth-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthHealthy,
 	})
-	if err != nil {
-		t.Fatalf("create scoped edge token: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, token := range []string{scopedToken, "edge-secret", "wrong-token"} {
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, "/v1/edge/routes?token="+token, nil)
@@ -212,9 +189,7 @@ func TestEdgeAuthenticationMethodMetricsAreLowCardinality(t *testing.T) {
 	}
 
 	recorder := httptest.NewRecorder()
-	if err := server.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	metrics := recorder.Body.String()
 	for _, want := range []string{
@@ -271,14 +246,10 @@ func TestEdgeHeartbeatStoresPerformanceSamples(t *testing.T) {
 			},
 		},
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	samples, err := storeState.ListEdgePerformanceSamples("demo.fugue.pro", time.Time{})
-	if err != nil {
-		t.Fatalf("list edge performance samples: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(samples) != 1 {
 		t.Fatalf("expected one performance sample, got %+v", samples)
 	}
@@ -406,9 +377,7 @@ func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
 			},
 		},
 	})
-	if edgeHeartbeat.Code != http.StatusOK {
-		t.Fatalf("expected edge heartbeat status %d, got %d body=%s", http.StatusOK, edgeHeartbeat.Code, edgeHeartbeat.Body.String())
-	}
+	mustStatus(t, edgeHeartbeat, http.StatusOK)
 	otherEdgeHeartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", map[string]any{
 		"edge_id":       "edge-de-1",
 		"edge_group_id": "edge-group-country-de",
@@ -428,14 +397,9 @@ func TestGetEdgeNodeQualityAggregatesOnlyRequestedEdge(t *testing.T) {
 			},
 		},
 	})
-	if otherEdgeHeartbeat.Code != http.StatusOK {
-		t.Fatalf("expected other edge heartbeat status %d, got %d body=%s", http.StatusOK, otherEdgeHeartbeat.Code, otherEdgeHeartbeat.Body.String())
-	}
+	mustStatus(t, otherEdgeHeartbeat, http.StatusOK)
 
-	quality := performJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes/edge-us-1/quality?since=6h", platformAdminKey, nil)
-	if quality.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, quality.Code, quality.Body.String())
-	}
+	quality := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/nodes/edge-us-1/quality?since=6h", platformAdminKey, nil, http.StatusOK)
 	var response model.EdgeNodeQualityResponse
 	mustDecodeJSON(t, quality, &response)
 	summary := response.Summary
@@ -496,9 +460,7 @@ func TestEdgeHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 	_, edgeToken, err := storeState.CreateEdgeNodeToken(model.EdgeNode{
 		ID: "vps-591f4447", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthUnknown,
 	})
-	if err != nil {
-		t.Fatalf("create edge token: %v", err)
-	}
+	mustNoErr(t, err)
 	server.clusterNodeInventoryCache.Set([]clusterNodeSnapshot{{
 		node: model.ClusterNode{
 			Name:       "vps-591f4447",
@@ -524,15 +486,11 @@ func TestEdgeHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 		"draining":             false,
 	}
 	payload, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/edge/heartbeat?token="+edgeToken, bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(heartbeat, req)
-	if heartbeat.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, heartbeat.Code, heartbeat.Body.String())
-	}
+	mustStatus(t, heartbeat, http.StatusOK)
 	var heartbeatResponse struct {
 		Node model.EdgeNode `json:"node"`
 	}
@@ -551,17 +509,13 @@ func TestEdgeHeartbeatAllowsLegacyBeforeEnforcementButRejectsMismatchedIdentity(
 	_, edgeToken, err := storeState.CreateEdgeNodeToken(model.EdgeNode{
 		ID: "edge-us-1", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthUnknown,
 	})
-	if err != nil {
-		t.Fatalf("create edge token: %v", err)
-	}
+	mustNoErr(t, err)
 	base := map[string]any{
 		"edge_id": "edge-us-1", "edge_group_id": "edge-group-country-us",
 		"status": model.EdgeHealthHealthy, "healthy": true,
 	}
 	legacy := performRawJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token="+edgeToken, base)
-	if legacy.Code != http.StatusOK {
-		t.Fatalf("phase0 legacy heartbeat must remain compatible, got %d body=%s", legacy.Code, legacy.Body.String())
-	}
+	mustStatus(t, legacy, http.StatusOK)
 	mismatched := map[string]any{}
 	for key, value := range base {
 		mismatched[key] = value
@@ -571,17 +525,13 @@ func TestEdgeHeartbeatAllowsLegacyBeforeEnforcementButRejectsMismatchedIdentity(
 	mismatched["instance_uid"] = "pod-uid-b"
 	mismatched["release_epoch"] = "pdp-release-b"
 	recorder := performRawJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token="+edgeToken, mismatched)
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("mismatched scoped edge identity must fail closed, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusForbidden)
 }
 
 func performRawJSONRequest(t *testing.T, server *Server, method, path string, body any) *httptest.ResponseRecorder {
 	t.Helper()
 	payload, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal request: %v", err)
-	}
+	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	req := httptest.NewRequest(method, path, bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
@@ -603,9 +553,7 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 		PublicIPv4:   "203.0.113.44",
 		Status:       model.EdgeHealthUnknown,
 	})
-	if err != nil {
-		t.Fatalf("create edge token: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := storeState.UpdateEdgeHeartbeat(model.EdgeNode{
 		ID:              "edge-jp-1",
 		EdgeGroupID:     "edge-group-country-jp",
@@ -624,9 +572,7 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 	desiredRecorder := httptest.NewRecorder()
 	desiredReq := httptest.NewRequest(http.MethodGet, "/v1/edge/nodes/edge-jp-1/desired-state?token="+token, nil)
 	server.Handler().ServeHTTP(desiredRecorder, desiredReq)
-	if desiredRecorder.Code != http.StatusOK {
-		t.Fatalf("expected desired-state status %d, got %d body=%s", http.StatusOK, desiredRecorder.Code, desiredRecorder.Body.String())
-	}
+	mustStatus(t, desiredRecorder, http.StatusOK)
 	var desiredResponse struct {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
@@ -643,9 +589,7 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 		"state":  model.EdgeCanaryStateCanary,
 		"weight": 3,
 	})
-	if canary.Code != http.StatusOK {
-		t.Fatalf("expected canary status %d, got %d body=%s", http.StatusOK, canary.Code, canary.Body.String())
-	}
+	mustStatus(t, canary, http.StatusOK)
 	var canaryResponse struct {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
@@ -657,10 +601,7 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 		t.Fatalf("unexpected canary desired state: %+v", canaryResponse.DesiredState)
 	}
 
-	drain := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/drain", platformAdminKey, nil)
-	if drain.Code != http.StatusOK {
-		t.Fatalf("expected drain status %d, got %d body=%s", http.StatusOK, drain.Code, drain.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/drain", platformAdminKey, nil, http.StatusOK)
 	if _, _, err := storeState.UpdateEdgeHeartbeat(model.EdgeNode{
 		ID:              "edge-jp-1",
 		EdgeGroupID:     "edge-group-country-jp",
@@ -673,10 +614,7 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("heartbeat after drain: %v", err)
 	}
-	adminDesired := performJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/nodes/edge-jp-1/desired-state", platformAdminKey, nil)
-	if adminDesired.Code != http.StatusOK {
-		t.Fatalf("expected admin desired-state status %d, got %d body=%s", http.StatusOK, adminDesired.Code, adminDesired.Body.String())
-	}
+	adminDesired := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/nodes/edge-jp-1/desired-state", platformAdminKey, nil, http.StatusOK)
 	var adminDesiredResponse struct {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
@@ -687,10 +625,7 @@ func TestEdgeNodeDesiredStateAndControlEndpoints(t *testing.T) {
 		t.Fatalf("expected drained desired state to survive heartbeat, got %+v", adminDesiredResponse.DesiredState)
 	}
 
-	undrain := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/undrain", platformAdminKey, nil)
-	if undrain.Code != http.StatusOK {
-		t.Fatalf("expected undrain status %d, got %d body=%s", http.StatusOK, undrain.Code, undrain.Body.String())
-	}
+	undrain := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-jp-1/undrain", platformAdminKey, nil, http.StatusOK)
 	var undrainResponse struct {
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
 	}
@@ -717,10 +652,7 @@ func TestAdminProbeEdgeNodeFailsClosedWithoutPublicEndpoint(t *testing.T) {
 		t.Fatalf("record edge heartbeat: %v", err)
 	}
 
-	probe := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-missing-public/probe", platformAdminKey, nil)
-	if probe.Code != http.StatusOK {
-		t.Fatalf("expected probe status %d, got %d body=%s", http.StatusOK, probe.Code, probe.Body.String())
-	}
+	probe := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/nodes/edge-missing-public/probe", platformAdminKey, nil, http.StatusOK)
 	var response struct {
 		Node         model.EdgeNode               `json:"node"`
 		DesiredState edgeNodeDesiredStateResponse `json:"desired_state"`
@@ -770,9 +702,7 @@ func TestScopedEdgeTokenRestrictsEdgeGroupAccess(t *testing.T) {
 		EdgeGroupID: "edge-group-country-us",
 		Status:      model.EdgeHealthUnknown,
 	})
-	if err != nil {
-		t.Fatalf("create edge node token: %v", err)
-	}
+	mustNoErr(t, err)
 
 	allowedHeartbeat := httptest.NewRecorder()
 	sameGroupBody, _ := json.Marshal(map[string]any{
@@ -785,9 +715,7 @@ func TestScopedEdgeTokenRestrictsEdgeGroupAccess(t *testing.T) {
 	allowedHeartbeatReq := httptest.NewRequest(http.MethodPost, "/v1/edge/heartbeat?token="+token, bytes.NewReader(sameGroupBody))
 	allowedHeartbeatReq.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(allowedHeartbeat, allowedHeartbeatReq)
-	if allowedHeartbeat.Code != http.StatusForbidden {
-		t.Fatalf("expected scoped token mismatched instance heartbeat to fail closed, got %d body=%s", allowedHeartbeat.Code, allowedHeartbeat.Body.String())
-	}
+	mustStatus(t, allowedHeartbeat, http.StatusForbidden)
 
 	forbiddenHeartbeat := httptest.NewRecorder()
 	mismatchBody, _ := json.Marshal(map[string]any{
@@ -800,7 +728,5 @@ func TestScopedEdgeTokenRestrictsEdgeGroupAccess(t *testing.T) {
 	forbiddenHeartbeatReq := httptest.NewRequest(http.MethodPost, "/v1/edge/heartbeat?token="+token, bytes.NewReader(mismatchBody))
 	forbiddenHeartbeatReq.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(forbiddenHeartbeat, forbiddenHeartbeatReq)
-	if forbiddenHeartbeat.Code != http.StatusForbidden {
-		t.Fatalf("expected scoped token group mismatch to be forbidden, got %d body=%s", forbiddenHeartbeat.Code, forbiddenHeartbeat.Body.String())
-	}
+	mustStatus(t, forbiddenHeartbeat, http.StatusForbidden)
 }

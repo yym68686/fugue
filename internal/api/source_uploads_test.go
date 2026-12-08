@@ -14,30 +14,17 @@ func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "demo", "demo")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Acme")
+	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "demo")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "demo", model.AppSpec{
 		Image:     "registry.example.com/demo:current",
 		RuntimeID: "runtime_managed_shared",
 		Replicas:  1,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	upload, err := stateStore.CreateSourceUpload(tenant.ID, "demo.tgz", "application/gzip", []byte("test-archive"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	op, err := stateStore.CreateOperation(model.Operation{
 		TenantID:        tenant.ID,
 		Type:            model.OperationTypeImport,
@@ -61,13 +48,8 @@ func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
 			ResolvedImageRef: "registry.example.com/fugue-apps/demo:git-abc123",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
-	_, apiSecret, err := stateStore.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiSecret := mustCreateAPIKey(t, stateStore, tenant.ID, "tenant-admin", []string{"app.read"})
 
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/source-uploads/"+upload.ID, nil)
@@ -76,16 +58,12 @@ func TestGetSourceUploadReturnsMetadataAndReferences(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		SourceUpload model.SourceUploadInspection `json:"source_upload"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if response.SourceUpload.Upload.ID != upload.ID {
 		t.Fatalf("expected upload id %q, got %q", upload.ID, response.SourceUpload.Upload.ID)
 	}

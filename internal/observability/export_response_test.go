@@ -52,9 +52,7 @@ func TestExportersReuseConnectionAfterEmptyChunkedSuccess(t *testing.T) {
 			})
 			export := responseTestExporter(name, client, server.URL)
 			for i := range 2 {
-				if err := export(ctx, i); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, export(ctx, i))
 			}
 			if len(reused) != 2 || reused[0] || !reused[1] {
 				t.Fatalf("expected a fresh connection followed by reuse, got %v", reused)
@@ -95,9 +93,7 @@ func TestExporterSuccessDrainBoundsAndAcknowledgement(t *testing.T) {
 					return &http.Response{StatusCode: http.StatusOK, Body: body, Header: make(http.Header)}, nil
 				})}
 				export := responseTestExporter(name, client, "http://example.test")
-				if err := export(t.Context(), 0); err != nil {
-					t.Fatal("acknowledged write became retryable", err)
-				}
+				mustNoErr(t, export(t.Context(), 0))
 				wantBytes := 4096
 				if readError {
 					wantBytes = 0
@@ -131,9 +127,7 @@ func TestExporterSuccessDrainHonorsExistingClientTimeout(t *testing.T) {
 			client.Timeout = 100 * time.Millisecond
 			export := responseTestExporter(name, client, server.URL)
 			started := time.Now()
-			if err := export(t.Context(), 0); err != nil {
-				t.Fatal("body timeout changed acknowledged status", err)
-			}
+			mustNoErr(t, export(t.Context(), 0))
 			if time.Since(started) > 2*time.Second {
 				t.Fatal("draining ignored existing timeout")
 			}

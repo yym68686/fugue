@@ -24,9 +24,7 @@ import (
 func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer admin.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -46,14 +44,10 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		}
 	}()
 	u, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	u.User = url.UserPassword(role, password)
 	guardian, err := sql.Open("pgx", u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer guardian.Close()
 	// The disposable template may already include the normal migration.
 	// Rehearse a first install in this test's private clone.
@@ -64,9 +58,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	}
 	exec("ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM " + quoted)
 	for range 2 {
-		if err := schemamigrate.MigratePlatformRecoveryStandby(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigratePlatformRecoveryStandby(ctx, dsn))
 	}
 	var standby bool
 	if err := admin.QueryRowContext(ctx, `SELECT
@@ -110,13 +102,9 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		PolicyDigest: digest("a"), DNSPolicyDigest: digest("b"), StaticIntentDigest: digest("c")}
 	body, err := json.Marshal(offlinerecovery.RouteProjection{Schema: schema, Binding: binding, IssuedAt: at.Add(-time.Minute),
 		RouteHolds: []platformproducer.OfflineEdge{hold}, RouteKeys: []string{namedKey}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	public, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	signature := ed25519.Sign(private, append([]byte(schema+"\x00"), body...))
 	exec(`INSERT INTO fugue_platform_ownership.route_projection VALUES
 		(true,'active',3,5,'gate',$1,'{}','dns',$2,'{}','static',$3,'{}',$4,$5)`,
@@ -124,9 +112,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	preview := func(key string) (time.Time, error) {
 		t.Helper()
 		tx, err := guardian.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		return checkpointpg.PreviewLastAttempt(ctx, tx, "edge-offline-recovery/"+key)
 	}
@@ -141,9 +127,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 	}
 	func() {
 		tx, err := guardian.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		projection, err := checkpointpg.ReadProjection(ctx, tx, public, at)
 		if err != nil || projection.Binding != binding {
@@ -157,9 +141,7 @@ func TestPlatformRouteRecoveryProjectionExposesOnlyActiveInputs(t *testing.T) {
 		if err != nil || schedule.Declarations != 1 || schedule.Due != 1 {
 			t.Fatalf("preview did not retain the original snapshot: %+v, %v", schedule, err)
 		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, tx.Commit())
 		if got, err := preview(namedKey); err != nil || got.Format(time.RFC3339) != "2030-01-02T03:09:04Z" {
 			t.Fatalf("new snapshot did not see the concurrent attempt: %v, %v", got, err)
 		}

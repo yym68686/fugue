@@ -27,9 +27,7 @@ func TestInspectManagedPostgresResizeCapabilityProvesDiscoveryAndAuthorization(t
 				t.Fatalf("unexpected authorization content type %q", got)
 			}
 			var review kubeSelfSubjectAccessReview
-			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
-				t.Fatalf("decode authorization review: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&review))
 			expected := managedPostgresResizeResourceAttributes("tenant-a")
 			if review.APIVersion != "authorization.k8s.io/v1" || review.Kind != "SelfSubjectAccessReview" || review.Spec.ResourceAttributes != expected {
 				t.Fatalf("unexpected authorization review: %+v", review)
@@ -39,9 +37,7 @@ func TestInspectManagedPostgresResizeCapabilityProvesDiscoveryAndAuthorization(t
 			}
 			allowed := true
 			review.Status = &kubeSubjectAccessReviewStatus{Allowed: &allowed}
-			if err := json.NewEncoder(w).Encode(review); err != nil {
-				t.Fatalf("encode authorization response: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(review))
 		default:
 			t.Fatalf("unexpected extra Kubernetes request %s %s", r.Method, r.URL.Path)
 		}
@@ -50,9 +46,7 @@ func TestInspectManagedPostgresResizeCapabilityProvesDiscoveryAndAuthorization(t
 
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "controller-system"}
 	capability, err := client.inspectManagedPostgresResizeCapability(context.Background(), "tenant-a")
-	if err != nil {
-		t.Fatalf("inspect resize capability: %v", err)
-	}
+	mustNoErr(t, err)
 	if !capability.Available() || capability.Namespace != "tenant-a" || capability.Reason != "available" {
 		t.Fatalf("unexpected resize capability: %+v", capability)
 	}
@@ -94,9 +88,7 @@ func TestInspectManagedPostgresResizeCapabilityDoesNotReviewUnavailableResource(
 
 			client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
 			capability, err := client.inspectManagedPostgresResizeCapability(context.Background(), "")
-			if err != nil {
-				t.Fatalf("inspect resize capability: %v", err)
-			}
+			mustNoErr(t, err)
 			if capability.Available() || capability.Reason != tt.wantReason || capability.ResizeSubresourceDiscovered != tt.wantFound {
 				t.Fatalf("unexpected unavailable capability: %+v", capability)
 			}
@@ -121,9 +113,7 @@ func TestInspectManagedPostgresResizeCapabilityReportsAuthorizationDenial(t *tes
 
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, bearerToken: "test", namespace: "tenant-a"}
 	capability, err := client.inspectManagedPostgresResizeCapability(context.Background(), "tenant-a")
-	if err != nil {
-		t.Fatalf("inspect denied resize capability: %v", err)
-	}
+	mustNoErr(t, err)
 	if capability.Available() || capability.PatchAuthorized || capability.Reason != "resize_patch_authorization_denied" || capability.Message != "RBAC denied" {
 		t.Fatalf("unexpected denied capability: %+v", capability)
 	}
@@ -229,15 +219,11 @@ func newManagedPostgresResizeCapabilityServerWithDiscovery(
 			_, _ = w.Write([]byte(discovery))
 		case r.Method == http.MethodPost && r.URL.Path == kubeSelfSubjectAccessReviewPath:
 			var review kubeSelfSubjectAccessReview
-			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
-				t.Fatalf("decode authorization review: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&review))
 			if mutate != nil {
 				mutate(&review)
 			}
-			if err := json.NewEncoder(w).Encode(review); err != nil {
-				t.Fatalf("encode authorization review: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(review))
 		default:
 			t.Fatalf("unexpected Kubernetes request %s %s", r.Method, r.URL.Path)
 		}

@@ -41,18 +41,14 @@ func TestTLSReadinessTransportVerifiesCertificateAndProxyHeader(t *testing.T) {
 			}
 			cert, key := testCaddyTLSKeyPairAt(t, "tls.example.test", before, after)
 			pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			roots := x509.NewCertPool()
 			roots.AppendCertsFromPEM([]byte(cert))
 			if scenario == "untrusted" {
 				roots = x509.NewCertPool()
 			}
 			listener, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer listener.Close()
 			done := make(chan error, 1)
 			go func() {
@@ -110,26 +106,18 @@ func tlsReadinessFixture(t *testing.T) (*Service, edgePlatformCandidate, model.P
 	candidate, route := tlsShadowFixtures(t)
 	s := NewService(config.EdgeConfig{EdgeID: "node-a", EdgeGroupID: "edge-group-test", BundleSigningKey: "synthetic-tls-key", BundleSigningKeyID: "signer", CaddyEnabled: true, CaddyTLSMode: caddyTLSModePublicOnDemand, CaddyListenAddr: "127.0.0.1:8443"}, log.New(io.Discard, "", 0))
 	payload, err := s.verifyPlatformTLSCandidate(candidate, route)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	payload.Policy.TLSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 30, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 120, MaxConcurrency: 2, MaxProbes: 100}
 	bundle, err := routeartifact.MaterializeForGroup(route.Artifact, "edge-group-test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bundle.ValidUntil = time.Now().Add(time.Minute)
 	s.recordSyncSuccess(bundle, "", time.Now(), false)
 	s.recordCaddyApply(bundle.Version, len(bundle.Routes), "config", nil)
 	cert, key := testCaddyTLSKeyPair(t, payload.Certificates[0].Hostname)
 	pair, err := tls.X509KeyPair([]byte(cert), []byte(key))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	leaf, err := x509.ParseCertificate(pair.Certificate[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s, candidate, route.Artifact, payload, leaf
 }
 
@@ -141,9 +129,7 @@ func TestTLSReadinessFreshnessBindingAndRestart(t *testing.T) {
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
 	}
 	receipt, err := s.observePlatformTLSReadinessWithProbe(context.Background(), candidate, route, payload, probe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if calls != 1 || len(receipt.Facts) != 1 || !receipt.Facts[0].Ready || receipt.Facts[0].ValidUntil.After(receipt.BundleValidUntil) {
 		t.Fatal("unbound TLS fact", receipt)
 	}
@@ -264,9 +250,7 @@ func TestTLSReadinessPlatformCertificateUsesSignedRouteOwner(t *testing.T) {
 func TestTLSReadinessSharedCustomHostnameRequiresExactSignedPaths(t *testing.T) {
 	s, _, r, p, _ := tlsReadinessFixture(t)
 	b, err := routeartifact.MaterializeForGroup(r, "edge-group-test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ref := p.Certificates[0]
 	api := b.Routes[0]
 	api.PathPrefix = "/api"
@@ -289,9 +273,7 @@ func TestTLSReadinessSharedCustomHostnameRequiresExactSignedPaths(t *testing.T) 
 
 func TestTLSReadinessProbeTimeoutIsBounded(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer listener.Close()
 	done := make(chan struct{})
 	go func() {
@@ -324,9 +306,7 @@ func TestTLSReadinessPartialFailureNeverClaimsAllVerified(t *testing.T) {
 	second["hostname"] = other.Hostname
 	r.Content["routes"] = append(rows, second)
 	bundle, err := routeartifact.MaterializeForGroup(r, s.Config.EdgeGroupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	entry := bundle.TLSAllowlist[0]
 	entry.Hostname = other.Hostname
 	bundle.TLSAllowlist = append(bundle.TLSAllowlist, entry)
@@ -338,9 +318,7 @@ func TestTLSReadinessPartialFailureNeverClaimsAllVerified(t *testing.T) {
 		calls.Add(1)
 		return &platformTLSCertificate{Leaf: leaf, ValidUntil: leaf.NotAfter}, nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s.platformTLSReadiness = receipt
 	s.platformTLSCandidate.State = "shadow_verified"
 	status := s.Status().PlatformTLSCandidate

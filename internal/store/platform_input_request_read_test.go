@@ -23,15 +23,11 @@ func TestCompilerInputFullReadDefersDNSIndexPostgres(t *testing.T) {
 				s = separatedTestStore(t)
 				snapshot = separatedFixture(t)
 				digest, _ = platformconfig.RuntimeSnapshotDigest(snapshot)
-				if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 			}
 			reader := &Store{databaseURL: s.databaseURL, db: s.db, dbReady: true}
 			got, err := reader.GetPlatformCompilerInputContext(t.Context(), digest)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 				t.Fatal("full read changed canonical bytes", err)
 			}
@@ -52,21 +48,15 @@ func TestCompilerInputFullReadDefersDNSIndexPostgres(t *testing.T) {
 				query = `UPDATE fugue_platform_input_shared_packs SET data=set_byte(data,5,(get_byte(data,5)+1)%256),stored_hash=sha256(set_byte(data,5,(get_byte(data,5)+1)%256)) WHERE pack_id IN(SELECT pack_id FROM fugue_platform_input_component_refs WHERE content_hash IN(SELECT component_hash FROM fugue_platform_input_separated_refs WHERE content_hash=$1))`
 			}
 			tx, err := s.db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			result, err := tx.ExecContext(t.Context(), query, digest)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if n, _ := result.RowsAffected(); n == 0 {
 				t.Fatal("corruption fixture did not change physical bytes")
 			}
 			m, err := readInputManifest(t.Context(), tx, digest)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := reader.readCompilerInputSnapshot(t.Context(), tx, m, false); err == nil {
 				t.Fatal("omitting DNS index preparation accepted corrupt evidence")
 			}
@@ -78,14 +68,10 @@ func TestCompilerInputRequestCancellationReleasesReadLeasePostgres(t *testing.T)
 	s := boundedContentTestStore(t)
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "cancel-read", PolicyGeneration: "policy"}
 	digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err := s.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInput(snapshot, digest))
 	s.compilerInputArchiveReadLeaseEnabled = true
 	blocker, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer blocker.Rollback()
 	if _, err := blocker.ExecContext(t.Context(), `LOCK TABLE fugue_platform_input_hot_chunks IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
@@ -120,9 +106,7 @@ func TestCompilerInputRequestCancellationReleasesReadLeasePostgres(t *testing.T)
 	if _, err := blocker.ExecContext(drain, `SELECT pg_advisory_xact_lock($1)`, compilerInputArchiveReadLeaseLockID); err != nil {
 		t.Fatal("canceled request leaked its session read lease", err)
 	}
-	if err := blocker.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, blocker.Rollback())
 	if _, err := s.GetPlatformCompilerInputContext(t.Context(), digest); err != nil {
 		t.Fatal("subsequent reader could not recover after cancellation", err)
 	}
@@ -156,9 +140,7 @@ func TestCompilerInputLegacyContentReadHonorsRequestCancellationPostgres(t *test
 		t.Fatal(err)
 	}
 	blocker, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer blocker.Rollback()
 	if _, err := blocker.ExecContext(t.Context(), `LOCK TABLE fugue_platform_artifact_contents IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
@@ -172,13 +154,9 @@ func TestCompilerInputLegacyContentReadHonorsRequestCancellationPostgres(t *test
 	if time.Since(started) > time.Second {
 		t.Fatal("legacy fallback restarted an independent read timeout")
 	}
-	if err := blocker.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, blocker.Rollback())
 	got, err := s.GetPlatformCompilerInputContext(t.Context(), digest)
-	if err != nil {
-		t.Fatal("legacy input unavailable after cancellation", err)
-	}
+	mustNoErr(t, err)
 	if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 		t.Fatal("legacy full SHA changed", err)
 	}

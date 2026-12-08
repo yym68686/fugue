@@ -51,29 +51,19 @@ func TestPresignedURLScopesObjectAndMultipartPart(t *testing.T) {
 		},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderCloudflareR2),
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	objectKey := "blobs/sha256/aa/bb/" + strings.Repeat("a", 64)
 	putURL, _, err := backend.PresignPut(context.Background(), objectKey, 15*time.Minute)
-	if err != nil {
-		t.Fatalf("presign put: %v", err)
-	}
+	mustNoErr(t, err)
 	parsed, err := url.Parse(putURL)
-	if err != nil {
-		t.Fatalf("parse put url: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(parsed.Path, "/bucket/tenant-a/workspace-a/"+objectKey) {
 		t.Fatalf("presigned put path is not object scoped: %s", parsed.String())
 	}
 	partURL, _, err := backend.PresignUploadPart(context.Background(), objectKey, "upload-1", 7, 15*time.Minute)
-	if err != nil {
-		t.Fatalf("presign part: %v", err)
-	}
+	mustNoErr(t, err)
 	parsed, err = url.Parse(partURL)
-	if err != nil {
-		t.Fatalf("parse part url: %v", err)
-	}
+	mustNoErr(t, err)
 	if parsed.Query().Get("uploadId") != "upload-1" || parsed.Query().Get("partNumber") != "7" {
 		t.Fatalf("presigned part URL is not scoped to upload and part: %s", parsed.String())
 	}
@@ -85,9 +75,7 @@ func TestPutObjectMultipartUploadsPartsAndCompletes(t *testing.T) {
 	backend := newTestDataObjectBackend(t, fake.URL)
 	payload := bytes.Repeat([]byte("a"), int(objectstorage.MultipartMinPartSize*2+17))
 
-	if err := backend.PutObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), objectstorage.MultipartMinPartSize); err != nil {
-		t.Fatalf("put multipart object: %v", err)
-	}
+	mustNoErr(t, backend.PutObjectMultipart(context.Background(), "backups/control-plane.dump", bytes.NewReader(payload), int64(len(payload)), objectstorage.MultipartMinPartSize))
 
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
@@ -143,9 +131,7 @@ func TestPutObjectMultipartAbortsOnPartFailure(t *testing.T) {
 func TestDataMultipartPartSizeForObjectKeepsPartCountWithinS3Limit(t *testing.T) {
 	size := objectstorage.MultipartPartSize*objectstorage.MultipartMaxParts + 1
 	partSize, err := objectstorage.MultipartPartSizeForObject(size)
-	if err != nil {
-		t.Fatalf("part size for object: %v", err)
-	}
+	mustNoErr(t, err)
 	if partSize <= objectstorage.MultipartPartSize {
 		t.Fatalf("expected dynamic part size above default, got %d", partSize)
 	}
@@ -179,9 +165,7 @@ func TestDeleteLogicalObjectsAppliesPrefixExactlyOnce(t *testing.T) {
 	defer server.Close()
 	backend := newTestDataObjectBackend(t, server.URL, "backup-root")
 
-	if err := backend.DeleteLogicalObjects(context.Background(), []string{"apps/tenant/run/database.dump"}); err != nil {
-		t.Fatalf("delete logical object: %v", err)
-	}
+	mustNoErr(t, backend.DeleteLogicalObjects(context.Background(), []string{"apps/tenant/run/database.dump"}))
 	if !strings.Contains(requestBody, "<Key>backup-root/apps/tenant/run/database.dump</Key>") {
 		t.Fatalf("delete request did not apply backend prefix exactly once: %s", requestBody)
 	}
@@ -317,8 +301,6 @@ func newTestDataObjectBackend(t *testing.T, endpoint string, prefixes ...string)
 		},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
 	})
-	if err != nil {
-		t.Fatalf("create backend: %v", err)
-	}
+	mustNoErr(t, err)
 	return backend
 }

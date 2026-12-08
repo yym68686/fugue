@@ -45,9 +45,7 @@ func TestCellPublicationWorkingSetKeepsExactValidation(t *testing.T) {
 	for pass := 0; pass < 2; pass++ {
 		for i := 0; i < 384; i++ {
 			p.Reference.ReleaseID = fmt.Sprintf("retained-release-%d", i)
-			if err := validateDNSCellRoutePublicationCached(p, len(raw), &cost, &cache); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, validateDNSCellRoutePublicationCached(p, len(raw), &cost, &cache))
 		}
 	}
 	if cost.CellValidationChecks != 768 || cost.CellValidationMisses != 384 || cost.CellValidationHits != 384 || cost.CellValidationUncached != 0 {

@@ -28,9 +28,6 @@ func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	server := NewServer(stateStore, nil, nil, ServerConfig{
 		APIPublicDomain:              "api.fugue.pro",
 		ClusterJoinServer:            "https://k3s.example.com",
@@ -65,9 +62,7 @@ func TestInstallScriptsUseConfiguredPublicAPIDomain(t *testing.T) {
 
 			server.Handler().ServeHTTP(recorder, req)
 
-			if recorder.Code != http.StatusOK {
-				t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusOK)
 			body := recorder.Body.String()
 			if !strings.Contains(body, tc.want) {
 				t.Fatalf("expected script to contain %q, got:\n%s", tc.want, body[:min(len(body), 512)])
@@ -83,18 +78,9 @@ func TestCreateNodeKeyAllowsEmptyBodyForTenantKey(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Empty Body Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"runtime.attach"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Empty Body Tenant")
+	_, secret := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"runtime.attach"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/node-keys", nil)
@@ -103,9 +89,7 @@ func TestCreateNodeKeyAllowsEmptyBodyForTenantKey(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusCreated)
 	body := recorder.Body.String()
 	if !strings.Contains(body, `"label":"default"`) {
 		t.Fatalf("expected default label in response body, got %s", body)
@@ -133,9 +117,7 @@ func TestInternalControlPlaneHostsBypassAppProxy(t *testing.T) {
 
 			server.Handler().ServeHTTP(recorder, req)
 
-			if recorder.Code != http.StatusOK {
-				t.Fatalf("expected healthz to bypass app proxy for host %q, got status=%d body=%s", host, recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusOK)
 		})
 	}
 }
@@ -144,9 +126,6 @@ func TestReadyzReportsHealthyDependencies(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/apis/apps/v1/namespaces/fugue-system/deployments" {
@@ -174,9 +153,7 @@ func TestReadyzReportsHealthyDependencies(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`"status":"ok"`,
@@ -193,19 +170,12 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	recorder := httptest.NewRecorder()
-	if err := server.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`fugue_component_info{component="api"} 1.000000`,
@@ -231,9 +201,7 @@ func TestMetricsHandlerReportsAPIReadiness(t *testing.T) {
 
 	server.SetReady(false)
 	recorder = httptest.NewRecorder()
-	if err := server.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, server.refreshMetrics(context.Background()))
 	server.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if !strings.Contains(recorder.Body.String(), `fugue_api_ready 0.000000`) {
 		t.Fatalf("expected not-ready gauge after SetReady(false), got:\n%s", recorder.Body.String())
@@ -244,27 +212,19 @@ func TestHandlerDoesNotRegisterLegacyCoreEdgeRoutes(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	server := NewServer(s, auth.New(s, "edge-secret"), nil, ServerConfig{})
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/v1/edge/routes?token=edge-secret", nil)
 
 	server.Handler().ServeHTTP(recorder, request)
 
-	if recorder.Code != http.StatusNotFound {
-		t.Fatalf("expected removed Core API route to return %d, got %d body=%s", http.StatusNotFound, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusNotFound)
 }
 
 func TestReadyzReportsKubernetesDependencyAsDegradedWithoutFailingReadiness(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ControlPlaneNamespace: "fugue-system",
@@ -278,9 +238,7 @@ func TestReadyzReportsKubernetesDependencyAsDegradedWithoutFailingReadiness(t *t
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`"status":"degraded"`,
@@ -297,9 +255,6 @@ func TestReadyzObservabilityDisabledIsSkipped(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
@@ -307,9 +262,7 @@ func TestReadyzObservabilityDisabledIsSkipped(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`"status":"ok"`,
@@ -326,9 +279,6 @@ func TestReadyzObservabilityEnabledWithoutBackendsIsNonCriticalDegradation(t *te
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		Observability: observability.Config{Enabled: true},
@@ -338,9 +288,7 @@ func TestReadyzObservabilityEnabledWithoutBackendsIsNonCriticalDegradation(t *te
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`"status":"degraded"`,
@@ -356,9 +304,6 @@ func TestReadyzObservabilityMetricsQueryBackendIsHealthy(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		Observability: observability.Config{
@@ -371,9 +316,7 @@ func TestReadyzObservabilityMetricsQueryBackendIsHealthy(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	for _, want := range []string{
 		`"status":"ok"`,
@@ -389,9 +332,6 @@ func TestReadyzCachesKubernetesDependencyDegradation(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ControlPlaneNamespace: "fugue-system",
@@ -408,9 +348,7 @@ func TestReadyzCachesKubernetesDependencyDegradation(t *testing.T) {
 
 		server.Handler().ServeHTTP(recorder, req)
 
-		if recorder.Code != http.StatusOK {
-			t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-		}
+		mustStatus(t, recorder, http.StatusOK)
 		if body := recorder.Body.String(); !strings.Contains(body, `"kubernetes_api":{"status":"degraded","message":"cluster unavailable"}`) {
 			t.Fatalf("expected cached degraded kubernetes status, got %s", body)
 		}
@@ -425,18 +363,9 @@ func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Audit Events Limit Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, secret, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Audit Events Limit Tenant")
+	_, secret := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.read"})
 
 	now := time.Now().UTC()
 	for i := 0; i < defaultAuditEventListLimit+5; i++ {
@@ -454,17 +383,12 @@ func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 	}
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/audit-events", secret, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events", secret, nil, http.StatusOK)
 
 	var response struct {
 		AuditEvents []model.AuditEvent `json:"audit_events"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode audit events: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if len(response.AuditEvents) != defaultAuditEventListLimit {
 		t.Fatalf("expected default limit %d, got %d", defaultAuditEventListLimit, len(response.AuditEvents))
 	}
@@ -475,14 +399,9 @@ func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 		t.Fatalf("expected oldest returned event to respect default limit, got %q", got)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/audit-events?limit=3", secret, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?limit=3", secret, nil, http.StatusOK)
 	response.AuditEvents = nil
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatalf("decode limited audit events: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if len(response.AuditEvents) != 3 {
 		t.Fatalf("expected three audit events, got %+v", response.AuditEvents)
 	}
@@ -490,36 +409,23 @@ func TestListAuditEventsDefaultsToRecentLimit(t *testing.T) {
 		t.Fatalf("expected custom limit to keep three newest events, got %q", got)
 	}
 
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/audit-events?limit=1001", secret, nil)
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/audit-events?limit=1001", secret, nil, http.StatusBadRequest)
 }
 
 func TestJoinClusterEnvIncludesMeshConfig(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Join Cluster Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Join Cluster Tenant")
 	key, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	var createdSecret map[string]any
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/namespaces/kube-system/secrets":
-			if err := json.NewDecoder(r.Body).Decode(&createdSecret); err != nil {
-				t.Fatalf("decode bootstrap secret request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&createdSecret))
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"name": "bootstrap-token-created"}})
 		default:
@@ -557,9 +463,7 @@ func TestJoinClusterEnvIncludesMeshConfig(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	if !strings.Contains(body, "FUGUE_JOIN_SERVER='https://100.64.0.1:6443'") {
 		t.Fatalf("expected join server in response body, got %s", body)
@@ -631,17 +535,9 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Edge Only Join Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Edge Only Join Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "edge")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -689,9 +585,7 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	if !strings.Contains(body, runtime.EdgeRoleLabelKey+"="+runtime.NodeRoleLabelValue) {
 		t.Fatalf("expected edge role label in join env, got %s", body)
@@ -718,9 +612,7 @@ func TestJoinClusterEnvSupportsEdgeOnlyJoinLabels(t *testing.T) {
 	}
 
 	machine, err := s.GetMachineByClusterNodeName("edge-1")
-	if err != nil {
-		t.Fatalf("get machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if machine.Policy.AllowAppRuntime || !machine.Policy.AllowEdge {
 		t.Fatalf("expected stored edge-only machine policy, got %#v", machine.Policy)
 	}
@@ -737,18 +629,10 @@ func TestJoinClusterEnvNormalizesNodeNameAndWritesRequestedAudit(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Join Cluster Audit Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Join Cluster Audit Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -789,18 +673,14 @@ func TestJoinClusterEnvNormalizesNodeNameAndWritesRequestedAudit(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	if !strings.Contains(body, "FUGUE_JOIN_NODE_NAME='vm-0-17-ubuntu-2'") {
 		t.Fatalf("expected normalized node name in response body, got %s", body)
 	}
 
 	events, err := s.ListAuditEvents(tenant.ID, false, 0)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(events) != 1 {
 		t.Fatalf("expected one audit event, got %+v", events)
 	}
@@ -816,18 +696,10 @@ func TestJoinClusterEnvRejectsInvalidKubernetesNodeName(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Join Cluster Invalid Name Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Join Cluster Invalid Name Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ClusterJoinServer:            "https://100.64.0.1:6443",
@@ -851,17 +723,13 @@ func TestJoinClusterEnvRejectsInvalidKubernetesNodeName(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusBadRequest)
 	if !strings.Contains(recorder.Body.String(), "invalid cluster node name") {
 		t.Fatalf("expected invalid node name error, got %s", recorder.Body.String())
 	}
 
 	events, err := s.ListAuditEvents(tenant.ID, false, 0)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(events) != 0 {
 		t.Fatalf("expected no audit events for invalid node name, got %+v", events)
 	}
@@ -1083,9 +951,7 @@ func TestJoinClusterInstallScriptHasValidBashSyntax(t *testing.T) {
 	var server Server
 	script := server.joinClusterInstallScript("https://api.fugue.pro")
 	scriptPath := filepath.Join(t.TempDir(), "join-cluster.sh")
-	if err := os.WriteFile(scriptPath, []byte(script), 0o700); err != nil {
-		t.Fatalf("write join-cluster script: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(script), 0o700))
 
 	cmd := exec.Command("bash", "-n", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
@@ -1097,27 +963,15 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Join Cluster Cleanup Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Join Cluster Cleanup Tenant")
 	key, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, staleRuntime, err := s.BootstrapClusterNode(nodeSecret, "alicehk2", "https://alicehk2.example.com", nil, "alicehk2", "stale-store-fingerprint")
-	if err != nil {
-		t.Fatalf("bootstrap stale cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 	_, currentRuntime, err := s.BootstrapClusterNode(nodeSecret, "fortedrape8", "https://fortedrape8.example.com", nil, "fortedrape8", "machine-123")
-	if err != nil {
-		t.Fatalf("bootstrap current cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deletedNodes := make([]string, 0, 1)
 	deletedTokens := make([]string, 0, 1)
@@ -1224,9 +1078,7 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 
 	server.handleJoinClusterCleanup(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	if !strings.Contains(body, "FUGUE_JOIN_CLEANUP_NODE_COUNT='1'") {
 		t.Fatalf("expected cleanup node count in response body, got %s", body)
@@ -1248,9 +1100,7 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 	}
 
 	staleRuntime, err = s.GetRuntime(staleRuntime.ID)
-	if err != nil {
-		t.Fatalf("get stale runtime after cleanup: %v", err)
-	}
+	mustNoErr(t, err)
 	if staleRuntime.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected stale runtime offline, got %q", staleRuntime.Status)
 	}
@@ -1265,9 +1115,7 @@ func TestJoinClusterCleanupRemovesStaleSameMachineNode(t *testing.T) {
 	}
 
 	currentRuntime, err = s.GetRuntime(currentRuntime.ID)
-	if err != nil {
-		t.Fatalf("get current runtime after cleanup: %v", err)
-	}
+	mustNoErr(t, err)
 	if currentRuntime.Status != model.RuntimeStatusActive {
 		t.Fatalf("expected current runtime active, got %q", currentRuntime.Status)
 	}
@@ -1280,29 +1128,16 @@ func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Revoke Cleanup Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Revoke Cleanup Tenant")
 	key, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	runtimeObj, err := func() (model.Runtime, error) {
 		_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "worker-1", "fingerprint-1")
 		return runtimeObj, err
 	}()
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
-	_, apiSecret, err := s.CreateAPIKey(tenant.ID, "runtime-attach", []string{"runtime.attach"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "runtime-attach", []string{"runtime.attach"})
 
 	deletedNodes := make([]string, 0, 1)
 	deletedTokens := make([]string, 0, 1)
@@ -1351,9 +1186,7 @@ func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	if !strings.Contains(body, `"status":"revoked"`) {
 		t.Fatalf("expected revoked node key in response body, got %s", body)
@@ -1372,9 +1205,7 @@ func TestRevokeNodeKeyCleansManagedOwnedNodesAndBootstrapTokens(t *testing.T) {
 	}
 
 	updatedRuntime, err := s.GetRuntime(runtimeObj.ID)
-	if err != nil {
-		t.Fatalf("get runtime after revoke cleanup: %v", err)
-	}
+	mustNoErr(t, err)
 	if updatedRuntime.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected runtime offline after revoke cleanup, got %q", updatedRuntime.Status)
 	}
@@ -1390,32 +1221,19 @@ func TestRevokeNodeKeyInvalidatesExternalRuntimeCredentialsWithoutClusterJoinCon
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("External Revoke Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "External Revoke Tenant")
 	key, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	runtimeObj, runtimeKey, err := func() (model.Runtime, string, error) {
 		_, runtimeObj, runtimeKey, err := s.BootstrapNode(nodeSecret, "worker-1", "https://worker-1.example.com", nil, "worker-1", "fingerprint-1")
 		return runtimeObj, runtimeKey, err
 	}()
-	if err != nil {
-		t.Fatalf("bootstrap external node: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := s.AuthenticateRuntimeKey(runtimeKey); err != nil {
 		t.Fatalf("authenticate runtime key before revoke: %v", err)
 	}
-	_, apiSecret, err := s.CreateAPIKey(tenant.ID, "runtime-attach", []string{"runtime.attach"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "runtime-attach", []string{"runtime.attach"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodPost, "/v1/node-keys/"+key.ID+"/revoke", nil)
@@ -1424,9 +1242,7 @@ func TestRevokeNodeKeyInvalidatesExternalRuntimeCredentialsWithoutClusterJoinCon
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	if !strings.Contains(body, `"status":"revoked"`) {
 		t.Fatalf("expected revoked node key in response body, got %s", body)
@@ -1436,9 +1252,7 @@ func TestRevokeNodeKeyInvalidatesExternalRuntimeCredentialsWithoutClusterJoinCon
 	}
 
 	updatedRuntime, err := s.GetRuntime(runtimeObj.ID)
-	if err != nil {
-		t.Fatalf("get runtime after revoke cleanup: %v", err)
-	}
+	mustNoErr(t, err)
 	if updatedRuntime.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected runtime offline after revoke cleanup, got %q", updatedRuntime.Status)
 	}
@@ -1457,25 +1271,14 @@ func TestNodesEndpointIsDeprecatedCompatibilityView(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Nodes Compatibility Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Nodes Compatibility Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, err := s.BootstrapNode(nodeSecret, "worker", "https://a.example.com", nil, "worker", "fingerprint-a"); err != nil {
 		t.Fatalf("bootstrap node: %v", err)
 	}
-	_, apiSecret, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/nodes", nil)
@@ -1484,9 +1287,7 @@ func TestNodesEndpointIsDeprecatedCompatibilityView(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	if recorder.Header().Get("Deprecation") != "true" {
 		t.Fatalf("expected deprecation header, got %q", recorder.Header().Get("Deprecation"))
 	}
@@ -1499,25 +1300,14 @@ func TestNodeKeyUsagesEndpointReturnsRuntimes(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Node Key Usages Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Node Key Usages Tenant")
 	key, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, err := s.BootstrapNode(nodeSecret, "worker", "https://a.example.com", nil, "worker", "fingerprint-a"); err != nil {
 		t.Fatalf("bootstrap node: %v", err)
 	}
-	_, apiSecret, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	req := httptest.NewRequest(http.MethodGet, "/v1/node-keys/"+key.ID+"/usages", nil)
@@ -1526,9 +1316,7 @@ func TestNodeKeyUsagesEndpointReturnsRuntimes(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	body := recorder.Body.String()
 	if !strings.Contains(body, `"usage_count":1`) {
 		t.Fatalf("expected usage_count in response body, got %s", body)
@@ -1542,18 +1330,9 @@ func TestListRuntimesAllowsSkippingManagedLocationSync(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Runtime Sync Skip Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiSecret, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Runtime Sync Skip Tenant")
+	_, apiSecret := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"project.write"})
 
 	clusterClientCalls := 0
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
@@ -1568,9 +1347,7 @@ func TestListRuntimesAllowsSkippingManagedLocationSync(t *testing.T) {
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	if clusterClientCalls != 0 {
 		t.Fatalf("expected managed location sync to be skipped, got %d calls", clusterClientCalls)
 	}

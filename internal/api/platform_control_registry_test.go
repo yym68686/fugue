@@ -22,10 +22,7 @@ func TestPlatformControlRegistryRequiresPlatformAdmin(t *testing.T) {
 		{method: http.MethodGet, path: "/v1/admin/action-contracts"},
 		{method: http.MethodPost, path: "/v1/admin/action-safety/evaluate", body: model.ActionSafetyRequest{}},
 	} {
-		recorder := performJSONRequest(t, server, test.method, test.path, tenantKey, test.body)
-		if recorder.Code != http.StatusForbidden {
-			t.Fatalf("%s %s: expected status %d, got %d body=%s", test.method, test.path, http.StatusForbidden, recorder.Code, recorder.Body.String())
-		}
+		mustJSONRequest(t, server, test.method, test.path, tenantKey, test.body, http.StatusForbidden)
 	}
 }
 
@@ -34,20 +31,14 @@ func TestPlatformControlRegistryExposesInvariantActionAndInventory(t *testing.T)
 
 	_, server, _, platformAdminKey, _, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 
-	list := performJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants", platformAdminKey, nil)
-	if list.Code != http.StatusOK {
-		t.Fatalf("list invariants: expected status %d, got %d body=%s", http.StatusOK, list.Code, list.Body.String())
-	}
+	list := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants", platformAdminKey, nil, http.StatusOK)
 	var invariantList model.InvariantDefinitionListResponse
 	mustDecodeJSON(t, list, &invariantList)
 	if len(invariantList.Invariants) < 30 || invariantList.GeneratedAt.IsZero() {
 		t.Fatalf("unexpected invariant registry response: %+v", invariantList)
 	}
 
-	show := performJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/release.no_new_block_publish", platformAdminKey, nil)
-	if show.Code != http.StatusOK {
-		t.Fatalf("show invariant: expected status %d, got %d body=%s", http.StatusOK, show.Code, show.Body.String())
-	}
+	show := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/release.no_new_block_publish", platformAdminKey, nil, http.StatusOK)
 	var invariantResponse model.InvariantDefinitionResponse
 	mustDecodeJSON(t, show, &invariantResponse)
 	if invariantResponse.Invariant.ID != "release.no_new_block_publish" ||
@@ -56,20 +47,14 @@ func TestPlatformControlRegistryExposesInvariantActionAndInventory(t *testing.T)
 		t.Fatalf("invariant binding is incomplete: %+v", invariantResponse.Invariant)
 	}
 
-	contracts := performJSONRequest(t, server, http.MethodGet, "/v1/admin/action-contracts", platformAdminKey, nil)
-	if contracts.Code != http.StatusOK {
-		t.Fatalf("list action contracts: expected status %d, got %d body=%s", http.StatusOK, contracts.Code, contracts.Body.String())
-	}
+	contracts := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/action-contracts", platformAdminKey, nil, http.StatusOK)
 	var contractList model.AutomaticActionContractListResponse
 	mustDecodeJSON(t, contracts, &contractList)
 	if len(contractList.Contracts) < 10 || contractList.GeneratedAt.IsZero() {
 		t.Fatalf("unexpected action contract response: %+v", contractList)
 	}
 
-	inventory := performJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/inventory", platformAdminKey, nil)
-	if inventory.Code != http.StatusOK {
-		t.Fatalf("get inventory: expected status %d, got %d body=%s", http.StatusOK, inventory.Code, inventory.Body.String())
-	}
+	inventory := mustJSONRequest(t, server, http.MethodGet, "/v1/admin/invariants/inventory", platformAdminKey, nil, http.StatusOK)
 	var inventoryResponse model.PlatformControlInventoryResponse
 	mustDecodeJSON(t, inventory, &inventoryResponse)
 	got := inventoryResponse.Inventory
@@ -115,9 +100,7 @@ func TestActionSafetyEndpointIsEvaluationOnlyAndFailsClosed(t *testing.T) {
 		AuditReady:       true,
 		CanaryScopeMatch: true,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("evaluate action safety: expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var response model.ActionSafetyDecisionResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.Decision.ProductionMutationAllowed || response.Decision.Allowed {

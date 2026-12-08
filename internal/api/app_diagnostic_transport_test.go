@@ -27,13 +27,9 @@ func TestAppDiagnosticRequestsFollowServiceHandoff(t *testing.T) {
 	request := func() string {
 		t.Helper()
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://service.internal/healthz", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		result, err := doObservedHTTPRequest(server.appRequestHTTPClient, req, 1024)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return result.Body
 	}
 	if body := request(); body != "previous" {
@@ -70,9 +66,7 @@ func TestAppDiagnosticHandoffPreservesActiveStream(t *testing.T) {
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://service.internal/events", nil)
 	response, err := server.appRequestHTTPClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer response.Body.Close()
 	reader := bufio.NewReader(response.Body)
 	if first, err := reader.ReadString('\n'); err != nil || first != "data: first\n" {

@@ -43,38 +43,24 @@ func TestRejectedRouteCandidatePreservesServingLKG(t *testing.T) {
 			source := newTestEdgeControlRouteSource(t, server.URL, testCacheEdgeGroupID)
 			if failure == "revoked-key" {
 				raw, err := os.ReadFile(source.VerifierKeyringFile)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				var keyring edgeRouteVerifierKeyringFile
-				if err := json.Unmarshal(raw, &keyring); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &keyring))
 				keyring.Group.RevokedKeyIDs = []string{"retired-key"}
 				raw, err = json.Marshal(keyring)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(source.VerifierKeyringFile, raw, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
+				mustNoErr(t, os.WriteFile(source.VerifierKeyringFile, raw, 0o600))
 			}
 			cfg := config.EdgeConfig{APIURL: server.URL, EdgeToken: "synthetic-token", EdgeGroupID: testCacheEdgeGroupID, CachePath: filepath.Join(t.TempDir(), "cache.json"), CacheArchiveLimit: 3, MaxStale: time.Hour}
 			newService := func() *Service { return NewServiceWithRouteBundleSource(cfg, source, log.New(ioDiscard{}, "", 0)) }
 			s := newService()
 			for index, generation := range []string{"previous", "current"} {
-				if err := s.writeCache(testEdgeControlCacheFile(generation, uint64(index+1), 0, now, time.Hour)); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.writeCache(testEdgeControlCacheFile(generation, uint64(index+1), 0, now, time.Hour)))
 			}
-			if err := s.LoadCache(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.LoadCache())
 			publication, bundle := s.currentRoutePublicationAndBundle()
 			before, err := os.ReadFile(cfg.CachePath)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if err := s.SyncOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "verify edge route bundle") {
 				t.Fatalf("want candidate verification rejection, got %v", err)
 			}

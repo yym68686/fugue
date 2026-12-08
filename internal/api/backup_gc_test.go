@@ -17,30 +17,17 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Backup Cleanup")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "backup-cleanup", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Backup Cleanup")
+	project := mustCreateProject(t, stateStore, tenant.ID, "backup-cleanup", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "backup-cleanup", "", model.AppSpec{
 		Image: "registry.invalid/example:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	newArtifact := func(id string) model.BackupArtifact {
 		t.Helper()
 		target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID}
 		run, err := stateStore.CreateBackupRun(model.BackupRun{TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Target: target})
-		if err != nil {
-			t.Fatalf("create backup run for %s: %v", id, err)
-		}
+		mustNoErr(t, err)
 		objectDir := "apps/" + tenant.ID + "/" + project.ID + "/" + app.ID + "/" + run.ID
 		artifact, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
 			ID:                id,
@@ -52,9 +39,7 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 			ManifestObjectKey: objectDir + "/manifest.json",
 			Status:            model.BackupArtifactStatusActive,
 		})
-		if err != nil {
-			t.Fatalf("create artifact %s: %v", id, err)
-		}
+		mustNoErr(t, err)
 		return artifact
 	}
 
@@ -73,9 +58,7 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 		t.Fatalf("delete artifact with restore plan error = %v, want conflict", err)
 	}
 	stillActive, err := stateStore.GetBackupArtifact(protectedByPlan.ID, protectedByPlan.TenantID, false)
-	if err != nil {
-		t.Fatalf("get restore-protected artifact: %v", err)
-	}
+	mustNoErr(t, err)
 	if stillActive.Status != model.BackupArtifactStatusActive || stillActive.DeletedAt != nil {
 		t.Fatalf("restore-protected artifact changed: %+v", stillActive)
 	}
@@ -89,22 +72,16 @@ func TestBackupArtifactCleanupCandidatesHonorRestoreInterlocksAndMarker(t *testi
 		Before: time.Now().UTC().Add(time.Minute),
 		Limit:  10,
 	})
-	if err != nil {
-		t.Fatalf("list cleanup candidates: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(candidates) != 1 || candidates[0].ID != collectable.ID {
 		t.Fatalf("unexpected candidates: %#v", candidates)
 	}
-	if err := stateStore.MarkBackupArtifactPhysicalDeleted(collectable.ID, time.Now().UTC()); err != nil {
-		t.Fatalf("mark physical deletion: %v", err)
-	}
+	mustNoErr(t, stateStore.MarkBackupArtifactPhysicalDeleted(collectable.ID, time.Now().UTC()))
 	candidates, err = stateStore.ListBackupArtifactCleanupCandidates(store.BackupArtifactCleanupFilter{
 		Before: time.Now().UTC().Add(time.Minute),
 		Limit:  10,
 	})
-	if err != nil {
-		t.Fatalf("list candidates after marker: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(candidates) != 0 {
 		t.Fatalf("marked artifact remained a candidate: %#v", candidates)
 	}
@@ -149,9 +126,6 @@ func TestSweepDeletedBackupArtifactsDeletesObjectsAndPersistsMarker(t *testing.T
 	defer s3Server.Close()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
 		Name:     "gc-test",
 		Provider: model.DataBackendProviderS3,
@@ -166,14 +140,10 @@ func TestSweepDeletedBackupArtifactsDeletesObjectsAndPersistsMarker(t *testing.T
 		},
 		Capabilities: model.DataBackendCapabilitiesForProvider(model.DataBackendProviderS3),
 	})
-	if err != nil {
-		t.Fatalf("create backup backend: %v", err)
-	}
+	mustNoErr(t, err)
 	target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}
 	run, err := stateStore.CreateBackupRun(model.BackupRun{Target: target, BackendID: backend.ID})
-	if err != nil {
-		t.Fatalf("create backup run: %v", err)
-	}
+	mustNoErr(t, err)
 	objectDir := "control-plane/2026/07/29/" + run.ID
 	deletedAt := time.Now().UTC().Add(-2 * backupArtifactGCGrace)
 	artifact, err := stateStore.CreateBackupArtifact(model.BackupArtifact{
@@ -187,9 +157,7 @@ func TestSweepDeletedBackupArtifactsDeletesObjectsAndPersistsMarker(t *testing.T
 		Status:            model.BackupArtifactStatusDeleted,
 		DeletedAt:         &deletedAt,
 	})
-	if err != nil {
-		t.Fatalf("create deleted artifact: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := &Server{store: stateStore}
 	server.sweepDeletedBackupArtifacts(t.Context())
@@ -205,9 +173,7 @@ func TestSweepDeletedBackupArtifactsDeletesObjectsAndPersistsMarker(t *testing.T
 		Before: time.Now().UTC(),
 		Limit:  10,
 	})
-	if err != nil {
-		t.Fatalf("list candidates after sweep: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(candidates) != 0 {
 		t.Fatalf("sweep did not persist the physical deletion marker: %#v", candidates)
 	}

@@ -114,13 +114,9 @@ func TestDNSHandoffFieldsOwnDecodedUnknownBehavior(t *testing.T) {
 	}
 	before, _ := json.Marshal(content)
 	raw, err := marshalDNSHandoffFields(content, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var result map[string]any
-	if err := json.Unmarshal(raw, &result); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &result))
 	result["policy"].(map[string]any)["future_behavior"].(map[string]any)["enabled"] = false
 	result["consumer_views"].([]any)[0].(map[string]any)["future_view"].([]any)[0] = "changed"
 	result["query_views"].([]any)[0].(map[string]any)["records"].([]any)[0].(map[string]any)["future_record"] = false

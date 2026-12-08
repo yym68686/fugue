@@ -38,27 +38,16 @@ func testEdgeShadowHTTP(t *testing.T, cell string) {
 		request.Intent.EdgeTopology = &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: cell}}, Pools: []edgetopology.ServingPool{{ID: "pool-test"}}, Edges: []edgetopology.Edge{{ID: "edge-shadow", AuthorityCellID: cell, ServingPoolIDs: []string{"pool-test"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "edge-shadow"}}}}
 		request.Policy.TLSReadiness = &platformconfig.ReadinessProbePolicy{ProbeIntervalSeconds: 10, ProbeTimeoutSeconds: 1, FactFreshnessSeconds: 60, MaxConcurrency: 2, MaxProbes: 10}
 		topology, err := platformconfig.TrafficConsumerTopologyFromIntent(request.Intent)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		request.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 	}
-	r := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, request)
-	if r.Code != http.StatusCreated {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	r := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/compile", admin, request, http.StatusCreated)
 	var compiled platformConfigCompileResponse
 	mustDecodeJSON(t, r, &compiled)
-	r = performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+compiled.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: "edge-shadow"})
-	if r.Code != http.StatusOK {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	r = mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+compiled.ReleaseArtifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", IdempotencyKey: "edge-shadow"}, http.StatusOK)
 	var published model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, r, &published)
-	r = performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": compiled.ReleaseArtifact.ID, "artifact_release_id": published.Release.ID})
-	if r.Code != http.StatusCreated {
-		t.Fatal(r.Code, r.Body.String())
-	}
+	r = mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": compiled.ReleaseArtifact.ID, "artifact_release_id": published.Release.ID}, http.StatusCreated)
 	var body struct {
 		Sets []model.PlatformExpectedConsumerSet `json:"expected_consumer_sets"`
 	}
@@ -70,39 +59,22 @@ func testEdgeShadowHTTP(t *testing.T, cell string) {
 		t.Run(set.ArtifactKind, func(t *testing.T) {
 			member := set.Consumers[0]
 			_, err := state.UpsertPlatformConsumerHeartbeat(model.PlatformConsumerHeartbeatRequest{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: set.ArtifactKind, ScopeKey: set.ScopeKey, LKGGeneration: "registered-original-group", ActualGeneration: "registered-original-group", ApplyStatus: "failed", ProbeStatus: "failed"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			before, err := state.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			child, err := server.consumerAssignmentChild(compiled.ReleaseArtifact, set.ArtifactKind)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential", Component: member.Component, NodeID: member.NodeID, AuthorityID: member.AuthorityID, ScopeKey: set.ScopeKey, ArtifactKinds: []string{set.ArtifactKind}}
 			token, err := platformcontrol.IssuePlatformComponentIdentity(ring, claims, now, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			claims, err = platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			h, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{Sequence: 1, GenerationSequence: child.GenerationSequence, FencingToken: published.Release.FencingToken, IssuedAt: now, Nonce: model.NewID("nonce"), ProtocolVersion: "v1", SchemaVersion: "v1", CandidateGeneration: set.ExpectedGeneration, ApplyStatus: "staged", ProbeStatus: "shadow_validated"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if err != nil {
-				t.Fatal(err)
-			}
-			accepted := performJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, h)
-			if accepted.Code != http.StatusOK {
-				t.Fatal(accepted.Code, accepted.Body.String())
-			}
+			mustNoErr(t, err)
+			mustJSONRequest(t, server, http.MethodPost, "/v1/platform-state/consumers/shadow-heartbeat", token, h, http.StatusOK)
 			current, err := state.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
 			if err != nil || !reflect.DeepEqual(before, current) {
 				t.Fatal("candidate replaced original serving/LKG registration", err)

@@ -41,17 +41,8 @@ services:
 	})
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Template Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "template-reader", []string{"app.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Template Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ImportWorkDir: t.TempDir(),
@@ -60,9 +51,7 @@ services:
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/templates/inspect-github", apiKey, map[string]any{
 		"repo_url": fixture.repoURL,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Repository struct {
@@ -154,17 +143,8 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 	})
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Template Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "template-reader", []string{"app.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Template Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "template-reader", []string{"app.write"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		ImportWorkDir: t.TempDir(),
@@ -173,9 +153,7 @@ func TestInspectGitHubTemplateReturnsComposeInspection(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/templates/inspect-github", apiKey, map[string]any{
 		"repo_url": fixture.repoURL,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Repository struct {
@@ -255,17 +233,11 @@ func newGitHubTemplateFixture(t *testing.T, files map[string]string) gitHubTempl
 
 	workDir := t.TempDir()
 	remoteDir := filepath.Join(t.TempDir(), "next-template.git")
-	if err := os.MkdirAll(workDir, 0o755); err != nil {
-		t.Fatalf("mkdir work dir: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(workDir, 0o755))
 	for path, content := range files {
 		fullPath := filepath.Join(workDir, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
-			t.Fatalf("mkdir parent for %s: %v", path, err)
-		}
-		if err := os.WriteFile(fullPath, []byte(content), 0o644); err != nil {
-			t.Fatalf("write %s: %v", path, err)
-		}
+		mustNoErr(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
+		mustNoErr(t, os.WriteFile(fullPath, []byte(content), 0o644))
 	}
 
 	runGit(t, "", "init", "--bare", remoteDir)
@@ -293,8 +265,6 @@ func runGit(t *testing.T, dir string, args ...string) {
 	if dir != "" {
 		cmd.Dir = dir
 	}
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("git %v failed: %v\n%s", args, err, string(output))
-	}
+	_, err := cmd.CombinedOutput()
+	mustNoErr(t, err)
 }

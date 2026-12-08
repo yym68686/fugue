@@ -50,9 +50,6 @@ func TestDNSInventoryServingProjectionPreservesHistoryAndRechecksExpiry(t *testi
 
 func TestDNSInventoryUnenrolledNodesKeepExistingBehavior(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	s := &Server{store: st}
 	nodes := []model.DNSNode{{ID: "external-a", EdgeGroupID: "group-a", Status: "degraded", Healthy: false, LastError: "external-observation"}}
 	got, err := s.dnsInventoryServingFacts(context.Background(), nodes)

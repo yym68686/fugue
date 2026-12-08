@@ -71,21 +71,15 @@ func TestWriteDataBlobExactEnforcesPlannedSizeBeforeCommit(t *testing.T) {
 	content := "hello"
 	digest := dataBlobTestDigest(content)
 	written, err := stateStore.WriteDataBlobExact(digest, strings.NewReader(content), int64(len(content)))
-	if err != nil {
-		t.Fatalf("exact write failed: %v", err)
-	}
+	mustNoErr(t, err)
 	if written != int64(len(content)) {
 		t.Fatalf("written = %d, want %d", written, len(content))
 	}
 	file, info, err := stateStore.OpenDataBlob(digest)
-	if err != nil {
-		t.Fatalf("open exact blob: %v", err)
-	}
+	mustNoErr(t, err)
 	defer file.Close()
 	got, err := io.ReadAll(file)
-	if err != nil {
-		t.Fatalf("read exact blob: %v", err)
-	}
+	mustNoErr(t, err)
 	if string(got) != content || info.Size() != int64(len(content)) {
 		t.Fatalf("stored blob = %q size=%d, want %q size=%d", got, info.Size(), content, len(content))
 	}

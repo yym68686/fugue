@@ -20,23 +20,17 @@ func TestNeutralCellCompilationRequiresExactSignedScope(t *testing.T) {
 	}
 	raw, _ := json.Marshal(r)
 	text := strings.ReplaceAll(strings.ReplaceAll(string(raw), "edge-group-a", "cell-a"), "edge-group-b", "cell-b")
-	if err := json.Unmarshal([]byte(text), &r); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(text), &r))
 	r.Policy.TrafficRolloutCohorts = []TrafficRolloutCohort{{ID: "first", EdgeGroupIDs: []string{"cell-a"}}}
 	rebindPlacement(&r)
 	result, err := Compile(r)
-	if err != nil {
-		t.Fatal("neutral authority was rejected by traffic compiler", err)
-	}
+	mustNoErr(t, err)
 	groups, err := ResolveTrafficCanary(result.ReleaseArtifact, "cohort=first")
 	if err != nil || !slices.Equal(groups, []string{"cell-a"}) {
 		t.Fatal("neutral cohort lost exact authority", groups, err)
 	}
 	projected, err := ProjectRouteArtifact(result.RouteArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var payload struct {
 		Routes []CompiledRoute `json:"routes"`
 		Policy PolicySnapshot  `json:"policy"`
@@ -58,13 +52,9 @@ func TestNeutralCellCompilationRequiresExactSignedScope(t *testing.T) {
 func TestAgentControlAvailabilityDoesNotRewritePublicDNSQuorum(t *testing.T) {
 	r := edgeSelectionFixture()
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projected, err := ProjectRouteArtifact(compiled.RouteArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var payload struct {
 		Routes []CompiledRoute `json:"routes"`
 		Policy PolicySnapshot  `json:"policy"`
@@ -133,24 +123,16 @@ func edgeSelectionFixture() CompileRequest {
 func TestEdgeSelectionGrantsBindEveryPathToEachCell(t *testing.T) {
 	r := edgeSelectionFixture()
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(compiled.RouteArtifact.Content["edge_selection_grants"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var grants []edgetopology.RouteGrant
-	if err := json.Unmarshal(raw, &grants); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &grants))
 	if len(grants) != 1 || grants[0].TenantID != "tenant-a" || len(grants[0].RequiredRouteDigestsByCell) != 2 {
 		t.Fatalf("missing signed Edge grants: %+v", grants)
 	}
 	projected, err := ProjectRouteArtifact(compiled.RouteArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, cell := range r.Intent.EdgeTopology.Cells {
 		digests := grants[0].RequiredRouteDigestsByCell[cell.ID]
 		if len(digests) != 2 {
@@ -172,9 +154,7 @@ func TestEdgeSelectionGrantsBindEveryPathToEachCell(t *testing.T) {
 	baseline := dnsReadinessFixture()
 	rebindPlacement(&baseline)
 	old, err := Compile(baseline)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, added := old.RouteArtifact.Content["edge_selection_grants"]; added {
 		t.Fatal("legacy route artifact gained an implicit selection grant")
 	}
@@ -220,17 +200,11 @@ func TestEdgeSelectionGrantRespectsExistingDNSGroupPin(t *testing.T) {
 	r.Policy.EdgeSelectionConstraints[0].MinDistinctDomains = map[string]int{"host": 1}
 	rebindPlacement(&r)
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(compiled.RouteArtifact.Content["edge_selection_grants"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var grants []edgetopology.RouteGrant
-	if err := json.Unmarshal(raw, &grants); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &grants))
 	if len(grants) != 1 || len(grants[0].RequiredRouteDigestsByCell) != 1 || len(grants[0].RequiredRouteDigestsByCell["cell-a"]) != 2 || !slices.Equal(grants[0].ExcludedEdgeIDs, []string{"edge-b"}) {
 		t.Fatalf("DNS group pin was widened by Edge selection: %+v", grants)
 	}
@@ -268,9 +242,7 @@ func TestPlatformServiceGrantCannotAuthorizeTenantOrAppRoutes(t *testing.T) {
 	}
 	r := fixture()
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content["edge_selection_grants"])
 	var grants []edgetopology.RouteGrant
 	if json.Unmarshal(raw, &grants) != nil || len(grants) != 1 || grants[0].OwnerKind != "platform" || grants[0].TenantID != "" {

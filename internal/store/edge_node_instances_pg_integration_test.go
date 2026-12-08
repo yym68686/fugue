@@ -18,9 +18,7 @@ import (
 func TestEdgeInstancePostgresSameEpochPodReplacementFencesLateOldUID(t *testing.T) {
 	databaseURL := requireEdgePostgresTestURL(t)
 	s := New(databaseURL)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgepguid"))
 	edgeID, groupID := "edge-"+suffix, "edge-group-"+suffix
 	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
@@ -59,9 +57,7 @@ func TestEdgeInstancePostgresSameEpochPodReplacementFencesLateOldUID(t *testing.
 func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *testing.T) {
 	databaseURL := requireEdgePostgresTestURL(t)
 	s := New(databaseURL)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgepglegacy"))
 	activeEdgeID, activeGroupID := "edge-active-"+suffix, "edge-group-active-"+suffix
 	legacyEdgeID, legacyGroupID := "edge-legacy-"+suffix, "edge-group-legacy-"+suffix
@@ -73,13 +69,9 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 	})
 
 	legacyNode, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: legacyEdgeID, EdgeGroupID: legacyGroupID, Status: model.EdgeHealthHealthy, Healthy: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	legacyJSON, err := json.Marshal(legacyNode)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := s.db.Exec(`INSERT INTO fugue_edge_node_instances (
 		edge_id,edge_group_id,slot,instance_uid,release_epoch,node_json,failure_class,
@@ -93,9 +85,7 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 		t.Fatal(err)
 	}
 	state, err := s.GetEdgeActivationState()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	active := healthyEdgeTestInstance(activeEdgeID, activeGroupID, model.EdgeSlotA, "pod-active", "release-current")
 	heartbeatEdgeInstanceTwice(t, s, active)
@@ -105,9 +95,7 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 	_ = advanceEdgeActivationTest(t, s, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg-mixed-inventory")
 
 	nodes, _, err := s.ListActiveEdgeNodes("")
-	if err != nil {
-		t.Fatalf("legacy migration row must not require an active epoch: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodes) != 1 || nodes[0].ID != activeEdgeID || !nodes[0].Healthy {
 		t.Fatalf("unexpected active inventory with legacy migration row: %+v", nodes)
 	}
@@ -116,13 +104,8 @@ func TestEdgeInstancePostgresActiveInventoryIgnoresUnactivatedLegacyGroup(t *tes
 func TestEdgeActivationFilePostgresSemanticParity(t *testing.T) {
 	databaseURL := requireEdgePostgresTestURL(t)
 	pg := New(databaseURL)
-	if err := pg.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, pg.Init())
 	file := newStoreTestDatabase(t, "")
-	if err := file.Init(); err != nil {
-		t.Fatal(err)
-	}
 	suffix := strings.ToLower(model.NewID("edgeparity"))
 	edgeID, groupID := "edge-"+suffix, "edge-group-"+suffix
 	t.Cleanup(func() { resetPostgresEdgeActivationTestState(t, pg, groupID) })
@@ -160,9 +143,7 @@ func TestEdgeActivationFilePostgresSemanticParity(t *testing.T) {
 		verified.ReleaseFence, verified.Nonce = state.Remediation.ReleaseFence, state.Remediation.Nonce
 		state, _ = s.AdvanceEdgeRemediation(verified)
 		instances, activeEpochs, err := s.ListEdgeNodeInstances(groupID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return paritySnapshot{Activation: state, Epochs: activeEpochs, Instances: instances}
 	}
 	fileState, pgState := run(file), run(pg)
@@ -174,13 +155,9 @@ func TestEdgeActivationFilePostgresSemanticParity(t *testing.T) {
 func canonicalEdgeActivationSemantics(t *testing.T, state any) []byte {
 	t.Helper()
 	raw, err := json.Marshal(state)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var value any
-	if err := json.Unmarshal(raw, &value); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &value))
 	timeFields := map[string]struct{}{"created_at": {}, "updated_at": {}, "recorded_at": {}, "activated_at": {}, "last_heartbeat_at": {}, "health_state_since": {}, "soak_started_at": {}, "last_seen_at": {}, "tls_ready_at": {}, "public_probe_last_at": {}}
 	var strip func(any)
 	strip = func(v any) {
@@ -203,9 +180,7 @@ func canonicalEdgeActivationSemantics(t *testing.T, state any) []byte {
 	}
 	strip(value)
 	out, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return out
 }
 
@@ -239,9 +214,7 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 		t.Fatalf("refusing to run edge instance integration test against non-test database URL %q", databaseURL)
 	}
 	s := New(databaseURL)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init postgres store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgepg"))
 	edgeID := "edge-" + suffix
 	groupID := "edge-group-" + suffix
@@ -259,9 +232,7 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 	instance := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotB, "pod-b", "release-b")
 	fakeCallerTime := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
 	first, err := s.updateEdgeInstanceHeartbeatAt(instance, fakeCallerTime)
-	if err != nil {
-		t.Fatalf("first postgres heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	if first.LastHeartbeatAt.Equal(fakeCallerTime) || time.Since(first.LastHeartbeatAt) > time.Minute {
 		t.Fatalf("postgres heartbeat must use canonical server time, got %s", first.LastHeartbeatAt)
 	}
@@ -279,9 +250,7 @@ func TestEdgeInstanceFencingPostgresParity(t *testing.T) {
 	}
 
 	reopened := New(databaseURL)
-	if err := reopened.Init(); err != nil {
-		t.Fatalf("reopen postgres store: %v", err)
-	}
+	mustNoErr(t, reopened.Init())
 	assertOnlyActiveEdge(t, reopened, groupID, "release-b", true)
 }
 
@@ -294,9 +263,7 @@ func TestEdgeInstanceFencingPostgresConcurrentReplicaWrites(t *testing.T) {
 		t.Fatalf("refusing to run edge instance integration test against non-test database URL %q", databaseURL)
 	}
 	s := New(databaseURL)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init postgres store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgepg"))
 	edgeID := "edge-" + suffix
 	groupID := "edge-group-" + suffix
@@ -329,9 +296,7 @@ func TestEdgeInstanceFencingPostgresConcurrentReplicaWrites(t *testing.T) {
 	_ = advanceEdgeActivationTest(t, s, activation, model.EdgeActivationPhaseActive, expected, nil, "api-generation-pg")
 	assertOnlyActiveEdge(t, s, groupID, "release-b", true)
 	instances, _, err := s.ListEdgeNodeInstances(groupID)
-	if err != nil {
-		t.Fatalf("list postgres concurrent instance: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(instances) != 1 || instances[0].ConsecutiveHealthy != 32 {
 		t.Fatalf("postgres concurrent replica writes lost observations: %+v", instances)
 	}
@@ -346,9 +311,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 		t.Fatalf("refusing to run edge remediation integration test against non-test database URL %q", databaseURL)
 	}
 	s := New(databaseURL)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("edgeremediationpg"))
 	edgeID, groupID := "edge-"+suffix, "edge-group-"+suffix
 	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
@@ -388,13 +351,9 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 	target := model.EdgeRemediationTarget{EdgeID: edgeID, EdgeGroupID: groupID, Slot: inactive.Slot, InstanceUID: inactive.InstanceUID, ReleaseEpoch: inactive.ReleaseEpoch, DaemonSetName: "fugue-worker-a", DaemonSetUID: "daemonset-a", DaemonSetVersion: "51", FailureClass: inactive.FailureClass}
 	prepare := edgeRemediationTestAdvance(state, 0, model.EdgeRemediationPhasePrepared, target)
 	prepared, err := s.AdvanceEdgeRemediation(prepare)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reopened := New(databaseURL)
-	if err := reopened.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, reopened.Init())
 	crashState, _ := reopened.GetEdgeActivationState()
 	if crashState.Remediation == nil || crashState.Remediation.Phase != model.EdgeRemediationPhasePrepared || crashState.Remediation.Nonce != prepare.Nonce {
 		t.Fatalf("prepared action did not survive reopen: %+v", crashState.Remediation)
@@ -443,15 +402,11 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 
 	second := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhasePrepared, target)
 	state, err = s.AdvanceEdgeRemediation(second)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	committed := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhaseCommitted, target)
 	committed.ReleaseFence, committed.Nonce = state.Remediation.ReleaseFence, state.Remediation.Nonce
 	state, err = s.AdvanceEdgeRemediation(committed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	pending := edgeRemediationTestAdvance(state, state.Remediation.Sequence, model.EdgeRemediationPhaseRollbackPending, target)
 	pending.ReleaseFence, pending.Nonce = state.Remediation.ReleaseFence, state.Remediation.Nonce
 	state, err = s.AdvanceEdgeRemediation(pending)
@@ -459,9 +414,7 @@ func TestEdgeRemediationPostgresCrashCASAndTerminalPhases(t *testing.T) {
 		t.Fatalf("rollback-pending action: %+v err=%v", state.Remediation, err)
 	}
 	finalReopen := New(databaseURL)
-	if err := finalReopen.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, finalReopen.Init())
 	final, _ := finalReopen.GetEdgeActivationState()
 	if final.Remediation == nil || final.Remediation.Phase != model.EdgeRemediationPhaseRollbackPending || final.Remediation.Sequence != 2 {
 		t.Fatalf("rollback-pending action did not survive reopen: %+v", final.Remediation)

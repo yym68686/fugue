@@ -40,9 +40,7 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	issuedAt := time.Date(2026, 7, 10, 11, 0, 0, 0, time.UTC)
@@ -100,25 +98,19 @@ func TestPostgresPlatformConsumerHeartbeatPersistsShadowEnvelope(t *testing.T) {
 		ApplyStatus:               consumer.ApplyStatus,
 		ProbeStatus:               consumer.ProbeStatus,
 	})
-	if err != nil {
-		t.Fatalf("upsert postgres consumer heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	assertPlatformConsumerEnvelope(t, created, issuedAt)
 
 	mock.ExpectQuery(`(?s)FROM fugue_platform_consumer_instances\s+WHERE artifact_kind = \$1 AND scope_key = \$2`).
 		WithArgs(consumer.ArtifactKind, consumer.ScopeKey).
 		WillReturnRows(platformConsumerRows(t, consumer))
 	listed, err := s.ListPlatformConsumers(consumer.ArtifactKind, consumer.ScopeKey)
-	if err != nil {
-		t.Fatalf("list postgres consumer heartbeats: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 1 {
 		t.Fatalf("expected one consumer heartbeat, got %+v", listed)
 	}
 	assertPlatformConsumerEnvelope(t, listed[0], issuedAt)
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testing.T) {
@@ -133,9 +125,7 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, 7, 10, 13, 0, 0, 0, time.UTC)
@@ -150,9 +140,7 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 	verified, _, err := platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(
 		claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
 	)
-	if err != nil {
-		t.Fatalf("build verified consumer: %v", err)
-	}
+	mustNoErr(t, err)
 	verified.ID = platformConsumerInstanceID(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey)
 
 	mock.ExpectBegin()
@@ -173,25 +161,19 @@ func testPostgresAcceptTrustedPlatformConsumerHeartbeatIsTransactional(t *testin
 	created, err := consumerHeartbeatBusinessTransaction(t, s,
 		claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}, nil,
 	)
-	if err != nil {
-		t.Fatalf("accept postgres trusted heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	if !created.IdentityVerified || created.ID != verified.ID || created.Sequence != heartbeat.Sequence ||
 		created.ExpectedConsumerSetID != set.ID || created.CredentialID != claims.CredentialID {
 		t.Fatalf("unexpected trusted postgres consumer: %+v", created)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomically(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, 7, 11, 6, 45, 0, 0, time.UTC)
@@ -201,9 +183,7 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomicall
 	verified, _, err := platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(
 		claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
 	)
-	if err != nil {
-		t.Fatalf("build verified consumer: %v", err)
-	}
+	mustNoErr(t, err)
 	verified.ID = platformConsumerInstanceID(verified.ConsumerID, verified.ArtifactKind, verified.ScopeKey)
 	chainID := platformConsumerHeartbeatAuditChainID(verified)
 
@@ -241,24 +221,18 @@ func TestPostgresAcceptTrustedPlatformConsumerHeartbeatWithAuditCommitsAtomicall
 		platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
 		&audit,
 	)
-	if err != nil {
-		t.Fatalf("accept postgres audited trusted heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	if !created.IdentityVerified || created.Sequence != heartbeat.Sequence {
 		t.Fatalf("unexpected audited postgres consumer: %+v", created)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, 7, 10, 13, 15, 0, 0, time.UTC)
@@ -266,9 +240,7 @@ func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 	claims := trustedHeartbeatClaims(t, now)
 	heartbeat := trustedHeartbeatEnvelope(t, claims, set, now)
 	bound, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, heartbeat)
-	if err != nil {
-		t.Fatalf("bind heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 
 	mock.ExpectBegin()
 	mock.ExpectQuery(`SELECT EXISTS\(SELECT 1 FROM fugue_platform_consumer_instances`).
@@ -291,18 +263,14 @@ func TestPostgresTrustedHeartbeatRejectsConcurrentReplayAtUpsert(t *testing.T) {
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("concurrent replay must lose guarded upsert, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	now := time.Date(2026, 7, 10, 13, 30, 0, 0, time.UTC)
@@ -312,9 +280,7 @@ func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 	existing, _, err := platformcontrol.VerifyTrustedPlatformConsumerHeartbeat(
 		claims, set, heartbeat, nil, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{},
 	)
-	if err != nil {
-		t.Fatalf("build existing consumer: %v", err)
-	}
+	mustNoErr(t, err)
 	existing.ID = platformConsumerInstanceID(existing.ConsumerID, existing.ArtifactKind, existing.ScopeKey)
 
 	mock.ExpectBegin()
@@ -336,18 +302,14 @@ func TestPostgresTrustedHeartbeatRejectsReplayBeforeWrite(t *testing.T) {
 	if !errors.Is(err, platformcontrol.ErrPlatformConsumerHeartbeatReplay) {
 		t.Fatalf("stored replay must be rejected before write, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPostgresLegacyHeartbeatCannotOverwriteVerifiedConsumer(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	mock.ExpectBegin()
@@ -364,21 +326,15 @@ func TestPostgresLegacyHeartbeatCannotOverwriteVerifiedConsumer(t *testing.T) {
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("legacy postgres heartbeat must not downgrade verified state, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func platformConsumerRows(t *testing.T, consumer model.PlatformConsumerInstance) *sqlmock.Rows {
 	t.Helper()
 	supportedKindsJSON, err := json.Marshal(consumer.SupportedKinds)
-	if err != nil {
-		t.Fatalf("marshal supported kinds: %v", err)
-	}
+	mustNoErr(t, err)
 	compatibilityCapabilitiesJSON, err := json.Marshal(consumer.CompatibilityCapabilities)
-	if err != nil {
-		t.Fatalf("marshal compatibility capabilities: %v", err)
-	}
+	mustNoErr(t, err)
 	var issuedAt any
 	if consumer.IssuedAt != nil {
 		issuedAt = *consumer.IssuedAt

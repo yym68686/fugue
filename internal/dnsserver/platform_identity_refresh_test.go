@@ -58,9 +58,7 @@ func TestDNSLongObservationRenewsIdentityWithoutAcknowledgingFailedSuccessor(t *
 			defer server.Close()
 			cache := filepath.Join(t.TempDir(), "dns")
 			token := cache + ".token"
-			if err := os.WriteFile(token, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(token, []byte("pod-token"), 0600))
 			s := NewService(config.DNSConfig{CachePath: cache}, nil)
 			appliedAt := time.Now().Add(-time.Hour)
 			loaded := &dnsServingState{record: dnsServingCheckpoint{Positive: true, AppliedAt: appliedAt, Candidate: dnsPlatformCandidate{Assignment: model.PlatformConsumerAssignment{ExpectedGeneration: "old-generation"}}}}

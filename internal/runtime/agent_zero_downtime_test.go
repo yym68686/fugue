@@ -18,9 +18,7 @@ func TestAgentLiveGuardAllowsReadyStrategyOnlyUpgradeFromRecreate(t *testing.T) 
 	svc := agentTestLiveGuardService(t, live, true)
 
 	prepared, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
-	if err != nil {
-		t.Fatalf("ready same-template Recreate to RollingUpdate transition must be allowed: %v", err)
-	}
+	mustNoErr(t, err)
 	if !agentDeploymentStrategyIsSafe(agentRenderedDeployment(prepared, svc.Renderer)) {
 		t.Fatal("expected the prepared external deployment to use a safe RollingUpdate")
 	}
@@ -111,9 +109,7 @@ func TestAgentLiveGuardDoesNotMistakeJSONNumericTypesForDrainTemplateDrift(t *te
 	svc := agentTestLiveGuardService(t, live, true)
 
 	prepared, err := svc.prepareAgentTaskRollout(context.Background(), model.OperationTypeDeploy, current, current)
-	if err != nil {
-		t.Fatalf("semantically identical live and rendered drain templates must not be treated as drift: %v", err)
-	}
+	mustNoErr(t, err)
 	if prepared.Spec.RolloutIntent != current.Spec.RolloutIntent {
 		t.Fatalf("expected rollout intent %q to be preserved, got %q", current.Spec.RolloutIntent, prepared.Spec.RolloutIntent)
 	}
@@ -137,9 +133,7 @@ func TestAgentZeroDowntimeRolloutPreparesServingStatelessReplacement(t *testing.
 	desired.Spec.Env = map[string]string{"MODE": "new"}
 
 	prepared, err := agentZeroDowntimeRollout(model.OperationTypeDeploy, current, desired)
-	if err != nil {
-		t.Fatalf("expected stateless online rollout to be accepted: %v", err)
-	}
+	mustNoErr(t, err)
 	if prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineRestart {
 		t.Fatalf("expected transient online restart intent, got %q", prepared.Spec.RolloutIntent)
 	}
@@ -293,9 +287,7 @@ func agentTestLiveGuardService(t *testing.T, deployment map[string]any, found bo
 					return nil, nil
 				}
 				data, err := json.Marshal(deployment)
-				if err != nil {
-					t.Fatalf("marshal live deployment: %v", err)
-				}
+				mustNoErr(t, err)
 				return data, nil
 			case strings.Contains(command, "get endpoints"):
 				return []byte(`{"subsets":[{"addresses":[{"ip":"10.0.0.1"}]}]}`), nil

@@ -27,9 +27,7 @@ func TestPlatformInputReadObservationPostgresOriginalWitnessFailure(t *testing.T
 			detail := PlatformInputReadFailure{}
 			ctx := context.WithValue(t.Context(), platformInputReadObservationKey{}, &detail)
 			proof, err := s.prepareCompilerInputActivation(ctx, roots)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if mode == "changed" {
 				if _, err := s.db.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id='activation-root'`); err != nil {
 					t.Fatal(err)
@@ -37,9 +35,7 @@ func TestPlatformInputReadObservationPostgresOriginalWitnessFailure(t *testing.T
 			}
 			if mode == "locked" {
 				tx, err := s.db.BeginTx(ctx, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer tx.Rollback()
 				if _, err := tx.ExecContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id='activation-root' FOR UPDATE`); err != nil {
 					t.Fatal(err)

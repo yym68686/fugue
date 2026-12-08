@@ -173,9 +173,7 @@ func TestBuilderReservationRecoveryAfterInterruptedCleanup(t *testing.T) {
 func TestBuilderReservationReleaseRetriesAndPeriodicRecovery(t *testing.T) {
 	f, scheduler := newReservationRecoveryFixture(t)
 	f.deleteFailures = 2
-	if err := scheduler.releaseReservationWithRetry(context.Background(), "build-example", 0); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, scheduler.releaseReservationWithRetry(context.Background(), "build-example", 0))
 	if f.lease != nil || f.deleteAttempts != 3 {
 		t.Fatalf("lease=%+v attempts=%d", f.lease, f.deleteAttempts)
 	}
@@ -210,9 +208,7 @@ func TestBuilderReservationOldAttemptCannotReleaseRenewOrReplaceSuccessor(t *tes
 
 func TestBuilderReservationSubmissionRechecksOwnership(t *testing.T) {
 	f, scheduler := newReservationRecoveryFixture(t)
-	if err := scheduler.renewReservation(context.Background(), "build-example"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, scheduler.renewReservation(context.Background(), "build-example"))
 	if err := scheduler.reconcileReservations(context.Background(), time.Now()); err != nil || f.lease == nil {
 		t.Fatalf("fresh submission was reclaimed: %v", err)
 	}

@@ -32,9 +32,7 @@ func TestArtifactStateDoesNotTreatPublishedAsVerified(t *testing.T) {
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadArtifactState(client, artifact.ID, "full")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if view.VerifiedLKG || view.ConsumersConverged {
 		t.Fatalf("publication is not verification: %+v", view)
 	}
@@ -68,9 +66,7 @@ func TestArtifactWaitDeadlineNeverPublishesOrVerifies(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, calls.Load())
 	}
 	var result artifactStateView
-	if err := json.Unmarshal(out.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(out.Bytes(), &result))
 	if result.VerifiedLKG {
 		t.Fatal("false verification")
 	}
@@ -105,9 +101,7 @@ func TestCLIUsesAuthoritativeConvergenceAndRequiresAllReleaseMembers(t *testing.
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadArtifactState(client, artifact.ID, "shadow")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if view.ConsumersConverged || len(view.Convergence) != 1 || len(view.MissingEvidence) == 0 {
 		t.Fatal("partial authoritative assessments became full convergence", view)
 	}
@@ -160,9 +154,7 @@ func TestCLIStateRetriesWhenServingArtifactChangesDuringRead(t *testing.T) {
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadCurrentArtifactState(client, artifactA.ID, "full")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if view.Artifact.ID != artifactB.ID || view.Current.Artifact == nil || view.Current.Artifact.ID != artifactB.ID || !view.ConsumersConverged || currentReads < 3 {
 		t.Fatalf("state read did not retry to one serving snapshot: reads=%d view=%+v", currentReads, view)
 	}
@@ -199,9 +191,7 @@ func TestCLIExplicitArtifactNeverRetargetsDuringServingChurn(t *testing.T) {
 	client, _ := newClientWithOptions(srv.URL, "test", clientOptions{RequireToken: true})
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	view, err := c.loadArtifactState(client, pinned.ID, "full")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if view.Artifact.ID != pinned.ID || view.ConsumersConverged || view.VerifiedLKG || reads < 4 {
 		t.Fatalf("explicit target lost or false-positive after retry: reads=%d view=%+v", reads, view)
 	}

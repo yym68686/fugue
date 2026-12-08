@@ -41,9 +41,7 @@ func TestAppTrafficShadowPreservesRouteAndUsesObservedVersions(t *testing.T) {
 		{ID: "new", AppID: app.ID, TenantID: app.TenantID, RuntimeID: "runtime", ObservedAt: now, Status: model.EdgeRouteStatusActive, UpstreamURL: "http://candidate:8080"},
 	}
 	routes, err := calculateAppTrafficShadow(app, policy, []platformconfig.CompiledRoute{prior}, facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got := routes[0]
 	if got.Hostname != prior.Hostname || got.PathPrefix != prior.PathPrefix || got.ExcludedEdgeIDs[0] != "excluded" ||
 		got.DeploymentGeneration != "deploy-next" || got.CacheNamespace != "app_deploy-next" || got.Upstreams[0].Weight != 70 ||

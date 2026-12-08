@@ -21,9 +21,7 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 				TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: status,
 				DeploymentName: runtime.RuntimeAppResourceName(app), ServiceName: runtime.RuntimeAppServiceName(app),
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// Canonical alignment changes the stored target. The original revision
 			// still belongs to this release and can have old traffic or connections.
 			options := runtime.RenderOptions{Revision: safeRolloutCandidateRevision(release.ID)}
@@ -54,9 +52,7 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 			client := &kubeClient{client: kube.Client(), baseURL: kube.URL}
 			// A fresh service instance exercises recovery after a controller restart.
 			svc := &Service{Store: stateStore}
-			if err := svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil))
 			mu.Lock()
 			count := len(deleted)
 			mu.Unlock()
@@ -66,9 +62,7 @@ func TestCanonicalAlignmentPreservesIndependentRevisionUntilRetirement(t *testin
 			if _, err := retireFixtureRelease(t.Context(), stateStore, release); err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil))
 			mu.Lock()
 			defer mu.Unlock()
 			if len(deleted) != 2 {
@@ -83,9 +77,7 @@ func TestFailedAndStartingReleaseResourcesSurviveOrdinaryPruning(t *testing.T) {
 		t.Run(status, func(t *testing.T) {
 			stateStore, app, _, _ := newSafeRolloutTestState(t)
 			release, err := stateStore.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: status, DeploymentName: "candidate-revision", ServiceName: "candidate-revision"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var mu sync.Mutex
 			var deleted []string
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,9 +98,7 @@ func TestFailedAndStartingReleaseResourcesSurviveOrdinaryPruning(t *testing.T) {
 			defer kube.Close()
 			client := &kubeClient{client: kube.Client(), baseURL: kube.URL}
 			svc := &Service{Store: stateStore}
-			if err := svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil))
 			mu.Lock()
 			count := len(deleted)
 			mu.Unlock()
@@ -120,9 +110,7 @@ func TestFailedAndStartingReleaseResourcesSurviveOrdinaryPruning(t *testing.T) {
 			if _, err = retireFixtureRelease(t.Context(), stateStore, release); err != nil {
 				t.Fatal(err)
 			}
-			if err := svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.pruneManagedAppStaleObjects(context.Background(), client, "tenant-test", app, nil))
 			mu.Lock()
 			defer mu.Unlock()
 			if len(deleted) != 2 {

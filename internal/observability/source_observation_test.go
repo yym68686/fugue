@@ -29,9 +29,7 @@ func TestSourceObservationIsBoundedAndKeepsPendingSourcesFirst(t *testing.T) {
 	}
 	p.observeLogSource(logSourceObservation{Identity: "pending", ObservedAt: time.Now().UTC(), PendingAt: time.Now().Add(-time.Minute), Outcome: "cycle_budget"})
 	v, err := p.DiagnosticSources(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result := v.(map[string]any)
 	rows := result["sources"].([]logSourceObservation)
 	if result["source_count"] != 2048 || result["evicted_sources"] != uint64(53) || result["truncated"] != true || len(rows) != 512 || rows[0].Identity != "pending" {
@@ -54,9 +52,7 @@ func TestSourceObservationCountersAndConcurrentProjection(t *testing.T) {
 	}
 	wg.Wait()
 	v, err := p.DiagnosticSources(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	row := v.(map[string]any)["sources"].([]logSourceObservation)[0]
 	if row.Attempts != 400 || row.Errors != 400 || row.TotalLines != 800 {
 		t.Fatalf("lost observations: %+v", row)
@@ -70,9 +66,7 @@ func TestCursorObservationCapturesBudgetReasonWithoutLogPayload(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := NewPipeline(Config{Enabled: true, QueueSize: 32, KubernetesLogTailLines: 1}, nil)
 	c := newKubernetesLogCollectorWithClient(p, client)
 	target := kubernetesLogTarget{pod: corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: "pod"}}, container: "app"}
@@ -80,9 +74,7 @@ func TestCursorObservationCapturesBudgetReasonWithoutLogPayload(t *testing.T) {
 	b.Store(5)
 	c.collectCursorTarget(t.Context(), target, &b)
 	v, err := p.DiagnosticSources(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(v)
 	if strings.Contains(string(raw), "private-message") {
 		t.Fatal("log payload leaked through metadata observation")
@@ -99,9 +91,7 @@ func TestSourceRecoveryRetainsLastErrorEvidence(t *testing.T) {
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: failedAt, Outcome: "open_error", ErrorClass: "deadline", TotalMillis: 15000})
 	p.observeLogSource(logSourceObservation{Identity: "source", ObservedAt: time.Now().UTC(), Outcome: "drained", Lines: 1})
 	v, err := p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	row := v.(map[string]any)["sources"].([]logSourceObservation)[0]
 	if row.Outcome != "drained" || row.ErrorClass != "" || row.Errors != 1 || !row.LastErrorAt.Equal(failedAt) || row.LastErrorStage != "open_error" || row.LastErrorClass != "deadline" || row.LastErrorMillis != 15000 {
 		t.Fatalf("recovery erased or misrepresented previous failure: %+v", row)
@@ -115,9 +105,7 @@ func TestSourceErrorSummarySurvivesDetailTruncation(t *testing.T) {
 	}
 	p.observeLogSource(logSourceObservation{Identity: "other", Node: "node-b", ObservedAt: time.Now(), Outcome: "scan_error", ErrorClass: "connection", TotalMillis: 9})
 	v, err := p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result := v.(map[string]any)
 	if result["truncated"] != true {
 		t.Fatal("detail truncation was not reported")
@@ -146,9 +134,7 @@ func TestSourceObservationProjectsSelectedInventoryLifecycle(t *testing.T) {
 	p.observeLogSource(logSourceObservation{Identity: logTargetKey(retired), ObservedAt: now, Outcome: "drained"})
 
 	value, err := p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result := value.(map[string]any)
 	rows := result["sources"].([]logSourceObservation)
 	states := map[string]string{}
@@ -361,9 +347,7 @@ func TestGapHTTPExchangeOnlyDescribesItsOwnSourceTurn(t *testing.T) {
 		Outcome: "node_backoff", GapEvents: 1, GapReason: "retention_window"})
 	view := func() []logGapObservation {
 		value, err := p.DiagnosticSources(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return value.(map[string]any)["gap_history"].(map[string]any)["receipts"].([]logGapObservation)
 	}
 	receipts := view()

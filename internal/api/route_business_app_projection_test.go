@@ -26,17 +26,11 @@ func TestRouteBusinessAppProjectionPreservesRouteAndRequestBodyPolicy(t *testing
 			spec.Command, spec.Args = []string{"run"}, []string{"--serve"}
 			spec.GeneratedEnv = map[string]model.AppGeneratedEnvSpec{"GENERATED": {Generate: "random", Length: 32}}
 			app, err := s.CreateAppWithRoute(fixture.TenantID, fixture.ProjectID, "projection", "", spec, model.AppRoute{Hostname: "projection.example.test", ServicePort: 8080})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			full, err := s.GetApp(app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			snapshot, err := s.CaptureRouteBusinessSnapshot(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var projected model.App
 			for _, candidate := range snapshot.Apps {
 				if candidate.ID == app.ID {

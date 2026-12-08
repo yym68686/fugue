@@ -47,9 +47,7 @@ func TestHeartbeatSuccessReusesConnectionWithoutRepeatingPost(t *testing.T) {
 			service := NewService(config.EdgeConfig{APIURL: server.URL, EdgeToken: "test-token", EdgeID: "edge-test", EdgeGroupID: "group-test", EdgeSlot: "b", EdgeInstanceUID: "instance-test", EdgeReleaseEpoch: "release-test"}, log.New(io.Discard, "", 0))
 			service.HTTPClient = &http.Client{Transport: transport, Timeout: time.Second}
 			for range 2 {
-				if err := service.HeartbeatOnce(context.Background()); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, service.HeartbeatOnce(context.Background()))
 			}
 			if posts.Load() != 2 {
 				t.Fatalf("heartbeat POST count = %d, want exactly 2", posts.Load())
@@ -98,9 +96,7 @@ func TestHeartbeatAcknowledgmentSurvivesBoundedResponseDiscard(t *testing.T) {
 				posts++
 				return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: tc.length, Header: make(http.Header), Request: r}, nil
 			})}
-			if err := service.HeartbeatOnce(context.Background()); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, service.HeartbeatOnce(context.Background()))
 			if posts != 1 || body.read != tc.wantRead || !body.closed {
 				t.Fatalf("posts=%d bytes=%d closed=%v", posts, body.read, body.closed)
 			}
@@ -123,9 +119,7 @@ func TestHeartbeatSuccessDoesNotWaitForStalledOptionalBody(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	start := time.Now()
-	if err := service.HeartbeatOnce(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.HeartbeatOnce(ctx))
 	if elapsed := time.Since(start); elapsed > 3*time.Second {
 		t.Fatalf("optional body held heartbeat for %s", elapsed)
 	}

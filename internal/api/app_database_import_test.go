@@ -42,9 +42,7 @@ func TestImportAppDatabaseCreatesPendingJob(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 	var response model.AppDatabaseImportResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.Job == nil || response.Job.Status != model.OperationStatusPending || response.Job.Format != model.AppDatabaseImportFormatSQL {
@@ -54,9 +52,7 @@ func TestImportAppDatabaseCreatesPendingJob(t *testing.T) {
 		t.Fatalf("expected clean import label, got %+v", response.Job)
 	}
 	upload, dumpBytes, err := stateStore.GetSourceUploadArchive(response.Job.SourceUploadID)
-	if err != nil {
-		t.Fatalf("get source upload archive: %v", err)
-	}
+	mustNoErr(t, err)
 	if upload.Filename != "dump.sql" || string(dumpBytes) != "select 1;" {
 		t.Fatalf("unexpected stored dump upload=%+v data=%q", upload, string(dumpBytes))
 	}
@@ -100,9 +96,7 @@ func TestImportAppDatabaseReturnsStableConflictBeforeReadingDumpWhenManagedPostg
 			recorder := httptest.NewRecorder()
 			server.Handler().ServeHTTP(recorder, req)
 
-			if recorder.Code != http.StatusConflict {
-				t.Fatalf("status = %d body=%s, want 409", recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusConflict)
 			if !strings.Contains(recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage) {
 				t.Fatalf("conflict body = %s, want stable message %q", recorder.Body.String(), store.ManagedPostgresDatabaseImportConflictMessage)
 			}
@@ -110,9 +104,7 @@ func TestImportAppDatabaseReturnsStableConflictBeforeReadingDumpWhenManagedPostg
 				t.Fatalf("conflict leaked dump or database secret: %s", recorder.Body.String())
 			}
 			jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
-			if err != nil {
-				t.Fatalf("list database import jobs: %v", err)
-			}
+			mustNoErr(t, err)
 			if len(jobs) != 0 {
 				t.Fatalf("blocked request created jobs: %+v", jobs)
 			}
@@ -123,9 +115,7 @@ func TestImportAppDatabaseReturnsStableConflictBeforeReadingDumpWhenManagedPostg
 func TestRetryAppDatabaseImportReturnsStableConflictWhenManagedPostgresSuspended(t *testing.T) {
 	stateStore, server, apiKey, app, service := managedPostgresLifecycleFixture(t, 0)
 	upload, err := stateStore.CreateSourceUpload(app.TenantID, "dump.sql", "application/sql", []byte("select 1;"))
-	if err != nil {
-		t.Fatalf("create source upload: %v", err)
-	}
+	mustNoErr(t, err)
 	job, err := stateStore.CreateAppDatabaseImportJob(model.AppDatabaseImportJob{
 		AppID:                app.ID,
 		TenantID:             app.TenantID,
@@ -135,9 +125,7 @@ func TestRetryAppDatabaseImportReturnsStableConflictWhenManagedPostgresSuspended
 		Format:               model.AppDatabaseImportFormatSQL,
 		Status:               model.OperationStatusPending,
 	})
-	if err != nil {
-		t.Fatalf("create source database import job: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.ClaimAppDatabaseImportJob(job.ID); err != nil {
 		t.Fatalf("claim source database import job: %v", err)
 	}
@@ -151,9 +139,7 @@ func TestRetryAppDatabaseImportReturnsStableConflictWhenManagedPostgresSuspended
 		t.Fatalf("retry status=%d body=%s, want stable 409", recorder.Code, recorder.Body.String())
 	}
 	jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
-	if err != nil {
-		t.Fatalf("list database import jobs: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(jobs) != 1 {
 		t.Fatalf("blocked retry created another job: %+v", jobs)
 	}
@@ -180,9 +166,7 @@ func TestCreateAppDatabaseImportJobRaceDiscardsUnpublishedUpload(t *testing.T) {
 		t.Fatalf("create suspend that wins post-preflight race: %v", err)
 	}
 	upload, err := stateStore.CreateSourceUpload(app.TenantID, "race.sql", "application/sql", []byte("sensitive-race-dump"))
-	if err != nil {
-		t.Fatalf("create unpublished source upload: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, err = server.createAppDatabaseImportJobWithNewUpload(upload, model.AppDatabaseImportJob{
 		AppID:                app.ID,
@@ -200,9 +184,7 @@ func TestCreateAppDatabaseImportJobRaceDiscardsUnpublishedUpload(t *testing.T) {
 		t.Fatalf("unpublished race upload was not discarded: %v", err)
 	}
 	jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
-	if err != nil {
-		t.Fatalf("list database import jobs: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(jobs) != 0 {
 		t.Fatalf("failed create race published a job: %+v", jobs)
 	}
@@ -233,9 +215,7 @@ func TestBackingServiceLifecycleBusyConflictsReturnDirectionSpecificMessages(t *
 		t.Run(testCase.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			(&Server{}).writeBackingServiceLifecycleStoreError(recorder, testCase.err)
-			if recorder.Code != http.StatusConflict {
-				t.Fatalf("status = %d body=%s, want 409", recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusConflict)
 			var response struct {
 				Error string `json:"error"`
 			}
@@ -270,18 +250,14 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 	wrongMedia.Header.Set("Content-Type", "application/json")
 	wrongMediaRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(wrongMediaRecorder, wrongMedia)
-	if wrongMediaRecorder.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("wrong media status = %d body=%s, want 415", wrongMediaRecorder.Code, wrongMediaRecorder.Body.String())
-	}
+	mustStatus(t, wrongMediaRecorder, http.StatusUnsupportedMediaType)
 
 	malformedMedia := httptest.NewRequest(http.MethodPost, target, strings.NewReader("body"))
 	malformedMedia.Header.Set("Authorization", "Bearer "+apiKey)
 	malformedMedia.Header.Set("Content-Type", "multipart/form-data; boundary")
 	malformedMediaRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(malformedMediaRecorder, malformedMedia)
-	if malformedMediaRecorder.Code != http.StatusBadRequest {
-		t.Fatalf("malformed multipart media status = %d body=%s, want 400", malformedMediaRecorder.Code, malformedMediaRecorder.Body.String())
-	}
+	mustStatus(t, malformedMediaRecorder, http.StatusBadRequest)
 
 	completeBody, completeContentType := newAppDatabaseImportMultipartBody(t, model.AppDatabaseImportRequest{}, "dump.sql", []byte("select 1;"))
 	truncatedBytes := completeBody.Bytes()[:completeBody.Len()-8]
@@ -290,9 +266,7 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 	truncated.Header.Set("Content-Type", completeContentType)
 	truncatedRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(truncatedRecorder, truncated)
-	if truncatedRecorder.Code != http.StatusBadRequest {
-		t.Fatalf("truncated multipart status = %d body=%s, want 400", truncatedRecorder.Code, truncatedRecorder.Body.String())
-	}
+	mustStatus(t, truncatedRecorder, http.StatusBadRequest)
 
 	cases := []struct {
 		name  string
@@ -331,9 +305,7 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 			build: func(writer *multipart.Writer) {
 				writeAppDatabaseImportRequestPart(t, writer, `{}`)
 				writeAppDatabaseImportDumpPart(t, writer, "dump.sql", []byte("select 1;"))
-				if err := writer.WriteField("unexpected", "value"); err != nil {
-					t.Fatalf("write unexpected field: %v", err)
-				}
+				mustNoErr(t, writer.WriteField("unexpected", "value"))
 			},
 		},
 		{
@@ -342,9 +314,7 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 				writeAppDatabaseImportRequestPart(t, writer, `{}`)
 				writeAppDatabaseImportDumpPart(t, writer, "dump.sql", []byte("select 1;"))
 				part, err := writer.CreateFormFile("unexpected", "other.bin")
-				if err != nil {
-					t.Fatalf("create unexpected file: %v", err)
-				}
+				mustNoErr(t, err)
 				_, _ = part.Write([]byte("other"))
 			},
 		},
@@ -352,9 +322,7 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 			name: "request sent as file",
 			build: func(writer *multipart.Writer) {
 				part, err := writer.CreateFormFile("request", "request.json")
-				if err != nil {
-					t.Fatalf("create request file: %v", err)
-				}
+				mustNoErr(t, err)
 				_, _ = part.Write([]byte(`{}`))
 				writeAppDatabaseImportDumpPart(t, writer, "dump.sql", []byte("select 1;"))
 			},
@@ -395,9 +363,7 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 				header := make(textproto.MIMEHeader)
 				header.Set("Content-Disposition", `inline; name="request"`)
 				part, err := writer.CreatePart(header)
-				if err != nil {
-					t.Fatalf("create inline request part: %v", err)
-				}
+				mustNoErr(t, err)
 				_, _ = part.Write([]byte(`{}`))
 				writeAppDatabaseImportDumpPart(t, writer, "dump.sql", []byte("select 1;"))
 			},
@@ -409,9 +375,7 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 				header := make(textproto.MIMEHeader)
 				header.Set("Content-Disposition", `attachment; name="dump"; filename="dump.sql"`)
 				part, err := writer.CreatePart(header)
-				if err != nil {
-					t.Fatalf("create attachment dump part: %v", err)
-				}
+				mustNoErr(t, err)
 				_, _ = part.Write([]byte("select 1;"))
 			},
 		},
@@ -425,16 +389,12 @@ func TestImportAppDatabaseRejectsInvalidMediaTypeAndMultipartInventory(t *testin
 			request.Header.Set("Content-Type", contentType)
 			recorder := httptest.NewRecorder()
 			server.Handler().ServeHTTP(recorder, request)
-			if recorder.Code != http.StatusBadRequest {
-				t.Fatalf("status = %d body=%s, want 400", recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusBadRequest)
 		})
 	}
 
 	jobs, err := stateStore.ListAppDatabaseImportJobs(app.ID)
-	if err != nil {
-		t.Fatalf("list import jobs: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(jobs) != 0 {
 		t.Fatalf("invalid requests created import jobs: %+v", jobs)
 	}
@@ -462,9 +422,7 @@ func TestImportAppDatabaseEnforcesRequestAndEnvelopeLimits(t *testing.T) {
 	preflight.ContentLength = maxAppDatabaseImportRequestBytes + 1
 	preflightRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(preflightRecorder, preflight)
-	if preflightRecorder.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("envelope preflight status = %d body=%s, want 413", preflightRecorder.Code, preflightRecorder.Body.String())
-	}
+	mustStatus(t, preflightRecorder, http.StatusRequestEntityTooLarge)
 
 	oversizedRequest := `{"label":"` + strings.Repeat("x", maxAppDatabaseImportRequestFieldBytes) + `"}`
 	requestBody, requestContentType := newCustomAppDatabaseImportMultipartBody(t, func(writer *multipart.Writer) {
@@ -476,9 +434,7 @@ func TestImportAppDatabaseEnforcesRequestAndEnvelopeLimits(t *testing.T) {
 	request.Header.Set("Content-Type", requestContentType)
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("request field limit status = %d body=%s, want 413", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusRequestEntityTooLarge)
 }
 
 func TestDatabaseImportDumpAndGzipHelpersEnforceHardLimits(t *testing.T) {
@@ -495,9 +451,7 @@ func TestDatabaseImportDumpAndGzipHelpersEnforceHardLimits(t *testing.T) {
 	if _, err := zipWriter.Write([]byte("0123456789")); err != nil {
 		t.Fatalf("write gzip fixture: %v", err)
 	}
-	if err := zipWriter.Close(); err != nil {
-		t.Fatalf("close gzip fixture: %v", err)
-	}
+	mustNoErr(t, zipWriter.Close())
 	if _, err := appdbimport.ExpandDump(compressed.Bytes(), "dump.sql.gz", 5); err == nil || !strings.Contains(err.Error(), "expands beyond 5 bytes") {
 		t.Fatalf("gzip expansion error = %v", err)
 	}
@@ -525,9 +479,7 @@ func TestAppDatabaseAccessGrantCanBeCreatedAndRevoked(t *testing.T) {
 		"label":              "legacy-vps",
 		"expires_in_minutes": 30,
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var createResponse model.AppDatabaseAccessGrantCreateResponse
 	mustDecodeJSON(t, create, &createResponse)
 	if createResponse.Secret == "" || createResponse.Grant.ID == "" || createResponse.Grant.TokenHash != "" {
@@ -537,10 +489,7 @@ func TestAppDatabaseAccessGrantCanBeCreatedAndRevoked(t *testing.T) {
 		t.Fatalf("authenticate access grant: %v", err)
 	}
 
-	revoke := performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/database/access/"+createResponse.Grant.ID, apiKey, nil)
-	if revoke.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, revoke.Code, revoke.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"/database/access/"+createResponse.Grant.ID, apiKey, nil, http.StatusOK)
 	if _, err := stateStore.AuthenticateAppDatabaseAccessGrant(app.ID, createResponse.Grant.ID, createResponse.Secret); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("expected revoked grant conflict, got %v", err)
 	}
@@ -552,22 +501,14 @@ func newAppDatabaseImportMultipartBody(t *testing.T, req model.AppDatabaseImport
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	requestJSON, err := json.Marshal(req)
-	if err != nil {
-		t.Fatalf("marshal request: %v", err)
-	}
-	if err := writer.WriteField("request", string(requestJSON)); err != nil {
-		t.Fatalf("write request field: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, writer.WriteField("request", string(requestJSON)))
 	part, err := writer.CreateFormFile("dump", dumpName)
-	if err != nil {
-		t.Fatalf("create dump part: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := part.Write(dumpBytes); err != nil {
 		t.Fatalf("write dump part: %v", err)
 	}
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close multipart writer: %v", err)
-	}
+	mustNoErr(t, writer.Close())
 	return &body, writer.FormDataContentType()
 }
 
@@ -577,25 +518,19 @@ func newCustomAppDatabaseImportMultipartBody(t *testing.T, build func(*multipart
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
 	build(writer)
-	if err := writer.Close(); err != nil {
-		t.Fatalf("close multipart writer: %v", err)
-	}
+	mustNoErr(t, writer.Close())
 	return &body, writer.FormDataContentType()
 }
 
 func writeAppDatabaseImportRequestPart(t *testing.T, writer *multipart.Writer, raw string) {
 	t.Helper()
-	if err := writer.WriteField("request", raw); err != nil {
-		t.Fatalf("write request field: %v", err)
-	}
+	mustNoErr(t, writer.WriteField("request", raw))
 }
 
 func writeAppDatabaseImportDumpPart(t *testing.T, writer *multipart.Writer, name string, data []byte) {
 	t.Helper()
 	part, err := writer.CreateFormFile("dump", name)
-	if err != nil {
-		t.Fatalf("create dump part: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := part.Write(data); err != nil {
 		t.Fatalf("write dump part: %v", err)
 	}

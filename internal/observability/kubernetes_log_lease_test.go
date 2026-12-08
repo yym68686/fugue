@@ -68,9 +68,7 @@ func TestLogLeaseHeartbeatFencesOnUnprovableRenewalOrReplacement(t *testing.T) {
 				t.Fatal(acquired, err)
 			}
 			journal := p.logSpool.Load()
-			if err := journal.append([]byte(`[{"message":"retained"}]`)); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, journal.append([]byte(`[{"message":"retained"}]`)))
 			cycle, cancelCycle := context.WithCancel(t.Context())
 			defer cancelCycle()
 			watch, cancelWatch := context.WithCancel(t.Context())
@@ -112,9 +110,7 @@ func TestLogLeaseHeartbeatFencesOnUnprovableRenewalOrReplacement(t *testing.T) {
 			if _, acquired, err := successor.acquire(t.Context(), now); err != nil || !acquired {
 				t.Fatal("successor could not acquire authority", acquired, err)
 			}
-			if err := p.acquireLogSpool(); err != nil {
-				t.Fatal("successor could not open retained journal", err)
-			}
+			mustNoErr(t, p.acquireLogSpool())
 			_, payload, err := p.logSpool.Load().head()
 			if err != nil || string(payload) != `[{"message":"retained"}]` {
 				t.Fatal("successor lost pending work", err)

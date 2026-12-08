@@ -12,21 +12,12 @@ import (
 
 func TestBackupRetryCreationFencesConcurrentAndStaleWorkers(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	backend, err := s.CreateBackupBackend(model.BackupBackend{Name: "backup-store", Provider: model.DataBackendProviderCloudflareR2, Bucket: "backup-bucket"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy, err := s.UpsertBackupPolicy(model.BackupPolicy{Name: "database", Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase}, BackendID: backend.ID, Enabled: true, Status: model.BackupPolicyStatusActive})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failed, err := s.CreateBackupRun(model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Trigger: model.BackupRunTriggerRetry, Status: model.BackupRunStatusFailed})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	due := time.Now().UTC()
 	retry := model.BackupRun{PolicyID: policy.ID, Target: policy.Target, BackendID: backend.ID, Trigger: model.BackupRunTriggerRetry, Status: model.BackupRunStatusPending, NextRetryAt: &due}
 	results := make(chan error, 2)

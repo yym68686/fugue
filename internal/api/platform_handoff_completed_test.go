@@ -75,12 +75,8 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 			}
 			persistHandoffBusiness(t, db, b)
 
-			if err := s.guardPendingStableHandoffs(ctx, p, b); err != nil {
-				t.Fatal("whole-scope guard must allow DNS/peer changes", err)
-			}
-			if err := s.captureManagedHandoffPartitions(ctx, &p, b, budget); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.guardPendingStableHandoffs(ctx, p, b))
+			mustNoErr(t, s.captureManagedHandoffPartitions(ctx, &p, b, budget))
 			parts := p.RuntimeSnapshot.RetainedTrafficPartitions
 			if (len(parts) == 1) != test.keep {
 				t.Fatalf("unexpected retained routes (%d): %v", len(parts), p.Issues)
@@ -89,17 +85,13 @@ func TestCompletedManagedHandoffDuringDNSChange(t *testing.T) {
 				return
 			}
 			source, err := s.readRetainedTrafficSource(ctx, p.Intent.Scope)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			part := parts[0]
 			if !reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a")) {
 				t.Fatal("retention changed the signed route or renewed the original expiry")
 			}
 			compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var routes []platformconfig.CompiledRoute
 			raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 			if err = json.Unmarshal(raw, &routes); err != nil {

@@ -24,9 +24,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 				}
 			}
 			demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			leases := map[string]builderKubeLease{}
 			locked := false
 			const leasePath = "/apis/coordination.k8s.io/v1/namespaces/fugue-system/leases"
@@ -122,9 +120,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			wantNode, wantMemory := "worker-a", "5Gi"
 			if mode == "learned budget" || mode == "assigned reservation" {
 				wantMemory = "1Gi"
@@ -151,9 +147,7 @@ func TestHeavyPlacementReservesLiveHeadroomBelowLegacySixGiFloor(t *testing.T) {
 			}
 			if mode == "assigned reservation" {
 				report, err := s.inspectPlacement(ctx, "dockerfile")
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if first := report.Nodes[0]; first.NodeName != "worker-a" || first.Available.MemoryBytes != 4<<30 || first.Reserved.MemoryBytes != 1<<30 {
 					t.Fatalf("diagnosis disagrees with request-aware admission: %+v", first)
 				}
@@ -224,9 +218,7 @@ func TestDynamicOOMRetryUsesActualAllocationAndStopsAtCeiling(t *testing.T) {
 		calls++
 		if calls == 2 {
 			policy, err := builderPodPolicyForJobAttempt(base, builderWorkloadProfileHeavy, attempt)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			demand, _ := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
 			if demand.MemoryBytes != parseBuilderBytes("12289Mi") {
 				t.Fatal("retry regressed below previous 12Gi allocation", demand)

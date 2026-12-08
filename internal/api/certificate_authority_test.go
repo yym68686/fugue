@@ -10,14 +10,8 @@ import (
 
 func TestCertificateAuthorityUsesExactDomain(t *testing.T) {
 	s, server, _, app := setupAppConfigTestServer(t, model.AppSpec{Image: "ghcr.io/example/demo:1", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	_, ordinary, err := s.CreateAPIKey(app.TenantID, "workspace", []string{"dns.read", "dns.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, issuer, err := s.CreateAPIKey(app.TenantID, "certificate", []string{"dns.acme:service.example.test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ordinary := mustCreateAPIKey(t, s, app.TenantID, "workspace", []string{"dns.read", "dns.write"})
+	_, issuer := mustCreateAPIKey(t, s, app.TenantID, "certificate", []string{"dns.acme:service.example.test"})
 	const path = "/v1/dns/acme-challenges"
 	payload := map[string]any{"zone": "service.example.test", "name": "_acme-challenge.service.example.test", "value": "sample"}
 	if r := performJSONRequest(t, server, http.MethodPost, path, ordinary, payload); r.Code != 403 {
@@ -43,12 +37,9 @@ func TestCertificateAuthorityUsesExactDomain(t *testing.T) {
 
 func TestHostedZoneRequiresIndependentOwnership(t *testing.T) {
 	s, server, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
-	_, key, err := s.CreateAPIKey(app.TenantID, "workspace", []string{"dns.read", "dns.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, key := mustCreateAPIKey(t, s, app.TenantID, "workspace", []string{"dns.read", "dns.write"})
 	now := time.Now().UTC()
-	if _, err = s.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "192.0.2.8", Healthy: true, Status: model.EdgeHealthHealthy, LastSeenAt: &now}); err != nil {
+	if _, err := s.UpdateDNSHeartbeat(model.DNSNode{ID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "192.0.2.8", Healthy: true, Status: model.EdgeHealthHealthy, LastSeenAt: &now}); err != nil {
 		t.Fatal(err)
 	}
 	seedVerifiedDNSDelegationFixture(t, server, "example.test")

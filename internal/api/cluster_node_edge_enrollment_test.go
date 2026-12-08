@@ -15,55 +15,33 @@ import (
 
 func TestManagedEdgeEnrollmentPreflightAndCredentialRetry(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("edge enrollment fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "edge enrollment fixture")
 	_, secret, err := s.CreateNodeKey(tenant.ID, "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, runtime, err := s.BootstrapClusterNode(secret, "node-new", "https://node.example.test", nil, "node-new", "fixture-fingerprint")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	machine, err := s.GetMachineByClusterNodeName(runtime.ClusterNodeName)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(s, auth.New(s, "bootstrap-fixture"), nil, ServerConfig{})
 	if err := server.validateManagedEdgeEnrollment(machine, "edge-group-missing"); err == nil {
 		t.Fatal("missing authority accepted")
 	}
 	edge, _, err := s.CreateEdgeNodeToken(model.EdgeNode{ID: machine.ClusterNodeName, EdgeGroupID: "edge-group-fixture", WorkloadMode: model.EdgeWorkloadModeStatic, CanaryState: model.EdgeCanaryStateJoined})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := server.validateManagedEdgeEnrollment(machine, edge.EdgeGroupID); err == nil {
 		t.Fatal("missing updater accepted")
 	}
 	updater, _, err := s.EnrollNodeUpdater(secret, runtime.ClusterNodeName, runtime.Endpoint, nil, "node-new", "fixture-fingerprint", "test", "test", []string{model.NodeUpdateTaskTypeRefreshDesiredState})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	updater, err = s.UpdateNodeUpdaterHeartbeat(updater.ID, model.NodeUpdater{Capabilities: []string{model.NodeUpdateTaskTypeRefreshDesiredState}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := server.validateManagedEdgeEnrollment(machine, edge.EdgeGroupID); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, server.validateManagedEdgeEnrollment(machine, edge.EdgeGroupID))
 	now := time.Now().UTC()
 	intent := model.EdgeNodeEnrollment{ID: "enroll-fixture", NodeID: machine.ClusterNodeName, EdgeGroupID: edge.EdgeGroupID, AuthorityRecordDigest: "sha256:" + strings.Repeat("a", 64), Slot: "a", FenceSequence: 1, BundleVersion: "fixture.p1.r0", WorkerSourceSHA: strings.Repeat("b", 40), WorkerImageDigest: "sha256:" + strings.Repeat("c", 64), IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
 	savedPolicy := machine.Policy
 	savedPolicy.AllowEdge = true
 	machine, err = s.SetMachineEdgeEnrollment(machine.ClusterNodeName, savedPolicy, intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if ready, err := server.managedEdgeCredentialInstalled(machine); err != nil || ready {
 		t.Fatal("node was scheduled before credential installation", err)
 	}
@@ -75,36 +53,26 @@ func TestManagedEdgeEnrollmentPreflightAndCredentialRetry(t *testing.T) {
 	updater.EdgeEnvGeneration = "v2:" + edge.TokenPrefix + ":fixture"
 	req := httptest.NewRequest("GET", "https://api.example.test/v1/node-updaters/desired-state", nil)
 	credential, _, err := server.nodeUpdaterEdgeCredential(req, updater, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if credential == nil || credential.Token == "" || credential.WorkloadMode != "dynamic" || credential.TokenPrefix == edge.TokenPrefix {
 		t.Fatalf("partial enrollment did not issue the intended credential: %+v", credential)
 	}
 	updater.EdgeEnvGeneration = "v2:" + credential.TokenPrefix + ":fixture"
 	updater, err = s.UpdateNodeUpdaterHeartbeat(updater.ID, updater)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if ready, err := server.managedEdgeCredentialInstalled(machine); err != nil || !ready {
 		t.Fatal("acknowledged credential did not release scheduling gate", err)
 	}
 	retry, _, err := server.nodeUpdaterEdgeCredential(req, updater, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if retry.Token != "" || retry.TokenPrefix != credential.TokenPrefix {
 		t.Fatal("idempotent retry rotated an acknowledged credential")
 	}
 	// An established static node must not be silently converted by enrollment.
 	_, _, err = s.CreateEdgeNodeToken(model.EdgeNode{ID: machine.ClusterNodeName, EdgeGroupID: edge.EdgeGroupID, WorkloadMode: model.EdgeWorkloadModeStatic})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, _, err = s.UpdateEdgeHeartbeat(model.EdgeNode{ID: machine.ClusterNodeName, EdgeGroupID: edge.EdgeGroupID, Status: model.EdgeHealthHealthy, Healthy: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := server.validateManagedEdgeEnrollment(machine, edge.EdgeGroupID); err == nil {
 		t.Fatal("established static credentials accepted for implicit migration")
 	}
@@ -127,9 +95,7 @@ func TestEdgeEnrollmentLeaseIsExplicitStableAndCannotFollowAuthorityChange(t *te
 	}}
 	machine := model.Machine{ClusterNodeName: "node-new", Labels: map[string]string{}}
 	first, err := server.prepareManagedEdgeEnrollment(context.Background(), machine, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if first.Validate(machine.ClusterNodeName, group, now) != nil {
 		t.Fatal("invalid initial lease")
 	}

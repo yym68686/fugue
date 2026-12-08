@@ -40,14 +40,10 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 	assignment := model.PlatformConsumerAssignment{ArtifactID: compiled.DNSArtifact.ID, ArtifactKind: compiled.DNSArtifact.ArtifactKind, ArtifactReleaseID: release.ID, ReleaseSetID: compiled.ReleaseArtifact.ID, ExpectedConsumerSetID: "set", Revision: 1, ScopeKey: compiled.DNSArtifact.ScopeKey, ExpectedGeneration: compiled.DNSArtifact.Generation, GenerationSequence: compiled.DNSArtifact.GenerationSequence, ContentHash: compiled.DNSArtifact.ContentHash, FencingToken: 1, ReleaseChannel: "full"}
 	candidate := dnsPlatformCandidate{Artifact: compiled.DNSArtifact, Assignment: assignment, Release: release}
 	payload, routeID, err := service.verifyDNSServingRelease(compiled.ReleaseArtifact, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := celldns.SourceSnapshot(t, request, compiled.DNSArtifact, policies, activations, now)
 	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(model.PlatformConsumerDNSRouteSourcesResponse{Assignment: assignment, Release: release, Snapshot: snapshot})
 	}))
@@ -74,9 +70,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 		checked = now.Add(delta)
 		service.servingDNSProbes.digest = ""
 		payload, facts, err = service.observeDNSRouteSources(context.Background(), client, identity, candidate, payload, nil, probe)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	for _, f := range facts {
 		if !dnsAvailabilityRecovered(recovery, f, time.Minute, now) {
@@ -96,15 +90,11 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 	}
 	snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
 	plans, err = dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checked = time.Now().UTC()
 	service.servingDNSProbes.digest = ""
 	payload, facts, err = service.observeDNSRouteSources(context.Background(), client, identity, candidate, payload, payload.routeSources, probe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for vi := range payload.Queries {
 		for ri := range payload.Queries[vi].Records {
 			r := &payload.Queries[vi].Records[ri]
@@ -115,9 +105,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 	}
 	record := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: compiled.ReleaseArtifact, Candidate: candidate, AppliedAt: now.Add(-time.Minute), Positive: true, RouteSources: payload.routeSources}
 	old, err := buildDNSServingState(record, payload, routeID, "dns-a", "cell-dns", facts, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	query := new(dns.Msg)
 	query.SetQuestion("app.example.test.", dns.TypeA)
 	if a := old.answer(query, "", time.Now()); a.Rcode != dns.RcodeSuccess {
@@ -203,9 +191,7 @@ func testRetainedSourceHistory(t *testing.T, scenario string) {
 		return
 	} else {
 		refreshed, err = service.refreshedDNSServingFacts(context.Background(), old, activeProbe, "control_plane_unavailable", nil, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	if scenario == "negative" || scenario == "foreign-proof" || scenario == "restart" {
 		if a := refreshed.answer(query, "", time.Now()); a.Rcode != dns.RcodeServerFailure {

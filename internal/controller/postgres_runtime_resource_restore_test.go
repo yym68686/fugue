@@ -18,9 +18,7 @@ func TestPostgresRuntimeRestoreSourceEvidence(t *testing.T) {
 	f.snapshot.Cluster.Status.SystemID = "current-system"
 	o := f.snapshot.Observation
 	target, err := managedPostgresLiveResourceSpec(o.DesiredResources)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, name := range []string{"explicit", "legacy cpu", "legacy memory", "wrong cluster", "wrong system", "missing identity", "same pod", "wrong target"} {
 		t.Run(name, func(t *testing.T) {
 			const previousPodUID = "old-primary"
@@ -68,17 +66,8 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 	for _, name := range []string{"cpu request", "probe blocked", "limit change", "foreign drift", "unproven", "downscale disabled", "memory without fresh evidence", "already current"} {
 		t.Run(name, func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := state.CreateTenant("runtime restore")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := state.CreateProject(tenant.ID, "test", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, state, "runtime restore")
+			project := mustCreateProject(t, state, tenant.ID, "test", "")
 			if _, err := state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 20}); err != nil {
 				t.Fatal(err)
 			}
@@ -87,9 +76,7 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 				Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 				Postgres: &model.AppPostgresSpec{Database: "app", User: "app", Password: "test", StorageSize: "1Gi", Resources: &bootstrap},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			service := app.BackingServices[0]
 			f := newManagedPostgresResizeExecutorFixture(t)
 			ns, cluster := runtime.NamespaceForTenant(app.TenantID), service.Spec.Postgres.ServiceName
@@ -114,20 +101,14 @@ func TestReconcilePostgresRuntimeRestoreQueuesOnlySafeVerifiedTarget(t *testing.
 				RequestedByType: model.ActorTypeSystem, RequestedByID: managedPostgresAutoCPUActor + "/cluster-uid/system-id",
 				DesiredSpec: &model.AppSpec{Postgres: &model.AppPostgresSpec{RuntimeResources: &target}},
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := state.CompleteManagedOperation(resize.ID, "", "verified"); err != nil {
 				t.Fatal(err)
 			}
 			app, err = state.GetApp(app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			targetKube, err := managedPostgresKubeResources(target)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if name != "unproven" {
 				if _, err := state.RecordOperationEvidence(model.OperationEvidence{
 					TenantID: tenant.ID, AppID: app.ID, OperationID: resize.ID, Type: model.OperationEvidenceTypePostgresResizeVerified,
@@ -221,9 +202,7 @@ func TestPostgresRuntimeRestoreLostResponseRequiresExactIntent(t *testing.T) {
 			f.snapshot.Cluster.Status.SystemID = "system-id"
 			o := &f.snapshot.Observation
 			base, err := captureManagedPostgresResizeInvariantBaseline(o.Namespace, f.snapshot.Cluster.Metadata.Name, f.snapshot.Cluster, *o)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			target := cloneKubeResourceRequirements(o.DesiredResources)
 			target.Requests["cpu"] = "25m"
 			o.DesiredResources = cloneKubeResourceRequirements(target)

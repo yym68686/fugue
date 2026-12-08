@@ -20,18 +20,12 @@ func (c countedDNSPlanJSON) MarshalJSON() ([]byte, error) {
 
 func TestDNSCellPlanSerializesContentOnce(t *testing.T) {
 	compiled, err := Compile(dnsReadinessFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(compiled.DNSArtifact.Content["readiness_plan"])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	calls := 0
 	compiled.DNSArtifact.Content["readiness_plan"] = countedDNSPlanJSON{raw: raw, calls: &calls}
-	if err := ValidateDNSCellPlan(compiled.DNSArtifact); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidateDNSCellPlan(compiled.DNSArtifact))
 	if calls != 1 {
 		t.Fatalf("one validation serialized the same content %d times; want 1", calls)
 	}

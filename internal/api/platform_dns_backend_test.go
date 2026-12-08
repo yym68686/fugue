@@ -86,9 +86,7 @@ func newDNSBackendFixture(t *testing.T) *dnsBackendFixture {
 	f := &dnsBackendFixture{}
 	// Golden output from scripts.reconcile_dns_transport.service; this digest
 	// checks the Go verifier against the independently implemented publisher.
-	if err := json.Unmarshal([]byte(`{"apiVersion":"v1","kind":"Service","metadata":{"name":"dns-public","namespace":"platform-system-test","labels":{"app.kubernetes.io/managed-by":"fugue-dns-transport"},"annotations":{"transport.fugue.dev/generation":"1","transport.fugue.dev/digest":"sha256:cf21b9d48d0bc31d887311266983b968ae3a36d57a6175f7d965379da1251799"}},"spec":{"type":"ClusterIP","externalIPs":["192.0.2.10"],"externalTrafficPolicy":"Local","internalTrafficPolicy":"Local","publishNotReadyAddresses":false,"selector":{"app":"resolver"},"ports":[{"name":"dns-udp","protocol":"UDP","port":53,"targetPort":53},{"name":"dns-tcp","protocol":"TCP","port":53,"targetPort":53}]}}`), &f.svc); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(`{"apiVersion":"v1","kind":"Service","metadata":{"name":"dns-public","namespace":"platform-system-test","labels":{"app.kubernetes.io/managed-by":"fugue-dns-transport"},"annotations":{"transport.fugue.dev/generation":"1","transport.fugue.dev/digest":"sha256:cf21b9d48d0bc31d887311266983b968ae3a36d57a6175f7d965379da1251799"}},"spec":{"type":"ClusterIP","externalIPs":["192.0.2.10"],"externalTrafficPolicy":"Local","internalTrafficPolicy":"Local","publishNotReadyAddresses":false,"selector":{"app":"resolver"},"ports":[{"name":"dns-udp","protocol":"UDP","port":53,"targetPort":53},{"name":"dns-tcp","protocol":"TCP","port":53,"targetPort":53}]}}`), &f.svc))
 	f.svc.UID, f.svc.ResourceVersion = "service-uid", "20"
 	f.pod = corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "backend", Namespace: f.svc.Namespace, UID: "pod-uid", ResourceVersion: "10", Labels: map[string]string{"app": "resolver"}, Annotations: map[string]string{platformConsumerIdentityAnnotation: `{"version":"v1","component":"dns-server","scope_key":"global","artifact_kinds":["dns_answer_bundle"]}`}}, Spec: corev1.PodSpec{NodeName: "dns-node", ServiceAccountName: "dns-account"}, Status: corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.2", PodIPs: []corev1.PodIP{{IP: "10.0.0.2"}}, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}}
 	f.node = corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "dns-node", UID: "node-uid"}, Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeExternalIP, Address: "192.0.2.10"}}}}
@@ -384,20 +382,14 @@ func TestDNSBackendRejectionDoesNotAdvanceFactsOrAudit(t *testing.T) {
 	server.heartbeatAuditKeyring = trustedHeartbeatAuditTestKeyring()
 	now := time.Now().UTC()
 	set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: "dns-release", ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, ScopeKey: "global", Generation: "generation", PreparedAt: now, Topology: platformcontrol.ExpectedConsumerTopology{DNSNodes: []model.DNSNode{{ID: f.claims.NodeID}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = state.CreatePlatformExpectedConsumerSet(set); err != nil {
 		t.Fatal(err)
 	}
 	token, err := platformcontrol.IssuePlatformComponentIdentity(ring, f.claims, now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	h := trustedPlatformHeartbeatRequest(t, claims, set, now, 1, 1, 1, "dns-backend-original-nonce")
 	response := performJSONRequest(t, server, "POST", "/v1/platform-state/consumers/trusted-heartbeat", token, h)
 	if response.Code != 200 {

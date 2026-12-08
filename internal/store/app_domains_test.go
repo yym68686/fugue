@@ -11,18 +11,9 @@ func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Custom Domains")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Custom Domains")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -34,9 +25,7 @@ func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	_, err = s.PutAppDomain(model.AppDomain{
 		Hostname:             "www.example.com",
@@ -47,9 +36,7 @@ func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 		VerificationTXTValue: "token",
 		RouteTarget:          "api.example.com",
 	})
-	if err != nil {
-		t.Fatalf("put pending app domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.GetAppByHostname("www.example.com"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expected pending domain lookup to fail, got %v", err)
 	}
@@ -58,18 +45,14 @@ func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 	}
 
 	domain, err := s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get app domain: %v", err)
-	}
+	mustNoErr(t, err)
 	domain.Status = model.AppDomainStatusVerified
 	if _, err := s.PutAppDomain(domain); err != nil {
 		t.Fatalf("verify app domain: %v", err)
 	}
 
 	found, err := s.GetAppByHostname("www.example.com")
-	if err != nil {
-		t.Fatalf("lookup verified app domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if found.ID != app.ID {
 		t.Fatalf("expected app %s, got %s", app.ID, found.ID)
 	}
@@ -80,9 +63,7 @@ func TestVerifiedAppDomainResolvesThroughHostnameAndRequestPath(t *testing.T) {
 		PathPrefix:  "/assets",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create app for explicit path: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, tc := range []struct {
 		path    string
 		ownerID string
@@ -102,18 +83,9 @@ func TestDeleteAppDomainReleasesHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Delete Domains")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Delete Domains")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -125,9 +97,7 @@ func TestDeleteAppDomainReleasesHostname(t *testing.T) {
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.PutAppDomain(model.AppDomain{
 		Hostname:             "www.example.com",
 		AppID:                app.ID,
@@ -155,18 +125,9 @@ func TestPutVerifiedAppDomainDefaultsTLSPending(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("TLS Domains")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "TLS Domains")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -178,9 +139,7 @@ func TestPutVerifiedAppDomainDefaultsTLSPending(t *testing.T) {
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	domain, err := s.PutAppDomain(model.AppDomain{
 		Hostname:    "www.example.com",
@@ -189,9 +148,7 @@ func TestPutVerifiedAppDomainDefaultsTLSPending(t *testing.T) {
 		Status:      model.AppDomainStatusVerified,
 		RouteTarget: "d-123.dns.fugue.pro",
 	})
-	if err != nil {
-		t.Fatalf("put verified app domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.TLSStatus != model.AppDomainTLSStatusPending {
 		t.Fatalf("expected pending TLS status, got %+v", domain)
 	}
@@ -210,18 +167,9 @@ func TestPutAppDomainAllowsSubpathRouteOnSameHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("TLS Subpath Domains")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "TLS Subpath Domains")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	web, err := s.CreateAppWithRoute(tenant.ID, project.ID, "web", "", model.AppSpec{
 		Image:     "ghcr.io/example/web:latest",
 		Ports:     []int{3000},
@@ -233,9 +181,7 @@ func TestPutAppDomainAllowsSubpathRouteOnSameHostname(t *testing.T) {
 		PublicURL:   "https://web.apps.example.com",
 		ServicePort: 3000,
 	})
-	if err != nil {
-		t.Fatalf("create web app: %v", err)
-	}
+	mustNoErr(t, err)
 	domain, err := s.PutAppDomain(model.AppDomain{
 		Hostname:    "www.example.com",
 		AppID:       web.ID,
@@ -243,9 +189,7 @@ func TestPutAppDomainAllowsSubpathRouteOnSameHostname(t *testing.T) {
 		Status:      model.AppDomainStatusVerified,
 		RouteTarget: "d-123.dns.fugue.pro",
 	})
-	if err != nil {
-		t.Fatalf("put verified app domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CreateAppWithRoute(tenant.ID, project.ID, "api", "", model.AppSpec{
 		Image:     "ghcr.io/example/api:latest",
 		Ports:     []int{8000},
@@ -272,18 +216,9 @@ func TestRootAppRouteRejectsVerifiedAppDomainHostname(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Root Domain Conflicts")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Root Domain Conflicts")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	web, err := s.CreateAppWithRoute(tenant.ID, project.ID, "web", "", model.AppSpec{
 		Image:     "ghcr.io/example/web:latest",
 		Ports:     []int{3000},
@@ -295,9 +230,7 @@ func TestRootAppRouteRejectsVerifiedAppDomainHostname(t *testing.T) {
 		PublicURL:   "https://web.apps.example.com",
 		ServicePort: 3000,
 	})
-	if err != nil {
-		t.Fatalf("create web app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.PutAppDomain(model.AppDomain{
 		Hostname:    "www.example.com",
 		AppID:       web.ID,
@@ -335,9 +268,7 @@ func TestRootAppRouteRejectsVerifiedAppDomainHostname(t *testing.T) {
 		PublicURL:   "https://api.apps.example.com",
 		ServicePort: 8000,
 	})
-	if err != nil {
-		t.Fatalf("create api app: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = s.UpdateAppRoute(api.ID, model.AppRoute{
 		Hostname:    "www.example.com",
 		BaseDomain:  "example.com",
@@ -354,18 +285,9 @@ func TestDeleteAppDomainReleasesEdgeTLSCertificate(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("TLS Domains")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "TLS Domains")
+	project := mustCreateProject(t, s, tenant.ID, "web", "")
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		Ports:     []int{8080},
@@ -377,9 +299,7 @@ func TestDeleteAppDomainReleasesEdgeTLSCertificate(t *testing.T) {
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.PutAppDomain(model.AppDomain{
 		Hostname:    "www.example.com",
 		AppID:       app.ID,

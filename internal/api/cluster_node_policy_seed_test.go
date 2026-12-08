@@ -21,9 +21,6 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *te
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := newBootstrapControlPlaneKubeServer(t)
 	defer kubeServer.Close()
@@ -37,10 +34,7 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *te
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", "bootstrap-secret", nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
@@ -77,9 +71,7 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineForPlatformAdmin(t *te
 	}
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
-	if err != nil {
-		t.Fatalf("expected seeded platform machine in store, got %v", err)
-	}
+	mustNoErr(t, err)
 	if machine.Scope != model.MachineScopePlatformNode {
 		t.Fatalf("expected persisted machine scope %q, got %q", model.MachineScopePlatformNode, machine.Scope)
 	}
@@ -95,9 +87,6 @@ func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := newBootstrapControlPlaneKubeServer(t)
 	defer kubeServer.Close()
@@ -111,10 +100,7 @@ func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 		}, nil
 	}
 
-	statusRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/status", "bootstrap-secret", nil)
-	if statusRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, statusRecorder.Code, statusRecorder.Body.String())
-	}
+	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/status", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
 		Summary      model.ClusterNodePolicyStatusSummary `json:"summary"`
 		NodePolicies []model.ClusterNodePolicyStatus      `json:"node_policies"`
@@ -140,10 +126,7 @@ func TestClusterNodePolicyStatusReportsDesiredActualAndDrift(t *testing.T) {
 		t.Fatalf("expected actual labels to include control-plane label, got %+v", nodePolicy.Labels)
 	}
 
-	getRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil)
-	if getRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, getRecorder.Code, getRecorder.Body.String())
-	}
+	getRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var getResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 	}
@@ -157,9 +140,6 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLab
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
 		runtimepkg.BuildNodeLabelKey:       runtimepkg.BuildNodeLabelValue,
@@ -177,10 +157,7 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLab
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", "bootstrap-secret", nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`
@@ -205,9 +182,7 @@ func TestListClusterNodesSeedsBootstrapControlPlaneMachineBuildPolicyFromLiveLab
 	}
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
-	if err != nil {
-		t.Fatalf("expected seeded platform machine in store, got %v", err)
-	}
+	mustNoErr(t, err)
 	if !machine.Policy.AllowBuilds {
 		t.Fatalf("expected stored machine builds enabled, got %#v", machine.Policy)
 	}
@@ -223,9 +198,6 @@ func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := newBootstrapControlPlaneKubeServerWithLabels(t, map[string]string{
 		nodepolicy.LegacyBuildTierLabelKey: "large",
@@ -251,9 +223,7 @@ func TestReconcileLegacyBuildTierLabelsFromSnapshotsRemovesLabelWithoutMachine(t
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("reconcile legacy build-tier labels: %v", err)
-	}
+	mustNoErr(t, err)
 	if !changed {
 		t.Fatal("expected legacy build-tier cleanup to report changes")
 	}
@@ -270,9 +240,6 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	seeded := legacyBootstrapControlPlaneMachine()
 	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
@@ -321,9 +288,7 @@ func TestStartBackgroundWarmersBackfillsLegacyBootstrapControlPlaneMachinePolicy
 	}
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
-	if err != nil {
-		t.Fatalf("load backfilled bootstrap control-plane machine: %v", err)
-	}
+	mustNoErr(t, err)
 	snapshots, snapshotErr := server.fetchClusterNodeInventory(context.Background())
 	if snapshotErr != nil {
 		t.Fatalf("load refreshed cluster node inventory: %v", snapshotErr)
@@ -339,9 +304,6 @@ func TestStartBackgroundWarmersPublishesInventoryAfterPolicyReconciliation(t *te
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	patchStarted := make(chan struct{})
 	allowPatch := make(chan struct{})
@@ -400,9 +362,6 @@ func TestSyncBootstrapControlPlaneMachinesBackfillsAuditlessLegacyControlPlaneRo
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	updatedAt := time.Date(2026, time.April, 20, 12, 0, 0, 0, time.UTC)
 	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
@@ -431,17 +390,11 @@ func TestSyncBootstrapControlPlaneMachinesBackfillsAuditlessLegacyControlPlaneRo
 	}
 
 	snapshots, err := server.fetchClusterNodeInventory(context.Background())
-	if err != nil {
-		t.Fatalf("fetch cluster node inventory: %v", err)
-	}
-	if err := server.syncBootstrapControlPlaneMachinesFromSnapshots(snapshots); err != nil {
-		t.Fatalf("sync bootstrap control-plane machines: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, server.syncBootstrapControlPlaneMachinesFromSnapshots(snapshots))
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
-	if err != nil {
-		t.Fatalf("load backfilled bootstrap control-plane machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if machine.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleMember {
 		t.Fatalf("expected control-plane role backfill %q, got %q", model.MachineControlPlaneRoleMember, machine.Policy.DesiredControlPlaneRole)
 	}
@@ -452,9 +405,6 @@ func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *te
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	updatedAt := time.Date(2026, time.April, 20, 12, 0, 0, 0, time.UTC)
 	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
@@ -495,17 +445,11 @@ func TestSyncBootstrapControlPlaneMachinesPreservesAuditedControlPlaneRole(t *te
 	}
 
 	snapshots, err := server.fetchClusterNodeInventory(context.Background())
-	if err != nil {
-		t.Fatalf("fetch cluster node inventory: %v", err)
-	}
-	if err := server.syncBootstrapControlPlaneMachinesFromSnapshots(snapshots); err != nil {
-		t.Fatalf("sync bootstrap control-plane machines: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, server.syncBootstrapControlPlaneMachinesFromSnapshots(snapshots))
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
-	if err != nil {
-		t.Fatalf("load preserved bootstrap control-plane machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if machine.Policy.DesiredControlPlaneRole != model.MachineControlPlaneRoleNone {
 		t.Fatalf("expected audited control-plane role to remain %q, got %q", model.MachineControlPlaneRoleNone, machine.Policy.DesiredControlPlaneRole)
 	}
@@ -515,9 +459,6 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := newBootstrapControlPlaneKubeServer(t)
 	defer kubeServer.Close()
@@ -540,9 +481,7 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 		"allow_internal_maintenance": true,
 		"desired_control_plane_role": model.MachineControlPlaneRoleCandidate,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		ClusterNode    model.ClusterNode `json:"cluster_node"`
@@ -590,9 +529,7 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 	}
 
 	machine, err := stateStore.GetMachineByClusterNodeName("gcp1")
-	if err != nil {
-		t.Fatalf("expected patched bootstrap control-plane machine in store, got %v", err)
-	}
+	mustNoErr(t, err)
 	if !machine.Policy.AllowBuilds {
 		t.Fatalf("expected stored machine builds enabled, got %#v", machine.Policy)
 	}
@@ -609,10 +546,7 @@ func TestSetClusterNodePolicySeedsBootstrapControlPlaneMachine(t *testing.T) {
 		t.Fatalf("expected stored machine role %q, got %q", model.MachineControlPlaneRoleCandidate, machine.Policy.DesiredControlPlaneRole)
 	}
 
-	statusRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil)
-	if statusRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, statusRecorder.Code, statusRecorder.Body.String())
-	}
+	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 	}
@@ -626,17 +560,9 @@ func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Edge Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Edge Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "edge")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	labels := map[string]string{
 		runtimepkg.AppRuntimeRoleLabelKey:      runtimepkg.NodeRoleLabelValue,
 		runtimepkg.EdgeRoleLabelKey:            runtimepkg.NodeRoleLabelValue,
@@ -666,14 +592,9 @@ func TestSetClusterNodePolicyRemovesStaleRuntimeAppRoleLabel(t *testing.T) {
 		"allow_dns":                  false,
 		"allow_internal_maintenance": false,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
-	statusRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil)
-	if statusRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, statusRecorder.Code, statusRecorder.Body.String())
-	}
+	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 	}
@@ -690,17 +611,9 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Mixed Role Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Mixed Role Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "mixed-role")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	labels := map[string]string{
 		runtimepkg.AppRuntimeRoleLabelKey:      runtimepkg.NodeRoleLabelValue,
 		runtimepkg.EdgeRoleLabelKey:            runtimepkg.NodeRoleLabelValue,
@@ -730,14 +643,9 @@ func TestSetClusterNodePolicyDisablingEdgeRemovesDynamicSchedulingLabels(t *test
 		"allow_app_runtime": true,
 		"allow_edge":        false,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
-	statusRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil)
-	if statusRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, statusRecorder.Code, statusRecorder.Body.String())
-	}
+	statusRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 	var statusResponse struct {
 		NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 	}
@@ -790,24 +698,14 @@ func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Edge Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Edge Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "edge")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, runtimeObj, err := stateStore.BootstrapClusterNode(nodeSecret, "gcp1", "https://node.example", map[string]string{
 		runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue,
 		runtimepkg.EdgeRoleLabelKey:       runtimepkg.NodeRoleLabelValue,
 	}, "edge-node", "edge-fingerprint")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.SetMachinePolicyByClusterNodeName("gcp1", model.MachinePolicy{
 		AllowAppRuntime: false,
 		AllowBuilds:     false,
@@ -841,9 +739,7 @@ func TestSharedPoolDriftReconcileHonorsEdgeOnlyMachinePolicy(t *testing.T) {
 		},
 		labels: liveLabels,
 	}})
-	if err != nil {
-		t.Fatalf("reconcile shared-pool policy drift: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(refreshed) != 1 {
 		t.Fatalf("expected one refreshed snapshot, got %d", len(refreshed))
 	}
@@ -901,9 +797,6 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsRemovesBootstrapControlPlane
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
 		machine.Policy.AllowSharedPool = false
@@ -931,9 +824,7 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsRemovesBootstrapControlPlane
 			sharedPool: true,
 		},
 	})
-	if err != nil {
-		t.Fatalf("reconcile shared-pool policy drift: %v", err)
-	}
+	mustNoErr(t, err)
 	if !changed {
 		t.Fatal("expected shared-pool policy drift reconciliation to report changes")
 	}
@@ -950,9 +841,6 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsAddsBootstrapControlPlaneLab
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	if err := seedBootstrapControlPlaneMachine(t, storePath, func(machine *model.Machine) {
 		*machine = legacyBootstrapControlPlaneMachine()
 		machine.Policy.AllowSharedPool = true
@@ -978,9 +866,7 @@ func TestReconcileSharedPoolPolicyDriftFromSnapshotsAddsBootstrapControlPlaneLab
 			sharedPool: false,
 		},
 	})
-	if err != nil {
-		t.Fatalf("reconcile shared-pool policy drift: %v", err)
-	}
+	mustNoErr(t, err)
 	if !changed {
 		t.Fatal("expected shared-pool policy drift reconciliation to report changes")
 	}
@@ -1110,9 +996,7 @@ func newBootstrapControlPlaneKubeServerWithLabels(
 					Taints []map[string]string `json:"taints"`
 				} `json:"spec"`
 			}
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Fatalf("decode node patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&payload))
 			mu.Lock()
 			for key, value := range payload.Metadata.Labels {
 				if value == nil {

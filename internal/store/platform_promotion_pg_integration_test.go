@@ -47,9 +47,7 @@ func TestReleaseSetPostgresCommitWitness(t *testing.T) {
 	check(f.release, time.Now()) // The later LKG verification must not count as a second commit witness.
 	req := model.PlatformArtifactReleaseRequest{ReleaseChannel: full, IdempotencyKey: "witness-full"}
 	_, r, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, req, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	returned := time.Now()
 	original := check(r, returned)
 	_, active, found, err := s.GetActivePlatformArtifact(r.ArtifactKind, r.ScopeKey, full)
@@ -79,9 +77,7 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			var count int
-			if err := s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&count); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory'`).Scan(&count))
 			if count > 0 {
 				return
 			}
@@ -94,26 +90,16 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 			scope := "promotion-" + model.NewID("test")
 			f := preparePromotionFixture(t, s, scope)
 			var beforeReleases, beforeMessages int
-			if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_releases WHERE scope_key=$1`, scope).Scan(&beforeReleases); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages WHERE scope_key=$1`, scope).Scan(&beforeMessages); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_releases WHERE scope_key=$1`, scope).Scan(&beforeReleases))
+			mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages WHERE scope_key=$1`, scope).Scan(&beforeMessages))
 			lkgBefore, err := s.GetPlatformLKG(f.parent.ArtifactKind, scope)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// A real competing transaction owns the publication scope. Queue a full
 			// publication and change the facts before it acquires that same scope.
 			tx, err := s.db.BeginTx(context.Background(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
-			if err := pgLockPromotionScope(context.Background(), tx, scope, true); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, pgLockPromotionScope(context.Background(), tx, scope, true))
 			done := make(chan error, 1)
 			go func() {
 				_, _, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", IdempotencyKey: "full"}, testPlatformPrincipal())
@@ -136,15 +122,11 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := tx.Commit(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, tx.Commit())
 			select {
 			case err := <-done:
 				if scenario == "complete" {
-					if err != nil {
-						t.Fatal("valid full publication failed", err)
-					}
+					mustNoErr(t, err)
 				} else if !errors.Is(err, ErrConflict) {
 					t.Fatal("queued publisher used stale preflight facts", err)
 				}
@@ -152,16 +134,10 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 				t.Fatal("publisher failed to finish")
 			}
 			var afterReleases, afterMessages int
-			if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_releases WHERE scope_key=$1`, scope).Scan(&afterReleases); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages WHERE scope_key=$1`, scope).Scan(&afterMessages); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_artifact_releases WHERE scope_key=$1`, scope).Scan(&afterReleases))
+			mustNoErr(t, s.db.QueryRow(`SELECT count(*) FROM fugue_platform_release_messages WHERE scope_key=$1`, scope).Scan(&afterMessages))
 			_, _, found, err := s.GetActivePlatformArtifact(f.parent.ArtifactKind, scope, "full")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "complete" {
 				if !found || afterReleases != beforeReleases+1 || afterMessages != beforeMessages+1 {
 					t.Fatal("successful publish not atomic")
@@ -185,13 +161,9 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 		scope := "promotion-" + model.NewID("test")
 		f := preparePromotionFixture(t, s, scope)
 		tx, err := s.db.BeginTx(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
-		if err := pgLockPromotionScope(context.Background(), tx, scope, true); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, pgLockPromotionScope(context.Background(), tx, scope, true))
 		changed := clonePlatformExpectedConsumerSet(f.sets[0])
 		changed.ID += "-next"
 		changed.Revision += 100
@@ -204,14 +176,10 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 			t.Fatal("expectation bypassed publication lock", err)
 		default:
 		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, tx.Commit())
 		select {
 		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		case <-time.After(5 * time.Second):
 			t.Fatal("expectation remained blocked after transaction")
 		}
@@ -224,41 +192,27 @@ func TestFullReleaseSetPostgresAtomicPromotion(t *testing.T) {
 		now := time.Now().UTC()
 		keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-signing-key"}}
 		token, err := platformcontrol.IssuePlatformComponentIdentity(keys, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential", Component: consumer.Component, NodeID: consumer.NodeID, ScopeKey: scope, ArtifactKinds: []string{consumer.ArtifactKind}}, now, 5*time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		claims, err := platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		heartbeat := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: consumer.ConsumerID, Component: consumer.Component, NodeID: consumer.NodeID, ArtifactKind: consumer.ArtifactKind, ScopeKey: scope, ReleaseSetID: f.parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: f.release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: 2, IssuedAt: now, Nonce: "fedcba9876543210fedcba9876543210", GenerationSequence: consumer.GenerationSequence, DesiredGeneration: consumer.DesiredGeneration, ActualGeneration: consumer.ActualGeneration, LKGGeneration: consumer.LKGGeneration, ApplyStatus: "applied", ProbeStatus: "passed"}
 		heartbeat.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(heartbeat)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		heartbeat.ScopeKey = ""
 		tx, err := s.db.BeginTx(context.Background(), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
-		if err := pgLockPromotionScope(context.Background(), tx, " "+strings.ToUpper(scope)+" ", true); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, pgLockPromotionScope(context.Background(), tx, " "+strings.ToUpper(scope)+" ", true))
 		done := make(chan error, 1)
 		go func() {
 			_, err := s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, heartbeat, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{})
 			done <- err
 		}()
 		waitBlocked(t)
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, tx.Commit())
 		select {
 		case err := <-done:
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		case <-time.After(5 * time.Second):
 			t.Fatal("heartbeat remained blocked")
 		}

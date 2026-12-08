@@ -15,17 +15,9 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Image Replica Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Image Replica Tenant")
 	_, nodeSecret, err := s.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, updaterToken, err := s.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-image",
@@ -37,9 +29,7 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	image, err := s.UpsertImage(model.Image{
 		TenantID:             tenant.ID,
 		AppID:                "app_1",
@@ -48,9 +38,7 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 		LifecycleState:       model.ImageLifecycleAvailable,
 		RequiredReplicaCount: 2,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{RegistryPullBase: "registry.fugue.internal:5000"})
 	form := url.Values{}
@@ -60,14 +48,10 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 	form.Set("status", model.ImageReplicaStatusPresent)
 	form.Set("cache_endpoint", "http://worker-image.example.com:5000")
 	recorder := performFormRequest(t, server, http.MethodPost, "/v1/node-updater/image-replicas/report", updaterToken, form)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	replicas, err := s.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: tenant.ID, Status: model.ImageReplicaStatusPresent})
-	if err != nil {
-		t.Fatalf("list image replicas: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(replicas) != 1 {
 		t.Fatalf("expected one reported replica, got %+v", replicas)
 	}
@@ -75,9 +59,7 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 		t.Fatalf("expected updater target metadata, got %+v updater=%+v", replicas[0], updater)
 	}
 	locations, err := s.ListImageLocations(model.ImageLocationFilter{ImageRef: image.ImageRef, TenantID: tenant.ID, Status: model.ImageLocationStatusPresent})
-	if err != nil {
-		t.Fatalf("list compatibility image locations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(locations) != 1 || locations[0].CacheEndpoint != "http://worker-image.example.com:5000" {
 		t.Fatalf("expected compatibility image location, got %+v", locations)
 	}
@@ -86,22 +68,13 @@ func TestNodeUpdaterCanReportDistributedImageReplica(t *testing.T) {
 func TestCreateImageReplicationTaskDispatchesExecutableNodeTask(t *testing.T) {
 	t.Parallel()
 	stateStore, server, readKey, app := setupSearchTestServer(t)
-	_, deployKey, err := stateStore.CreateAPIKey(app.TenantID, "replication-owner", []string{"app.read", "app.deploy"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, deployKey := mustCreateAPIKey(t, stateStore, app.TenantID, "replication-owner", []string{"app.read", "app.deploy"})
 	_, nodeSecret, err := stateStore.CreateNodeKey(app.TenantID, "replication-node")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "replication-node", "https://replication-node.example", nil, "replication-node", "machine-replication", "v1", "v1", []string{"tasks", model.NodeUpdateTaskTypeReplicateAppImage})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	image, err := stateStore.UpsertImage(model.Image{TenantID: app.TenantID, AppID: app.ID, ImageRef: "registry.example/app:build", CanonicalDigest: "sha256:" + strings.Repeat("a", 64), LifecycleState: model.ImageLifecycleAvailable})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{ImageID: image.ID, TenantID: app.TenantID, AppID: app.ID, NodeID: "source-machine", RuntimeID: "source-runtime", ClusterNodeName: "source-node", CacheEndpoint: "http://source.example:5000", Digest: image.CanonicalDigest, Status: model.ImageReplicaStatusPresent, LastVerifiedAt: &now, LeaseExpiresAt: ptrTime(now.Add(time.Hour))}); err != nil {
 		t.Fatal(err)
@@ -113,10 +86,7 @@ func TestCreateImageReplicationTaskDispatchesExecutableNodeTask(t *testing.T) {
 		{"target_node_id": updater.MachineID},
 	} {
 		selector["image_id"] = image.ID
-		response := performJSONRequest(t, server, http.MethodPost, "/v1/image-replication-tasks", deployKey, selector)
-		if response.Code != http.StatusOK {
-			t.Fatalf("replicate response: %d %s", response.Code, response.Body.String())
-		}
+		response := mustJSONRequest(t, server, http.MethodPost, "/v1/image-replication-tasks", deployKey, selector, http.StatusOK)
 		var body struct {
 			Task model.ImageReplicationTask `json:"task"`
 		}
@@ -130,9 +100,7 @@ func TestCreateImageReplicationTaskDispatchesExecutableNodeTask(t *testing.T) {
 		t.Fatalf("task identities were not resolved: %+v", task)
 	}
 	queued, err := stateStore.ListNodeUpdateTasks(app.TenantID, false, updater.ID, model.NodeUpdateTaskStatusPending)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(queued) != 1 || queued[0].Type != model.NodeUpdateTaskTypeReplicateAppImage {
 		t.Fatalf("expected executable node task, got %+v", queued)
 	}

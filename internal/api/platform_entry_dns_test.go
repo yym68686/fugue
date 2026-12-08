@@ -20,9 +20,7 @@ func TestProjectPlatformEntryDNSReplacesOnlyAddressRecordsAndPreservesAudit(t *t
 	}
 	entries := []model.PlatformRoute{{Hostname: "api.example.test", Kind: model.EdgeRouteKindPlatformRoute, UpstreamURL: "http://api.internal:8080", Status: model.EdgeRouteStatusActive, TTL: 30}}
 	result.Intent.DNS, _ = projectBusinessDNSDraft(&result, nil, nil, nil, static)
-	if err := projectPlatformEntryDNS(&result, entries, static, []string{"example.test"}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectPlatformEntryDNS(&result, entries, static, []string{"example.test"}))
 	if len(result.DNSExclusions) != 2 || result.DNSExclusions[0].Reason != "static_address_replaced_by_platform_entry" {
 		t.Fatalf("audit=%+v", result.DNSExclusions)
 	}
@@ -47,9 +45,7 @@ func TestProjectPlatformEntryDNSReplacesOnlyAddressRecordsAndPreservesAudit(t *t
 	if mail.Type != "MX" || len(mail.Values) != 1 {
 		t.Fatalf("mail record lost=%+v", mail)
 	}
-	if err := platformconfig.ValidatePlatformIntent(result.Intent); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, platformconfig.ValidatePlatformIntent(result.Intent))
 }
 
 func TestProjectPlatformEntryDNSRejectsMissingRouteAndBusinessOwner(t *testing.T) {
@@ -70,9 +66,7 @@ func TestProjectPlatformEntryDNSRejectsMissingRouteAndBusinessOwner(t *testing.T
 func TestProjectPlatformEntryDNSPreservesConflictingTenantRecord(t *testing.T) {
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "before", Routes: []platformconfig.RouteIntent{{Hostname: "api.example.test", UpstreamURL: "http://api", Enabled: true}}, DNS: []platformconfig.DNSIntent{{Hostname: "api.example.test", Type: "A", TTL: 60, Values: []string{"93.184.216.34"}, TenantID: "tenant-a", RecordKind: model.EdgeDNSRecordKindHosted}}}}
 	static := []model.EdgeDNSRecord{{Name: "api.example.test", Type: "A", TTL: 60, Values: []string{"192.0.2.10"}, RecordKind: model.EdgeDNSRecordKindProtected}}
-	if err := projectPlatformEntryDNS(&result, []model.PlatformRoute{{Hostname: "api.example.test", UpstreamURL: "http://api", Status: "active"}}, static, []string{"example.test"}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectPlatformEntryDNS(&result, []model.PlatformRoute{{Hostname: "api.example.test", UpstreamURL: "http://api", Status: "active"}}, static, []string{"example.test"}))
 	if len(result.Intent.DNS) != 2 || len(result.DNSExclusions) != 0 {
 		t.Fatal("tenant record disappeared", result.Intent.DNS, result.DNSExclusions)
 	}

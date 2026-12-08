@@ -31,9 +31,7 @@ func TestCandidateProbeRejectsWrongPathOwnerOrBehavior(t *testing.T) {
 		})
 	}
 	index := buildEdgeRouteIndex(bundle, bundle.EdgeGroupID, routePublicationMetadata{Candidate: true})
-	if err := probePlatformCandidateIndex(bundle, index); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, probePlatformCandidateIndex(bundle, index))
 	if err := probePlatformCandidateIndex(bundle, nil); err == nil {
 		t.Fatal("missing index accepted")
 	}

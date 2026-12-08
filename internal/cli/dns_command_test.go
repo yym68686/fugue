@@ -25,9 +25,7 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"projects":[{"id":"project_target","tenant_id":"tenant_acct","name":"codex2","slug":"codex2","created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}]}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/dns/zones":
-			if err := json.NewDecoder(r.Body).Decode(&createRequest); err != nil {
-				t.Fatalf("decode create zone request: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&createRequest))
 			_, _ = w.Write([]byte(`{"zone":{"id":"zone_123","tenant_id":"tenant_acct","project_id":"project_target","zone_name":"example.com","status":"pending_delegation","delegation_status":"pending","expected_nameservers":["ns1.dns.fugue.pro","ns2.dns.fugue.pro"],"created_at":"2026-04-02T00:00:00Z","updated_at":"2026-04-02T00:00:00Z"}}`))
 		default:
 			t.Fatalf("unexpected api request %s %s", r.Method, r.URL.String())
@@ -60,9 +58,7 @@ func TestDNSZoneAddWithAccountResolvesWorkspaceTarget(t *testing.T) {
 		"--json",
 		"dns", "zone", "add", "example.com",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run dns zone add: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if createRequest.ZoneName != "example.com" {
 		t.Fatalf("expected zone name example.com, got %+v", createRequest)

@@ -15,13 +15,8 @@ func TestBuilderEvidencePrivateDiagnosticsAreNotTenantVisible(t *testing.T) {
 		"build_attempt":       map[string]any{"attempt": 1, "causes": []string{"ephemeral_storage_limit_exceeded"}},
 		"builder_diagnostics": map[string]any{"node": "private-node", "log_tail": "token=secret-value", "address": "10.42.1.1"},
 	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	response := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence?include_payload=true", key, nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("response %d %s", response.Code, response.Body.String())
-	}
+	mustNoErr(t, err)
+	response := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/evidence?include_payload=true", key, nil, http.StatusOK)
 	for _, private := range []string{"private-node", "10.42.1.1", "secret-value", "builder_diagnostics"} {
 		if strings.Contains(response.Body.String(), private) {
 			t.Fatalf("tenant evidence leaked %s", private)
@@ -38,9 +33,7 @@ func TestBuilderEvidencePrivateDiagnosticsAreNotTenantVisible(t *testing.T) {
 func TestQueuedDeploymentLinkIsExplicitAndScoped(t *testing.T) {
 	state, server, key, app, parent := setupOperationEvidenceAPITest(t)
 	child, err := state.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent.Type = model.OperationTypeImport
 	parent.Status = model.OperationStatusCompleted
 	server.attachQueuedDeployOperation(&parent)
@@ -48,9 +41,7 @@ func TestQueuedDeploymentLinkIsExplicitAndScoped(t *testing.T) {
 		t.Fatal("unlinked deployment inferred")
 	}
 	_, err = state.RecordOperationEvidence(model.OperationEvidence{TenantID: app.TenantID, AppID: app.ID, OperationID: parent.ID, Type: "deploy_queued", Source: "import_controller", Severity: "info", Confidence: "confirmed", Summary: "Deployment queued", Payload: map[string]any{"queued_deploy_operation_id": child.ID}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server.attachQueuedDeployOperation(&parent)
 	if parent.QueuedDeployOperationID != child.ID {
 		t.Fatal("durable link missing")

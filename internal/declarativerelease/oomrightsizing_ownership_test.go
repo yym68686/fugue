@@ -8,14 +8,10 @@ import (
 
 func TestOOMRightSizingReleaseSourceOwnership(t *testing.T) {
 	f, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer f.Close()
 	registry, err := DecodeRegistry(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, tc := range []struct {
 		path string
 		want []string

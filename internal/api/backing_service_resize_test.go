@@ -24,9 +24,7 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 	response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
 		"runtime_resources": target,
 	})
-	if response.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusAccepted)
 	assertResponseOmitsSecrets(t, response.Body.String(), "lifecycle-secret")
 
 	var payload struct {
@@ -51,9 +49,7 @@ func TestResizeBackingServiceQueuesSecretSafeInPlaceOperationWithoutPersistingTa
 	}
 
 	persisted, err := stateStore.GetBackingService(service.ID)
-	if err != nil {
-		t.Fatalf("reload backing service: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeResources != nil {
 		t.Fatalf("runtime target must not persist before controller verification: %+v", persisted.Spec.Postgres)
 	}
@@ -76,19 +72,13 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 		MemoryLimitMebibytes: 2048,
 	}
 	request := map[string]any{"runtime_resources": target}
-	first := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, request)
-	if first.Code != http.StatusAccepted {
-		t.Fatalf("expected first status %d, got %d body=%s", http.StatusAccepted, first.Code, first.Body.String())
-	}
+	first := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, request, http.StatusAccepted)
 	var firstPayload struct {
 		Operation model.Operation `json:"operation"`
 	}
 	mustDecodeJSON(t, first, &firstPayload)
 
-	retry := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, request)
-	if retry.Code != http.StatusAccepted {
-		t.Fatalf("expected retry status %d, got %d body=%s", http.StatusAccepted, retry.Code, retry.Body.String())
-	}
+	retry := mustJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, request, http.StatusAccepted)
 	var retryPayload struct {
 		Operation model.Operation `json:"operation"`
 	}
@@ -103,14 +93,10 @@ func TestResizeBackingServiceRetryReusesExactOperationAndRejectsChangedTarget(t 
 	conflict := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
 		"runtime_resources": changed,
 	})
-	if conflict.Code != http.StatusConflict {
-		t.Fatalf("expected changed target status %d, got %d body=%s", http.StatusConflict, conflict.Code, conflict.Body.String())
-	}
+	mustStatus(t, conflict, http.StatusConflict)
 
 	operations, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	resizeCount := 0
 	for _, operation := range operations {
 		if operation.Type == model.OperationTypeDatabaseResize {
@@ -137,13 +123,9 @@ func TestResizeBackingServiceRequiresPlatformAdministrator(t *testing.T) {
 			MemoryLimitMebibytes: 2048,
 		},
 	})
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusForbidden, response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusForbidden)
 	operations, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, operation := range operations {
 		if operation.Type == model.OperationTypeDatabaseResize {
 			t.Fatalf("tenant credential queued resize operation: %+v", operation)
@@ -188,16 +170,12 @@ func TestResizeBackingServiceRejectsIncompleteOrInvertedResourceEnvelope(t *test
 			response := performJSONRequest(t, server, http.MethodPost, "/v1/backing-services/"+service.ID+"/resize", apiKey, map[string]any{
 				"runtime_resources": test.resources,
 			})
-			if response.Code != http.StatusBadRequest {
-				t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, response.Code, response.Body.String())
-			}
+			mustStatus(t, response, http.StatusBadRequest)
 			if !strings.Contains(response.Body.String(), "invalid input") {
 				t.Fatalf("expected stable invalid-input error, got %s", response.Body.String())
 			}
 			operations, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
-			if err != nil {
-				t.Fatalf("list operations: %v", err)
-			}
+			mustNoErr(t, err)
 			for _, operation := range operations {
 				if operation.Type == model.OperationTypeDatabaseResize {
 					t.Fatalf("invalid request queued resize operation: %+v", operation)
@@ -237,9 +215,7 @@ func TestResizeBackingServiceReportsExactDatabaseMutationInterlocks(t *testing.T
 		t.Run(test.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			server.writeBackingServiceResizeStoreError(recorder, test.err)
-			if recorder.Code != http.StatusConflict {
-				t.Fatalf("expected status %d, got %d body=%s", http.StatusConflict, recorder.Code, recorder.Body.String())
-			}
+			mustStatus(t, recorder, http.StatusConflict)
 			if !strings.Contains(recorder.Body.String(), test.message) {
 				t.Fatalf("expected exact interlock message %q, got %s", test.message, recorder.Body.String())
 			}
@@ -257,9 +233,7 @@ func TestResizeBackingServiceAcceptsExplicitUnlimitedCPU(t *testing.T) {
 			"cpu_limit_millicores": 0, "memory_limit_mebibytes": 2048,
 		},
 	})
-	if response.Code != http.StatusAccepted {
-		t.Fatalf("explicit unlimited CPU rejected: status=%d body=%s", response.Code, response.Body.String())
-	}
+	mustStatus(t, response, http.StatusAccepted)
 	var payload struct {
 		Operation model.Operation `json:"operation"`
 	}

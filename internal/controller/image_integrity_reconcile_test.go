@@ -64,13 +64,7 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 	t.Helper()
 	const fixture = "image-integrity"
 	stateStore := newStoreTestDatabase(t, fixture)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("image-integrity")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "image-integrity")
 	imageRef := "registry.cache.example:5000/fugue-apps/demo:current"
 	const seedDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	legacy, err := stateStore.UpsertImage(model.Image{
@@ -80,9 +74,7 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 		CanonicalDigest: seedDigest,
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("create legacy seed: %v", err)
-	}
+	mustNoErr(t, err)
 	canonical, err := stateStore.UpsertImage(model.Image{
 		TenantID:        legacy.TenantID,
 		AppID:           legacy.AppID,
@@ -90,9 +82,7 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 		CanonicalDigest: integrityTestDigest,
 		LifecycleState:  lifecycle,
 	})
-	if err != nil {
-		t.Fatalf("create lost canonical peer: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	// Migration-era rows predate the digest requirement for available images.
 	if _, err := openStoreTestSQL(t, fixture).Exec(`UPDATE fugue_images SET canonical_digest = '', updated_at = $2 WHERE id = $1`, legacy.ID, now); err != nil {
@@ -133,16 +123,12 @@ func assertReconcileRefusesLegacyDemotionForNonServingPeer(t *testing.T, lifecyc
 		t.Fatalf("expected lost canonical peer to block legacy demotion, got %v", err)
 	}
 	refreshedLegacy, err := stateStore.GetImage(legacy.ID, "", true)
-	if err != nil {
-		t.Fatalf("get legacy image: %v", err)
-	}
+	mustNoErr(t, err)
 	if refreshedLegacy.CanonicalDigest != "" || refreshedLegacy.LifecycleState != model.ImageLifecycleAvailable {
 		t.Fatalf("legacy image changed without an available canonical peer: %+v", refreshedLegacy)
 	}
 	refreshedCanonical, err := stateStore.GetImage(canonical.ID, "", true)
-	if err != nil {
-		t.Fatalf("get canonical image: %v", err)
-	}
+	mustNoErr(t, err)
 	if refreshedCanonical.CanonicalDigest != integrityTestDigest || refreshedCanonical.LifecycleState != lifecycle {
 		t.Fatalf("non-serving canonical peer changed unexpectedly: %+v", refreshedCanonical)
 	}

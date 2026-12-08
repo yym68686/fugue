@@ -21,9 +21,7 @@ func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
 	if _, err := s.AddProducerCaptureParticipantScopes(ctx, p, principal); err == nil {
 		t.Fatal("scope extension created an unregistered boot")
 	}
-	if err := s.RegisterProducerCaptureParticipant(ctx, p, principal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RegisterProducerCaptureParticipant(ctx, p, principal))
 	ordinary := model.Principal{ActorID: "ordinary"}
 	if _, err := s.GetProducerCaptureParticipant(ctx, p.ID, ordinary); err == nil {
 		t.Fatal("unprivileged participant read succeeded")
@@ -32,9 +30,7 @@ func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
 		t.Fatal("unprivileged scope enrollment succeeded")
 	}
 	var originalEnrollment time.Time
-	if err := s.db.QueryRowContext(ctx, `SELECT enrolled_at FROM fugue_producer_capture_participants WHERE participant_id=$1`, p.ID).Scan(&originalEnrollment); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRowContext(ctx, `SELECT enrolled_at FROM fugue_producer_capture_participants WHERE participant_id=$1`, p.ID).Scan(&originalEnrollment))
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
@@ -69,9 +65,7 @@ func TestCaptureParticipantPrivatePostgresDynamicRosterAndCrash(t *testing.T) {
 	if err != nil || len(current.Scopes) != 9 {
 		t.Fatal("committed roster lost across immediate PG restart", current, err)
 	}
-	if err := restarted.CloseProducerCaptureParticipant(ctx, current, principal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restarted.CloseProducerCaptureParticipant(ctx, current, principal))
 	crashRestart()
 	final := open()
 	if got, err := final.GetProducerCaptureParticipant(ctx, p.ID, principal); err != nil || !slices.Equal(got.Scopes, current.Scopes) {
@@ -92,9 +86,7 @@ func TestCaptureParticipantPrivatePostgresScopeAndRetainedRowBounds(t *testing.T
 		t.Fatal(err)
 	}
 	p := ProducerCaptureParticipant{ID: "boot-bounds", Scopes: []string{platformproducer.Scope}}
-	if err := s.RegisterProducerCaptureParticipant(ctx, p, principal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RegisterProducerCaptureParticipant(ctx, p, principal))
 	addition := ProducerCaptureParticipant{ID: p.ID}
 	for i := range 31 {
 		addition.Scopes = append(addition.Scopes, fmt.Sprintf("%s:zone-%d", platformproducer.Scope, i))
@@ -112,9 +104,7 @@ func TestCaptureParticipantPrivatePostgresScopeAndRetainedRowBounds(t *testing.T
 		t.Fatal(err)
 	}
 	other := ProducerCaptureParticipant{ID: "boot-last-row", Scopes: []string{platformproducer.Scope}}
-	if err := s.RegisterProducerCaptureParticipant(ctx, other, principal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RegisterProducerCaptureParticipant(ctx, other, principal))
 	if _, err := s.AddProducerCaptureParticipantScopes(ctx, ProducerCaptureParticipant{ID: other.ID, Scopes: []string{platformproducer.Scope + ":zone-overflow"}}, principal); err == nil {
 		t.Fatal("extension exceeded 4096 retained rows")
 	}
@@ -134,9 +124,7 @@ func TestCaptureParticipantPrivatePostgresCloseSerializesWithExtension(t *testin
 		t.Fatal(err)
 	}
 	p := ProducerCaptureParticipant{ID: "boot-exit-race", Scopes: []string{platformproducer.Scope}}
-	if err := s.RegisterProducerCaptureParticipant(ctx, p, principal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RegisterProducerCaptureParticipant(ctx, p, principal))
 	start, result := make(chan struct{}), make(chan error, 2)
 	go func() {
 		<-start
@@ -150,12 +138,8 @@ func TestCaptureParticipantPrivatePostgresCloseSerializesWithExtension(t *testin
 		t.Fatal("stale close and new scope both committed")
 	}
 	current, err := s.GetProducerCaptureParticipant(ctx, p.ID, principal)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.CloseProducerCaptureParticipant(ctx, current, principal); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.CloseProducerCaptureParticipant(ctx, current, principal))
 	if _, err := s.AddProducerCaptureParticipantScopes(ctx, ProducerCaptureParticipant{ID: p.ID, Scopes: []string{platformproducer.Scope + ":zone-later"}}, principal); err == nil {
 		t.Fatal("exit race reopened a closed boot")
 	}

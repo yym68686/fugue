@@ -53,9 +53,7 @@ func TestManagedAppLiveGuardRecoversVerifiedServingScheduling(t *testing.T) {
 					t.Fatalf("expected %q, got %v", tc.wantError, err)
 				}
 			} else {
-				if err != nil {
-					t.Fatalf("verified old scheduling must allow normal rollout checks: %v", err)
-				}
+				mustNoErr(t, err)
 				if prepared.Spec.Image != desired.Spec.Image || prepared.Spec.RolloutIntent != model.AppRolloutIntentOnlineImageUpdate {
 					t.Fatalf("unexpected prepared rollout: image=%s intent=%s", prepared.Spec.Image, prepared.Spec.RolloutIntent)
 				}
@@ -69,21 +67,10 @@ func TestManagedAppLiveGuardRecoversVerifiedServingScheduling(t *testing.T) {
 
 func TestManagedAppLiveGuardRecoversCommittedSpecAfterPreApplyFailure(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("Snapshot recovery tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := state.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "Snapshot recovery tenant")
+	project := mustCreateProject(t, state, tenant.ID, "apps", "")
 	app, err := state.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "snapshot-recovery", "", managedAppLiveGuardTestApp(nil).Spec, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/live-guard:v1"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: state, Renderer: runtime.Renderer{}}
 	live, found := svc.expectedManagedAppDeployment(svc.Renderer.PrepareApp(app), runtime.SchedulingConstraints{})
 	if !found {
@@ -99,9 +86,7 @@ func TestManagedAppLiveGuardRecoversCommittedSpecAfterPreApplyFailure(t *testing
 	desired.Spec.Image = "registry.example/live-guard:repaired"
 	client := managedAppLiveGuardClient(t, managed, live, true, true, nil)
 	prepared, err := svc.prepareManagedAppReconcileRolloutWithEvidence(context.Background(), client, managed.Metadata.Namespace, managed, desired, model.OperationTypeDeploy, managed.Spec.Scheduling)
-	if err != nil {
-		t.Fatalf("failed pre-apply projection must recover the exact committed serving baseline: %v", err)
-	}
+	mustNoErr(t, err)
 	if prepared.Spec.Image != desired.Spec.Image {
 		t.Fatal("desired repair was not retained")
 	}

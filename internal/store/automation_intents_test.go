@@ -18,16 +18,11 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
 	tenant, project, app, policy := createAutomationIntentParents(t, stateStore, "Primary")
-	otherTenant, err := stateStore.CreateTenant("Other Automation Tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
+	otherTenant := mustCreateTenant(t, stateStore, "Other Automation Tenant")
 
 	intent := testObservedAutomationIntent(t, policy, app, time.Now().UTC())
 	created, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatalf("create intent: %v", err)
-	}
+	mustNoErr(t, err)
 	if !wasCreated ||
 		!strings.HasPrefix(created.ID, "automation_intent_") ||
 		created.CreatedAt.IsZero() ||
@@ -37,9 +32,7 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	}
 
 	reused, wasCreated, err := stateStore.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatalf("reuse intent: %v", err)
-	}
+	mustNoErr(t, err)
 	if wasCreated || reused.ID != created.ID || reused.IdempotencyKey != created.IdempotencyKey {
 		t.Fatalf("immutable replay was not reused: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
 	}
@@ -47,9 +40,7 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 	laterReplay.Decision.EvaluatedAt = laterReplay.Decision.EvaluatedAt.Add(time.Second)
 	laterReplay.ExpiresAt = laterReplay.ExpiresAt.Add(time.Second)
 	reused, wasCreated, err = stateStore.CreateAutomationActionIntent(laterReplay)
-	if err != nil {
-		t.Fatalf("reuse intent evaluated later: %v", err)
-	}
+	mustNoErr(t, err)
 	if wasCreated || reused.ID != created.ID || !reused.Decision.EvaluatedAt.Equal(created.Decision.EvaluatedAt) {
 		t.Fatalf("later replay did not return the first immutable record: first=%+v repeated=%+v created=%t", created, reused, wasCreated)
 	}
@@ -63,9 +54,7 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 		Status:    model.AutomationIntentStatusObserved,
 		Limit:     10,
 	})
-	if err != nil {
-		t.Fatalf("list intent: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 1 || listed[0].ID != created.ID {
 		t.Fatalf("unexpected intent list: %+v", listed)
 	}
@@ -78,18 +67,14 @@ func TestAutomationActionIntentPostgresIsAppendOnlyIdempotentAndIsolated(t *test
 
 	listed[0].Evidence.RequestOutcomes[0].Count = 999
 	again, err := stateStore.GetAutomationActionIntent(created.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if again.Evidence.RequestOutcomes[0].Count == 999 {
 		t.Fatal("mutating a returned intent changed persisted evidence")
 	}
 
 	reopened := newStoreTestDatabase(t, storePath)
 	persisted, err := reopened.GetAutomationActionIntent(created.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("reload intent: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.IdempotencyKey != created.IdempotencyKey ||
 		persisted.EvidenceHash != created.EvidenceHash {
 		t.Fatalf("intent changed across JSON persistence: before=%+v after=%+v", created, persisted)
@@ -103,9 +88,7 @@ func TestAutomationActionIntentSurvivesPolicyDeletionButCascadesTenantDeletion(t
 	tenant, _, app, policy := createAutomationIntentParents(t, stateStore, "History")
 	intent := testObservedAutomationIntent(t, policy, app, time.Now().UTC())
 	created, _, err := stateStore.CreateAutomationActionIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.DeleteAutomationPolicy(policy.ID, tenant.ID, false, policy.Generation); err != nil {
 		t.Fatalf("delete source policy: %v", err)
 	}
@@ -120,9 +103,7 @@ func TestAutomationActionIntentSurvivesPolicyDeletionButCascadesTenantDeletion(t
 		PlatformAdmin: true,
 		Limit:         10,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(intents) != 0 {
 		t.Fatalf("tenant deletion left automation intents: %+v", intents)
 	}
@@ -138,9 +119,7 @@ func TestAutomationActionIntentRejectsStalePolicyAndExecutableMutation(t *testin
 	update := policy
 	update.Description = "new generation"
 	updated, err := stateStore.UpdateAutomationPolicy(update, tenant.ID, false, policy.Generation)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if updated.Generation != policy.Generation+1 {
 		t.Fatalf("policy generation did not advance: %+v", updated)
 	}
@@ -235,22 +214,14 @@ func createAutomationIntentParents(
 	suffix string,
 ) (model.Tenant, model.Project, model.App, model.AutomationPolicy) {
 	t.Helper()
-	tenant, err := stateStore.CreateTenant("Automation Intent " + suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Intent Project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Automation Intent "+suffix)
+	project := mustCreateProject(t, stateStore, tenant.ID, "Intent Project", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "intent-app", "", model.AppSpec{
 		Image:     "ghcr.io/example/intent:latest",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policyInput := testAutomationPolicy(tenant.ID, project.ID, "Intent Policy")
 	policyInput.Scope = model.AutomationScope{Type: model.AutomationScopeApp, ID: app.ID}
 	policyInput.Mode = model.GatePolicyModeShadow
@@ -263,9 +234,7 @@ func createAutomationIntentParents(
 	}
 	policyInput.Rules[0].Trigger.MinimumFailureDomains = 1
 	policy, err := stateStore.CreateAutomationPolicy(policyInput)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return tenant, project, app, policy
 }
 
@@ -282,9 +251,7 @@ func testObservedAutomationIntent(
 func testObservedAutomationIntentFrom(t *testing.T, policy model.AutomationPolicy, app model.App, now time.Time, source string) model.AutomationActionIntent {
 	t.Helper()
 	revision, err := automationdomain.AppRevisionHash(app.Spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result, err := automationdomain.EvaluatePolicy(automationdomain.EvaluationInput{
 		Policy: policy,
 		RuleID: policy.Rules[0].ID,
@@ -303,12 +270,8 @@ func testObservedAutomationIntentFrom(t *testing.T, policy model.AutomationPolic
 		},
 		Now: now,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	intent, err := automationdomain.NewObservedActionIntent(policy, result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return intent
 }

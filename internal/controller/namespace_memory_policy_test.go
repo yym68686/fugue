@@ -42,9 +42,7 @@ func TestNamespaceMemoryPolicyUsesIndependentConfigurationAndPreservesOverrides(
 			defer server.Close()
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
 			s := &Service{Config: config.ControllerConfig{ControlPlaneNamespace: "system"}}
-			if err := s.ensureNamespaceMemoryPolicy(context.Background(), client, "fg-example"); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.ensureNamespaceMemoryPolicy(context.Background(), client, "fg-example"))
 			if (creates == 1) == existing {
 				t.Fatalf("unexpected creates %d", creates)
 			}

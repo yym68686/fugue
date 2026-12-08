@@ -16,17 +16,13 @@ func dnsClientWorkload() appsv1.DaemonSet {
 func TestDNSClientMigrationCapturesExplicitRulesAndEmptyMapping(t *testing.T) {
 	workload := dnsClientWorkload()
 	values, err := dnsClientRulesFromWorkloads([]appsv1.DaemonSet{workload})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(values["group-a"]) != 2 || values["group-a"][0].CIDR != "192.0.2.0/24" || values["group-a"][0].Country != "aa" {
 		t.Fatal("precedence or normalization lost", values)
 	}
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Generation: "intent", DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-b", EdgeGroupID: "group-a"}, {NodeID: "dns-a", EdgeGroupID: "group-a"}}}, Policy: platformconfig.PolicySnapshot{Generation: "old"}}
 	intent := result.Intent
-	if err := projectDNSClientPolicies(&result, values); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDNSClientPolicies(&result, values))
 	if !reflect.DeepEqual(result.Intent, intent) || result.Policy.Generation == "old" || result.RuntimeSnapshot.PolicyGeneration != result.Policy.Generation || len(result.Policy.DNSClientPolicies) != 2 {
 		t.Fatal("policy capture altered intent or lost lineage")
 	}
@@ -36,9 +32,7 @@ func TestDNSClientMigrationCapturesExplicitRulesAndEmptyMapping(t *testing.T) {
 	}
 	workload.Spec.Template.Spec.Containers[0].Env = workload.Spec.Template.Spec.Containers[0].Env[:2]
 	values, err = dnsClientRulesFromWorkloads([]appsv1.DaemonSet{workload})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if rules, exists := values["group-a"]; !exists || rules == nil || len(rules) != 0 {
 		t.Fatal("missing override is not explicit empty mapping")
 	}

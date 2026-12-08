@@ -21,9 +21,6 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -122,10 +119,7 @@ func TestGetControlPlaneStatusIncludesDeployWorkflowRunWhenConfigured(t *testing
 	}
 	server.controlPlaneHTTPClient = githubServer.Client()
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/control-plane", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/control-plane", "bootstrap-secret", nil, http.StatusOK)
 
 	var response struct {
 		ControlPlane model.ControlPlaneStatus `json:"control_plane"`
@@ -143,9 +137,6 @@ func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -212,10 +203,7 @@ func TestListClusterPodsReturnsSystemPods(t *testing.T) {
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/pods", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/pods", "bootstrap-secret", nil, http.StatusOK)
 
 	var response struct {
 		ClusterPods []model.ClusterPod `json:"cluster_pods"`
@@ -236,9 +224,6 @@ func TestGetClusterLogsPreservesKubernetesClientErrorStatus(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	server.newLogsClient = func(namespace string) (appLogsClient, error) {
@@ -250,10 +235,7 @@ func TestGetClusterLogsPreservesKubernetesClientErrorStatus(t *testing.T) {
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/logs?namespace=fugue-system&pod=fugue-api&container=not-a-container", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status 400, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/logs?namespace=fugue-system&pod=fugue-api&container=not-a-container", "bootstrap-secret", nil, http.StatusBadRequest)
 	if !strings.Contains(recorder.Body.String(), "container not-a-container is not valid") {
 		t.Fatalf("expected Kubernetes error body, got %s", recorder.Body.String())
 	}
@@ -287,9 +269,6 @@ func TestListClusterEventsFallsBackToEventsV1WhenCoreEventsForbidden(t *testing.
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -333,10 +312,7 @@ func TestListClusterEventsFallsBackToEventsV1WhenCoreEventsForbidden(t *testing.
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/events?namespace=kube-system", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/events?namespace=kube-system", "bootstrap-secret", nil, http.StatusOK)
 
 	var response struct {
 		Events []model.ClusterEvent `json:"events"`
@@ -354,9 +330,6 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -445,10 +418,7 @@ func TestGetClusterWorkloadReturnsNodeSelectorAndPods(t *testing.T) {
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/workloads/kube-system/deployment/coredns", "bootstrap-secret", nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/workloads/kube-system/deployment/coredns", "bootstrap-secret", nil, http.StatusOK)
 
 	var response struct {
 		Workload model.ClusterWorkloadDetail `json:"workload"`
@@ -466,9 +436,6 @@ func TestExecClusterPodUsesExecRunner(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	runner := &fakeFilesystemExecRunner{
@@ -482,9 +449,7 @@ func TestExecClusterPodUsesExecRunner(t *testing.T) {
 		"container": "coredns",
 		"command":   []string{"cat", "/etc/resolv.conf"},
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Output string `json:"output"`
@@ -502,9 +467,6 @@ func TestExecClusterPodRetriesTransientEOF(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	server := NewServer(stateStore, auth.New(stateStore, "bootstrap-secret"), nil, ServerConfig{})
 	runner := &fakeFilesystemExecRunner{
@@ -520,9 +482,7 @@ func TestExecClusterPodRetriesTransientEOF(t *testing.T) {
 		"retries":        2,
 		"retry_delay_ms": 1,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Output       string `json:"output"`
@@ -570,9 +530,7 @@ func TestRunClusterExecRetriesUseFreshAttemptTimeout(t *testing.T) {
 		time.Millisecond,
 		200*time.Millisecond,
 	)
-	if err != nil {
-		t.Fatalf("run exec with retries: %v", err)
-	}
+	mustNoErr(t, err)
 	if string(output) != "ok\n" || attempts != 2 {
 		t.Fatalf("unexpected output=%q attempts=%d", output, attempts)
 	}
@@ -588,18 +546,9 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("WebSocket Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "WebSocket Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	app, err := stateStore.CreateImportedApp(
 		tenant.ID,
 		project.ID,
@@ -617,9 +566,7 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 			ServicePort: 3000,
 		},
 	)
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	serviceHost := appproxy.ServiceHost(runtime.NamespaceForTenant(tenant.ID), runtime.RuntimeAppResourceName(app))
 	probeServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -658,9 +605,7 @@ func TestProbeClusterWebSocketDistinguishesService101FromPublic502(t *testing.T)
 		"app_id": app.ID,
 		"path":   "/ws",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response model.ClusterWebSocketProbeResult
 	mustDecodeJSON(t, recorder, &response)

@@ -7,13 +7,7 @@ import (
 
 func TestReserveImportIdempotencyReclaimsDeletedResultOnce(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("Example")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "Example")
 	scope := model.IdempotencyScopeAppImportGitHub
 	if _, _, err := s.ReserveIdempotencyRecord(scope, tenant.ID, "retry", "same-request"); err != nil {
 		t.Fatal(err)

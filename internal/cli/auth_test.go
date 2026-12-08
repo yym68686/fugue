@@ -20,16 +20,12 @@ func TestAuthCredentialStoreUsesFileFallbackAndPrecedence(t *testing.T) {
 	t.Setenv("FUGUE_BOOTSTRAP_KEY", "")
 
 	cred, err := saveAuthCredential("HTTPS://API.EXAMPLE.COM/", "saved-token")
-	if err != nil {
-		t.Fatalf("save credential: %v", err)
-	}
+	mustNoErr(t, err)
 	if cred.Source != string(authTokenSourceSavedFile) {
 		t.Fatalf("expected file credential source, got %q", cred.Source)
 	}
 	info, err := os.Stat(configPath)
-	if err != nil {
-		t.Fatalf("stat config: %v", err)
-	}
+	mustNoErr(t, err)
 	if info.Mode().Perm() != authConfigFileMode {
 		t.Fatalf("expected config mode %o, got %o", authConfigFileMode, info.Mode().Perm())
 	}
@@ -71,18 +67,14 @@ func TestAuthLoginStatusLogoutAndSavedTokenUse(t *testing.T) {
 	server := newAuthCommandTestServer(t, secret)
 	defer server.Close()
 
-	stdout, stderr, err := runAuthCLI("--base-url", server.URL, "auth", "login", "--token", secret)
-	if err != nil {
-		t.Fatalf("auth login: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
-	}
+	stdout, _, err := runAuthCLI("--base-url", server.URL, "auth", "login", "--token", secret)
+	mustNoErr(t, err)
 	if !strings.Contains(stdout, "Saved Fugue API key") || strings.Contains(stdout, secret) {
 		t.Fatalf("unexpected login output %q", stdout)
 	}
 
-	stdout, stderr, err = runAuthCLI("--base-url", server.URL, "auth", "status")
-	if err != nil {
-		t.Fatalf("auth status: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
-	}
+	stdout, _, err = runAuthCLI("--base-url", server.URL, "auth", "status")
+	mustNoErr(t, err)
 	for _, want := range []string{"Status: API key configured", "Active source:", "Token: sha256:"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("expected status output to contain %q, got %q", want, stdout)
@@ -92,25 +84,19 @@ func TestAuthLoginStatusLogoutAndSavedTokenUse(t *testing.T) {
 		t.Fatalf("status leaked token: %q", stdout)
 	}
 
-	stdout, stderr, err = runAuthCLI("--base-url", server.URL, "tenant", "ls")
-	if err != nil {
-		t.Fatalf("tenant ls with saved token: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
-	}
+	stdout, _, err = runAuthCLI("--base-url", server.URL, "tenant", "ls")
+	mustNoErr(t, err)
 	if !strings.Contains(stdout, "Acme") {
 		t.Fatalf("expected tenant output, got %q", stdout)
 	}
 
-	stdout, stderr, err = runAuthCLI("--base-url", server.URL, "auth", "logout")
-	if err != nil {
-		t.Fatalf("auth logout: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
-	}
+	stdout, _, err = runAuthCLI("--base-url", server.URL, "auth", "logout")
+	mustNoErr(t, err)
 	if !strings.Contains(stdout, "Removed saved Fugue API key") {
 		t.Fatalf("unexpected logout output %q", stdout)
 	}
-	stdout, stderr, err = runAuthCLI("--base-url", server.URL, "auth", "status")
-	if err != nil {
-		t.Fatalf("auth status after logout: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
-	}
+	stdout, _, err = runAuthCLI("--base-url", server.URL, "auth", "status")
+	mustNoErr(t, err)
 	if !strings.Contains(stdout, "Status: no API key configured") {
 		t.Fatalf("expected no auth status, got %q", stdout)
 	}
@@ -130,9 +116,7 @@ func TestSaveTokenFlagPersistsVerifiedRootToken(t *testing.T) {
 	defer server.Close()
 
 	stdout, stderr, err := runAuthCLI("--base-url", server.URL, "--token", secret, "--save-token", "tenant", "ls")
-	if err != nil {
-		t.Fatalf("tenant ls with save-token: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stderr, "Saved Fugue API key") {
 		t.Fatalf("expected save-token progress on stderr, got %q", stderr)
 	}
@@ -141,9 +125,7 @@ func TestSaveTokenFlagPersistsVerifiedRootToken(t *testing.T) {
 	}
 
 	stdout, stderr, err = runAuthCLI("--base-url", server.URL, "tenant", "ls")
-	if err != nil {
-		t.Fatalf("tenant ls with persisted token: %v\nstdout=%s\nstderr=%s", err, stdout, stderr)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(stdout, "Acme") {
 		t.Fatalf("expected tenant output, got %q", stdout)
 	}

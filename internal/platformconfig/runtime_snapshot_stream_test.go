@@ -23,9 +23,7 @@ func TestRuntimeSnapshotStreamPreservesV1BytesAndDigest(t *testing.T) {
 		{DNSSelections: []DNSSelectionObservation{{NodeID: "node-a", Hostname: "app.example.test", PhysicalEvidence: json.RawMessage(`{"snapshot":{"z":1,"a":{"b":2,"a":3}},"result":{"value":4}}`)}, {NodeID: "node-b"}}, Origins: []OriginObservation{{Ref: "origin-a", ObservedAt: now}}, Releases: []ReleaseObservation{{ID: "release-a", ObservedAt: now}}},
 	} {
 		want, err := EncodeRuntimeSnapshot(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var got bytes.Buffer
 		if err := WriteRuntimeSnapshot(&got, snapshot); err != nil || !bytes.Equal(got.Bytes(), want) {
 			t.Fatalf("v1 bytes changed: %v\ngot %s\nwant %s", err, got.Bytes(), want)
@@ -41,9 +39,7 @@ func TestRuntimeSnapshotStreamPreservesV1BytesAndDigest(t *testing.T) {
 			t.Fatal("input mutated")
 		}
 		decoded, err := DecodeRuntimeSnapshotReader(bytes.NewReader(want))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		actual, err := RuntimeSnapshotDigest(decoded)
 		legacyDecoded, legacyErr := DecodeRuntimeSnapshotJSON(want)
 		legacyDigest, legacyDigestErr := RuntimeSnapshotDigest(legacyDecoded)

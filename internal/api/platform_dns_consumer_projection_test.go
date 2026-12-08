@@ -25,17 +25,13 @@ func TestDNSConsumerMigrationCapturesDeclarationsWithoutHealth(t *testing.T) {
 		return platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Scope: "global", Generation: "original"}}
 	}
 	first := makeDraft()
-	if err := projectDNSConsumerDeclarations(&first, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDNSConsumerDeclarations(&first, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now))
 	if len(first.Intent.DNSConsumers) != 2 || len(first.RuntimeSnapshot.DNSConsumers) != 2 || len(first.Intent.DNSConsumers[0].Zones) != 2 {
 		t.Fatalf("alias became a physical process: %+v", first.Intent.DNSConsumers)
 	}
 	slices.Reverse(nodes)
 	second := makeDraft()
-	if err := projectDNSConsumerDeclarations(&second, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDNSConsumerDeclarations(&second, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now))
 	if !reflect.DeepEqual(first, second) {
 		t.Fatal("inventory enumeration changes desired state")
 	}
@@ -45,9 +41,7 @@ func TestDNSConsumerMigrationCapturesDeclarationsWithoutHealth(t *testing.T) {
 		}
 	}
 	third := makeDraft()
-	if err := projectDNSConsumerDeclarations(&third, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now.Add(time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDNSConsumerDeclarations(&third, nodes, map[string][]string{"group-a": {"example.test", "second.test"}, "group-b": {"example.test"}}, 60, now.Add(time.Hour)))
 	if !reflect.DeepEqual(first.Intent, third.Intent) || reflect.DeepEqual(first.RuntimeSnapshot, third.RuntimeSnapshot) {
 		t.Fatal("endpoint observations or capture time changed desired intent")
 	}
@@ -89,9 +83,7 @@ func TestDNSConsumerDeclaredZonesIgnoreHistoricalHeartbeats(t *testing.T) {
 	}}}}}}}
 	hosted := []model.HostedZone{{ZoneName: "new.test", Status: model.HostedZoneStatusPendingDelegation}, {ZoneName: "degraded.test", Status: model.HostedZoneStatusDegraded}, {ZoneName: "deleted.test", Status: model.HostedZoneStatusDeleted}, {ZoneName: "suspended.test", Status: model.HostedZoneStatusSuspended}}
 	zones, err := dnsConsumerZonesFromWorkloads([]appsv1.DaemonSet{workload}, hosted)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want := []string{"degraded.test", "example.test", "new.test", "static.test"}
 	if !reflect.DeepEqual(zones["group-a"], want) {
 		t.Fatalf("wrong desired zones: %v", zones)
@@ -102,9 +94,7 @@ func TestDNSConsumerDeclaredZonesIgnoreHistoricalHeartbeats(t *testing.T) {
 		{ID: "dns-a-unknown-zone", PhysicalNodeID: "dns-a", EdgeGroupID: "group-a", Zone: "forgotten.test", PublicIPv4: "9.9.9.9", Healthy: true},
 	}
 	result := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Scope: "global"}}
-	if err := projectDNSConsumerDeclarations(&result, nodes, zones, 60, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDNSConsumerDeclarations(&result, nodes, zones, 60, now))
 	if len(result.Intent.DNSConsumers) != 1 || !reflect.DeepEqual(result.Intent.DNSConsumers[0].Zones, want) || result.RuntimeSnapshot.DNSConsumers[0].A[0] != "8.8.8.8" {
 		t.Fatalf("history altered desired topology: %+v", result.Intent.DNSConsumers)
 	}

@@ -44,17 +44,13 @@ func TestApplicationDomainsAreBoundedCanonicalAndDetached(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			normalized := NormalizePlatformIntent(in)
 			if d.ReservedHostnames[0] != "registry.example.test" {
 				t.Fatal("normalization mutated source")
 			}
 			first, err := PlatformIntentGeneration(in)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			again, _ := PlatformIntentGeneration(normalized)
 			if first != again {
 				t.Fatal("ordering changed intent identity")
@@ -91,9 +87,7 @@ func TestApplicationDomainsRejectMissingNullAndUnknownFields(t *testing.T) {
 	}
 	raw, _ := json.Marshal(valid)
 	var out ApplicationDomainsIntent
-	if err := json.Unmarshal(raw, &out); err != nil {
-		t.Fatal("explicit disabled namespace rejected", err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &out))
 	valid["shell"] = "echo"
 	raw, _ = json.Marshal(valid)
 	if json.Unmarshal(raw, &out) == nil {

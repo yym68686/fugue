@@ -58,9 +58,7 @@ func TestProjectMovePhysicalNodeLocalizesDatabaseAndRerunsIdempotently(t *testin
 	defer srv.Close()
 	for i := 0; i < 2; i++ {
 		var out, errOut bytes.Buffer
-		if err := runWithStreams([]string{"--base-url", srv.URL, "--token", "fixture", "project", "move", "sample", "--to", "node-b"}, &out, &errOut); err != nil {
-			t.Fatalf("run %d: %v (%s)", i, err, errOut.String())
-		}
+		mustNoErr(t, runWithStreams([]string{"--base-url", srv.URL, "--token", "fixture", "project", "move", "sample", "--to", "node-b"}, &out, &errOut))
 	}
 	if localizations != 1 || verifications < 2 {
 		t.Fatalf("localizations=%d verifications=%d", localizations, verifications)

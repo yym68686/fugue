@@ -11,13 +11,8 @@ import (
 
 func TestTrafficOverrideStoreCASAndSigningKeyRotation(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	var initialized bool
-	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM fugue_traffic_override_signing_keys)`).Scan(&initialized); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM fugue_traffic_override_signing_keys)`).Scan(&initialized))
 	if initialized {
 		t.Fatal("store init must not create override signing state before the independent management path is used")
 	}
@@ -43,9 +38,7 @@ func TestTrafficOverrideStoreCASAndSigningKeyRotation(t *testing.T) {
 		UpdatedAt:          now,
 	}
 	candidate, err = trafficoverride.Sign(candidate, keyring.CurrentPrivateKey, keyring.CurrentKeyID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stored, err := s.PutTrafficOverrideCAS(candidate, 0)
 	if err != nil || stored.Generation != 1 {
 		t.Fatalf("put override: %+v err=%v", stored, err)
@@ -57,7 +50,5 @@ func TestTrafficOverrideStoreCASAndSigningKeyRotation(t *testing.T) {
 	if err != nil || rotated.Generation != 2 || rotated.PreviousKeyID != keyring.CurrentKeyID || rotated.CurrentKeyID == keyring.CurrentKeyID {
 		t.Fatalf("rotate keyring: %+v err=%v", rotated.Status(), err)
 	}
-	if err := trafficoverride.VerifyWithKeyring(stored, rotated); err != nil {
-		t.Fatalf("stored artifact must verify with retained previous key: %v", err)
-	}
+	mustNoErr(t, trafficoverride.VerifyWithKeyring(stored, rotated))
 }

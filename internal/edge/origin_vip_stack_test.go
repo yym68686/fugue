@@ -63,9 +63,7 @@ func TestOriginVIPColdStartRejectsReusedAddress(t *testing.T) {
 		!before.Routes[0].Upstreams[0].OriginBinding.ValidUntil.Equal(until) {
 		t.Fatal("the signed publication omitted the reserved origin lease")
 	}
-	if err := os.WriteFile(gate+".cached", nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(gate+".cached", nil, 0o600))
 	deadline := time.NewTimer(95 * time.Second)
 	defer deadline.Stop()
 	poll := time.NewTicker(250 * time.Millisecond)
@@ -88,9 +86,7 @@ func TestOriginVIPColdStartRejectsReusedAddress(t *testing.T) {
 	// New process-local state: no SyncOnce, no in-memory bundle and no
 	// dispatch evidence. Only the original signed cache can supply the route.
 	restarted := NewServiceWithEdgeSources(worker.Config, worker.RouteBundleSource, InventoryProducerConfig{}, log.New(io.Discard, "", 0))
-	if err := restarted.LoadCache(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restarted.LoadCache())
 	if loaded, ok := restarted.Bundle(); !ok || loaded.Version != before.Version || !loaded.ValidUntil.Equal(before.ValidUntil) {
 		t.Fatal("cold Worker did not recover the original signed publication")
 	}
@@ -151,9 +147,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 			NotBefore                time.Time
 			Ready                    bool
 		}{bundle.Routes[0], bundle.Version, s.Config.EdgeID, s.Config.EdgeGroupID, started, ready})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		cmd := exec.CommandContext(t.Context(), observer, "-test.run", "^TestOriginVIPRetirementThroughLiveCaddy$", "-test.v", "-test.timeout=15s")
 		cmd.Env = append(os.Environ(), "SSL_CERT_FILE="+observerCA, "FUGUE_TEST_VIP_OBSERVER_CASE="+string(fixture))
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -165,9 +159,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 	request := func(method string, proof bool) *http.Response {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, "https://"+route.Hostname+"/", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if method == http.MethodHead {
 			req.Header.Set(routeproof.RequestHeader, "1")
 			req.Header.Set(routeproof.NonceHeader, "0123456789abcdef0123456789abcdef")
@@ -176,9 +168,7 @@ func exerciseSignedVIPThroughCaddy(t *testing.T, binary string, route model.Edge
 			}
 		}
 		res, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return res
 	}
 	probe := func(auth, ready bool) {
@@ -228,13 +218,9 @@ func testVIPStreamingPOST(t *testing.T, client *http.Client, host, namespace, wa
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+host+"/stream", strings.NewReader("one VIP dispatch"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	res, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer res.Body.Close()
 	first := "data: " + wantPod + "\n\n"
 	buf := make([]byte, len(first))
@@ -257,9 +243,7 @@ func startSignedVIPCaddy(t *testing.T, s *Service, binary, host, observerCA stri
 	var listeners []net.Listener
 	for range 2 {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		t.Cleanup(func() { l.Close() })
 		listeners = append(listeners, l)
 	}
@@ -273,32 +257,24 @@ func startSignedVIPCaddy(t *testing.T, s *Service, binary, host, observerCA stri
 	cert, key := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	if observerCA != "" {
 		ingress = "11.0.0.2:443" // bound to loopback in the isolated K3s container
-		if err := os.WriteFile(observerCA, []byte(cert+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(observerCA, []byte(cert+"\n"), 0o600))
 	}
 	for name, content := range map[string]string{
 		"tls.crt": cert, "tls.key": key,
 		"admin.json": fmt.Sprintf(`{"admin":{"listen":%q,"config":{"persist":false}},"apps":{}}`, admin),
 	} {
-		if err := os.WriteFile(filepath.Join(state, name), []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filepath.Join(state, name), []byte(content), 0o600))
 	}
 	logPath := filepath.Join(state, "caddy.log")
 	log, err := os.Create(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { log.Close() })
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, binary, "run", "--config", filepath.Join(state, "admin.json"))
 	cmd.Dir, cmd.Stdout, cmd.Stderr = state, log, log
 	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+state, "XDG_DATA_HOME="+state)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cmd.Start())
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	t.Cleanup(func() {

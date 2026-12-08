@@ -15,10 +15,8 @@ func TestConsolePlainPreviewLoadsReadOnlyPages(t *testing.T) {
 	server := newConsolePreviewServer(t)
 	defer server.Close()
 
-	stdout, stderr, err := runConsoleCommand(server.URL, "console", "--plain", "--admin", "--project", "demo", "--mouse", "--log-lines", "20")
-	if err != nil {
-		t.Fatalf("run console: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err := runConsoleCommand(server.URL, "console", "--plain", "--admin", "--project", "demo", "--mouse", "--log-lines", "20")
+	mustNoErr(t, err)
 	for _, want := range []string{
 		"┌ Fugue console",
 		"preview=true",
@@ -48,19 +46,15 @@ func TestConsoleJSONIsMachineReadable(t *testing.T) {
 	server := newConsolePreviewServer(t)
 	defer server.Close()
 
-	stdout, stderr, err := runConsoleCommand(server.URL, "--json", "console", "--project", "demo")
-	if err != nil {
-		t.Fatalf("run console --json: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err := runConsoleCommand(server.URL, "--json", "console", "--project", "demo")
+	mustNoErr(t, err)
 	var view struct {
 		Preview bool `json:"preview"`
 		Tables  []struct {
 			Title string `json:"title"`
 		} `json:"tables"`
 	}
-	if err := json.Unmarshal([]byte(stdout), &view); err != nil {
-		t.Fatalf("decode console JSON: %v stdout=%s", err, stdout)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(stdout), &view))
 	if !view.Preview || len(view.Tables) == 0 {
 		t.Fatalf("unexpected console JSON view: %+v", view)
 	}
@@ -72,10 +66,8 @@ func TestConsoleDefaultProjectUsesStableID(t *testing.T) {
 	server := newConsolePreviewServer(t)
 	defer server.Close()
 
-	stdout, stderr, err := runConsoleCommand(server.URL, "console", "--plain")
-	if err != nil {
-		t.Fatalf("run console: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err := runConsoleCommand(server.URL, "console", "--plain")
+	mustNoErr(t, err)
 	if strings.Contains(stdout, "state=error") {
 		t.Fatalf("expected default console project to load by id, got %q", stdout)
 	}

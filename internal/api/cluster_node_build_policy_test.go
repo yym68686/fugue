@@ -12,9 +12,6 @@ import (
 func TestClusterNodePolicyDisablesBuildsWhileKeepingSharedRuntime(t *testing.T) {
 	t.Parallel()
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	labels := map[string]string{runtimepkg.SharedPoolLabelKey: runtimepkg.SharedPoolLabelValue, runtimepkg.BuildNodeLabelKey: runtimepkg.BuildNodeLabelValue, runtimepkg.BuilderRoleLabelKey: runtimepkg.NodeRoleLabelValue, runtimepkg.AppRuntimeRoleLabelKey: runtimepkg.NodeRoleLabelValue}
 	kube := newBootstrapControlPlaneKubeServerWithLabels(t, labels)
 	defer kube.Close()
@@ -23,14 +20,8 @@ func TestClusterNodePolicyDisablesBuildsWhileKeepingSharedRuntime(t *testing.T) 
 		return &clusterNodeClient{client: kube.Client(), baseURL: kube.URL, bearerToken: "test-token"}, nil
 	}
 	for range 2 {
-		response := performJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{"allow_builds": false})
-		if response.Code != http.StatusOK {
-			t.Fatalf("policy write failed: %d %s", response.Code, response.Body.String())
-		}
-		read := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil)
-		if read.Code != http.StatusOK {
-			t.Fatalf("policy read failed: %d", read.Code)
-		}
+		mustJSONRequest(t, server, http.MethodPatch, "/v1/cluster/nodes/gcp1/policy", "bootstrap-secret", map[string]any{"allow_builds": false}, http.StatusOK)
+		read := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/node-policies/gcp1", "bootstrap-secret", nil, http.StatusOK)
 		var result struct {
 			NodePolicy model.ClusterNodePolicyStatus `json:"node_policy"`
 		}

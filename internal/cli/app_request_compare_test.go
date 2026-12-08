@@ -102,9 +102,7 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/apps/app_123":
 			_, _ = w.Write([]byte(`{"app":{"id":"app_123","tenant_id":"tenant_123","project_id":"project_123","name":"demo","route":{"public_url":"` + publicServer.URL + `"},"internal_service":{"name":"demo","namespace":"tenant-123","host":"demo.tenant-123.svc.cluster.local","port":3000},"source":{"type":"github-public","repo_url":"https://github.com/acme/demo","build_strategy":"dockerfile"},"spec":{"runtime_id":"runtime_shared","ports":[3000],"replicas":1},"status":{"phase":"ready","current_runtime_id":"runtime_shared","current_replicas":1,"last_operation_id":"op_123"},"created_at":"2026-04-21T00:00:00Z","updated_at":"2026-04-21T00:00:00Z"}}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/apps/app_123/request":
-			if err := json.NewDecoder(r.Body).Decode(&gotInternalBody); err != nil {
-				t.Fatalf("decode internal probe body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotInternalBody))
 			_, _ = w.Write([]byte(`{
 				"method":"GET",
 				"url":"http://demo.tenant-123.svc.cluster.local:3000/admin",
@@ -129,9 +127,7 @@ func TestRunAppRequestCompareExplainsPublicRouteMismatch(t *testing.T) {
 		"--token", "token",
 		"app", "request", "compare", "demo", "/admin",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app request compare: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if gotInternalBody.Method != http.MethodGet || gotInternalBody.Path != "/admin" {
 		t.Fatalf("unexpected internal compare request %+v", gotInternalBody)
@@ -193,9 +189,7 @@ func TestRunAppRequestCompareBlocksOnMissingEnvPreflight(t *testing.T) {
 		"--header-from-env", "Authorization=SERVICE_KEY",
 		"--require-env", "PUBLIC_BASE_URL",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app request compare with preflight: %v", err)
-	}
+	mustNoErr(t, err)
 	if internalProbeCalls.Load() != 0 {
 		t.Fatalf("expected no internal probe calls, got %d", internalProbeCalls.Load())
 	}

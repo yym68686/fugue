@@ -8,14 +8,10 @@ import (
 
 func TestOperationCancellationReleaseSourceOwnership(t *testing.T) {
 	f, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer f.Close()
 	registry, err := DecodeRegistry(f)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var got []string
 	for _, component := range registry.Components {
 		for _, root := range component.SourceRoots {

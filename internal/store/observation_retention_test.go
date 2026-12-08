@@ -96,9 +96,7 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 			s.RecordEdgePerformanceSamples([]model.EdgePerformanceSample{performance}, cutoff),
 			s.RecordResourceUsageSamples([]model.ResourceUsageSample{fresh}, cutoff),
 		} {
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		}
 		assertRetained(id, true)
 		var present bool
@@ -112,14 +110,10 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 	assertDemand(time.Time{})
 	seed("retained")
 	transferDB, err := openPostgresDatabase(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer transferDB.Close()
 	transfer, err := transferDB.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer transfer.Rollback()
 	key := observationCheckpointKey(observationSampleRetentionOwnerKey)
 	if _, err := transfer.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, key); err != nil {
@@ -131,9 +125,7 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 	if _, err := transfer.ExecContext(ctx, `INSERT INTO fugue_meta (key,value) VALUES ($1,'worker')`, key); err != nil {
 		t.Fatal(err)
 	}
-	if err := transfer.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, transfer.Commit())
 	ingest("worker-owned-fresh")
 	assertRetained("retained", true)
 	assertDemand(cutoff)
@@ -144,16 +136,12 @@ func TestObservationRetentionSampleCutoverPreservesIngestion(t *testing.T) {
 	ingest("corrupt-demand-fresh")
 	assertDemand(cutoff)
 	failedIngest, err := beginObservationSampleIngestion(ctx, db)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer failedIngest.Rollback()
 	if allowed, err := apiMayPruneDuringSampleIngestion(ctx, failedIngest, networkSampleRetention, cutoff.Add(time.Minute)); allowed || err != nil {
 		t.Fatalf("unexpected worker-owned ingestion decision: allowed=%t, %v", allowed, err)
 	}
-	if err := failedIngest.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, failedIngest.Rollback())
 	assertDemand(cutoff)
 	if _, err := db.ExecContext(ctx, `UPDATE fugue_meta SET value='invalid' WHERE key=$1`, key); err != nil {
 		t.Fatal(err)

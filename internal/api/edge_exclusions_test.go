@@ -67,9 +67,7 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-us-1", "edge-group-country-us", "15.204.94.71")
 	recordHealthyEdgeForRouteTest(t, storeState, "edge-de-1", "edge-group-country-de", "51.38.126.103")
 	instances, _, err := storeState.ListEdgeNodeInstances("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	active := make([]model.EdgeNodeInstance, 0, 2)
 	for _, instance := range instances {
 		if instance.Slot == model.EdgeSlotDirect && (instance.EdgeID == "edge-us-1" || instance.EdgeID == "edge-de-1") {
@@ -173,9 +171,7 @@ func TestEdgeExclusionAPIPartialClearAndExpiredDeleteUseOwnerEvidenceCAS(t *test
 	past := time.Now().UTC().Add(-time.Hour)
 	expired.ExclusionExpiresAt = &past
 	expired, err = storeState.PutEdgeRoutePolicyCAS(expired, partial.Policy.ExclusionGeneration, partial.Policy.ExclusionFence)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if model.EdgeRoutePolicyExclusionLifecycleAt(expired, time.Now().UTC()) != model.EdgeExclusionLifecycleExpiredHold {
 		t.Fatalf("expiry did not enter hold: %+v", expired)
 	}
@@ -250,9 +246,7 @@ func TestExpiredHoldRetainsRoutesWhileDNSExclusionsAccumulate(t *testing.T) {
 func enforceExactEpochForExclusionTest(t *testing.T, storeState *store.Store, instances ...model.EdgeNodeInstance) {
 	t.Helper()
 	state, err := storeState.GetEdgeActivationState()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	expected := make([]model.EdgeExpectedInstance, 0, len(instances))
 	for _, instance := range instances {
 		expected = append(expected, model.EdgeExpectedInstance{EdgeID: instance.EdgeID, EdgeGroupID: instance.EdgeGroupID, Slot: instance.Slot, InstanceUID: instance.InstanceUID, ReleaseEpoch: instance.ReleaseEpoch})
@@ -266,9 +260,7 @@ func enforceExactEpochForExclusionTest(t *testing.T, storeState *store.Store, in
 		PhaseNonce: fmt.Sprintf("sha256:%064x", state.Generation), AuthorizationDigest: "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
 		AuthorizationKeyID: "test-key", AuthorizationKeyGeneration: "generation-test", AuthorizationRunnerObservedSecretUID: "secret-uid", AuthorizationRunnerObservedSecretVersion: "1",
 	})
-	if err != nil {
-		t.Fatalf("advance edge activation to enforced: %v", err)
-	}
+	mustNoErr(t, err)
 }
 
 func TestPlatformDomainDeleteCannotBypassHeldExclusion(t *testing.T) {
@@ -279,9 +271,7 @@ func TestPlatformDomainDeleteCannotBypassHeldExclusion(t *testing.T) {
 		t.Fatalf("put domain: %d %s", putDomain.Code, putDomain.Body.String())
 	}
 	policy, err := storeState.GetEdgeRoutePolicy(hostname)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy.ExcludedEdgeIDs = []string{"edge-de-1"}
 	policy.ExclusionReason = "DE TLS failure"
 	policy.ExclusionOwnerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

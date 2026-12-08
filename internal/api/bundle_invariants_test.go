@@ -174,9 +174,6 @@ func TestEdgeRouteHealthyGroupsIgnoreStaleHeartbeat(t *testing.T) {
 
 	const storePath = "stale-edge-heartbeat"
 	storeState := newStoreTestDatabase(t, storePath)
-	if err := storeState.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, model.EdgeNode{
 		ID:                 "edge-de-1",
 		EdgeGroupID:        "edge-group-country-de",
@@ -193,9 +190,7 @@ func TestEdgeRouteHealthyGroupsIgnoreStaleHeartbeat(t *testing.T) {
 	}
 	forceEdgeInstanceHeartbeatTimeForAPITest(t, storePath, stale)
 	healthy, _, expected, minimum, err := (&Server{store: storeState}).edgeRouteGroupInventory(context.Background())
-	if err != nil {
-		t.Fatalf("inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	if healthy["edge-group-country-de"] {
 		t.Fatalf("stale edge heartbeat must not keep group healthy: %v", healthy)
 	}
@@ -211,34 +206,25 @@ func forceEdgeInstanceHeartbeatTimeForAPITest(t *testing.T, fixture string, hear
 	t.Helper()
 	db := openStoreTestSQL(t, fixture)
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	result, err := tx.Exec(`UPDATE fugue_edge_node_instances
 SET last_heartbeat_at = $1, updated_at = $1, node_json = node_json || jsonb_build_object(
     'last_heartbeat_at', $1::timestamptz, 'last_seen_at', $1::timestamptz, 'updated_at', $1::timestamptz)`, heartbeatAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if n, err := result.RowsAffected(); err != nil || n == 0 {
 		t.Fatalf("edge instance fixture is empty: %v", err)
 	}
 	if _, err := tx.Exec(`UPDATE fugue_edge_nodes SET last_heartbeat_at = $1, last_seen_at = $1, updated_at = $1`, heartbeatAt); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 }
 
 func TestEdgeRouteHealthyGroupsIncludeDegradedServingCache(t *testing.T) {
 	t.Parallel()
 
 	storeState := newStoreTestDatabase(t, "")
-	if err := storeState.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	if _, _, err := storeState.CreateEdgeNodeToken(model.EdgeNode{
 		ID:                 "edge-de-1",
 		EdgeGroupID:        "edge-group-country-de",
@@ -264,9 +250,7 @@ func TestEdgeRouteHealthyGroupsIncludeDegradedServingCache(t *testing.T) {
 		t.Fatalf("record degraded serving heartbeat: %v", err)
 	}
 	healthy, _, expected, minimum, err := (&Server{store: storeState}).edgeRouteGroupInventory(context.Background())
-	if err != nil {
-		t.Fatalf("inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	if !healthy["edge-group-country-de"] {
 		t.Fatalf("degraded edge serving LKG should remain route-capable: %v", healthy)
 	}

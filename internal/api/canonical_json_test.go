@@ -23,13 +23,9 @@ func legacyMarshalCanonicalPhysicalEvidence(v any) ([]byte, error) {
 func TestMarshalCanonicalPhysicalEvidenceMatchesLegacyByteForByte(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
 	want, err := legacyMarshalCanonicalPhysicalEvidence(receipt)
-	if err != nil {
-		t.Fatalf("legacy marshal: %v", err)
-	}
+	mustNoErr(t, err)
 	got, err := marshalCanonicalPhysicalEvidence(receipt)
-	if err != nil {
-		t.Fatalf("marshalCanonicalPhysicalEvidence: %v", err)
-	}
+	mustNoErr(t, err)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("canonical bytes mismatch:\ngot:  %s\nwant: %s", string(got), string(want))
 	}
@@ -44,17 +40,11 @@ func TestMarshalCanonicalPhysicalEvidenceMatchesLegacyByteForByte(t *testing.T) 
 		var generic any
 		dec := json.NewDecoder(bytes.NewReader([]byte(s)))
 		dec.UseNumber()
-		if err := dec.Decode(&generic); err != nil {
-			t.Fatalf("decode %s: %v", s, err)
-		}
+		mustNoErr(t, dec.Decode(&generic))
 		wantBytes, err := json.Marshal(generic)
-		if err != nil {
-			t.Fatalf("marshal %s: %v", s, err)
-		}
+		mustNoErr(t, err)
 		gotBytes, err := canonicalizeJSONBytes([]byte(s))
-		if err != nil {
-			t.Fatalf("canonicalizeJSONBytes(%s): %v", s, err)
-		}
+		mustNoErr(t, err)
 		if !bytes.Equal(gotBytes, wantBytes) {
 			t.Fatalf("sample %s mismatch:\ngot:  %s\nwant: %s", s, string(gotBytes), string(wantBytes))
 		}

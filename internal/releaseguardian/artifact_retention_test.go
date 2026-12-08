@@ -33,9 +33,7 @@ func TestArtifactPrunerDefersDuringNodeWorkerHandoff(t *testing.T) {
 	}
 	client := fake.NewSimpleClientset(objects...)
 	pruner, err := NewArtifactPruner(client, ns, ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 2})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result, err := pruner.Prune(context.Background(), now.UTC())
 	if err != nil || !result.Deferred || result.Candidates != 1 || result.Deleted != 0 {
 		t.Fatalf("active node Worker should defer artifact deletion: result=%+v err=%v", result, err)
@@ -54,9 +52,7 @@ func TestArtifactPrunerRetainsCurrentRouteAndBoundedHistory(t *testing.T) {
 			oldest = record
 		}
 		raw, err := declarativerelease.CanonicalJSON(record)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		objects = append(objects, retentionConfigMap(routeBundleRecordName(group, record.RecordDigest), now.Add(time.Duration(index-48)*time.Hour), authorityLabels(group), map[string]string{
 			"fugue.pro/authority-kind": "route-bundle",
 		}, map[string]string{"record.json": string(raw)}, true))
@@ -67,9 +63,7 @@ func TestArtifactPrunerRetainsCurrentRouteAndBoundedHistory(t *testing.T) {
 
 	client := fake.NewSimpleClientset(objects...)
 	pruner, err := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 2})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result, err := pruner.Prune(ctx, now)
 	if err != nil || result.Candidates != 1 || result.Deleted != 1 || result.Remaining != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
@@ -98,9 +92,7 @@ func TestArtifactPrunerKeepsMonitorReferencedByRetainedGuardianRecord(t *testing
 		}, nil, data, true))
 	}
 	state, _, err := declarativerelease.NewMonitorState(monitorRecords[9], declarativerelease.MonitorState{}, true, "", now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stateRaw, _ := declarativerelease.CanonicalJSON(state)
 	objects = append(objects, retentionConfigMap("fugue-release-monitor-"+key.Component, now, map[string]string{
 		"app.kubernetes.io/managed-by": "fugue-declarative-release",
@@ -109,9 +101,7 @@ func TestArtifactPrunerKeepsMonitorReferencedByRetainedGuardianRecord(t *testing
 	}, nil, map[string]string{"recordName": monitorNames[9], "state.json": string(stateRaw)}, false))
 
 	guardian, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	guardianRaw, _ := declarativerelease.CanonicalJSON(guardian)
 	objects = append(objects, retentionConfigMap(releaseRecordName(key, guardian.RecordDigest), now.Add(-48*time.Hour), guardianLabels(key), nil, map[string]string{
 		"guardian-record.json":      string(guardianRaw),
@@ -120,9 +110,7 @@ func TestArtifactPrunerKeepsMonitorReferencedByRetainedGuardianRecord(t *testing
 
 	client := fake.NewSimpleClientset(objects...)
 	pruner, err := NewArtifactPruner(client, "fugue-system", ArtifactRetentionPolicy{MinimumAge: time.Hour, MinimumHistory: 8, MaximumDeletes: 10})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result, err := pruner.Prune(ctx, now)
 	if err != nil || result.Candidates != 1 || result.Deleted != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
@@ -218,9 +206,7 @@ func TestArtifactPrunerDefersWhenPublicationChangesDuringInventory(t *testing.T)
 		lists++
 		if lists == 2 {
 			cm := retentionConfigMap("fugue-candidate-authority-edge-pool-a", now, authorityLabels(group), nil, map[string]string{"candidate.json": "new publication"}, false)
-			if err := client.Tracker().Add(cm); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, client.Tracker().Add(cm))
 		}
 		return false, nil, nil
 	})
@@ -248,13 +234,9 @@ func TestArtifactPrunerAllowsHealthRefreshButFencesReferenceChanges(t *testing.T
 			}
 			key := Key{Component: "api", Group: "global"}
 			record, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			canary, err := NewCanaryResult(record, HealthHealthy, testDigest, now, now.Add(time.Minute))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			raw, _ := declarativerelease.CanonicalJSON(canary)
 			canaryObject := retentionConfigMap(canaryName(key), now, guardianLabels(key), nil, map[string]string{"result.json": string(raw)}, false)
 			objects = append(objects, canaryObject)
@@ -262,9 +244,7 @@ func TestArtifactPrunerAllowsHealthRefreshButFencesReferenceChanges(t *testing.T
 			monitorName := monitorRecordNameFromDigest(key.Component, monitor.RecordDigest)
 			objects = append(objects, retentionConfigMap(monitorName, now, map[string]string{"app.kubernetes.io/managed-by": "fugue-declarative-release", "fugue.pro/component": key.Component, "fugue.pro/config-sha": monitor.ConfigSHA}, nil, data, true))
 			state, _, err := declarativerelease.NewMonitorState(monitor, declarativerelease.MonitorState{}, true, "", now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			raw, _ = declarativerelease.CanonicalJSON(state)
 			monitorObject := retentionConfigMap("fugue-release-monitor-"+key.Component, now, map[string]string{"app.kubernetes.io/managed-by": "fugue-declarative-release"}, nil, map[string]string{"recordName": monitorName, "state.json": string(raw)}, false)
 			objects = append(objects, monitorObject)
@@ -277,9 +257,7 @@ func TestArtifactPrunerAllowsHealthRefreshButFencesReferenceChanges(t *testing.T
 						record.RecordDigest = otherDigest
 					}
 					canary, err = NewCanaryResult(record, HealthHealthy, testDigest, now.Add(time.Second), now.Add(2*time.Minute))
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					raw, _ = declarativerelease.CanonicalJSON(canary)
 					canaryObject.Data["result.json"] = string(raw)
 					state.LastCheckedAt = now.Add(time.Second).Format(time.RFC3339Nano)
@@ -287,9 +265,7 @@ func TestArtifactPrunerAllowsHealthRefreshButFencesReferenceChanges(t *testing.T
 					raw, _ = declarativerelease.CanonicalJSON(state)
 					monitorObject.Data["state.json"] = string(raw)
 					for _, object := range []*corev1.ConfigMap{canaryObject, monitorObject} {
-						if err := client.Tracker().Update(corev1.SchemeGroupVersion.WithResource("configmaps"), object, "fugue-system"); err != nil {
-							t.Fatal(err)
-						}
+						mustNoErr(t, client.Tracker().Update(corev1.SchemeGroupVersion.WithResource("configmaps"), object, "fugue-system"))
 					}
 				}
 				return false, nil, nil

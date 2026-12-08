@@ -16,9 +16,7 @@ import (
 func reconcileSnapshot(t *testing.T, runtime *AuthorityRuntime) map[string]any {
 	t.Helper()
 	v, err := runtime.ReconcileObservationSnapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return v.(map[string]any)
 }
 
@@ -132,18 +130,12 @@ func TestAuthorityReconcileObservationOriginalErrorsAndCache(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	state, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	const group = "cell-observation"
 	inventory := groupInventoryFixture(group, "a", "epoch", "inventory", false)
-	if err := state.StoreGroupInventoryCAS(context.Background(), group, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, state.StoreGroupInventoryCAS(context.Background(), group, 0, inventory))
 	stored, err := state.ReadGroupInventory(context.Background(), group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := routeIntentFixture()
 	wantBatch := AuthorityRuntimeBatch{Published: GroupAuthorityBatch{Published: 2, RouteIntentGeneration: "example-generation"}}
 	runtime = &AuthorityRuntime{RouteIntents: &changingTrafficSource{snapshots: []model.EdgeRouteIntentSnapshot{snapshot}},

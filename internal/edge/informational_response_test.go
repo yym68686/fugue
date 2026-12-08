@@ -50,9 +50,7 @@ func TestProxyResponseWritersPreserveFinalStatusAfterContinueAndEarlyHints(t *te
 			request.Header.Set("Expect", "100-continue")
 			client := &http.Client{Timeout: 5 * time.Second}
 			response, err := client.Do(request)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer response.Body.Close()
 			body, _ := io.ReadAll(response.Body)
 			if response.StatusCode != http.StatusCreated || string(body) != "created" || response.Header.Get("X-Final-Response") != "created" {

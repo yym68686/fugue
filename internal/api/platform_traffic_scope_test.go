@@ -28,9 +28,7 @@ func TestTrafficReleaseScopeSeparatesGlobalAndDeclaredCells(t *testing.T) {
 			req.Intent.EdgeTopology = &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: cell}}, Pools: []edgetopology.ServingPool{{ID: "pool-public"}}, Edges: []edgetopology.Edge{{ID: "node-a", AuthorityCellID: cell, ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}}}
 			req.Intent.DNSConsumers = []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: cell, Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}
 			topology, err := platformconfig.TrafficConsumerTopologyFromIntent(req.Intent)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			req.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 			req.RuntimeSnapshot = platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSConsumers: []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: cell, ObservedAt: now, A: []string{"8.8.8.8"}}}}
 		}
@@ -73,9 +71,7 @@ func TestTrafficReleaseScopeSeparatesGlobalAndDeclaredCells(t *testing.T) {
 		}
 		claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:test-system:worker:pod-a", Component: model.PlatformConsumerComponentEdgeWorker, NodeID: "node-a", AuthorityID: "cell-a", ScopeKey: platformconfig.AuthorityCellScope("cell-a"), ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle}}
 		token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), claims, time.Now().UTC(), time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		r := performJSONRequest(t, s, "GET", "/v1/platform-state/consumers/assignment?serving_only=true", token, nil)
 		if r.Code != 200 {
 			t.Fatal("cell serving assignment unavailable", r.Code, r.Body.String())
@@ -98,9 +94,7 @@ func TestTrafficReleaseScopeSeparatesGlobalAndDeclaredCells(t *testing.T) {
 			claims := edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, tc.scope, []string{model.PlatformArtifactKindEdgeRouteIntent})
 			claims.AuthorityID = tc.authority
 			token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), *claims, time.Now().UTC(), time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			r := performJSONRequest(t, s, "GET", "/v1/edge/route-intents?edge_group_id="+tc.group, token, nil)
 			if r.Code != tc.status {
 				t.Fatal(tc, r.Code, r.Body.String())

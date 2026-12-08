@@ -20,10 +20,8 @@ func TestOperationWatchOnceRendersMonitorSnapshot(t *testing.T) {
 	}))
 	defer server.Close()
 
-	stdout, stderr, err := runMonitorCommand(server.URL, "operation", "watch", "op_123", "--once", "--sort", "STATUS")
-	if err != nil {
-		t.Fatalf("run operation watch: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err := runMonitorCommand(server.URL, "operation", "watch", "op_123", "--once", "--sort", "STATUS")
+	mustNoErr(t, err)
 	for _, want := range []string{"┌ Operation op_123", "operation_id=op_123", "status=running", "timeline", "q quit", "resume=fugue operation watch op_123"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
@@ -40,10 +38,8 @@ func TestProjectWatchOnceRendersMonitorSnapshot(t *testing.T) {
 	server := newProjectWatchMonitorServer(t)
 	defer server.Close()
 
-	stdout, stderr, err := runMonitorCommand(server.URL, "project", "watch", "demo", "--once", "--filter", "web")
-	if err != nil {
-		t.Fatalf("run project watch: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err := runMonitorCommand(server.URL, "project", "watch", "demo", "--once", "--filter", "web")
+	mustNoErr(t, err)
 	for _, want := range []string{"┌ Project demo", "project=demo", "apps=1", "web", "operations", "resume=fugue project watch demo"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
@@ -57,20 +53,16 @@ func TestAdminClusterTopOnceAndJSON(t *testing.T) {
 	server := newAdminClusterTopServer(t)
 	defer server.Close()
 
-	stdout, stderr, err := runMonitorCommand(server.URL, "admin", "cluster", "top", "--once", "--search", "gcp1")
-	if err != nil {
-		t.Fatalf("run admin cluster top: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err := runMonitorCommand(server.URL, "admin", "cluster", "top", "--once", "--search", "gcp1")
+	mustNoErr(t, err)
 	for _, want := range []string{"┌ Admin cluster top", "nodes=1 ready=1", "control_plane=ready", "gcp1", "node policy", "deploy_workflow=ci.yml"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("expected stdout to contain %q, got %q", want, stdout)
 		}
 	}
 
-	stdout, stderr, err = runMonitorCommand(server.URL, "admin", "cluster", "top", "--once")
-	if err != nil {
-		t.Fatalf("run admin cluster top without search: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err = runMonitorCommand(server.URL, "admin", "cluster", "top", "--once")
+	mustNoErr(t, err)
 	if !strings.Contains(stdout, "deadbeefcafe") {
 		t.Fatalf("expected stdout to contain short control-plane version, got %q", stdout)
 	}
@@ -78,10 +70,8 @@ func TestAdminClusterTopOnceAndJSON(t *testing.T) {
 		t.Fatalf("expected stdout to hide full control-plane version in human output, got %q", stdout)
 	}
 
-	stdout, stderr, err = runMonitorCommand(server.URL, "--json", "admin", "cluster", "top")
-	if err != nil {
-		t.Fatalf("run admin cluster top --json: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err = runMonitorCommand(server.URL, "--json", "admin", "cluster", "top")
+	mustNoErr(t, err)
 	var payload struct {
 		ClusterNodes []struct {
 			Name string `json:"name"`
@@ -90,9 +80,7 @@ func TestAdminClusterTopOnceAndJSON(t *testing.T) {
 			Name string `json:"name"`
 		} `json:"runtimes"`
 	}
-	if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
-		t.Fatalf("decode JSON: %v stdout=%s", err, stdout)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(stdout), &payload))
 	if len(payload.ClusterNodes) != 1 || payload.ClusterNodes[0].Name != "gcp1" || len(payload.Runtimes) != 1 {
 		t.Fatalf("unexpected JSON payload: %+v", payload)
 	}

@@ -26,17 +26,13 @@ func testDNSPositiveRecoveryAfterSourceRevocation(t *testing.T, s *Store, parent
 		t.Fatal(err)
 	}
 	tx, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err := s.pgFullReleaseSetSnapshot(context.Background(), tx, parent); !errors.Is(err, ErrConflict) {
 		t.Fatal("ordinary DNS snapshot accepted revoked source", err)
 	}
 	state, err = s.pgRollbackReleaseSetSnapshot(context.Background(), tx, parent, "full", now, lkg, guard)
-	if err != nil {
-		t.Fatal("exact positive recovery snapshot required current source", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.pgRollbackReleaseSetSnapshot(context.Background(), tx, parent, "full", now, lkg, nil); !errors.Is(err, ErrConflict) {
 		t.Fatal("unguarded rollback bypassed current source", err)
 	}
@@ -44,9 +40,7 @@ func testDNSPositiveRecoveryAfterSourceRevocation(t *testing.T, s *Store, parent
 	check := func(checkpoint *model.PlatformLKGSnapshot, authority *platformProducerReleaseGuard) error {
 		return validateVerifiedTrafficRecoveryAdmissionObserved(t.Context(), state, parent, "full", "", celldns.Keys(), now, checkpoint, authority)
 	}
-	if err := check(lkg, guard); err != nil {
-		t.Fatal("positive recovery was blocked by revoked source", err)
-	}
+	mustNoErr(t, check(lkg, guard))
 	for _, scenario := range []string{"no authority", "wrong baseline", "expired", "tampered signature", "wrong phase"} {
 		bad, authority := *lkg, *guard
 		var candidate = &authority

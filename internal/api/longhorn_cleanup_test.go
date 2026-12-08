@@ -75,9 +75,7 @@ func TestLonghornCleanupWaitsForEngineAndRejectsForeignBackups(t *testing.T) {
 			defer server.Close()
 			err := cleanupLonghornBackup(context.Background(), &kubeLogsClient{baseURL: server.URL, client: server.Client()}, a, model.DataBackend{Bucket: "test-bucket", Prefix: "backups"})
 			if scenario == "absent" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return
 			}
 			if err == nil {

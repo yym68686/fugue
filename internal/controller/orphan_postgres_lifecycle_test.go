@@ -22,9 +22,6 @@ func orphanLifecycleHTTPResponse(status int, body string) *http.Response {
 func orphanLifecycleFixture(t *testing.T) (*Service, runtime.ManagedAppObject) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatal(err)
-	}
 	app := model.App{
 		ID: "app_retained", TenantID: "tenant_retained", ProjectID: "project_retained", Name: "retained",
 		Spec: model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Replicas: 0},
@@ -36,9 +33,7 @@ func orphanLifecycleFixture(t *testing.T) (*Service, runtime.ManagedAppObject) {
 		Bindings: []model.ServiceBinding{{ID: "binding_retained", TenantID: "tenant_retained", AppID: "app_retained", ServiceID: "service_retained"}},
 	}
 	managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.UID, managed.Metadata.ResourceVersion, managed.Metadata.Generation = "managed-uid", "10", 2
 	managed.Metadata.Annotations = map[string]string{"unrelated.example/annotation": "preserved"}
 	managed.Status = managedAppDisabledOrphanStatus(managed, app, "orphaned managed app: app not found in store; disabled workload and retained storage for audit", nil)
@@ -98,9 +93,7 @@ func TestOrphanPostgresDefaultsToHibernateAndRepairsUniqueOwnedCluster(t *testin
 					}
 					return okJSONResponse(`{"items":[{"metadata":{"name":"retained-postgres"}}]}`), nil
 				case req.Method == http.MethodPatch && req.URL.Path == managedAppAPIPath(managed.Metadata.Namespace, managed.Metadata.Name):
-					if err := json.NewDecoder(req.Body).Decode(&changes); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, json.NewDecoder(req.Body).Decode(&changes))
 					return okJSONResponse(`{}`), nil
 				default:
 					t.Fatalf("unexpected request (must not modify CNPG, storage, or credentials): %s %s", req.Method, req.URL)
@@ -184,9 +177,7 @@ func TestOrphanPostgresExplicitResumeSurvivesAutomaticReconcile(t *testing.T) {
 					Annotations     map[string]string `json:"annotations"`
 				} `json:"metadata"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			if patch.Metadata.UID != "cluster-uid-retained-postgres" || patch.Metadata.ResourceVersion != "20" {
 				t.Fatal("missing CNPG identity fence")
 			}
@@ -198,9 +189,7 @@ func TestOrphanPostgresExplicitResumeSurvivesAutomaticReconcile(t *testing.T) {
 		}
 	})}}
 	statuses, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if hibernation != "off" || len(statuses) != 1 || statuses[0].ReadyInstances != 1 {
 		t.Fatalf("explicit resume was not respected: %q %+v", hibernation, statuses)
 	}
@@ -224,9 +213,7 @@ func TestOrphanPostgresAutomaticIntentReachesObservedHibernate(t *testing.T) {
 			t.Fatalf("unexpected method %s", req.Method)
 		}
 		var patch map[string]any
-		if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 		if len(patch) != 1 {
 			t.Fatalf("hibernation must only patch metadata: %+v", patch)
 		}
@@ -239,9 +226,7 @@ func TestOrphanPostgresAutomaticIntentReachesObservedHibernate(t *testing.T) {
 		return okJSONResponse(`{}`), nil
 	})}}
 	statuses, err := s.reconcileOrphanManagedPostgresLifecycle(context.Background(), client, managed.Metadata.Namespace, managed, runtime.AppFromManagedApp(managed))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if writes != 1 || state != "on" || len(statuses) != 1 || statuses[0].Phase != model.ManagedPostgresRuntimePhaseSuspended || statuses[0].ReadyInstances != 0 {
 		t.Fatalf("automatic intent did not converge: writes=%d state=%q status=%+v", writes, state, statuses)
 	}
@@ -309,31 +294,21 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 	s, managed := orphanLifecycleFixture(t)
 	app := runtime.AppFromManagedApp(managed)
 	deployments := runtime.ManagedBackingServiceDeployments(app, managed.Spec.Scheduling)
-	if err := s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments))
 	if err := (&Service{}).verifyOrphanPostgresHasNoStoreConsumers(app, deployments); err == nil {
 		t.Fatal("missing store must fail closed")
 	}
 	tenant, err := s.Store.CreateTenant("retained tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	project, err := s.Store.CreateProject(tenant.ID, "retained project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	live, err := s.Store.CreateApp(tenant.ID, project.ID, "restored", "", model.AppSpec{Image: "ghcr.io/example/app:latest", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := s.verifyOrphanPostgresHasNoStoreConsumers(live, deployments); err == nil || !strings.Contains(err.Error(), "restored") {
 		t.Fatalf("restored app must prevent hibernation: %v", err)
 	}
 	restored, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(live, runtime.SchedulingConstraints{}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	restored.Metadata.UID, restored.Metadata.ResourceVersion = "restored-uid", "30"
 	restored.Metadata.Annotations = map[string]string{runtime.FugueAnnotationOrphanPostgresLifecycle: runtime.OrphanPostgresLifecycleExplicit, "unrelated.example/annotation": "preserved"}
 	cleared := false
@@ -342,9 +317,7 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 			t.Fatalf("unexpected adoption side effect: %s %s", req.Method, req.URL)
 		}
 		var ops []map[string]any
-		if err := json.NewDecoder(req.Body).Decode(&ops); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(req.Body).Decode(&ops))
 		annotations := ops[2]["value"].(map[string]any)
 		if _, present := annotations[runtime.FugueAnnotationOrphanPostgresLifecycle]; present || annotations["unrelated.example/annotation"] != "preserved" {
 			t.Fatalf("adoption did not clear only the orphan override: %+v", annotations)
@@ -352,16 +325,12 @@ func TestOrphanPostgresStoreEvidenceFailsClosed(t *testing.T) {
 		cleared = true
 		return okJSONResponse(`{}`), nil
 	})}}
-	if err := s.reconcileManagedAppObject(context.Background(), client, restored); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.reconcileManagedAppObject(context.Background(), client, restored))
 	if !cleared {
 		t.Fatal("adoption must reset the orphan lifecycle episode")
 	}
 	service, err := s.Store.CreateBackingService(tenant.ID, project.ID, "shared", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app.TenantID, deployments[0].ServiceID = tenant.ID, service.ID
 	if err := s.verifyOrphanPostgresHasNoStoreConsumers(app, deployments); err == nil || !strings.Contains(err.Error(), "exists in store") {
 		t.Fatalf("standalone service must prevent hibernation: %v", err)
@@ -379,9 +348,7 @@ func TestOrphanPostgresLifecycleIntentPatchPreservesAnnotationsAndFencesConflict
 	_, managed := orphanLifecycleFixture(t)
 	var ops []map[string]any
 	client := &kubeClient{baseURL: "http://kube.test", client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		if err := json.NewDecoder(req.Body).Decode(&ops); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(req.Body).Decode(&ops))
 		return orphanLifecycleHTTPResponse(http.StatusConflict, `{"message":"resourceVersion conflict"}`), nil
 	})}}
 	if err := client.patchOrphanPostgresLifecycleIntent(context.Background(), managed.Metadata.Namespace, managed, nil, ""); err == nil {

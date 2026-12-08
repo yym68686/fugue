@@ -27,16 +27,12 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	j.ProbeServiceUID = "00000000-0000-4000-8000-000000000007"
 	j.FixedTransport = true
 	j, err := j.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	d := func(s string) string { return "sha256:" + strings.Repeat(s, 64) }
 	plan := NodeWorkerPlan{Schema: NodeWorkerPlanSchema, JournalDigest: j.Digest,
 		SourceCommit: strings.Repeat("1", 40), DeclarationDigest: d("2"), TransportDigest: d("3"), Scope: NodeWorkerScopeLocal}
 	legacy, err := store.ClaimPlannedNodeWorker(ctx, j, plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	key := []byte(strings.Repeat("k", 32))
 	pub, _ := CandidateCanaryPublicKey(key)
 	verifier := CandidateCanaryVerifier{KeyID: "canary-key", Key: pub}
@@ -48,9 +44,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 		t.Helper()
 		e.FenceUID, e.PlanDigest = string(f.UID), f.PlanDigest
 		e, err := SignNodeWorkerCanaryEvidence(e, f, key)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return e
 	}
 	if err := store.CreateNodeWorkerCanaryEvidence(ctx, legacy, signFor(arm, legacy)); err == nil {
@@ -59,13 +53,9 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	// A genuinely separate operation and group, using the same observer key.
 	j.Recipient.Group, j.Expected.GroupID = "edge-group-new", "edge-group-new"
 	j, err = j.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plan.ProbeProtocol, plan.JournalDigest = NodeWorkerProbeIndependent, j.Digest
-	if err := store.ReserveNodeWorkerSubmission(ctx, j, plan.SourceCommit, plan.DeclarationDigest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.ReserveNodeWorkerSubmission(ctx, j, plan.SourceCommit, plan.DeclarationDigest))
 	status, err := store.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, plan.SourceCommit, plan.DeclarationDigest)
 	if err != nil || status.Phase != "reserved" || status.JournalDigest != j.Digest || status.Result != nil {
 		t.Fatalf("reservation did not bind exactly one operation before claim: %+v %v", status, err)
@@ -73,9 +63,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 	changed := j
 	changed.CreatedAt = j.CreatedAt.Add(time.Second)
 	changed, err = changed.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := store.ReserveNodeWorkerSubmission(ctx, changed, plan.SourceCommit, plan.DeclarationDigest); err == nil {
 		t.Fatal("a different journal reused the existing release submission")
 	}
@@ -83,15 +71,11 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 		t.Fatal("a different declaration reused the existing release submission")
 	}
 	fence, err := store.ClaimPlannedNodeWorker(ctx, j, plan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base.JournalDigest, base.Group = j.Digest, j.Recipient.Group
 	arm.JournalDigest, arm.Group, arm.Arm.JournalDigest = j.Digest, j.Recipient.Group, j.Digest
 	arm = signFor(arm, fence)
-	if err := store.CreateNodeWorkerCanaryEvidence(ctx, fence, arm); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.CreateNodeWorkerCanaryEvidence(ctx, fence, arm))
 	restarted, _ := NewAuthorityStore(client, "test-system")
 	status, err = restarted.ReadNodeWorkerSubmissionStatus(ctx, j.Recipient.Group, plan.SourceCommit, plan.DeclarationDigest)
 	if err != nil || status.Phase != "claimed" || status.JournalDigest != j.Digest || status.Plan == nil {
@@ -133,9 +117,7 @@ func TestIndependentNodeWorkerEvidenceCannotBeReplayedOrDowngraded(t *testing.T)
 		Fresh: fresh, ProbeFresh: &probe, ObservedAt: on.UpdatedAt.Add(2 * time.Second)}
 	base.Witness = &witness
 	sealed := signFor(base, fence)
-	if err := sealed.ValidateCutover(fence, loaded, on, witness.ObservedAt); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, sealed.ValidateCutover(fence, loaded, on, witness.ObservedAt))
 	if err := sealed.ValidateCutover(fence, loaded, on, loaded.Arm.Deadline); err == nil {
 		t.Fatal("expired observations verified a cutover")
 	}

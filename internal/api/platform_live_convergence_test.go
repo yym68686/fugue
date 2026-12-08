@@ -22,9 +22,6 @@ import (
 func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testing.T) {
 	const fixture = "live-dns-convergence"
 	state := newStoreTestDatabase(t, fixture)
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	s := NewServer(state, auth.New(state, "backend-admin"), nil, ServerConfig{BundleSigningKey: "synthetic-convergence", BundleSigningKeyID: "key"})
 	f := newDNSBackendFixture(t)
 	if _, err := state.UpdateDNSHeartbeat(model.DNSNode{ID: f.claims.NodeID, EdgeGroupID: "edge-group-a", Zone: "example.test", PublicIPv4: "8.8.8.8"}); err != nil {
@@ -41,9 +38,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 		t.Fatal(err)
 	}
 	sets, err := s.currentReleaseSetExpectations(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var set model.PlatformExpectedConsumerSet
 	for _, item := range sets {
 		if item.ArtifactKind == model.PlatformArtifactKindDNSAnswerBundle {
@@ -51,19 +46,13 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 		}
 	}
 	child, err := state.GetPlatformArtifactByIdentity(set.ArtifactKind, set.ScopeKey, set.ExpectedGeneration)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	ring := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "test", Keys: map[string]string{"test": "synthetic-identity"}}
 	token, err := platformcontrol.IssuePlatformComponentIdentity(ring, f.claims, now, time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	claims, err := platformcontrol.ParsePlatformComponentIdentity(ring, token, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	h := trustedPlatformHeartbeatRequest(t, claims, set, now, 20, child.GenerationSequence, release.FencingToken, "current-pod-receipt-nonce")
 	h.LKGGeneration = child.Generation
 	h.CompatibilityCapabilities = []string{platformcontrol.TrafficReleaseCapabilityV1}
@@ -73,9 +62,7 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 	}
 	f.install(t, s)
 	consumers, err := state.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	binding := s.platformConvergenceBinding(set)
 	if got := s.evaluateLiveConsumerConvergence(context.Background(), set, consumers, binding); !got.Pass {
 		t.Fatal(got)
@@ -126,14 +113,8 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 				if _, err := s.inspectPublishedTrafficArtifacts(ctx, "example.test", map[string]string{f.claims.NodeID: "edge-group-a"}); err == nil {
 					t.Fatal("traffic diagnostics accepted historical backend")
 				}
-				full := performJSONRequest(t, s, "POST", "/v1/admin/artifacts/"+parent.ID+"/release", "backend-admin", model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", Reason: "must retain baseline"})
-				if full.Code != http.StatusConflict {
-					t.Fatal("full promotion accepted historical backend", full.Code, full.Body.String())
-				}
-				verify := performJSONRequest(t, s, "POST", "/v1/admin/artifact-releases/"+release.ID+"/verify-lkg", "backend-admin", platformArtifactVerifyLKGHTTPRequest{FencingToken: release.FencingToken, Reason: "must retain LKG", AllowInitialLKG: true, Evidence: passingPlatformVerificationEvidenceHTTPRequest()})
-				if verify.Code != http.StatusConflict {
-					t.Fatal("LKG verification accepted historical backend", verify.Code, verify.Body.String())
-				}
+				mustJSONRequest(t, s, "POST", "/v1/admin/artifacts/"+parent.ID+"/release", "backend-admin", model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", Reason: "must retain baseline"}, http.StatusConflict)
+				mustJSONRequest(t, s, "POST", "/v1/admin/artifact-releases/"+release.ID+"/verify-lkg", "backend-admin", platformArtifactVerifyLKGHTTPRequest{FencingToken: release.FencingToken, Reason: "must retain LKG", AllowInitialLKG: true, Evidence: passingPlatformVerificationEvidenceHTTPRequest()}, http.StatusConflict)
 			}
 			for table, after := range convergenceStoreFacts(t, db) {
 				if before[table] != after {
@@ -147,17 +128,12 @@ func TestLiveDNSConvergenceRejectsHistoricalBackendWithoutChangingFacts(t *testi
 	if got := s.evaluateLiveConsumerConvergence(context.Background(), set, consumers, binding); !got.Pass {
 		t.Fatal("recovered observation remained cached as failed", got)
 	}
-	full := performJSONRequest(t, s, "POST", "/v1/admin/artifacts/"+parent.ID+"/release", "backend-admin", model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", Reason: "current backend passed"})
-	if full.Code != http.StatusOK {
-		t.Fatal("valid backend could not promote", full.Code, full.Body.String())
-	}
+	full := mustJSONRequest(t, s, "POST", "/v1/admin/artifacts/"+parent.ID+"/release", "backend-admin", model.PlatformArtifactReleaseRequest{ReleaseChannel: "full", Reason: "current backend passed"}, http.StatusOK)
 	var promoted model.PlatformArtifactReleaseResponse
 	mustDecodeJSON(t, full, &promoted)
 	reportServingProducerAPI(t, s, parent, promoted.Release)
 	currentSets, err := s.currentReleaseSetExpectations(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, current := range currentSets {
 		if current.ArtifactKind != model.PlatformArtifactKindDNSAnswerBundle {
 			continue
@@ -191,9 +167,7 @@ func convergenceStoreFacts(t *testing.T, db *sql.DB) map[string]string {
 		"fugue_platform_input_manifests", "fugue_platform_input_hot_chunks",
 	} {
 		var value string
-		if err := db.QueryRow(`SELECT coalesce(jsonb_agg(to_jsonb(f) ORDER BY to_jsonb(f)), '[]')::text FROM ` + table + ` f`).Scan(&value); err != nil {
-			t.Fatalf("read stored %s facts: %v", table, err)
-		}
+		mustNoErr(t, db.QueryRow(`SELECT coalesce(jsonb_agg(to_jsonb(f) ORDER BY to_jsonb(f)), '[]')::text FROM `+table+` f`).Scan(&value))
 		facts[table] = value
 	}
 	return facts
@@ -206,21 +180,15 @@ func assertProducerRejectsRetiredDNSBackend(t *testing.T, s *Server, fixture str
 	t.Helper()
 	db := openStoreTestSQL(t, fixture)
 	rows, err := db.Query(`SELECT id, credential_id FROM fugue_platform_consumer_instances WHERE component=$1`, model.PlatformConsumerComponentDNSServer)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer rows.Close()
 	credentials := make(map[string]string)
 	for rows.Next() {
 		var id, credential string
-		if err := rows.Scan(&id, &credential); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, rows.Scan(&id, &credential))
 		credentials[id] = credential
 	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, rows.Err())
 	if len(credentials) == 0 {
 		t.Fatal("missing stored DNS consumer evidence")
 	}
@@ -245,13 +213,9 @@ func assertProducerRejectsRetiredDNSBackend(t *testing.T, s *Server, fixture str
 	}
 	before := convergenceStoreFacts(t, db)
 	policyArtifact, err := s.store.GetPlatformArtifact(policyAuthority.ArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy, err := platformproducer.Decode(policyArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if handled, err := s.reconcilePendingProducedTraffic(context.Background(), policy, policyAuthority); err != nil || !handled {
 		t.Fatal(handled, err)
 	}

@@ -26,9 +26,7 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 		"signing_key_id":          "edge-signing-v1",
 		"possession_proof_digest": digest,
 	})
-	if created.Code != http.StatusCreated {
-		t.Fatalf("create static edge: status=%d body=%s", created.Code, created.Body.String())
-	}
+	mustStatus(t, created, http.StatusCreated)
 	var createdResponse model.StaticEdgeRegistrationResponse
 	mustDecodeJSON(t, created, &createdResponse)
 	registration := createdResponse.Registration
@@ -36,10 +34,7 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 		t.Fatalf("unexpected registration: %+v", registration)
 	}
 
-	listed := performJSONRequest(t, server, http.MethodGet, "/v1/static-edges?project_id="+app.ProjectID, platformAdminKey, nil)
-	if listed.Code != http.StatusOK {
-		t.Fatalf("list static edges: status=%d body=%s", listed.Code, listed.Body.String())
-	}
+	listed := mustJSONRequest(t, server, http.MethodGet, "/v1/static-edges?project_id="+app.ProjectID, platformAdminKey, nil, http.StatusOK)
 	var listResponse model.StaticEdgeRegistrationListResponse
 	mustDecodeJSON(t, listed, &listResponse)
 	if len(listResponse.Registrations) != 1 || listResponse.Registrations[0].ID != registration.ID {
@@ -51,18 +46,13 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 		"signing_key_id":          "edge-signing-v2",
 		"ready":                   true,
 	})
-	if proof.Code != http.StatusOK {
-		t.Fatalf("update static edge proof: status=%d body=%s", proof.Code, proof.Body.String())
-	}
+	mustStatus(t, proof, http.StatusOK)
 	mustDecodeJSON(t, proof, &createdResponse)
 	if createdResponse.Registration.Status != model.StaticEdgeStatusReady || createdResponse.Registration.LastProofAt == nil {
 		t.Fatalf("expected ready proof: %+v", createdResponse.Registration)
 	}
 
-	revoked := performJSONRequest(t, server, http.MethodDelete, "/v1/static-edges/"+registration.ID, platformAdminKey, nil)
-	if revoked.Code != http.StatusOK {
-		t.Fatalf("revoke static edge: status=%d body=%s", revoked.Code, revoked.Body.String())
-	}
+	revoked := mustJSONRequest(t, server, http.MethodDelete, "/v1/static-edges/"+registration.ID, platformAdminKey, nil, http.StatusOK)
 	mustDecodeJSON(t, revoked, &createdResponse)
 	if createdResponse.Registration.Status != model.StaticEdgeStatusRevoked {
 		t.Fatalf("expected revoked registration: %+v", createdResponse.Registration)
@@ -72,9 +62,7 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 		"signing_key_id":          "edge-signing-v3",
 		"ready":                   true,
 	})
-	if proofAfterRevoke.Code != http.StatusConflict {
-		t.Fatalf("expected revoked registration proof update to be rejected, got %d body=%s", proofAfterRevoke.Code, proofAfterRevoke.Body.String())
-	}
+	mustStatus(t, proofAfterRevoke, http.StatusConflict)
 
 	persisted, err := stateStore.GetStaticEdgeRegistration(registration.ID, app.TenantID, false)
 	if err != nil || persisted.Status != model.StaticEdgeStatusRevoked {
@@ -85,23 +73,15 @@ func TestStaticEdgeRegistrationLifecycleIsTenantScoped(t *testing.T) {
 func TestStaticEdgeRegistrationRequiresDedicatedScope(t *testing.T) {
 	t.Parallel()
 	_, server, tenantKey, _, _, _ := setupAppDomainTestServerWithDomains(t, "example.com")
-	response := performJSONRequest(t, server, http.MethodGet, "/v1/static-edges", tenantKey, nil)
-	if response.Code != http.StatusForbidden {
-		t.Fatalf("expected static edge read to require an explicit scope, got %d body=%s", response.Code, response.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/static-edges", tenantKey, nil, http.StatusForbidden)
 }
 
 func TestStaticEdgeRegistrationEmptyListIsArray(t *testing.T) {
 	t.Parallel()
 	_, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "example.com")
-	response := performJSONRequest(t, server, http.MethodGet, "/v1/static-edges?tenant_id="+app.TenantID, platformAdminKey, nil)
-	if response.Code != http.StatusOK {
-		t.Fatalf("empty list: status=%d body=%s", response.Code, response.Body.String())
-	}
+	response := mustJSONRequest(t, server, http.MethodGet, "/v1/static-edges?tenant_id="+app.TenantID, platformAdminKey, nil, http.StatusOK)
 	var body map[string]json.RawMessage
-	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &body))
 	if string(body["registrations"]) != "[]" {
 		t.Fatalf("empty list must be an array, got %s", body["registrations"])
 	}
@@ -110,22 +90,10 @@ func TestStaticEdgeRegistrationEmptyListIsArray(t *testing.T) {
 func TestStaticEdgeRegistrationTenantCredentialCannotCrossProjects(t *testing.T) {
 	t.Parallel()
 	stateStore, server, _, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "example.com")
-	_, ownerKey, err := stateStore.CreateAPIKey(app.TenantID, "edge-owner", []string{"static_edge.read", "static_edge.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherTenant, err := stateStore.CreateTenant("other-edge-owner")
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherProject, err := stateStore.CreateProject(otherTenant.ID, "other", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, otherKey, err := stateStore.CreateAPIKey(otherTenant.ID, "edge-owner", []string{"static_edge.read", "static_edge.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, ownerKey := mustCreateAPIKey(t, stateStore, app.TenantID, "edge-owner", []string{"static_edge.read", "static_edge.write"})
+	otherTenant := mustCreateTenant(t, stateStore, "other-edge-owner")
+	otherProject := mustCreateProject(t, stateStore, otherTenant.ID, "other", "")
+	_, otherKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "edge-owner", []string{"static_edge.read", "static_edge.write"})
 	createBody := map[string]any{
 		"project_id": app.ProjectID, "name": "edge", "edge_id": "edge-one", "transport": "mtls",
 		"signing_key_id": "key-one", "possession_proof_digest": "sha256:" + strings.Repeat("a", 64),
@@ -138,10 +106,7 @@ func TestStaticEdgeRegistrationTenantCredentialCannotCrossProjects(t *testing.T)
 		t.Fatalf("foreign project create: status=%d body=%s", response.Code, response.Body.String())
 	}
 	createBody["project_id"] = app.ProjectID
-	created := performJSONRequest(t, server, http.MethodPost, "/v1/static-edges", ownerKey, createBody)
-	if created.Code != http.StatusCreated {
-		t.Fatalf("owner create: status=%d body=%s", created.Code, created.Body.String())
-	}
+	created := mustJSONRequest(t, server, http.MethodPost, "/v1/static-edges", ownerKey, createBody, http.StatusCreated)
 	var body model.StaticEdgeRegistrationResponse
 	mustDecodeJSON(t, created, &body)
 	if response := performJSONRequest(t, server, http.MethodGet, "/v1/static-edges/"+body.Registration.ID, otherKey, nil); response.Code != http.StatusNotFound {

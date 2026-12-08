@@ -31,9 +31,7 @@ func TestExportHTTPObservationPreservesRequestResponseAndExistingTrace(t *testin
 	defer cancel()
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotFirstResponseByte: func() { existing.Add(1) }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://private.invalid/private?secret=private", strings.NewReader("private payload"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	req.Header.Set("Authorization", "private credential")
 	body := &exportHTTPTestBody{}
 	response := &http.Response{StatusCode: http.StatusNoContent, Header: make(http.Header), Body: body}
@@ -171,9 +169,7 @@ func TestExportHTTPObservationConfiguredExportersAndQueriesAreSeparate(t *testin
 	cfg := Config{MetricsRemoteWriteURL: "https://private.invalid/metrics", LokiURL: "https://private.invalid/logs", ClickHouseDSN: "https://private.invalid/?database=private"}
 	e := newConfiguredObservedExporter(cfg, client, &o)
 	events := []Event{prometheusMetricEvent(time.Now().UTC(), "1"), {Kind: EventKindLog, Attributes: map[string]string{"event_type": "app_event"}}, {Kind: EventKindSpan}}
-	if err := e.Export(t.Context(), events); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, e.Export(t.Context(), events))
 	for _, index := range []int{exportHTTPMetrics, exportHTTPLogs, exportHTTPAppEvents, exportHTTPRequestSpans} {
 		if row := o.httpSnapshot()[index]; row.Completed != 1 || row.Success != 1 {
 			t.Fatal("configured exporter not observed", row)
@@ -247,9 +243,7 @@ func TestExportHTTPObservationConcurrentCallbacksInflightAndFixedBound(t *testin
 	<-entered
 	row := o.httpSnapshot()[exportHTTPLogs]
 	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, <-done)
 	if row.Inflight != 1 || row.Completed != 0 || row.Latest != nil {
 		t.Fatal("inflight request hidden", row)
 	}

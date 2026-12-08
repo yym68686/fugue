@@ -20,29 +20,14 @@ import (
 func livePostgresFixture(t *testing.T) (*store.Store, model.App) {
 	t.Helper()
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("ingress fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 40})
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := state.CreateProject(tenant.ID, "fixture", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "ingress fixture")
+	_, err := state.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 4000, MemoryMebibytes: 8192, StorageGibibytes: 40})
+	mustNoErr(t, err)
+	project := mustCreateProject(t, state, tenant.ID, "fixture", "")
 	app, err := state.CreateApp(tenant.ID, project.ID, "fixture", "", model.AppSpec{Image: "example.invalid/fixture:1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Postgres: &model.AppPostgresSpec{ServiceName: "current", Database: "demo", User: "demo", Password: "fixture"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app, err = state.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return state, app
 }
 
@@ -107,9 +92,7 @@ func TestLivePostgresIngressIncludesRetainedGenerations(t *testing.T) {
 	}))
 	defer handler.Close()
 	s := &Service{Store: state, Config: config.ControllerConfig{ControlPlaneNamespace: "fugue-system"}}
-	if err := s.reconcileLivePostgres(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.reconcileLivePostgres(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}))
 	retained, created := policies["retained"]
 	if len(policies) != 2 || !policies[names[0]] || !created || retained {
 		t.Fatalf("unexpected application grants: %v", policies)
@@ -121,9 +104,7 @@ func TestLivePostgresIngressIncludesRetainedGenerations(t *testing.T) {
 		t.Fatalf("unexpected backup worker grants: %v", backupPolicies)
 	}
 	db.Spec.Postgres.Suspended = true
-	if err := s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, ns, names[0], db, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, ns, names[0], db, true))
 	if importPolicies[names[0]] {
 		t.Fatal("suspended database admitted the import worker")
 	}
@@ -131,9 +112,7 @@ func TestLivePostgresIngressIncludesRetainedGenerations(t *testing.T) {
 		t.Fatal("suspended database admitted the backup worker")
 	}
 	db.Spec.Postgres.Suspended = false
-	if err := s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, ns, names[0], db, false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.reconcilePostgresIngress(context.Background(), &kubeClient{client: handler.Client(), baseURL: handler.URL}, ns, names[0], db, false))
 	if importPolicies[names[0]] {
 		t.Fatal("held tenant admitted the import worker")
 	}

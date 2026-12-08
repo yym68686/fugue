@@ -16,15 +16,11 @@ func TestConstraintPolicyCompletesWithoutKubernetesOrImageAvailability(t *testin
 		t.Fatal(err)
 	}
 	app, err := st.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	desired := cloneControllerAppSpec(&app.Spec)
 	desired.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{LatencyCohortModel: true}
 	op, err := st.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, DesiredSpec: desired, ExecutionMode: model.ExecutionModeManaged})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, claimed, err := st.TryClaimPendingOperation(op.ID)
 	if err != nil || !claimed {
 		t.Fatal(err)
@@ -32,9 +28,7 @@ func TestConstraintPolicyCompletesWithoutKubernetesOrImageAvailability(t *testin
 	// KubectlApply is on and there is no usable Kubernetes configuration or
 	// registry inspector. A constraint edit must not enter either dependency.
 	s := &Service{Store: st, Config: config.ControllerConfig{KubectlApply: true}, Renderer: runtime.Renderer{BaseDir: t.TempDir()}, Logger: log.New(io.Discard, "", 0)}
-	if err := s.executeManagedOperation(context.Background(), op); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.executeManagedOperation(context.Background(), op))
 	stored, err := st.GetApp(app.ID)
 	if err != nil || !stored.Spec.Continuity.ZeroDowntime.Gate.LatencyCohortModel {
 		t.Fatal("policy absent", err)

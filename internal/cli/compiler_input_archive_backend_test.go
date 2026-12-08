@@ -40,9 +40,7 @@ func TestPlatformArchiveCLIRequiresExplicitExecution(t *testing.T) {
 				args = append(args, "--execute")
 			}
 			var stdout, stderr bytes.Buffer
-			if err := runWithStreams(args, &stdout, &stderr); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 		})
 	}
 }

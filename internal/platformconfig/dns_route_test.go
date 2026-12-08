@@ -37,9 +37,7 @@ func TestDNSRouteReferencesCompileLeasedAliasesAndPlatformOwners(t *testing.T) {
 		rebindPlacement(&r)
 		before := NormalizePlatformIntent(r.Intent)
 		result, err := Compile(r)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		records := flattenedRecords(t, result)
 		if len(records) != 2 || records[0].Hostname != "target.example.test" || records[0].Route != nil || records[0].TTL != 10 {
 			t.Fatal(records)
@@ -122,9 +120,7 @@ func TestDNSRouteNormalizationCopiesReferencesAndUnresolvedCannotServe(t *testin
 	if r.Intent.DNS[0].Route.Hostnames[0] == normalized.DNS[0].Route.Hostnames[0] {
 		t.Fatal("normalization shares references")
 	}
-	if err := ValidatePlatformIntent(r.Intent); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidatePlatformIntent(r.Intent))
 	if err := ValidateDNSIntents(r.Intent.DNS); err == nil {
 		t.Fatal("unresolved route reference passed wire validation")
 	}

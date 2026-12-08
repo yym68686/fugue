@@ -21,22 +21,11 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := state.CreateTenant("Tenant")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := state.CreateProject(tenant.ID, "service", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, state, "Tenant")
+			project := mustCreateProject(t, state, tenant.ID, "service", "")
 			source := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/service", RepoBranch: "main", CommitSHA: "previous", BuildStrategy: model.AppBuildStrategyDockerfile}
 			app, err := state.CreateImportedApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:previous", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Env: map[string]string{"BUILD_MODE": "release"}}, source, model.AppRoute{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			svc := &Service{Store: state, Config: config.ControllerConfig{GitHubSyncTimeout: time.Second, ImageStoreMode: "distributed"}, Logger: log.New(io.Discard, "", 0), latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "next", "main", nil }}
 			digest := "sha256:" + strings.Repeat("a", 64)
 			verified := func(_ context.Context, endpoint, ref string) (destinationImageCacheVerification, error) {
@@ -53,9 +42,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 			var saved model.Operation
 			for i := 0; i < 3; i++ {
 				op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSource: &source, DesiredSpec: &originalSpec})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if i == 2 {
 					finalSpec := cloneImportSpec(originalSpec)
 					finalSpec.Image = "registry.example/service:build"
@@ -66,13 +53,9 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 					finalSource := source
 					finalSource.ResolvedImageRef = finalSpec.Image
 					op, err = state.RecordImportBuildResult(op, finalSpec, finalSource, &finalSource)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					saved = op
-					if err := svc.saveImportBuildLocator(ctx, app, op, fingerprint, importImageDestination{CacheEndpoint: "http://192.0.2.10:5000"}); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, svc.saveImportBuildLocator(ctx, app, op, fingerprint, importImageDestination{CacheEndpoint: "http://192.0.2.10:5000"}))
 				}
 				if _, err = state.FailOperation(op.ID, "queue deploy after import: billing balance depleted"); err != nil {
 					t.Fatal(err)
@@ -83,9 +66,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 					t.Fatal(err)
 				}
 				for i := 0; i < 2; i++ {
-					if err := svc.syncGitHubApps(ctx); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, svc.syncGitHubApps(ctx))
 				}
 				ops, _ := state.ListOperations("", true)
 				if len(ops) != 3 {
@@ -110,13 +91,9 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 				}
 				return
 			}
-			if err := svc.syncGitHubApps(ctx); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.syncGitHubApps(ctx))
 			ops, err := state.ListOperations("", true)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario != "verified" && scenario != "billing-restored" {
 				if len(ops) != 3 {
 					t.Fatal("failed verification queued work", len(ops))
@@ -130,9 +107,7 @@ func TestGitHubSyncReusesVerifiedBuildAfterDeployAdmissionFailure(t *testing.T) 
 			if queued.Type != model.OperationTypeDeploy || !strings.HasSuffix(queued.DesiredSpec.Image, "@"+digest) || queued.DesiredOriginSource.CommitSHA != "next" {
 				t.Fatal("rebuild or wrong release queued", queued)
 			}
-			if err := svc.syncGitHubApps(ctx); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.syncGitHubApps(ctx))
 			ops, _ = state.ListOperations("", true)
 			if len(ops) != 4 {
 				t.Fatal("duplicate actionable release")
@@ -190,9 +165,6 @@ func TestBuildResultHashBindsConfigurationAndIgnoresProgress(t *testing.T) {
 
 func TestGitHubReleaseDecisionDeduplicatesPolling(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	var output bytes.Buffer
 	svc := &Service{Store: state, Logger: log.New(&output, "", 0)}
 	app := model.App{ID: "app", TenantID: "tenant"}

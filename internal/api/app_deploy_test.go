@@ -34,9 +34,7 @@ func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 			"mount_path": "/workspace",
 		},
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -47,9 +45,7 @@ func TestDeployAppWorkspacePatchPreservesCurrentSpec(t *testing.T) {
 	}
 
 	ops, err := s.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 1 {
 		t.Fatalf("expected 1 queued operation, got %d", len(ops))
 	}
@@ -83,9 +79,7 @@ func TestDeployAppWorkspacePatchRecoversFailedImportedAppDesiredState(t *testing
 			"mount_path": "/workspace",
 		},
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -108,9 +102,7 @@ func TestDeployAppWorkspacePatchRecoversFailedImportedAppDesiredState(t *testing
 	}
 
 	ops, err := s.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 3 {
 		t.Fatalf("expected import, failed deploy, and recovered deploy operations, got %d", len(ops))
 	}
@@ -126,9 +118,7 @@ func TestDeployAppSpecPatchRecoversFailedImportedAppImage(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", apiKey, map[string]any{
 		"spec": nextSpec,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		Operation model.Operation `json:"operation"`
@@ -151,9 +141,7 @@ func TestDeployAppSpecPatchRecoversFailedImportedAppImage(t *testing.T) {
 	}
 
 	ops, err := s.ListOperations("", true)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 3 {
 		t.Fatalf("expected import, failed deploy, and recovered spec deploy operations, got %d", len(ops))
 	}

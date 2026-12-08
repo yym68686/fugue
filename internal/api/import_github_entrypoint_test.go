@@ -39,48 +39,28 @@ services:
 `, "Dockerfile": "FROM scratch\nEXPOSE 3000\n",
 	})
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("Example Tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, key, err := s.CreateAPIKey(tenant.ID, "deployer", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "Example Tenant")
+	_, key := mustCreateAPIKey(t, s, tenant.ID, "deployer", []string{"app.write", "app.deploy"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ImportWorkDir: t.TempDir(), AppBaseDomain: "apps.example.com", RegistryPushBase: "registry.example.com"})
-	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", key, map[string]any{"repo_url": fixture.repoURL, "project": map[string]string{"name": "example-project"}})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected import accepted, got %d: %s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/import-github", key, map[string]any{"repo_url": fixture.repoURL, "project": map[string]string{"name": "example-project"}}, http.StatusAccepted)
 	var response struct {
 		Apps       []model.App       `json:"apps"`
 		Operations []model.Operation `json:"operations"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &response))
 	if len(response.Apps) != 2 || len(response.Operations) != 2 {
 		t.Fatalf("expected full topology, apps=%d ops=%d", len(response.Apps), len(response.Operations))
 	}
 	table, err := s.GetProjectRouteTable(response.Apps[0].ProjectID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bindings, err := projectrouting.CompileBindings(table, response.Apps)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(bindings) != 1 || bindings[0].Hostname == "" {
 		t.Fatalf("missing generated entrypoint: %+v", bindings)
 	}
 	for _, queued := range response.Operations {
 		op, err := s.GetOperation(queued.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if op.DesiredSource.ComposeService == "api" && (op.DesiredSpec.Env["PASSKEY_RP_ID"] != bindings[0].Hostname || op.DesiredSpec.Env["APP_PUBLIC_URL"] != "https://"+bindings[0].Hostname) {
 			t.Fatalf("route table and application origin diverge")
 		}

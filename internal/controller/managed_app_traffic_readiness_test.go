@@ -31,14 +31,10 @@ func trafficReadinessFixture(t *testing.T, stored ...model.App) (model.App, map[
 	for _, object := range (runtime.Renderer{}).BuildManagedAppChildObjects(app, runtime.SchedulingConstraints{}, nil) {
 		data, _ := json.Marshal(object)
 		if object["kind"] == "Deployment" {
-			if err := json.Unmarshal(data, &dep); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(data, &dep))
 		}
 		if object["kind"] == "Service" {
-			if err := json.Unmarshal(data, &svc); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(data, &svc))
 		}
 	}
 	dep.Metadata.UID, dep.Metadata.ResourceVersion, dep.Metadata.Generation = "deployment-uid", "dep-v1", 3
@@ -88,22 +84,11 @@ func TestOrdinaryRolloutWaitsForTrafficProofBeforeCompleting(t *testing.T) {
 	for _, scenario := range []string{"endpoint becomes ready", "endpoint observation remains denied"} {
 		t.Run(scenario, func(t *testing.T) {
 			st := newStoreTestDatabase(t, "")
-			if err := st.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := st.CreateTenant("Sample tenant")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := st.CreateProject(tenant.ID, "Sample project", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, st, "Sample tenant")
+			project := mustCreateProject(t, st, tenant.ID, "Sample project", "")
 			image := "registry.example/sample@sha256:" + strings.Repeat("a", 64)
 			stored, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "sample", "", model.AppSpec{Image: image, RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: image})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app, objects := trafficReadinessFixture(t, stored)
 			ns := runtime.NamespaceForTenant(app.TenantID)
 			dp := deploymentAPIPath(ns, runtime.RuntimeAppResourceName(app))
@@ -118,16 +103,12 @@ func TestOrdinaryRolloutWaitsForTrafficProofBeforeCompleting(t *testing.T) {
 			// Kubernetes object, not either observer's deliberately narrow DTO.
 			data, _ := json.Marshal(dep)
 			var deploymentObject map[string]any
-			if err := json.Unmarshal(data, &deploymentObject); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(data, &deploymentObject))
 			deploymentObject["metadata"].(map[string]any)["labels"] = proofDep.Metadata.Labels
 			objects[dp] = deploymentObject
 			pod := readyTemplatePod("sample-pod", dep, kubeResourceRequirements{})
 			managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{}))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			managed.Metadata.Generation, managed.Status.ObservedGeneration = 1, 1
 			managed.Status.LastAppliedSpecHash = runtime.ManagedAppSpecHash(managed.Spec)
 			objects[managedAppAPIPath(ns, runtime.ManagedAppResourceName(app))] = managed

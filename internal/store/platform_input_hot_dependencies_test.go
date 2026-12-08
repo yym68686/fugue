@@ -27,9 +27,7 @@ func TestCompilerInputHotDependenciesFollowTypedProducerSources(t *testing.T) {
 			t.Fatal(err)
 		}
 		scope, err := platformproducer.PolicyScopeForTarget(policy.TargetScope)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
 			Scope: model.PlatformArtifactScope{Key: scope}, Generation: policy.Generation, Content: content}, "typed-producer-source", 1)
 	}
@@ -75,9 +73,7 @@ func TestCompilerInputHotDependenciesRetainDNSPublicationAndProducerAncestors(t 
 		req, policies, _ := celldns.SourceAuthorizedRequest(t, transition)
 		compiled := celldns.Compile(t, req)
 		node, err := compilerInputArtifactHotNode(compiled.DNSArtifact)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		has := func(kind, id, hash string) bool {
 			for _, ref := range node.References {
 				if ref.Kind == kind && ref.ID == id && ref.ExpectedHash == hash {
@@ -185,20 +181,14 @@ func compilerInputHotLineageFixture(t *testing.T, compact bool) platformconfig.C
 		req.Policy.RuntimeInputMode = platformconfig.RuntimeInputConfigurationV1
 	}
 	compiled, err := platformconfig.Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, artifact := range []*model.PlatformArtifact{&compiled.IntentArtifact, &compiled.PolicyArtifact, &compiled.RouteArtifact, &compiled.DNSArtifact, &compiled.TLSArtifact} {
 		*artifact, err = normalizePlatformArtifactForStore(*artifact)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	compiled.ReleaseArtifact, err = normalizePlatformArtifactForStore(platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet,
 		[]string{compiled.RouteArtifact.ID, compiled.DNSArtifact.ID, compiled.TLSArtifact.ID}, compiled.RouteArtifact.CreatedAt))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return compiled
 }
 
@@ -207,9 +197,7 @@ func TestCompilerInputHotRetentionKeepsExactCompilerSources(t *testing.T) {
 		compiled := compilerInputHotLineageFixture(t, compact)
 		for _, artifact := range []model.PlatformArtifact{compiled.ReleaseArtifact, compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 			node, err := compilerInputArtifactHotNode(artifact)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			for _, source := range []model.PlatformArtifact{compiled.IntentArtifact, compiled.PolicyArtifact} {
 				want := inputarchive.HotReference{Kind: "generation", ID: source.Generation,
 					ArtifactKind: source.ArtifactKind, ScopeKey: source.ScopeKey}
@@ -224,9 +212,7 @@ func TestCompilerInputHotRetentionKeepsExactCompilerSources(t *testing.T) {
 			// Operational admission keeps its established dependency contract;
 			// historical provenance is not a new serving dependency.
 			runtime, err := compilerInputArtifactRuntimeNode(artifact)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			for _, ref := range runtime.References {
 				if ref.Kind == "generation" && ref.ArtifactKind == model.PlatformArtifactKindPlatformIntent {
 					t.Fatal("retained source became an operational dependency")

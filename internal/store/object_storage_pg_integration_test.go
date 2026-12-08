@@ -33,24 +33,16 @@ func TestObjectStoragePostgresIntegration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tenant, err := s.CreateTenant(model.NewID("s3test"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, model.NewID("s3test"))
 	defer s.db.Exec("DELETE FROM fugue_tenants WHERE id=$1", tenant.ID)
-	project, err := s.CreateProject(tenant.ID, "analytics", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "analytics", "")
 	v := model.ObjectStore{ID: model.NewID("objects"), TenantID: tenant.ID, ProjectID: project.ID, Name: "events", Status: "active", CreatedAt: time.Now().UTC()}
 	if err = s.SaveObjectStore(v); err != nil {
 		t.Fatal(err)
 	}
 	defer s.db.Exec("DELETE FROM fugue_object_stores WHERE id=$1", v.ID)
 	secret, err := s.SealObjectStorageSecret(model.DataBackendCredentials{SecretAccessKey: "synthetic-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r2, r2Err := s.GetObjectStorageConfig()
 	if r2Err != nil && !errors.Is(r2Err, ErrNotFound) {
 		t.Fatal(r2Err)
@@ -73,12 +65,8 @@ func TestObjectStoragePostgresIntegration(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := s.SaveBackblazeB2Config(model.ObjectStorageProviderConfig{AccountID: "test-b2", Secret: secret}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: "test-r2"}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SaveBackblazeB2Config(model.ObjectStorageProviderConfig{AccountID: "test-b2", Secret: secret}))
+	mustNoErr(t, s.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: "test-r2"}))
 	b2, err := s.GetBackblazeB2Config()
 	if err != nil || b2.AccountID != "test-b2" || b2.Secret.Ciphertext != secret.Ciphertext {
 		t.Fatal("R2 config write changed B2 provider configuration", err)

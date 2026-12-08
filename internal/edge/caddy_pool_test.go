@@ -56,20 +56,14 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 	}))
 	defer upstream.Close()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	address := listener.Addr().String()
 	listener.Close()
 	s := NewService(config.EdgeConfig{EdgeGroupID: "edge-group-test", CaddyListenAddr: address, CaddyProxyListenAddr: upstream.Listener.Addr().String()}, nil)
 	raw, _, err := s.buildCaddyConfig(poolTestBundle([]string{"alpha.example.test", "beta.example.test", "*.wild.example.test", "exact.wild.example.test"}))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document map[string]any
-	if err := json.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &document))
 	document["admin"] = map[string]any{"disabled": true, "config": map[string]any{"persist": false}}
 	document["logging"] = map[string]any{"logs": map[string]any{
 		"default":           map[string]any{"writer": map[string]string{"output": "discard"}},
@@ -78,21 +72,15 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 	raw, _ = json.Marshal(document)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, raw, 0600))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "run", "--config", path)
 	log, err := os.Create(filepath.Join(dir, "caddy.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer log.Close()
 	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cmd.Start())
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	defer func() { cancel(); <-done }()
@@ -128,9 +116,7 @@ func TestRealCaddySharedPoolPreservesHostBoundary(t *testing.T) {
 		req.Header.Set("X-Forwarded-Host", "spoofed.example.test")
 		req.Header.Set("X-Forwarded-Proto", "https")
 		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var got observation
 		decodeErr := json.NewDecoder(resp.Body).Decode(&got)
 		io.Copy(io.Discard, resp.Body)

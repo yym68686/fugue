@@ -18,19 +18,12 @@ import (
 
 func TestClusterResourceReportAdminAPIRecommendationsAndMetricsFailure(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := s.CreateTenant("Resource Tenant")
 	project, _ := s.CreateProject(tenant.ID, "services", "")
 	raiseManagedTestCap(t, s, tenant.ID)
 	app, err := s.CreateApp(tenant.ID, project.ID, "web", "", model.AppSpec{Image: "registry.example/web:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.RecordResourceUsageSamples(rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 20, memoryMiB: 64}}), time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.RecordResourceUsageSamples(rightSizingUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, app.ID, []rightSizingUsageValue{{cpuMilli: 20, memoryMiB: 64}, {cpuMilli: 20, memoryMiB: 64}}), time.Time{}))
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "app-a", Name: "web-1", Labels: map[string]string{runtimepkg.FugueLabelAppID: app.ID}}, Spec: corev1.PodSpec{NodeName: "node-a", Containers: []corev1.Container{
 		{Name: "web", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")}}},
 		{Name: "workspace", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("25m"), corev1.ResourceMemory: resource.MustParse("32Mi")}}},
@@ -66,10 +59,7 @@ func TestClusterResourceReportAdminAPIRecommendationsAndMetricsFailure(t *testin
 	if row.CPURequestMilliCores != 125 || row.CPURecommendedMilliCores == nil || *row.CPURecommendedMilliCores != 45 || row.CPUCapacityMilliCores == nil || *row.CPUCapacityMilliCores != 55 || row.CPUUsageMilliCores != nil || row.UsageStatus != "unavailable" || row.ContainerCount != 2 || len(report.Warnings) == 0 {
 		t.Fatalf("live requests and request/capacity recommendations must remain distinct: %+v", row)
 	}
-	_, key, err := s.CreateAPIKey(tenant.ID, "viewer", []string{"app.read"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, key := mustCreateAPIKey(t, s, tenant.ID, "viewer", []string{"app.read"})
 	if got := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/resources?node=node-a", key, nil); got.Code != http.StatusForbidden {
 		t.Fatalf("tenant must not read node-wide report: %d", got.Code)
 	}

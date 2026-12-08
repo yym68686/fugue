@@ -25,12 +25,8 @@ func TestTenantResourceOwnership(t *testing.T) {
 		}
 		s := New(url)
 		if err := s.Init(); err != nil {
-			if err := schemamigrate.MigrateEdgeInstanceFencing(context.Background(), url); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.Init(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), url))
+			mustNoErr(t, s.Init())
 		}
 		t.Cleanup(func() { s.db.Close() })
 		exerciseTenantResourceOwnership(t, s)
@@ -44,20 +40,12 @@ func localOwnershipTestDB(address string) bool {
 
 func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	t.Helper()
-	a, err := s.CreateTenant(model.NewID("owner"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := s.CreateTenant(model.NewID("other"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	a := mustCreateTenant(t, s, model.NewID("owner"))
+	b := mustCreateTenant(t, s, model.NewID("other"))
 	actor := model.Principal{TenantID: a.ID, ActorID: "certificate", ActorType: model.ActorTypeAPIKey}
 	name := strings.ReplaceAll(model.NewID("ownership"), "_", "-") + ".example.test"
 	zone, err := s.PutHostedZone(model.HostedZone{TenantID: a.ID, ZoneName: name, Status: model.HostedZoneStatusPendingOwnership}, actor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := model.HostedZone{TenantID: b.ID, ZoneName: name, Status: model.HostedZoneStatusActive}
 	if _, err = s.PutHostedZone(request); !errors.Is(err, ErrConflict) {
 		t.Fatalf("other owner: %v", err)
@@ -82,9 +70,7 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	}
 	creds := model.DataBackendCredentials{AccessKeyID: "fixture-access", SecretAccessKey: "fixture-secret"}
 	shared, err := s.CreateDataBackend(model.DataBackend{Name: model.NewID("shared"), Provider: model.DataBackendProviderFugueManaged})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.RotateDataBackendCredentials(shared.ID, a.ID, false, creds, actor); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("shared rotation: %v", err)
 	}
@@ -92,16 +78,12 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 		t.Fatalf("shared deletion: %v", err)
 	}
 	ws, err := s.CreateDataWorkspace(model.DataWorkspace{Name: "storage", TenantID: a.ID, StorageBackendID: shared.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.DeleteDataBackend(shared.ID, "", true); !errors.Is(err, ErrConflict) {
 		t.Fatalf("referenced backend: %v", err)
 	}
 	owned, err := s.CreateDataBackend(model.DataBackend{Name: model.NewID("owned"), TenantID: a.ID, Provider: model.DataBackendProviderFugueManaged})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.RotateDataBackendCredentials(owned.ID, a.ID, false, creds, actor); err != nil {
 		t.Fatal(err)
 	}
@@ -113,9 +95,7 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	}
 	now := time.Now().UTC()
 	c, err := s.UpsertDNSACMEChallenge(model.DNSACMEChallenge{Name: "_acme-challenge." + name, Zone: name, Value: "sample", CreatedBy: actor.ActorType + ":" + actor.ActorID, ExpiresAt: now.Add(time.Hour)}, actor)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.DeleteAuthorizedDNSACMEChallenge(c.ID, []string{"other.example.test"}, actor); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("other certificate name: %v", err)
 	}
@@ -124,9 +104,7 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 	}
 	// The delete and attach paths must serialize on the same backend row.
 	racing, err := s.CreateDataBackend(model.DataBackend{Name: model.NewID("racing"), TenantID: a.ID, Provider: model.DataBackendProviderFugueManaged})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	start := make(chan struct{})
 	attached, deleted := make(chan error, 1), make(chan error, 1)
 	go func() {
@@ -141,9 +119,7 @@ func exerciseTenantResourceOwnership(t *testing.T, s *Store) {
 		t.Fatalf("attach: %v, delete: %v", aerr, derr)
 	}
 	current, err := s.GetDataWorkspace(ws.ID, a.ID, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.GetDataBackend(current.StorageBackendID, a.ID, false); err != nil {
 		t.Fatalf("dangling workspace backend: %v", err)
 	}

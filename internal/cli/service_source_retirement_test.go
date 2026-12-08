@@ -51,8 +51,6 @@ func TestSourceRetirementCLIRequiresExactConfirmation(t *testing.T) {
 		var out, stderr bytes.Buffer
 		err := runWithStreams(args, &out, &stderr)
 		server.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 }

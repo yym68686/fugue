@@ -38,13 +38,9 @@ func TestTUIResourceHistoryUsesCorrectPerReplicaSeries(t *testing.T) {
 		{TenantID: app.TenantID, TargetKind: rightSizingSampleTargetKind(model.ClusterNodeWorkloadKindApp), TargetID: app.ID, ObservedAt: now.Add(-time.Minute), CPUMilliCores: &cpu},
 		{TenantID: app.TenantID, TargetKind: model.ClusterNodeWorkloadKindApp, TargetID: app.ID, ObservedAt: now.Add(-time.Minute), CPUMilliCores: &oldCPU},
 	}, time.Time{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	series, err := server.appResourceTimeseries(app, appObservabilityWindow{Since: now.Add(-15 * time.Minute).Format(time.RFC3339), Until: now.Format(time.RFC3339)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	points := series[0]["points"].([]map[string]any)
 	if len(points) != 1 || points[0]["value"] != cpu || series[0]["interval_seconds"] != int(resourceUsageSampleInterval.Seconds()) {
 		t.Fatalf("wrong measurement series %+v", series[0])

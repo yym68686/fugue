@@ -19,9 +19,7 @@ func refreshFixture(t *testing.T, address string) reconfigurationFixture {
 	t.Helper()
 	f := activationFixture(t, address)
 	r, err := f.release()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.old = f.next
 	f.request.ProducerReconfiguration.PreviousPolicy = model.PlatformPublicationPrecondition{ArtifactID: f.old.ID, ContentHash: f.old.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	f.request.ProducerReconfiguration.Operation = "refresh_serving"
@@ -68,9 +66,7 @@ func testProducerServingRefresh(t *testing.T, address string) {
 			f.bindKey(t)
 			r, err := f.release()
 			if scenario == "success" || scenario == "superseded retry" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if again, err := f.release(); err != nil || again.ID != r.ID {
 					t.Fatal("refresh retry", err)
 				}
@@ -117,9 +113,7 @@ func TestProducerServingRefreshPostgres(t *testing.T) {
 func (f *reconfigurationFixture) seedCompletedPublication(t *testing.T, policy, actor string) {
 	t.Helper()
 	parent, err := f.s.GetPlatformArtifact(f.lkg.ArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if parent.Metadata == nil {
 		parent.Metadata = map[string]string{}
 	}
@@ -129,20 +123,14 @@ func (f *reconfigurationFixture) seedCompletedPublication(t *testing.T, policy, 
 	parent.Metadata[platformproducer.DNSPolicyIDMetadata] = f.policy.DNSPolicyArtifactID
 	parent.Metadata[platformproducer.DNSPolicyDigestMetadata] = f.policy.DNSPolicyDigest
 	parent, err = platformsafety.SignPlatformArtifact(parent, celldns.Keys())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	full, err := f.s.GetPlatformArtifactRelease(f.lkg.VerifiedByReleaseID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	full.ReleasedByType, full.ReleasedByID = model.ActorTypeBootstrap, actor
 	lkg := f.lkg
 	lkg.ArtifactProvenance = parent.Provenance
 	lkg, err = platformsafety.SignPlatformLKGSnapshot(lkg, celldns.Keys())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	metadata, _ := json.Marshal(parent.Metadata)
 	provenance, _ := json.Marshal(parent.Provenance)
@@ -154,9 +142,7 @@ func (f *reconfigurationFixture) seedCompletedPublication(t *testing.T, policy, 
 		_, err = pgUpsertPlatformLKGSnapshot(context.Background(), f.s.db, lkg)
 	}
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stored, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, f.policy.TargetScope)
 	if err != nil || stored == nil {
 		t.Fatal("seeded LKG", err)

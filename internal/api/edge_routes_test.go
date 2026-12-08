@@ -238,16 +238,12 @@ func deployAppForEdgeRouteTest(t *testing.T, storeState edgeRouteTestStore, app 
 		DesiredSpec:     &specCopy,
 		ExecutionMode:   model.ExecutionModeManaged,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := storeState.CompleteManagedOperationWithResult(deployOp.ID, "", "deployed", &specCopy, nil); err != nil {
 		t.Fatalf("complete deploy operation: %v", err)
 	}
 	reloaded, err := storeState.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("reload deployed app: %v", err)
-	}
+	mustNoErr(t, err)
 	return reloaded
 }
 

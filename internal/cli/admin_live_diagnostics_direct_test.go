@@ -31,16 +31,12 @@ func TestDirectPlatformDiagnosticsFreezesTrustedTargetAndRunner(t *testing.T) {
 		Target: platformDiagnosticTargetRequest{Type: livediagnostics.TargetPlatformComponent, Component: "api"},
 		Kind:   livediagnostics.ProbeMemoryProfile, DurationSeconds: 300, SampleIntervalMilliseconds: 500,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if response.Session.ControlPath != "direct-kubernetes" || response.Session.Target.PodUID != "pod-uid" {
 		t.Fatalf("unexpected session: %+v", response.Session)
 	}
 	job, err := client.client.BatchV1().Jobs("fugue-system").Get(context.Background(), response.Session.ID, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if job.Spec.Template.Spec.NodeName != "control-1" || job.Annotations[livediagnostics.TargetContainerIDAnnotation] != "containerd://abcdef1234567890" || job.Spec.Template.Spec.Containers[0].Image != "registry.example/api@"+digest {
 		t.Fatalf("unexpected direct diagnostic job: %+v", job)
 	}

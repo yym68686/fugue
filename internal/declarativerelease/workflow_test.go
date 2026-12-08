@@ -14,13 +14,9 @@ import (
 
 func TestAPIDeploymentHasGuardianRecoveryBudget(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	job := yamlMappingValue(t, jobs, "deploy_api")
 	minutes, err := strconv.Atoi(yamlMappingValue(t, job, "timeout-minutes").Value)
@@ -28,9 +24,7 @@ func TestAPIDeploymentHasGuardianRecoveryBudget(t *testing.T) {
 		t.Fatalf("API deployment must leave time for Guardian recovery, worker continuity checks, and receipt upload; got timeout=%d err=%v", minutes, err)
 	}
 	encoded, err := yaml.Marshal(job)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(encoded), "deploy-declarative-component") {
 		t.Fatal("API release bypasses the standard declarative component workflow")
 	}
@@ -38,21 +32,15 @@ func TestAPIDeploymentHasGuardianRecoveryBudget(t *testing.T) {
 
 func TestControllerReleaseSynchronizesManagedAppSchemaBeforeRollout(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	job := yamlMappingValue(t, yamlMappingValue(t, document.Content[0], "jobs"), "deploy_controller")
 	steps := yamlMappingValue(t, job, "steps")
 	syncIndex, rolloutIndex := -1, -1
 	for index, step := range steps.Content {
 		encoded, err := yaml.Marshal(step)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		source := string(encoded)
 		if strings.Contains(source, "bash scripts/sync_managed_app_crd.sh") {
 			syncIndex = index
@@ -76,13 +64,9 @@ func TestControllerReleaseSynchronizesManagedAppSchemaBeforeRollout(t *testing.T
 
 func TestPhysicalBackupExecutorInstallsThroughIndependentDeclarativeLane(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	job := yamlMappingValue(t, yamlMappingValue(t, document.Content[0], "jobs"), "cnpg_backup_count_retention")
 	if got := yamlMappingValue(t, job, "needs").Value; got != "production_maintenance_plan" {
 		t.Fatalf("backup policy executor must depend only on declaration selection, not a database-backed build: %s", got)
@@ -96,9 +80,7 @@ func TestPhysicalBackupExecutorInstallsThroughIndependentDeclarativeLane(t *test
 		t.Fatal("backup policy executor requires production environment authorization")
 	}
 	encoded, err := yaml.Marshal(job)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"scripts.test_cnpg_backup_retention", "--install", "git diff --exit-code HEAD origin/main", "control-plane-backup-retention/install.json"} {
 		if !strings.Contains(string(encoded), required) {
 			t.Fatalf("backup executor lost release gate: %s", required)
@@ -108,13 +90,9 @@ func TestPhysicalBackupExecutorInstallsThroughIndependentDeclarativeLane(t *test
 
 func TestK3sTransportVerificationIsIsolatedFromProduction(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	job := yamlMappingValue(t, yamlMappingValue(t, document.Content[0], "jobs"), "k3s_transport_integration")
 	if yamlMappingValue(t, job, "runs-on").Value != "ubuntu-latest" || yamlMappingValue(t, job, "needs").Value != "prepush" {
 		t.Fatal("upstream verification must use a disposable runner after repository checks")
@@ -129,9 +107,7 @@ func TestK3sTransportVerificationIsIsolatedFromProduction(t *testing.T) {
 		t.Fatal("dependency verification only requires repository read permission")
 	}
 	encoded, err := yaml.Marshal(job)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source := string(encoded)
 	for _, required := range []string{"scripts.test_verify_k3s_transport", "verify_k3s_transport.py prepare", "verify_k3s_transport.py verify", "k3s-transport-evidence", "if-no-files-found: error"} {
 		if !strings.Contains(source, required) {
@@ -147,19 +123,13 @@ func TestK3sTransportVerificationIsIsolatedFromProduction(t *testing.T) {
 
 func TestFrontObservationSelectsOnlyExplicitChangedProfiles(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	job := yamlMappingValue(t, jobs, "front_observation")
 	encoded, err := yaml.Marshal(job)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source := string(encoded)
 	for _, required := range []string{"git diff --name-only --diff-filter=AM", "front-observation-profiles.txt", "while IFS= read -r config", `[[ "$count" -le 32 ]]`, "git diff --quiet HEAD origin/main"} {
 		if !strings.Contains(source, required) {
@@ -173,13 +143,9 @@ func TestFrontObservationSelectsOnlyExplicitChangedProfiles(t *testing.T) {
 
 func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	probe := yamlMappingValue(t, jobs, "front_probe_transport")
 	outputs := yamlMappingValue(t, probe, "outputs")
@@ -192,9 +158,7 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 		t.Fatal("handoff cannot require a probe mutation to obtain fresh external evidence")
 	}
 	restricted, err := yaml.Marshal(yamlMappingValue(t, jobs, "front_restricted_egress_observation"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(restricted), `--listener "$PROBE_LISTENER"`) || strings.Contains(string(restricted), "while IFS=") {
 		t.Fatal("restricted egress observation must select the exact declared listener")
 	}
@@ -209,9 +173,7 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 		t.Fatal("public verification must select the handed-off ingress only")
 	}
 	verificationSource, err := yaml.Marshal(verification)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{`--listener "$PROBE_LISTENER"`, `test -n "$PROBE_LISTENER"`} {
 		if !strings.Contains(string(verificationSource), required) {
 			t.Fatalf("public verification lost exact nonempty target: %s", required)
@@ -227,9 +189,7 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 		}
 	}
 	drainSource, err := yaml.Marshal(drain)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if strings.Contains(drainCondition, "skipped") || strings.Contains(string(drainSource), "for config in") || !strings.Contains(string(drainSource), `scripts/observe_front_drain.py "$HANDOFF_CONFIG"`) {
 		t.Fatal("drain observation must not select historical or uncommitted public transports")
 	}
@@ -237,9 +197,7 @@ func TestFrontHandoffCollectsSameRunWitnessWithoutProbeMutation(t *testing.T) {
 
 func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	entries, err := os.ReadDir("../../.github/workflows")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	workflowFiles := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -254,16 +212,12 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 
 	filename := "../../.github/workflows/ci.yml"
 	raw, err := os.ReadFile(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(raw) > 508_000 {
 		t.Fatalf("ci.yml is %d bytes: extract steps to stay within the 508000-byte repository budget", len(raw))
 	}
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatalf("decode CI workflow: %v", err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	if len(document.Content) != 1 || document.Content[0].Kind != yaml.MappingNode {
 		t.Fatal("CI workflow root is invalid")
 	}
@@ -286,9 +240,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	checkActionPins(root)
 	rehearsalRaw, err := os.ReadFile("../../.github/workflows/origin-vip-rehearsal.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var rehearsal yaml.Node
 	if err := yaml.Unmarshal(rehearsalRaw, &rehearsal); err != nil || len(rehearsal.Content) != 1 {
 		t.Fatalf("invalid VIP rehearsal workflow: %v", err)
@@ -301,9 +253,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	} {
 		t.Run(rehearsal.file, func(t *testing.T) {
 			raw, err := os.ReadFile("../../.github/workflows/" + rehearsal.file)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var doc yaml.Node
 			if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Content) != 1 {
 				t.Fatalf("invalid rehearsal: %v", err)
@@ -420,9 +370,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("node file artifact must use credential-free checkout and the package-only build action")
 	}
 	artifactRaw, err := os.ReadFile("../../.github/actions/build-node-file-artifact/action.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var artifactDoc yaml.Node
 	if err := yaml.Unmarshal(artifactRaw, &artifactDoc); err != nil || len(artifactDoc.Content) != 1 {
 		t.Fatalf("invalid node file artifact action: %v", err)
@@ -480,9 +428,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("Go dependency download and fixture compilation must stay outside the bounded prepush check")
 	}
 	fixtureBuild, err := os.ReadFile("../../scripts/production_synthetic_ci_build.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(fixtureBuild), "\ngo mod download\ngo test ./... -run '^$'\n") {
 		t.Fatal("the hosted preparation must warm Go dependencies and compile all tests")
 	}
@@ -522,9 +468,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("origin VIP authority trust must use the existing production CI boundary")
 	}
 	trustSteps, err := yaml.Marshal(yamlMappingValue(t, originTrust, "steps"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, marker := range []string{"origin-vip/authority-trust.json", `git diff --quiet "$BASE_SHA" HEAD -- "$config"`,
 		"git diff --quiet HEAD origin/main", "workflow_projection", "steps.trust.outputs.selected == 'true'", `--kubeconfig "$kubeconfig" --apply`} {
 		if !strings.Contains(string(trustSteps), marker) {
@@ -708,9 +652,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("origin relay trust admission lost its main-only scoped environment, exact intent or queue")
 	}
 	relaySource, err := yaml.Marshal(relayTrust)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.stage_edge_origin_relay_trust", "secrets.FUGUE_ORIGIN_RELAY_LEAF_PACKAGES", "edge-origin-relay-trust-receipt.json"} {
 		if !strings.Contains(string(relaySource), required) {
 			t.Fatalf("origin relay trust lane is missing declaration, leaf-only input or evidence: %s", required)
@@ -729,9 +671,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("relay lease publication must obey the tested main declaration and serialize with trust staging")
 	}
 	relayPolicySource, err := yaml.Marshal(relayPolicy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.release_edge_origin_relay_policy", "secrets.FUGUE_ORIGIN_RELAY_SIGNED_LEASE", "edge-origin-relay-policy-receipt.json"} {
 		if !strings.Contains(string(relayPolicySource), required) {
 			t.Fatalf("relay policy lane is missing exact declaration, signed envelope or evidence: %s", required)
@@ -755,9 +695,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("executor publication must queue with database recovery without cancellation")
 	}
 	cleanupYAML, err := yaml.Marshal(cleanup)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"git diff --quiet HEAD origin/main", "scripts.install_longhorn_snapshot_cleanup", "tests/snapshot-native-fold", "if: always()", "longhorn-cleanup-executor.json"} {
 		if !strings.Contains(string(cleanupYAML), required) {
 			t.Fatalf("cleanup lane lost its release, freshness or evidence gate: %s", required)
@@ -785,9 +723,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("the in-cluster snapshot observer must be installed only by tested main releases")
 	}
 	observerYAML, err := yaml.Marshal(observerRelease)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, gate := range []string{"git diff --exit-code HEAD origin/main", "--dry-run=server", "create pods --subresource=exec", "delete snapshots.longhorn.io", "authorizes_deletion == false", "metadata.creationTimestamp > $published", "spec.timeZone", ".phase == \"blocked\""} {
 		if !strings.Contains(string(observerYAML), gate) {
 			t.Fatalf("snapshot observer release lacks the observation-only gate %s", gate)
@@ -803,9 +739,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	recovery := yamlMappingValue(t, jobs, "postgres_volume_recovery")
 	recoverySource, err := yaml.Marshal(recovery)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(recoverySource), `"$REQUEST/review.json" "$REQUEST/approval.json" --apply`) ||
 		strings.Contains(string(recoverySource), "local-snapshot-review/approval.json") {
 		t.Fatal("snapshot apply must consume only the newly selected approval")
@@ -893,9 +827,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("SSH transport budget must accommodate eight sequential bounded observation windows and compensation")
 	}
 	sshTransportRaw, err := yaml.Marshal(sshTransport)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"transport-operation.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.run_managed_ssh_transport", "scripts.test_select_managed_ssh_transport", "scripts.test_observe_managed_ssh_front", "FUGUE_MANAGED_SSH_CANARY_KEY", "cmd/fugue-ssh-probe"} {
 		if !strings.Contains(string(sshTransportRaw), required) {
 			t.Fatal("SSH transport lost independently declared verification", required)
@@ -906,9 +838,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("SSH front staging bypasses production environment")
 	}
 	sshFrontStageRaw, err := yaml.Marshal(sshFrontStage)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"front-stage.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.stage_managed_ssh_fronts", "--verify-artifact-run", "actions/download-artifact@", "scripts.test_stage_managed_ssh_fronts", "--validate-only"} {
 		if !strings.Contains(string(sshFrontStageRaw), required) {
 			t.Fatal("SSH front staging lost independent intent or artifact gates", required)
@@ -936,9 +866,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	fixedNodeRetentionRaw, err := yaml.Marshal(fixedNodeRetention)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"scripts/reconcile_fixed_node_retention.py", "scripts.test_reconcile_fixed_node_retention", "deploy/environments/production/fixed-node-retention", "--apply"} {
 		if !strings.Contains(string(fixedNodeRetentionRaw), required) {
 			t.Fatal("fixed-node retention changes must rerun the production reconciler", required)
@@ -949,9 +877,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("SSH front artifact must be verified away from production")
 	}
 	sshFrontArtifactRaw, err := yaml.Marshal(sshFrontArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"Dockerfile.ssh-front", "scripts.verify_ssh_front_image", "scripts.test_verify_ssh_front_image", "--metadata-file", "org.opencontainers.image.revision", "fugue-ssh-front-artifact-"} {
 		if !strings.Contains(string(sshFrontArtifactRaw), required) {
 			t.Fatal("SSH front artifact lost its provenance or acceptance gate", required)
@@ -979,9 +905,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("SSH runtime configuration bypasses production environment")
 	}
 	sshRuntimeRaw, err := yaml.Marshal(sshRuntime)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"git fetch origin main", "git diff --quiet HEAD origin/main", "artifactSourceCommit", "artifactRunID", "actions/download-artifact@", "--verify-artifact-run", "scripts.test_reconcile_managed_ssh_runtime", "--validate-only", "fugue-production-managed-ssh-runtime", "managed-ssh-receipt.json"} {
 		if !strings.Contains(string(sshRuntimeRaw), required) {
 			t.Fatal("SSH runtime publication lost its verified artifact gate", required)
@@ -999,9 +923,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("managed SSH artifact must be built and tested off production")
 	}
 	sshArtifactRaw, err := yaml.Marshal(sshArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"Dockerfile.managed-ssh", "scripts.verify_managed_ssh_image", "org.opencontainers.image.revision", "managed-ssh-receipt.json", "--platform linux/amd64", "--push"} {
 		if !strings.Contains(string(sshArtifactRaw), required) {
 			t.Fatal("managed SSH image lost immutable build or real runtime verification", required)
@@ -1009,9 +931,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	sshControl := yamlMappingValue(t, jobs, "deploy_ssh_control")
 	sshControlRaw, err := yaml.Marshal(sshControl)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"deploy_schema", "fugue-production-ssh-control", "./.github/actions/deploy-declarative-component", "component: ssh-control"} {
 		if !strings.Contains(string(sshControlRaw), required) {
 			t.Fatal("managed SSH controller bypasses normal component release", required)
@@ -1022,9 +942,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("SSH keyring publication requires the production environment")
 	}
 	sshKeysRaw, err := yaml.Marshal(sshKeys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"deploy/environments/production/managed-ssh/keys.json", "git fetch origin main", "git diff --quiet HEAD origin/main", "scripts.test_reconcile_managed_ssh_keys", "--validate-only", "fugue-production-managed-ssh-keyrings", "selected == 'true'", "secrets.FUGUE_MANAGED_SSH_KEYRINGS_JSON"} {
 		if !strings.Contains(string(sshKeysRaw), required) {
 			t.Fatal("SSH keyring recovery lost its explicit configuration gate", required)
@@ -1047,16 +965,12 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("producer configuration selection requires only a disposable read-only runner")
 	}
 	producerSelectionRaw, err := yaml.Marshal(renewalSelectionPlan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if strings.Contains(string(producerSelectionRaw), "secrets.") || !strings.Contains(string(producerSelectionRaw), "producer-renewal/renewal.json") || !strings.Contains(string(producerSelectionRaw), "renewal=true") {
 		t.Fatal("producer renewal selection lost its read-only declaration boundary")
 	}
 	renewalRaw, err := yaml.Marshal(renewal)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if yamlMappingValue(t, renewal, "environment").Value != "production" {
 		t.Fatal("producer recovery bypasses production environment")
 	}
@@ -1070,9 +984,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("retirement configuration must remain independent of code release")
 	}
 	retirementRaw, err := yaml.Marshal(retirement)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"git fetch origin main", "scripts.test_retire_dns_selector", "scripts.retire_dns_selector", "fugue-production-cell-producer-shadow", "--evidence", "selected == 'true'"} {
 		if !strings.Contains(string(retirementRaw), required) {
 			t.Fatal("retirement lost transactional declaration gate", required)
@@ -1089,9 +1001,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	dnsProbeRaw, err := yaml.Marshal(dnsProbeEgress)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"git fetch origin main", "scripts.test_reconcile_dns_probe_egress", "scripts.reconcile_dns_probe_egress", "--validate-only", "--apply --evidence", "fugue-production-dns-probe-egress", "dns-probe-egress.json"} {
 		if !strings.Contains(string(dnsProbeRaw), required) {
 			t.Fatal("DNS egress configuration lost validation or retained evidence", required)
@@ -1106,9 +1016,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("DNS staging bypasses production environment")
 	}
 	dnsStageRaw, err := yaml.Marshal(dnsStage)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"deploy/environments/production/dns-authority-stage", "one DNS staging declaration per atom", "scripts.stage_dns_authority_transition", "fugue-production-dns-authority-configuration", "git fetch origin main", "selected == 'true'", "FUGUE_API_KEY", "dns-authority-stage.json"} {
 		if !strings.Contains(string(dnsStageRaw), required) {
 			t.Fatal("DNS staging lost explicit input/serialization/evidence gate", required)
@@ -1116,9 +1024,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	memberEnrollment := yamlMappingValue(t, jobs, "cell_member_enrollment")
 	memberRaw, err := yaml.Marshal(memberEnrollment)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"deploy/environments/production/cell-member-enrollment", "one Cell member per enrollment atom", "scripts.enroll_cell_member", "selected == 'true'", "fugue-production-cell-member-enrollment", "git fetch origin main"} {
 		if !strings.Contains(string(memberRaw), required) {
 			t.Fatal("member enrollment lost explicit declaration gate", required)
@@ -1138,18 +1044,14 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	producerPlanRaw, err := yaml.Marshal(producerPlan)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"deploy/environments/production/cell-producers", "deploy/environments/production/cell-producer-reconfiguration", "deploy/environments/production/cell-membership-expansion", "one Cell producer declaration per configuration atom", "shadow=true", "reconfiguration=true"} {
 		if !strings.Contains(string(producerPlanRaw), required) {
 			t.Fatal("producer queue admission lost shared one-declaration selection", required)
 		}
 	}
 	reconfigurationRaw, err := yaml.Marshal(reconfiguration)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"deploy/environments/production/cell-producer-reconfiguration", "deploy/environments/production/cell-membership-expansion", "one existing Cell producer per configuration atom", "scripts.reconfigure_cell_producer", "scripts.expand_cell_membership", "selected == 'true'", "fugue-production-cell-producer-shadow"} {
 		if !strings.Contains(string(reconfigurationRaw), required) {
 			t.Fatalf("existing Cell configuration lacks scoped selection, CAS or serialization: %s", required)
@@ -1205,9 +1107,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		t.Fatal("cell trust must use the explicit encrypted production declaration")
 	}
 	cellTrustRaw, err := yaml.Marshal(cellTrust)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"fugue.cell-trust/v2", "'git', 'show'", "digest(previous) != config['previousDigest']", "previous['generation'] != config['previousGeneration']", "--previous", "cell-trust-previous.json", "git diff --quiet HEAD origin/main"} {
 		if !strings.Contains(string(cellTrustRaw), required) {
 			t.Fatal("reader addition lost its exact Git predecessor or current-main gate", required)
@@ -1230,9 +1130,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	}
 	agentTrust := yamlMappingValue(t, jobs, "agent_edge_trust")
 	trustSource, err := yaml.Marshal(agentTrust)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if yamlMappingValue(t, agentTrust, "environment").Value != "production" ||
 		!strings.Contains(string(trustSource), "secrets.FUGUE_AGENT_EDGE_SIGNING_KEYRING") ||
 		!strings.Contains(string(trustSource), "scripts/reconcile_agent_edge_trust.py") ||
@@ -1246,9 +1144,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	dnsTransportSource, err := os.ReadFile("../../scripts/dns_transport_ci.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	dnsTransportScript := string(dnsTransportSource)
 	if yamlMappingValue(t, dnsTransport, "environment").Value != "production" ||
 		!strings.Contains(source, "scripts/dns_transport_ci.sh prewrite") ||
@@ -1395,22 +1291,16 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 		}
 	}
 	cliRaw, err := os.ReadFile("../../cmd/fugue-declarative-release/main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, forbidden := range []string{`"emit-monitor-output"`, `case "monitor":`} {
 		if strings.Contains(string(cliRaw), forbidden) {
 			t.Fatalf("declarative release CLI retained retired cron writer command %q", forbidden)
 		}
 	}
 	actionRaw, err := os.ReadFile("../../.github/actions/deploy-declarative-component/action.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var actionDocument yaml.Node
-	if err := yaml.Unmarshal(actionRaw, &actionDocument); err != nil {
-		t.Fatalf("decode declarative component action: %v", err)
-	}
+	mustNoErr(t, yaml.Unmarshal(actionRaw, &actionDocument))
 	action := string(actionRaw)
 	if strings.Count(action, "FUGUE_REGISTRY_PASSWORD: ${{ inputs.registry-token }}") != 4 {
 		t.Fatal("prepare, execute, reconcile, and committed Guardian adoption must share the masked read-only registry credential")
@@ -1444,9 +1334,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 
 func TestOriginVIPRehearsalHasNoProductionAccess(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/origin-vip-rehearsal.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
 	if err := yaml.Unmarshal(raw, &document); err != nil || len(document.Content) != 1 {
 		t.Fatalf("invalid VIP rehearsal workflow: %v", err)
@@ -1491,13 +1379,9 @@ func TestOriginVIPRehearsalHasNoProductionAccess(t *testing.T) {
 
 func TestCapacityRecoveryScheduleIsExternalObservationOnly(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	observer := yamlMappingValue(t, jobs, "edge_capacity_external_observation")
 	if yamlMappingValue(t, observer, "runs-on").Value != "ubuntu-latest" || yamlMappingValue(t, observer, "timeout-minutes").Value != "3" {
@@ -1526,13 +1410,9 @@ func TestCapacityRecoveryScheduleIsExternalObservationOnly(t *testing.T) {
 
 func TestDailyAuditHasNoProductionAccess(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/daily-audit.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	root := document.Content[0]
 	on := yamlMappingValue(t, root, "on")
 	if got := yamlMappingKeys(t, on); !reflect.DeepEqual(got, []string{"schedule", "workflow_dispatch"}) {
@@ -1631,18 +1511,12 @@ func yamlMappingKeys(t *testing.T, mapping *yaml.Node) []string {
 
 func TestEveryRegisteredComponentHasDeploymentJob(t *testing.T) {
 	file, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer file.Close()
 	registry, err := DecodeRegistry(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var workflow struct {
 		Jobs map[string]struct {
 			If    string `yaml:"if"`
@@ -1652,9 +1526,7 @@ func TestEveryRegisteredComponentHasDeploymentJob(t *testing.T) {
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
-	if err := yaml.Unmarshal(raw, &workflow); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &workflow))
 	deployed := map[string]bool{}
 	for _, job := range workflow.Jobs {
 		for _, step := range job.Steps {
@@ -1681,19 +1553,13 @@ func TestEveryRegisteredComponentHasDeploymentJob(t *testing.T) {
 // the selected controller intent without selecting unrelated components.
 func TestControllerPlanIncludesDeliveryAndProbeDependencies(t *testing.T) {
 	file, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer file.Close()
 	registry, err := DecodeRegistry(file)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	changed := []string{"cmd/fugue-declarative-release/main.go", "cmd/fugue-declarative-release/postgres_cpu_policy.go", "internal/controller/safe_rollout_observers.go", "internal/routeprobe/probe.go", "deploy/releases/controller/intent.json"}
 	plan, err := BuildPlan(registry, strings.Repeat("a", 40), strings.Repeat("b", 40), changed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(plan.Releases) != 1 || plan.Releases[0].ComponentID != "controller" {
 		t.Fatalf("unexpected release selection: %#v", plan.Releases)
 	}
@@ -1712,13 +1578,9 @@ func TestControllerPlanIncludesDeliveryAndProbeDependencies(t *testing.T) {
 
 func TestDNSSlotRetirementIsIndependentAndSharesTransportFence(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document yaml.Node
-	if err := yaml.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, yaml.Unmarshal(raw, &document))
 	jobs := yamlMappingValue(t, document.Content[0], "jobs")
 	job := yamlMappingValue(t, jobs, "dns_slot_retirement")
 	dependencies := yamlMappingValue(t, job, "needs")
@@ -1729,9 +1591,7 @@ func TestDNSSlotRetirementIsIndependentAndSharesTransportFence(t *testing.T) {
 		t.Fatal("retirement cannot run after a failed selected handoff")
 	}
 	encoded, err := yaml.Marshal(job)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, required := range []string{"fugue-production-dns-transport", "git diff --exit-code HEAD origin/main", "--evidence", "--apply", "scripts.test_retire_dns_slots", "scripts.verify_dns_configuration_revision", "production"} {
 		if !strings.Contains(string(encoded), required) {
 			t.Fatal("retirement lost a required release fence", required)

@@ -25,9 +25,7 @@ func TestNetworkWitnessCannotBeSubmittedInHeartbeat(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
 	witness, err := networkwitness.FromProof(sample, "203.0.113.5", proof, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	active := true
 	request := edgeHeartbeatRequest{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, RouteBundleVersion: sample.BundleVersion, NetworkSamples: []model.EdgeNetworkSample{witness}}
 	if len(sanitizeEdgeNetworkSamples(request, &active, now)) != 0 {
@@ -39,9 +37,7 @@ func TestHistoricalNetworkWitnessSurvivesOnlyIdenticalRouteContent(t *testing.T)
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now.Add(-5 * time.Minute))
 	witness, err := networkwitness.FromProof(sample, "203.0.113.5", proof, proof.CheckedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	current := proof
 	current.Version, current.CheckedAt, current.ValidUntil = "renewed-bundle", now, now.Add(time.Minute)
 	evidence := dnsserver.QualityAnswerEvidence{EdgeID: sample.EdgeID, Hostname: sample.Hostname, Scope: "global", Proofs: []dnsserver.QualityRouteProof{{EdgeID: sample.EdgeID, EdgeGroupID: sample.EdgeGroupID, Hostname: sample.Hostname, Path: sample.PathPrefix, Proof: current}}}
@@ -86,9 +82,7 @@ func TestHistoricalNetworkWitnessSurvivesOnlyIdenticalRouteContent(t *testing.T)
 				t.Fatal("historical linkage omitted")
 			}
 			receipt, err := edgequality.Capture(modified)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := edgequality.Replay(receipt); err != nil {
 				t.Fatal(err)
 			}

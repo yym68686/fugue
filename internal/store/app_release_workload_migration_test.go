@@ -20,24 +20,13 @@ func TestHistoricalReleaseWorkloadMigration(t *testing.T) {
 
 func TestHistoricalReleaseWorkloadMigrationPostgres(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateAppReleaseWorkload(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
+	mustNoErr(t, schemamigrate.MigrateAppReleaseWorkload(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
+	mustNoErr(t, schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "history", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "history", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "history", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	testHistoricalReleaseWorkloadMigration(t, s, app)
 	testStoppedHistoricalRetirement(t, s, app)
 }
@@ -46,42 +35,28 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 	for _, scenario := range []string{"valid", "missing_source", "policy_changed", "retention", "operation_changed", "release_changed", "canceled", "concurrent_reactivate"} {
 		t.Run("atomic_stopped_"+scenario, func(t *testing.T) {
 			op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, ok, err := s.TryClaimPendingOperation(op.ID); err != nil || !ok {
 				t.Fatal(err)
 			}
 			r, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining, RuntimeID: "runtime", ResolvedImageRef: app.Spec.Image, SpecSnapshot: &app.Spec})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			now := time.Now().UTC()
 			r.PromotedAt = &now
 			r, err = s.UpdateAppRelease(r)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario != "missing_source" {
-				if err := s.AppendAuditEvent(model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: "app.release.promote", TargetType: "app_release", TargetID: r.ID, Metadata: map[string]string{"app_id": app.ID, "app_release_id": r.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.AppendAuditEvent(model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: "app.release.promote", TargetType: "app_release", TargetID: r.ID, Metadata: map[string]string{"app_id": app.ID, "app_release_id": r.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}))
 			}
 			if _, err = s.CompleteManagedOperation(op.ID, "", "done"); err != nil {
 				t.Fatal(err)
 			}
 			op, err = s.GetOperation(op.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			stable, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			policy, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: app.TenantID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			w := model.AppReleaseWorkload{OperationID: op.ID, Namespace: "tenant", DeploymentName: "revision", DeploymentUID: "dep-uid", DeploymentGeneration: 1, ServiceName: "revision", ServiceUID: "svc-uid", ReleaseKey: "observed-key", RuntimeID: r.RuntimeID, ImageRef: r.ResolvedImageRef}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -96,9 +71,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 				future := time.Now().Add(time.Hour)
 				r.RetentionUntil = &future
 				r, err = s.UpdateAppRelease(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			case "operation_changed":
 				op.UpdatedAt = op.UpdatedAt.Add(-time.Second)
 			case "release_changed":
@@ -142,9 +115,7 @@ func testStoppedHistoricalRetirement(t *testing.T, s *Store, app model.App) {
 					t.Fatalf("concurrent commits=%d", wins)
 				}
 				stored, err := s.GetAppRelease(app.TenantID, false, r.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if (stored.RevisionWorkload != nil) != AppReleaseIsRetired(stored) {
 					t.Fatal("binding visible outside tombstone")
 				}
@@ -175,9 +146,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 	for _, scenario := range []string{"previous", "failed", "final_spec_changed", "missing_promotion", "promotion_after_receipt", "wrong_mode", "missing_source", "wrong_actor", "wrong_app", "ambiguous_source", "stale_release", "stale_operation", "running_operation", "canceled", "concurrent"} {
 		t.Run(scenario, func(t *testing.T) {
 			op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, claimed, err := s.TryClaimPendingOperation(op.ID); err != nil || !claimed {
 				t.Fatal("claim", err)
 			}
@@ -187,16 +156,12 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 				role, status, action = model.AppReleaseRoleCandidate, model.AppReleaseStatusFailed, "app.release.abort.auto"
 			}
 			r, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: role, Status: status, SpecSnapshot: &app.Spec, RuntimeID: "runtime", ResolvedImageRef: app.Spec.Image, DeploymentName: "canonical", ServiceName: "canonical"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if status == model.AppReleaseStatusDraining {
 				now := time.Now().UTC()
 				r.PromotedAt = &now
 				r, err = s.UpdateAppRelease(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			event := model.AuditEvent{TenantID: app.TenantID, ActorType: model.ActorTypeSystem, ActorID: "safe-rollout-controller", Action: action, TargetType: "app_release", TargetID: r.ID,
 				Metadata: map[string]string{"app_id": app.ID, "app_release_id": r.ID, "operation_id": op.ID, "mode": "safe_zero_downtime"}}
@@ -210,15 +175,11 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 				event.Metadata["mode"] = "other"
 			}
 			if scenario != "missing_source" {
-				if err := s.AppendAuditEvent(event); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.AppendAuditEvent(event))
 			}
 			if scenario == "ambiguous_source" {
 				event.Metadata["operation_id"] = "another-operation"
-				if err := s.AppendAuditEvent(event); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.AppendAuditEvent(event))
 			}
 			if scenario == "failed" {
 				_, err = s.FailOperation(op.ID, "canary gate failed")
@@ -229,13 +190,9 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 			} else if scenario != "running_operation" {
 				_, err = s.CompleteManagedOperation(op.ID, "", "done")
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, err = s.GetOperation(op.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = s.SetOperationControllerTiming(op.ID, []model.OperationControllerTimingSegment{{Name: "apply", DurationMilliseconds: 42}}); err != nil {
 				t.Fatal(err)
 			}
@@ -250,9 +207,7 @@ func testHistoricalReleaseWorkloadMigration(t *testing.T, s *Store, app model.Ap
 					r.PromotedAt = &future
 				}
 				r, err = s.UpdateAppRelease(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			w := model.AppReleaseWorkload{OperationID: op.ID, Namespace: "tenant", DeploymentName: "revision", DeploymentUID: "dep-uid", DeploymentGeneration: 1, ServiceName: "revision", ServiceUID: "svc-uid", ReleaseKey: "key", RuntimeID: r.RuntimeID, ImageRef: r.ResolvedImageRef}
 			id, sourceErr := s.FindAppReleaseWorkloadSource(context.Background(), r)

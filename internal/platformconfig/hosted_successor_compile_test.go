@@ -145,15 +145,11 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 		}
 		withPeer := addPeer(old, false)
 		before, err := Compile(withPeer)
-		if err != nil {
-			t.Fatal("compile selected baseline:", err)
-		}
+		mustNoErr(t, err)
 		setBase(before, 1)
 		next := addPeer(edit, true)
 		stage, capture, err := CompileHostedPathWithCapture(next, src)
-		if err != nil {
-			t.Fatal("compile baseline with fresh evidence:", err)
-		}
+		mustNoErr(t, err)
 		proposals, err := BuildHostedScopeProposals(src, stage, capture)
 		if err != nil || len(proposals) != 1 {
 			t.Fatal("build host offer:", err)
@@ -229,13 +225,9 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 			t.Fatal("ordinary withdrawal changed readiness outside the new paths")
 		}
 		stable, err := IndependentManagedBaselineRequest(src, next, pending)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		ordinary, err := CompileIndependentManagedBaseline(src, stable)
-		if err != nil {
-			t.Fatal("retain global baseline separately from A's program", err)
-		}
+		mustNoErr(t, err)
 		retained, err := ProjectRouteArtifact(ordinary.RouteArtifact)
 		if err != nil || slices.ContainsFunc(retained.Routes, func(r model.EdgeRouteIntent) bool {
 			return r.Hostname == q.Host && (r.PathPrefix != "/" || r.AppID != q.Before.Owner.AppID)
@@ -250,9 +242,7 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 			t.Fatal("retained route without real current origin")
 		}
 		dnsArtifact, err := globalProposalArtifact(got.DNSArtifact, model.PlatformArtifactKindDNSAnswerBundle)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		nextDNS, err := DecodeDNSArtifact(dnsArtifact)
 		if err != nil || ValidateHostedPublicationIsolation(refresh.DNSArtifact, got.DNSArtifact) != nil ||
 			!slices.ContainsFunc(nextDNS.ReadinessPlan.Probes, func(pr DNSReadinessProbe) bool {
@@ -285,18 +275,14 @@ func testHostSuccessorInterleaving(t *testing.T, old, edit CompileRequest, src H
 			t.Fatal("invalid complete business fixture", err)
 		}
 		scoped, err := CompileHostedSuccessor(next, src, p, "prepare")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, v := range scoped.InputSnapshot.DNSSelections {
 			if v.Hostname == other {
 				t.Fatal("foreign DNS observation entered A's input")
 			}
 		}
 		payload, err := globalProposalArtifact(scoped.DNSArtifact, model.PlatformArtifactKindDNSAnswerBundle)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		dns, err := DecodeDNSArtifact(payload)
 		if err != nil || !reflect.DeepEqual(src.Prior.Records, dns.Records) {
 			t.Fatal("selected wire records not preserved", err)

@@ -12,68 +12,37 @@ import (
 
 func TestIndependentBackingServiceRecoveryRequiresAdminAndExactIntent(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := s.CreateTenant("recovery-tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "recovery-tenant")
 	raiseManagedTestCap(t, s, tenant.ID)
-	project, err := s.CreateProject(tenant.ID, "project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "project", "")
 	source, _, err := s.CreateRuntime(tenant.ID, "source", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	target, _, err := s.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "worker", "", model.AppSpec{Image: "example.test/worker:v1", RuntimeID: source.ID, Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	service, err := s.CreateBackingService(tenant.ID, project.ID, "database", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{RuntimeID: source.ID, StorageSize: "2Gi", StorageClassName: "source-local", Database: "test", User: "test", Password: "secret", Instances: 2, SynchronousReplicas: 1, FailoverTargetRuntimeID: target.ID}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.BindBackingService(tenant.ID, app.ID, service.ID, "", nil); err != nil {
 		t.Fatal(err)
 	}
-	_, key, err := s.CreateAPIKey(tenant.ID, "app-writer", []string{"app.write"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, key := mustCreateAPIKey(t, s, tenant.ID, "app-writer", []string{"app.write"})
 	server := NewServer(s, auth.New(s, "bootstrap-test"), nil, ServerConfig{})
 	path := "/v1/backing-services/" + service.ID + "/recover"
 	intent := map[string]any{"target_runtime_id": target.ID, "target_node_name": "target-node", "storage_size": "10Gi", "storage_class_name": "target-network"}
-	rec := performJSONRequest(t, server, http.MethodPost, path, key, intent)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("app writer can recover service: %d %s", rec.Code, rec.Body.String())
-	}
-	rec = performJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", intent)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("dry run failed: %d %s", rec.Code, rec.Body.String())
-	}
+	rec := mustJSONRequest(t, server, http.MethodPost, path, key, intent, http.StatusForbidden)
+	rec = mustJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", intent, http.StatusOK)
 	if ops, err := s.ListOperationsByApp(tenant.ID, true, app.ID); err != nil || len(ops) != 0 {
 		t.Fatalf("dry run mutated store: %+v %v", ops, err)
 	}
 	intent["dry_run"] = false
 	var operationID string
 	for i := 0; i < 2; i++ {
-		rec = performJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", intent)
-		if rec.Code != http.StatusAccepted {
-			t.Fatalf("apply %d: %d %s", i, rec.Code, rec.Body.String())
-		}
+		rec = mustJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", intent, http.StatusAccepted)
 		var response struct {
 			Operation model.Operation `json:"operation"`
 		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &response))
 		op := response.Operation
 		if op.Type != storagerecovery.OperationType || op.AppID != app.ID || op.ServiceID != service.ID || op.TargetRuntimeID != target.ID {
 			t.Fatalf("wrong recovery operation: %+v", op)
@@ -90,8 +59,5 @@ func TestIndependentBackingServiceRecoveryRequiresAdminAndExactIntent(t *testing
 		operationID = op.ID
 	}
 	intent["storage_class_name"] = "another-target"
-	rec = performJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", intent)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("changed intent reused operation: %d %s", rec.Code, rec.Body.String())
-	}
+	rec = mustJSONRequest(t, server, http.MethodPost, path, "bootstrap-test", intent, http.StatusConflict)
 }

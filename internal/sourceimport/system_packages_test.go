@@ -21,9 +21,7 @@ def clone(url, dst):
 	}
 
 	analysis, err := analyzeSystemPackages(repoDir, ".")
-	if err != nil {
-		t.Fatalf("analyze system packages: %v", err)
-	}
+	mustNoErr(t, err)
 	if got, want := analysis.Packages, []string{"git"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected inferred packages: got %v want %v", got, want)
 	}
@@ -53,9 +51,7 @@ func main() {
 	}
 
 	analysis, err := analyzeSystemPackages(repoDir, ".")
-	if err != nil {
-		t.Fatalf("analyze system packages: %v", err)
-	}
+	mustNoErr(t, err)
 	if got, want := analysis.Packages, []string{"ffmpeg", "git"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected inferred packages: got %v want %v", got, want)
 	}
@@ -65,14 +61,10 @@ func TestBuildBuildpacksSystemPackageOverlayFilesGeneratesAptfileWhenMissing(t *
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "app.py"), []byte("from git import Repo\n"), 0o644); err != nil {
-		t.Fatalf("write app.py: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte("from git import Repo\n"), 0o644))
 
 	files, analysis, err := buildBuildpacksSystemPackageOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build buildpacks system package overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if analysis.HasExplicitBuildpackApt {
 		t.Fatal("expected generated overlay path, not explicit Aptfile")
 	}
@@ -94,17 +86,11 @@ func TestBuildBuildpacksSystemPackageOverlayFilesSkipsExplicitAptfile(t *testing
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte("git\n"), 0o644); err != nil {
-		t.Fatalf("write Aptfile: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "app.py"), []byte("from git import Repo\n"), 0o644); err != nil {
-		t.Fatalf("write app.py: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte("git\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "app.py"), []byte("from git import Repo\n"), 0o644))
 
 	files, analysis, err := buildBuildpacksSystemPackageOverlayFiles(repoDir, ".")
-	if err != nil {
-		t.Fatalf("build buildpacks system package overlay files: %v", err)
-	}
+	mustNoErr(t, err)
 	if !analysis.HasExplicitBuildpackApt {
 		t.Fatal("expected explicit Aptfile to be detected")
 	}
@@ -117,14 +103,10 @@ func TestBuildBuildpacksSystemPackageOverlayFilesAddsNodeRuntimeContract(t *test
 	t.Parallel()
 
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "package.json"), []byte(`{"engines":{"node":">=20"}}`), 0o644); err != nil {
-		t.Fatalf("write package.json: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "package.json"), []byte(`{"engines":{"node":">=20"}}`), 0o644))
 
 	files, analysis, err := buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs")
-	if err != nil {
-		t.Fatalf("build Node system package overlay: %v", err)
-	}
+	mustNoErr(t, err)
 	if got, want := analysis.Packages, []string{"libatomic1"}; !slices.Equal(got, want) {
 		t.Fatalf("unexpected Node runtime packages: got %v want %v", got, want)
 	}
@@ -138,14 +120,10 @@ func TestBuildBuildpacksSystemPackageOverlayFilesExtendsExplicitAptfileForNode(t
 
 	repoDir := t.TempDir()
 	original := "# application packages\ngit\n"
-	if err := os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte(original), 0o644); err != nil {
-		t.Fatalf("write Aptfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte(original), 0o644))
 
 	files, analysis, err := buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs")
-	if err != nil {
-		t.Fatalf("extend explicit Aptfile: %v", err)
-	}
+	mustNoErr(t, err)
 	if !analysis.HasExplicitBuildpackApt || len(files) != 1 || files[0].OnlyIfMissing {
 		t.Fatalf("unexpected explicit Aptfile overlay: analysis=%+v files=%+v", analysis, files)
 	}
@@ -153,13 +131,9 @@ func TestBuildBuildpacksSystemPackageOverlayFilesExtendsExplicitAptfileForNode(t
 		t.Fatalf("explicit Aptfile was not preserved while adding the runtime contract: %q", files[0].Content)
 	}
 
-	if err := os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte("libatomic1=12.3\n"), 0o644); err != nil {
-		t.Fatalf("write complete Aptfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Aptfile"), []byte("libatomic1=12.3\n"), 0o644))
 	files, _, err = buildBuildpacksSystemPackageOverlayFilesForProvider(repoDir, ".", "nodejs")
-	if err != nil {
-		t.Fatalf("read complete Aptfile: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(files) != 0 {
 		t.Fatalf("already complete Aptfile was rewritten: %+v", files)
 	}

@@ -24,9 +24,7 @@ func cellRuntimeInputFixture(t *testing.T, address string) reconfigurationFixtur
 	t.Helper()
 	f := newReconfigurationFixture(t, address)
 	previous, err := platformproducer.Decode(f.old)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request, _, _, inputs, _ := celldns.CompletePublication(t, false, false)
 	for _, input := range inputs {
 		if input.PolicyArtifact.Scope.Key != request.CellRoutePublications[0].Parent.ScopeKey {
@@ -37,18 +35,14 @@ func cellRuntimeInputFixture(t *testing.T, address string) reconfigurationFixtur
 		// which are deliberately not accepted as producer static intent.
 		var intent platformconfig.PlatformIntent
 		raw, _ := json.Marshal(input.IntentArtifact.Content)
-		if err := json.Unmarshal(raw, &intent); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &intent))
 		intent.Generation, intent.TLS, intent.ACMEChallenges, intent.CachePolicies = "cell-static", nil, nil, nil
 		for i := range intent.Routes {
 			intent.Routes[i].AppID, intent.Routes[i].TenantID = "", ""
 		}
 		var policy platformconfig.PolicySnapshot
 		raw, _ = json.Marshal(input.PolicyArtifact.Content)
-		if err := json.Unmarshal(raw, &policy); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &policy))
 		rules := []platformconfig.RoutePolicyConstraint{}
 		states := []platformconfig.DNSRouteStateConstraint{}
 		projectionInput := platformproducer.ProjectionPolicyInput{SchemaVersion: platformconfig.SchemaVersion, Generation: "cell-projection", Scope: intent.Scope, PublicationRole: intent.PublicationRole, AuthorityCellID: intent.AuthorityCellID, ConsumerTopologyDigest: policy.ConsumerTopologyDigest, MinimumHealthyEdges: &policy.MinimumHealthyEdges, MaxStaleSeconds: &policy.MaxStaleSeconds, RouteConstraints: &rules, DNSRouteStateConstraints: &states, TLSReadiness: policy.TLSReadiness, Cohorts: policy.TrafficRolloutCohorts}
@@ -62,9 +56,7 @@ func cellRuntimeInputFixture(t *testing.T, address string) reconfigurationFixtur
 	f.policy = previous
 	f.old = f.save(t, previous)
 	_, authority, _, _, err := f.s.ReleasePlatformArtifact(f.old.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.request.ProducerReconfiguration.PreviousPolicy = model.PlatformPublicationPrecondition{ArtifactID: f.old.ID, ContentHash: f.old.ContentHash, ReleaseID: authority.ID, FencingToken: authority.FencingToken}
 	f.seedCompletedPublication(t, authority.ID, platformproducer.Actor)
 	f.setBaselineVerification(t, true)
@@ -81,13 +73,9 @@ func runtimeInputSuccessor(t *testing.T, f reconfigurationFixture) reconfigurati
 	// than the nanosecond-valued object originally constructed by the fixture.
 	f.lkg = *baseline
 	previous, err := platformproducer.Decode(f.old)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source, err := f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source.Content["generation"] = "runtime-projection"
 	source.Content["runtime_input_mode"] = platformconfig.RuntimeInputConfigurationV1
 	source = savePhysicalDNSTestArtifact(t, f.s, source.ArtifactKind, source.ScopeKey, "runtime-projection", source.Content)
@@ -96,16 +84,10 @@ func runtimeInputSuccessor(t *testing.T, f reconfigurationFixture) reconfigurati
 	f.policy.DNSPolicyArtifactID, f.policy.DNSPolicyDigest = source.ID, source.ContentHash
 	f.next = savePhysicalDNSTestArtifact(t, f.s, model.PlatformArtifactKindPolicySnapshot, f.old.ScopeKey, f.policy.Generation, f.policy)
 	static, err := f.s.GetPlatformArtifact(previous.StaticIntentArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	oldSource, err := f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := platformproducer.ValidateRuntimeInputUpdate(previous, f.policy, static, oldSource, source); err != nil {
-		t.Fatal("fixture requires valid exact signed sources", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, platformproducer.ValidateRuntimeInputUpdate(previous, f.policy, static, oldSource, source))
 	f.request.ProducerReconfiguration.Operation = "runtime_input"
 	f.bindKey(t)
 	return f

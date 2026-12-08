@@ -28,9 +28,7 @@ func TestPostgresBackupListQueriesUseCursorTupleAndStableOrder(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("list postgres runs: %v", err)
 		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Fatalf("postgres run pagination expectations: %v", err)
-		}
+		mustNoErr(t, mock.ExpectationsWereMet())
 	})
 
 	t.Run("artifacts", func(t *testing.T) {
@@ -52,8 +50,6 @@ func TestPostgresBackupListQueriesUseCursorTupleAndStableOrder(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("list postgres artifacts: %v", err)
 		}
-		if err := mock.ExpectationsWereMet(); err != nil {
-			t.Fatalf("postgres artifact pagination expectations: %v", err)
-		}
+		mustNoErr(t, mock.ExpectationsWereMet())
 	})
 }

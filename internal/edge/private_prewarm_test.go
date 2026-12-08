@@ -109,15 +109,11 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 			image := "registry.example.test/worker@sha256:" + strings.Repeat("e", 64)
 			path := writeInventoryActivationFixtureWithBundle(t, time.Now().UTC(), group, "b", strings.Repeat("a", 40), "current.p5.r2")
 			raw, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			pin := fmt.Sprintf("%s@sha256:%x", node, sha256.Sum256(raw))
 			dir := t.TempDir()
 			token, keyfile := filepath.Join(dir, "token"), filepath.Join(dir, "keys")
-			if err := os.WriteFile(token, []byte(strings.Repeat("r", 40)), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(token, []byte(strings.Repeat("r", 40)), 0600))
 			keyID, key := "verify-fixture", []byte(strings.Repeat("k", 32))
 			writeEdgeVerifierKeyring(t, keyfile, group, keyID, key)
 			tlsServer := httptest.NewTLSServer(http.NotFoundHandler())
@@ -145,9 +141,7 @@ func TestPrivatePrewarmTLSAndEndFences(t *testing.T) {
 				}
 				b = bundleauth.SignEdgeRouteBundleWithKeyring(b, bundleauth.NewKeyring(string(key), keyID, "", "", nil), 30*time.Minute)
 				wire, err := json.Marshal(b)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				bundles[i], wires[i], etags[i] = b, wire, strconv.Quote(fmt.Sprintf("sha256:%x", sha256.Sum256(wire)))
 			}
 			sequence := 0

@@ -28,9 +28,7 @@ healthcheck:
 		t.Fatal(err)
 	}
 	rules, err := parseComposeDependencyRules(raw.DependsOn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if rules["api"] != (ComposeDependency{Condition: ComposeDependencyHealthy, Required: true}) || rules["missing"].Required {
 		t.Fatalf("lost long-form dependency rule: %#v", rules)
 	}
@@ -38,9 +36,7 @@ healthcheck:
 	api := ComposeService{Name: "api", Kind: ComposeServiceKindApp, Healthcheck: parseComposeHealthcheck(raw.Healthcheck, nil)}
 	cache := ComposeService{Name: "cache", Kind: ComposeServiceKindApp}
 	plan, err := AnalyzeNormalizedTopology(NormalizedTopology{Services: []ComposeService{web, api, cache}}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got := TopologyDeployDependencies(plan, web.Name); !reflect.DeepEqual(got, []string{"api", "cache"}) {
 		t.Fatalf("blocking dependencies: %v", got)
 	}
@@ -88,9 +84,7 @@ func TestComposeHealthManagedPostgresUsesManagedEndpoint(t *testing.T) {
 		DependencyRules: map[string]ComposeDependency{"db": {Condition: ComposeDependencyHealthy, Required: true}}}
 	db := ComposeService{Name: "db", Kind: ComposeServiceKindPostgres, ServiceType: ServiceTypePostgres, BackingService: true}
 	plan, err := AnalyzeNormalizedTopology(NormalizedTopology{Services: []ComposeService{api, db}}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checks, err := ResolveTopologyServiceRuntime(plan, api, TopologyDeployment{ManagedPostgresByOwner: map[string]model.AppPostgresSpec{"api": {ServiceName: "managed-db"}}})
 	if err != nil || len(checks.HealthyServices) != 0 || !reflect.DeepEqual(checks.StartupEndpoints, []model.AppStartupTCPDependency{{Host: "managed-db", Port: 5432}}) {
 		t.Fatalf("managed dependency: %#v, %v", checks, err)

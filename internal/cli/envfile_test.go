@@ -16,9 +16,7 @@ func TestLoadDeploymentEnvWithManifestDefaultUsesTopLevelEnvFile(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, ".env.fugue"), "APP_ENV=fugue\nFUGUE_ONLY=true\n")
 
 	env, path, err := loadDeploymentEnvWithManifestDefault(dir, "", false)
-	if err != nil {
-		t.Fatalf("load env: %v", err)
-	}
+	mustNoErr(t, err)
 	if path != filepath.Join(dir, ".env.fugue") {
 		t.Fatalf("expected .env.fugue path, got %q", path)
 	}
@@ -36,9 +34,7 @@ func TestLoadDeploymentEnvWithManifestDefaultPrefersExplicitEnvFile(t *testing.T
 	writeTestFile(t, filepath.Join(dir, "custom.env"), "APP_ENV=custom\n")
 
 	env, path, err := loadDeploymentEnvWithManifestDefault(dir, "custom.env", true)
-	if err != nil {
-		t.Fatalf("load env: %v", err)
-	}
+	mustNoErr(t, err)
 	if path != filepath.Join(dir, "custom.env") {
 		t.Fatalf("expected explicit env path, got %q", path)
 	}
@@ -64,7 +60,5 @@ func TestLoadDeploymentEnvWithManifestDefaultRejectsNonStringEnvFile(t *testing.
 
 func writeTestFile(t *testing.T, path string, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(content), 0o600))
 }

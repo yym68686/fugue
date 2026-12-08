@@ -18,39 +18,21 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Acme")
 
 	_, readySecret, err := stateStore.CreateNodeKey(tenant.ID, "ready")
-	if err != nil {
-		t.Fatalf("create ready node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, readyRuntime, err := stateStore.BootstrapClusterNode(readySecret, "cluster-ready", "https://ready.example.com", nil, "cluster-ready", "cluster-ready")
-	if err != nil {
-		t.Fatalf("bootstrap ready node: %v", err)
-	}
+	mustNoErr(t, err)
 	_, notReadySecret, err := stateStore.CreateNodeKey(tenant.ID, "not-ready")
-	if err != nil {
-		t.Fatalf("create not-ready node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, notReadyRuntime, err := stateStore.BootstrapClusterNode(notReadySecret, "cluster-not-ready", "https://not-ready.example.com", nil, "cluster-not-ready", "cluster-not-ready")
-	if err != nil {
-		t.Fatalf("bootstrap not-ready node: %v", err)
-	}
+	mustNoErr(t, err)
 	_, missingSecret, err := stateStore.CreateNodeKey(tenant.ID, "missing")
-	if err != nil {
-		t.Fatalf("create missing node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, missingRuntime, err := stateStore.BootstrapClusterNode(missingSecret, "cluster-missing", "https://missing.example.com", nil, "cluster-missing", "cluster-missing")
-	if err != nil {
-		t.Fatalf("bootstrap missing node: %v", err)
-	}
+	mustNoErr(t, err)
 	readyNodeName := readyRuntime.ClusterNodeName
 	if readyNodeName == "" {
 		readyNodeName = readyRuntime.Name
@@ -111,14 +93,10 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 		},
 	}
 
-	if err := svc.markRuntimeOfflineStale(context.Background()); err != nil {
-		t.Fatalf("mark runtime offline stale: %v", err)
-	}
+	mustNoErr(t, svc.markRuntimeOfflineStale(context.Background()))
 
 	readyRuntime, err = stateStore.GetRuntime(readyRuntime.ID)
-	if err != nil {
-		t.Fatalf("get ready runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if readyRuntime.Status != model.RuntimeStatusActive {
 		t.Fatalf("expected ready runtime active, got %q", readyRuntime.Status)
 	}
@@ -129,30 +107,22 @@ func TestMarkRuntimeOfflineStaleSyncsManagedOwnedClusterRuntimeStatuses(t *testi
 		t.Fatalf("expected ready runtime last_heartbeat_at to advance, got %v <= %v", readyRuntime.LastHeartbeatAt, beforeHeartbeatAt)
 	}
 	notReadyRuntime, err = stateStore.GetRuntime(notReadyRuntime.ID)
-	if err != nil {
-		t.Fatalf("get not-ready runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if notReadyRuntime.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected not-ready runtime offline, got %q", notReadyRuntime.Status)
 	}
 	notReadyMachine, err := stateStore.GetMachineByClusterNodeName(notReadyNodeName)
-	if err != nil {
-		t.Fatalf("get not-ready machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if notReadyMachine.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected not-ready machine offline, got %q", notReadyMachine.Status)
 	}
 	missingRuntime, err = stateStore.GetRuntime(missingRuntime.ID)
-	if err != nil {
-		t.Fatalf("get missing runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if missingRuntime.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected missing runtime offline, got %q", missingRuntime.Status)
 	}
 	missingMachine, err := stateStore.GetMachineByClusterNodeName(missingRuntime.ClusterNodeName)
-	if err != nil {
-		t.Fatalf("get missing machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if missingMachine.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected missing machine offline, got %q", missingMachine.Status)
 	}

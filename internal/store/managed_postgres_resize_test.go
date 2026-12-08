@@ -23,17 +23,8 @@ func newManagedPostgresResizeFixture(t *testing.T) managedPostgresResizeFixture 
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init resize store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Postgres Resize")
-	if err != nil {
-		t.Fatalf("create resize tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create resize project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Postgres Resize")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    4000,
 		MemoryMebibytes:  8192,
@@ -59,9 +50,7 @@ func newManagedPostgresResizeFixture(t *testing.T) managedPostgresResizeFixture 
 			Resources:   model.CloneResourceSpec(&bootstrap),
 		},
 	})
-	if err != nil {
-		t.Fatalf("create resize app: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(app.BackingServices) != 1 {
 		t.Fatalf("expected one owned postgres service, got %+v", app.BackingServices)
 	}
@@ -96,16 +85,12 @@ func TestManagedPostgresResizeExclusivelyBoundStandaloneService(t *testing.T) {
 	request.RequestedByType = model.ActorTypeSystem
 	request.RequestedByID = ManagedPostgresAutoCPURequestActorPrefix + "/cluster-uid/system-id"
 	op, _, err := f.store.CreateOperationWithResult(request)
-	if err != nil {
-		t.Fatalf("queue standalone resize: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := f.store.CompleteManagedOperation(op.ID, "", "verified in-place resize"); err != nil {
 		t.Fatal(err)
 	}
 	service, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if service.OwnerAppID != "" || service.Spec.Postgres.RuntimeResources == nil || *service.Spec.Postgres.RuntimeResources != target || *service.Spec.Postgres.Resources != f.bootstrap {
 		t.Fatalf("standalone resize changed ownership/bootstrap or lost runtime target: %+v", service.Spec.Postgres)
 	}
@@ -185,9 +170,7 @@ func TestManagedPostgresMemoryResizeStandaloneRequiresSystemActorAndExclusiveBin
 	}
 	request.RequestedByType = model.ActorTypeSystem
 	op, _, err := f.store.CreateOperationWithResult(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := f.store.CompleteManagedOperation(op.ID, "", "verified request-only resize"); err != nil {
 		t.Fatal(err)
 	}
@@ -207,19 +190,13 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	t.Parallel()
 	f := newManagedPostgresResizeFixture(t)
 	baselineApp, err := f.store.GetApp(f.app.ID)
-	if err != nil {
-		t.Fatalf("get baseline resize app: %v", err)
-	}
+	mustNoErr(t, err)
 	baselineService, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatalf("get baseline resize service: %v", err)
-	}
+	mustNoErr(t, err)
 	target := managedPostgresResizeTarget()
 
 	created, result, err := f.store.CreateOperationWithResult(managedPostgresResizeOperation(f, target))
-	if err != nil {
-		t.Fatalf("create database resize operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !result.Created || created.Status != model.OperationStatusPending || created.ExecutionMode != model.ExecutionModeManaged {
 		t.Fatalf("resize operation was not queued for the managed controller: op=%+v result=%+v", created, result)
 	}
@@ -241,9 +218,7 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 		t.Fatalf("resize operation changed the CNPG bootstrap template: %+v", created.DesiredSpec.Postgres.Resources)
 	}
 	queuedService, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatalf("get queued resize service: %v", err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(queuedService.Spec, baselineService.Spec) {
 		t.Fatalf("queued resize changed persisted service before completion: before=%+v after=%+v", baselineService.Spec, queuedService.Spec)
 	}
@@ -264,9 +239,7 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 		&malicious,
 		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/completion"},
 	)
-	if err != nil {
-		t.Fatalf("complete database resize operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.Status != model.OperationStatusCompleted || completed.DesiredSpec == nil ||
 		completed.DesiredSpec.Postgres == nil || completed.DesiredSpec.Postgres.RuntimeResources == nil ||
 		*completed.DesiredSpec.Postgres.RuntimeResources != target {
@@ -274,9 +247,7 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	}
 
 	afterService, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatalf("get resized service: %v", err)
-	}
+	mustNoErr(t, err)
 	if afterService.Spec.Postgres == nil || afterService.Spec.Postgres.RuntimeResources == nil ||
 		*afterService.Spec.Postgres.RuntimeResources != target {
 		t.Fatalf("runtime target was not persisted on the exact service: %+v", afterService.Spec.Postgres)
@@ -289,9 +260,7 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 		t.Fatalf("resize completion changed bootstrap or database identity: before=%+v after=%+v", beforePostgres, afterPostgres)
 	}
 	afterApp, err := f.store.GetApp(f.app.ID)
-	if err != nil {
-		t.Fatalf("get app after resize completion: %v", err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterApp.Status, baselineApp.Status) ||
 		!afterApp.UpdatedAt.Equal(baselineApp.UpdatedAt) || !reflect.DeepEqual(afterApp.Source, baselineApp.Source) ||
 		!reflect.DeepEqual(afterApp.BuildSource, baselineApp.BuildSource) || !reflect.DeepEqual(afterApp.OriginSource, baselineApp.OriginSource) {
@@ -299,21 +268,14 @@ func TestManagedPostgresResizePersistsOnlyExactRuntimeTarget(t *testing.T) {
 	}
 
 	reopened := newStoreTestDatabase(t, f.path)
-	if err := reopened.Init(); err != nil {
-		t.Fatalf("reopen resize store: %v", err)
-	}
 	persisted, err := reopened.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatalf("get reopened resize service: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.Spec.Postgres == nil || persisted.Spec.Postgres.RuntimeResources == nil ||
 		*persisted.Spec.Postgres.RuntimeResources != target {
 		t.Fatalf("runtime target did not survive JSON persistence: %+v", persisted.Spec.Postgres)
 	}
 	persistedOperation, err := reopened.GetOperation(completed.ID)
-	if err != nil {
-		t.Fatalf("get reopened resize operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if persistedOperation.DesiredSpec == nil || persistedOperation.DesiredSpec.Postgres == nil ||
 		persistedOperation.DesiredSpec.Postgres.RuntimeResources == nil ||
 		*persistedOperation.DesiredSpec.Postgres.RuntimeResources != target {
@@ -403,9 +365,7 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 					TenantID: f.tenant.ID, Name: "resize-backup",
 					Provider: model.DataBackendProviderS3, Bucket: "backups",
 				})
-				if err != nil {
-					t.Fatalf("create backup backend: %v", err)
-				}
+				mustNoErr(t, err)
 				run, err := f.store.CreateBackupRun(managedPostgresInterlockBackupRun(f.app, f.service, backend, model.BackupRunTriggerManual))
 				if err != nil || run.Status != model.BackupRunStatusPending {
 					t.Fatalf("create active backup: status=%s err=%v", run.Status, err)
@@ -417,9 +377,7 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 			name: "active import",
 			mutate: func(t *testing.T, f *managedPostgresResizeFixture, _ *model.Operation) {
 				upload, err := f.store.CreateSourceUpload(f.tenant.ID, "data.sql", "application/sql", []byte("SELECT 1;"))
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err := f.store.CreateAppDatabaseImportJob(model.AppDatabaseImportJob{TenantID: f.tenant.ID, AppID: f.app.ID, SourceUploadID: upload.ID}); err != nil {
 					t.Fatal(err)
 				}
@@ -440,9 +398,7 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 			name: "active app operation",
 			mutate: func(t *testing.T, f *managedPostgresResizeFixture, _ *model.Operation) {
 				op, err := f.store.CreateOperation(model.Operation{TenantID: f.tenant.ID, AppID: f.app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &f.app.Spec})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, ok, err := f.store.TryClaimPendingOperation(op.ID); err != nil || !ok {
 					t.Fatal(ok, err)
 				}
@@ -457,9 +413,7 @@ func TestManagedPostgresResizeRejectsIncompleteOrUnsafeIntent(t *testing.T) {
 			op := managedPostgresResizeOperation(f, managedPostgresResizeTarget())
 			test.mutate(t, &f, &op)
 			before, err := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
-			if err != nil {
-				t.Fatalf("list operations before rejected resize: %v", err)
-			}
+			mustNoErr(t, err)
 			created, result, err := f.store.CreateOperationWithResult(op)
 			if !errors.Is(err, test.want) {
 				t.Fatalf("expected %v, got %v", test.want, err)
@@ -480,9 +434,7 @@ func TestManagedPostgresResizeRestoreConflictRecognizesRunningOnly(t *testing.T)
 	f := newManagedPostgresResizeFixture(t)
 	p := seedResizeRestorePlan(t, f)
 	run, err := f.store.CreateBackupRestoreRun(model.BackupRestoreRun{PlanID: p.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := f.store.db.ExecContext(t.Context(), `UPDATE fugue_backup_restore_runs SET status=$2,finished_at=now() WHERE id=$1`, run.ID, model.BackupRestoreStatusSucceeded); err != nil {
 		t.Fatal(err)
 	}

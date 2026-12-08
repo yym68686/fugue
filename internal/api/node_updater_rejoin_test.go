@@ -38,13 +38,8 @@ func TestValidKubernetesBootstrapTokenComponent(t *testing.T) {
 
 func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	_, nodeKeySecret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-	if err != nil {
-		t.Fatalf("create platform node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, updaterToken, err := stateStore.EnrollNodeUpdater(
 		nodeKeySecret,
 		"worker-rejoin",
@@ -56,13 +51,9 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 		"join-v1",
 		[]string{"heartbeat", model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	_, principal, err := stateStore.AuthenticateNodeUpdater(updaterToken)
-	if err != nil {
-		t.Fatalf("authenticate node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var mu sync.Mutex
 	nodePresent := false
@@ -155,9 +146,7 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	}
 	encodedExpiration := secretData["expiration"]
 	persistedExpiration, err := base64.StdEncoding.DecodeString(encodedExpiration)
-	if err != nil {
-		t.Fatalf("decode persisted expiration: %v", err)
-	}
+	mustNoErr(t, err)
 	if got, want := string(persistedExpiration), first.Credential.ExpiresAt.Format(time.RFC3339); got != want {
 		t.Fatalf("persisted expiration = %q, credential expiration = %q", got, want)
 	}
@@ -185,9 +174,7 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 	}
 
 	events, err := stateStore.ListAuditEvents("", true, 100)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	actionCounts := map[string]int{}
 	for _, event := range events {
 		actionCounts[event.Action]++
@@ -207,13 +194,8 @@ func TestNodeUpdaterClusterRejoinIssuesReusesAndRevokesBoundedCredential(t *test
 
 func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutation(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	_, nodeKeySecret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-	if err != nil {
-		t.Fatalf("create platform node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, updaterToken, err := stateStore.EnrollNodeUpdater(
 		nodeKeySecret,
 		"worker-mismatch",
@@ -225,13 +207,9 @@ func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutat
 		"join-v1",
 		[]string{model.NodeUpdaterCapabilityRejoinK3SNode, model.NodeUpdaterCapabilitySafeK3SNodeRejoin},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	_, principal, err := stateStore.AuthenticateNodeUpdater(updaterToken)
-	if err != nil {
-		t.Fatalf("authenticate node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	updater.MachineID = "different-machine"
 
 	kubernetesClientCalls := 0
@@ -257,13 +235,8 @@ func TestNodeUpdaterClusterRejoinSuppressesBindingMismatchWithoutKubernetesMutat
 
 func TestNodeUpdaterClusterRejoinSuppressesLegacyUpdaterBeforeKubernetesAccess(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	_, nodeKeySecret, err := stateStore.CreateScopedNodeKey("", "platform", model.NodeKeyScopePlatformNode)
-	if err != nil {
-		t.Fatalf("create platform node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, updaterToken, err := stateStore.EnrollNodeUpdater(
 		nodeKeySecret,
 		"worker-legacy-rejoin",
@@ -275,13 +248,9 @@ func TestNodeUpdaterClusterRejoinSuppressesLegacyUpdaterBeforeKubernetesAccess(t
 		"join-v1",
 		[]string{model.NodeUpdaterCapabilityRejoinK3SNode},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	_, principal, err := stateStore.AuthenticateNodeUpdater(updaterToken)
-	if err != nil {
-		t.Fatalf("authenticate node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	kubernetesClientCalls := 0
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{
@@ -437,9 +406,7 @@ if grep -q 'missing.*]' "${tmpdir}/missing-state.err"; then
 fi
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-rejoin-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node updater rejoin harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater rejoin harness failed: %v\n%s", err, output)
@@ -482,9 +449,7 @@ grep -q '^--no-block restart k3s-agent$' "${FUGUE_TEST_SYSTEMCTL_LOG}"
 grep -q '"action":"cluster_rejoin_restart_requested"' "${FUGUE_NODE_GUARDIAN_AUTONOMY_WAL_PATH}"
 `
 	scriptPath := filepath.Join(t.TempDir(), "node-updater-rejoin-restart-test.sh")
-	if err := os.WriteFile(scriptPath, []byte(harness), 0o700); err != nil {
-		t.Fatalf("write node updater restart harness: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(scriptPath, []byte(harness), 0o700))
 	cmd := exec.Command("bash", scriptPath)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("node updater restart harness failed: %v\n%s", err, output)
@@ -493,9 +458,6 @@ grep -q '"action":"cluster_rejoin_restart_requested"' "${FUGUE_NODE_GUARDIAN_AUT
 
 func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	kubeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodDelete || r.URL.Path != "/api/v1/nodes/worker-delete" {
 			http.Error(w, "unexpected request", http.StatusNotFound)
@@ -517,16 +479,12 @@ func TestClusterNodeDeletionAuditRecordsExactActorReasonAndOutcome(t *testing.T)
 		"test_explicit_deletion",
 		map[string]string{"runtime_id": "runtime-1"},
 	)
-	if err != nil {
-		t.Fatalf("delete cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 	if outcome != clusterNodeDeleteOutcomeDeleted {
 		t.Fatalf("deletion outcome = %q", outcome)
 	}
 	events, err := stateStore.ListAuditEvents("", true, 10)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(events) != 2 {
 		t.Fatalf("audit event count = %d, want 2: %+v", len(events), events)
 	}

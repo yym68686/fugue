@@ -18,9 +18,7 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			st, server, key, _, _, app, _, _, _, _ := setupAppImagesTestServer(t)
 			op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID,
 				Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &app.Spec})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			first, claimed, err := st.TryClaimPendingOperation(op.ID)
 			if err != nil || !claimed || first.StartedAt == nil {
 				t.Fatal("first claim", claimed, err)
@@ -31,9 +29,7 @@ func TestOperationReadReportsFirstExecutionAndCurrentSafeRolloutWait(t *testing.
 			}
 			attempt, err := st.CreateReleaseAttempt(model.ReleaseAttempt{TenantID: app.TenantID, AppID: app.ID,
 				TriggerType: model.ReleaseAttemptTriggerImageTrackingAuto, RootOperationID: op.ID})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := st.RecordReleaseStep(model.ReleaseStep{TenantID: app.TenantID, ReleaseAttemptID: attempt.ID,
 				OperationID: op.ID, Type: model.ReleaseStepTypeDeployApply,
 				Status: model.ReleaseStepStatusRunning, StartedAt: *first.StartedAt}); err != nil {

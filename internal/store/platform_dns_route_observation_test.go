@@ -24,9 +24,7 @@ func dnsSourceObservationFixture(t *testing.T, transition bool) (storeProjection
 		state.PlatformArtifactReleases = append(state.PlatformArtifactReleases, r)
 		state.PlatformReleaseLanes = append(state.PlatformReleaseLanes, model.PlatformReleaseLane{LaneKey: r.LaneKey, ArtifactKind: r.ArtifactKind, ScopeKey: r.ScopeKey, ReleaseChannel: r.ReleaseChannel, ActiveReleaseID: r.ID, FencingToken: r.FencingToken, Version: 1})
 		lkg, err := buildPlatformLKGSnapshot(parent, r.ID, "sha256:"+strings.Repeat("a", 64), time.Now().UTC(), celldns.Keys())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		state.PlatformLKGSnapshots = append(state.PlatformLKGSnapshots, lkg)
 	}
 	for _, p := range req.CellRoutePublications {
@@ -41,9 +39,7 @@ func dnsSourceObservationFixture(t *testing.T, transition bool) (storeProjection
 func seedDNSObservationRows(t *testing.T, s *Store, state storeProjection) {
 	t.Helper()
 	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	for _, artifact := range state.PlatformArtifacts {
 		if _, err := pgInsertPlatformArtifact(t.Context(), tx, artifact); err != nil {
@@ -60,18 +56,14 @@ func seedDNSObservationRows(t *testing.T, s *Store, state storeProjection) {
 			(lane_key,artifact_kind,scope_key,release_channel,active_release_id,fencing_token,version,frozen,updated_at)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,now())`, lane.LaneKey, lane.ArtifactKind, lane.ScopeKey, lane.ReleaseChannel,
 			lane.ActiveReleaseID, lane.FencingToken, lane.Version, lane.Frozen)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	for _, lkg := range state.PlatformLKGSnapshots {
 		if _, err := pgUpsertPlatformLKGSnapshot(t.Context(), tx, lkg); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 }
 
 func TestDNSRouteSourceObservationRejectsUnauthorizedAndTamperedState(t *testing.T) {
@@ -135,9 +127,7 @@ func TestDNSRouteSourceGrayPublicationBindsCohortAndApproval(t *testing.T) {
 	s.ConfigurePlatformArtifactSigning(celldns.Keys())
 	seedDNSObservationRows(t, s, state)
 	got, err := s.ObserveDNSRouteSources(context.Background(), child)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(got.Scopes[0].Publications) != 2 || got.Scopes[0].Publications[0].Selections[0] != "gray" {
 		t.Fatal("gray/full overlap missing")
 	}

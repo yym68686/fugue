@@ -17,21 +17,10 @@ import (
 
 func TestRecoveryCapturePinsObservedImageAndSeparatesActualClaimNames(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("recovery fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "recovery", "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "recovery fixture")
+	project := mustCreateProject(t, st, tenant.ID, "recovery", "fixture")
 	app, err := st.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{Image: "registry.example/worker:moving", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080}, PersistentStorage: &model.AppPersistentStorageSpec{StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Kind: "directory", Path: "/state"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest := "sha256:" + strings.Repeat("a", 64)
 	ns := runtime.NamespaceForTenant(tenant.ID)
 	deployment := runtime.RuntimeAppResourceName(app)
@@ -70,9 +59,7 @@ func TestRecoveryCapturePinsObservedImageAndSeparatesActualClaimNames(t *testing
 	zero := int64(0)
 	r := model.AppRecoveryRecord{AppRecovery: model.AppRecovery{ID: "recovery_fixture"}, SourceSpec: app.Spec, Request: model.AppRecoveryStartRequest{RetentionSeconds: &zero}}
 	s := &Service{Store: st}
-	if err := s.captureRecoverySource(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, app, &r); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.captureRecoverySource(context.Background(), &kubeClient{baseURL: server.URL, client: server.Client()}, app, &r))
 	replacement := app
 	replacement.Spec = *r.ReplacementSpec
 	if r.ImageRef != "registry.example/worker@"+digest || r.SourcePods[0].Containers[0].ID != "containerd://original" {
@@ -164,9 +151,7 @@ func TestRecoveryFilterNeverMutatesBackingServicesOrAliasesBeforeProbe(t *testin
 		{"kind": "Service", "metadata": map[string]any{"name": "replacement", "labels": map[string]string{runtime.FugueLabelAppID: "app_fixture"}}},
 	}
 	got, err := recoveryReplacementObjects(objects, r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(got) != 1 || nestedObjectString(got[0], "metadata", "labels", runtime.FugueLabelAppID) != "app_fixture" || nestedObjectString(got[0], "metadata", "labels", recoveryLabel) != r.ID {
 		t.Fatal("lost ownership labels or included unrelated resources", got)
 	}
@@ -241,18 +226,14 @@ func TestRecoveryReadinessRejectsOriginalEndpointAndDifferentImage(t *testing.T)
 		t.Fatal("old endpoint accepted")
 	}
 	endpointUID = "new-pod"
-	if err := s.recoveryReplacementReady(context.Background(), c, model.App{}, r); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.recoveryReplacementReady(context.Background(), c, model.App{}, r))
 	r.ReplacementPodUID = "previous-replacement-pod"
 	if err := s.recoveryReplacementReady(context.Background(), c, model.App{}, r); err == nil {
 		t.Fatal("pre-cutover Pod replacement reused business proof")
 	}
 	now := time.Now()
 	r.CutoverAt = &now
-	if err := s.recoveryReplacementReady(context.Background(), c, model.App{}, r); err != nil {
-		t.Fatal("normal post-cutover restart prevented release", err)
-	}
+	mustNoErr(t, s.recoveryReplacementReady(context.Background(), c, model.App{}, r))
 	imageID = "registry.example/worker@sha256:" + strings.Repeat("b", 64)
 	if err := s.recoveryReplacementReady(context.Background(), c, model.App{}, r); err == nil {
 		t.Fatal("different executable image accepted")
@@ -277,9 +258,7 @@ func TestRecoveryObjectsNeverAdoptCollidingNames(t *testing.T) {
 		t.Fatal("adopted unrelated storage")
 	}
 	owner = "recovery_fixture"
-	if err := createRecoveryObjects(context.Background(), c, "fixture", owner, objects); err != nil {
-		t.Fatal("restart could not reuse its own objects", err)
-	}
+	mustNoErr(t, createRecoveryObjects(context.Background(), c, "fixture", owner, objects))
 	if created != 0 {
 		t.Fatal("colliding object changed")
 	}
@@ -287,29 +266,16 @@ func TestRecoveryObjectsNeverAdoptCollidingNames(t *testing.T) {
 
 func TestRecoveryExpiredIntentKeepsHoldAndCanCancelWithoutRuntimeWrites(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("deadline fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "recovery", "fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "deadline fixture")
+	project := mustCreateProject(t, st, tenant.ID, "recovery", "fixture")
 	app, err := st.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{Image: "registry.example/worker:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := st.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048}); err != nil {
 		t.Fatal(err)
 	}
 	zero := int64(0)
 	r, err := st.StartAppRecovery(app, model.AppRecoveryStartRequest{AuthorizeOverlap: true, StorageStrategy: "fresh", RetentionSeconds: &zero, Probes: []model.AppReleaseProbe{{Path: "/business", ExpectedBodyContains: "accepted"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next := r
 	next.Deadline = time.Now().Add(-time.Second)
 	if _, err := st.SaveAppRecovery(r, next, false); err != nil {

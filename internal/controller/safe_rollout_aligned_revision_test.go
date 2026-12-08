@@ -18,28 +18,20 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 	t.Helper()
 	s, app, old, f := newDrainWorkloadFixture(t)
 	app, err := s.Store.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, err := s.Store.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, ok, err := s.Store.TryClaimPendingOperation(op.ID); err != nil || !ok {
 		t.Fatal("claim aligned source operation", err)
 	}
 	r, err := s.Store.CreateAppRelease(model.AppRelease{ID: "aligned-release", TenantID: app.TenantID, AppID: app.ID,
 		Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: app.Spec.RuntimeID,
 		ResolvedImageRef: app.Spec.Image, DeploymentName: old.RevisionWorkload.DeploymentName, ServiceName: old.RevisionWorkload.ServiceName})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	b := *old.RevisionWorkload
 	b.BoundAt, b.RuntimeID, b.ImageRef, b.OperationID = time.Time{}, app.Spec.RuntimeID, app.Spec.Image, op.ID
 	r, err = s.Store.BindAppReleaseWorkload(context.Background(), r, b)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.Store.CompleteManagedOperation(op.ID, "", "source release completed"); err != nil {
 		t.Fatal(err)
 	}
@@ -48,9 +40,7 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 	r.Role, r.Status = model.AppReleaseRoleStable, model.AppReleaseStatusServing
 	r.DeploymentName, r.ServiceName = runtime.RuntimeAppResourceName(app), runtime.RuntimeAppServiceName(app)
 	r, err = s.Store.UpdateAppRelease(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.Store.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID,
 		Mode: model.AppTrafficModeSingle, StableReleaseID: r.ID, StableWeight: 100}); err != nil {
 		t.Fatal(err)
@@ -86,9 +76,7 @@ func newAlignedRevisionFixture(t *testing.T) (*Service, model.App, model.AppRele
 				t.Errorf("changed the serving workload: %s", req.URL.Path)
 			}
 			var patch map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			metadata := objectMapField(patch, "metadata")
 			if metadata["uid"] != b.DeploymentUID || metadata["resourceVersion"] != "1" || nestedObjectValue(patch, "spec", "replicas") != float64(0) {
 				t.Errorf("missing identity/version/zero precondition: %+v", patch)
@@ -162,9 +150,7 @@ func TestAlignedRevisionQuiescesOnlyAfterCanonicalPublicationAndDrain(t *testing
 				release.RetentionUntil = &future
 				var err error
 				release, err = s.Store.UpdateAppRelease(release)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			case "scale_conflict":
 				f.conflictDelete = true
 			}
@@ -208,9 +194,7 @@ func TestAlignedRevisionIsQueuedAndQuiescedByBackgroundSweep(t *testing.T) {
 		t.Fatal("aligned revision omitted by background discovery", targets, err)
 	}
 	projection, err := s.Store.AppReleaseRetirement(app.TenantID, app.ID).List(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	queued := false
 	for _, item := range projection {
 		queued = queued || item.ID == release.ID && retirement.HasAlignedRevision(item)

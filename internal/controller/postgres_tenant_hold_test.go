@@ -16,9 +16,7 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 	state, app := livePostgresFixture(t)
 	attached := app.BackingServices[0]
 	standalone, err := state.CreateBackingService(app.TenantID, app.ProjectID, "standalone", "", model.BackingServiceSpec{Postgres: &model.AppPostgresSpec{ServiceName: "independent", RuntimeID: model.DefaultManagedRuntimeID, StorageSize: "1Gi"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ns := runtime.NamespaceForTenant(app.TenantID)
 	objects := map[string]map[string]any{}
 	add := func(name, hibernation, owner string, db model.BackingService) {
@@ -55,16 +53,12 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 			return bootstrapList(t, f.pod), nil
 		case req.Method == http.MethodPatch && req.URL.Path == postgresJobPath(ns, f.name):
 			next, err := patchBootstrapFixture(t, req, f.job)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			f.job = next
 		case req.Method == http.MethodPatch && req.URL.Path == cloudNativePGClusterAPIPath(ns, path.Base(req.URL.Path)):
 			meta := pgretire.Meta(objects[path.Base(req.URL.Path)])
 			var patch map[string]any
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			m := pgretire.Meta(patch)
 			if len(patch) != 1 || len(m) != 3 || m["uid"] != meta["uid"] || m["resourceVersion"] != meta["resourceVersion"] {
 				t.Fatalf("unexpected Cluster mutation: %v", patch)
@@ -91,12 +85,8 @@ func TestTenantHoldReconcilesAttachedStandaloneAndRetainedPostgres(t *testing.T)
 	ctx := context.Background()
 	run := func(held bool) {
 		t.Helper()
-		if err := state.SetTenantAccessHold(ctx, app.TenantID, held); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.reconcileLivePostgres(ctx, c); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, state.SetTenantAccessHold(ctx, app.TenantID, held))
+		mustNoErr(t, s.reconcileLivePostgres(ctx, c))
 	}
 	check := func(name, hib, previous string) {
 		t.Helper()

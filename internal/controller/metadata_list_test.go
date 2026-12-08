@@ -63,9 +63,7 @@ func TestReplicaSetMetadataSelectionPreservesOrderingAndFullEvidenceStatus(t *te
 	defer server.Close()
 	c := &kubeClient{client: server.Client(), baseURL: server.URL}
 	metadata, err := c.listReplicaSetMetadataBySelector(t.Context(), "sample", "owner=sample")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	full, err := c.listReplicaSetsBySelector(t.Context(), "sample", "owner=sample")
 	if err != nil || len(full) != len(metadata) || len(full) != 4 {
 		t.Fatalf("incomplete list: metadata=%v full=%v err=%v", metadata, full, err)

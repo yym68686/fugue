@@ -9,9 +9,7 @@ import (
 
 func TestNormalizeAppFilesUsesDefaultConfigPath(t *testing.T) {
 	files, err := normalizeAppFiles("providers: []", nil)
-	if err != nil {
-		t.Fatalf("normalize app files: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(files) != 1 {
 		t.Fatalf("expected 1 file, got %d", len(files))
 	}
@@ -25,9 +23,7 @@ func TestNormalizeAppFilesUsesDefaultConfigPath(t *testing.T) {
 
 func TestNormalizeAppFilesAllowsEmptyInput(t *testing.T) {
 	files, err := normalizeAppFiles("", nil)
-	if err != nil {
-		t.Fatalf("normalize app files: %v", err)
-	}
+	mustNoErr(t, err)
 	if files != nil {
 		t.Fatalf("expected nil files, got %#v", files)
 	}
@@ -35,9 +31,7 @@ func TestNormalizeAppFilesAllowsEmptyInput(t *testing.T) {
 
 func TestNormalizeGenericPostgresSpecDefaultsToAppScopedUserForCNPG(t *testing.T) {
 	spec, err := normalizeGenericPostgresSpec("fugue-web", nil)
-	if err != nil {
-		t.Fatalf("normalize postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.Image != "" {
 		t.Fatalf("expected generic managed postgres image to stay empty, got %q", spec.Image)
 	}
@@ -50,9 +44,7 @@ func TestNormalizeGenericPostgresSpecStripsOfficialPostgresImage(t *testing.T) {
 	spec, err := normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
 		Image: "postgres:17.6-alpine",
 	})
-	if err != nil {
-		t.Fatalf("normalize postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.Image != "" {
 		t.Fatalf("expected official postgres image to be stripped, got %q", spec.Image)
 	}
@@ -62,9 +54,7 @@ func TestNormalizeGenericPostgresSpecKeepsCNPGImage(t *testing.T) {
 	spec, err := normalizeGenericPostgresSpec("fugue-web", &model.AppPostgresSpec{
 		Image: "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie",
 	})
-	if err != nil {
-		t.Fatalf("normalize postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.Image != "ghcr.io/cloudnative-pg/postgresql:18.3-system-trixie" {
 		t.Fatalf("expected CNPG image to be preserved, got %q", spec.Image)
 	}
@@ -86,9 +76,7 @@ func TestNormalizeGenericPostgresSpecKeepsManagedPostgresOverrides(t *testing.T)
 		SynchronousReplicas:              1,
 		Resources:                        resources,
 	})
-	if err != nil {
-		t.Fatalf("normalize postgres spec: %v", err)
-	}
+	mustNoErr(t, err)
 	if spec.RuntimeID != "runtime_primary" {
 		t.Fatalf("expected runtime override to be preserved, got %q", spec.RuntimeID)
 	}

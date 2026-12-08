@@ -22,21 +22,15 @@ func appResizeTestPod(t *testing.T) kubeResizePod {
 	t.Helper()
 	var pod kubeResizePod
 	err := json.Unmarshal([]byte(`{"metadata":{"name":"service-rs-pod","uid":"pod-one","resourceVersion":"1","generation":1},"spec":{"nodeName":"worker-a","containers":[{"name":"service","resources":{"requests":{"cpu":"100m","memory":"128Mi","ephemeral-storage":"1Gi"},"limits":{"memory":"256Mi"}}}]},"status":{"phase":"Running","observedGeneration":1,"conditions":[{"type":"Ready","status":"True"}],"containerStatuses":[{"name":"service","ready":true,"restartCount":0,"allocatedResources":{"cpu":"100m"},"resources":{"requests":{"cpu":"100m","memory":"128Mi"},"limits":{"memory":"256Mi"}},"state":{"running":{"startedAt":"2026-01-01T00:00:00Z"}}}]}}`), &pod)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return pod
 }
 
 func TestAppCPUResizeSafetyAndConvergence(t *testing.T) {
 	pod := appResizeTestPod(t)
 	ob, err := observeAppRequestResizePod(pod, "service")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := assessAppCPURequestResize(ob, 75, false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, assessAppCPURequestResize(ob, 75, false))
 	baseline := appRequestResizePodBaseline{Name: ob.PodName, UID: ob.PodUID, Node: ob.NodeName, Restarts: ob.RestartCount, StartedAt: ob.ContainerStartedAt, Resources: ob.DesiredResources}
 	if appCPURequestResizeConverged(ob, 75) {
 		t.Fatal("old actual resources counted as resized")
@@ -103,28 +97,13 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 		t.Run(scenario, func(t *testing.T) {
 			lostResponse := strings.Contains(scenario, "lost-response") || strings.HasSuffix(scenario, "compensation") || scenario == "disable-after-acceptance"
 			s := newStoreTestDatabase(t, "")
-			if err := s.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := s.CreateTenant("Resize Tenant")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := s.CreateProject(tenant.ID, "services", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, s, "Resize Tenant")
+			project := mustCreateProject(t, s, tenant.ID, "services", "")
 			app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:one", RuntimeID: "runtime_managed_shared", Replicas: 1, Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, s.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 			app, err = s.GetApp(app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			pod := appResizeTestPod(t)
 			now := time.Now().UTC()
 			desired := app.Spec
@@ -141,9 +120,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				cs := &pod.Status.ContainerStatuses[0]
 				cs.ContainerID = "containerd://identity"
 				cs.RestartCount = 1
-				if err := json.Unmarshal([]byte(`{"terminated":{"reason":"OOMKilled","finishedAt":"`+now.Add(-time.Minute).Format(time.RFC3339Nano)+`"}}`), &cs.LastState); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal([]byte(`{"terminated":{"reason":"OOMKilled","finishedAt":"`+now.Add(-time.Minute).Format(time.RFC3339Nano)+`"}}`), &cs.LastState))
 				triggerPod := pod.Metadata.UID
 				if scenario == "non-serving-oom" {
 					triggerPod = "retired-pod-uid"
@@ -154,9 +131,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 			} else {
 				op, err = s.CreateAppRequestResizeOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: opType, DesiredSpec: &desired}, app.Spec)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, claimed, err := s.TryClaimPendingOperation(op.ID)
 			if err != nil || !claimed {
 				t.Fatal(err)
@@ -301,13 +276,9 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				}
 				if scenario == "deadline-compensation" {
 					journal, _, err := svc.loadAppRequestResizeJournal(op)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					journal.CreatedAt = time.Now().Add(-time.Hour)
-					if err := svc.recordAppRequestResizeEvidence(op, app, appCPUResizePreflight, "expired preflight", journal); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, svc.recordAppRequestResizeEvidence(op, app, appCPUResizePreflight, "expired preflight", journal))
 					if limit {
 						svc.newKubeClient = func(string) (*kubeClient, error) {
 							t.Error("aborting a memory limit increase must not depend on Kubernetes access")
@@ -347,9 +318,7 @@ func testAppRequestResizeExecutor(t *testing.T, dimension string) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if patches != 1 {
 				t.Fatal("mutation replayed", patches)
 			}
@@ -443,9 +412,7 @@ func TestAppCPUResizeLegacyPodsRequireVerifiedDeploymentOwnership(t *testing.T) 
 					t.Fatalf("serving cohort was not isolated: pods=%+v err=%v", selected, err)
 				}
 				for _, pod := range selected {
-					if err := verifyAppRequestResizeOwner(t.Context(), client, app, pod, workload, "deployment-one"); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, verifyAppRequestResizeOwner(t.Context(), client, app, pod, workload, "deployment-one"))
 				}
 				if err := verifyAppRequestResizeOwner(t.Context(), client, app, candidate, workload, "deployment-one"); err == nil {
 					t.Fatal("unlabeled candidate passed serving ownership verification")

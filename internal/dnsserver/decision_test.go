@@ -37,9 +37,7 @@ func decisionTestState(t *testing.T) (*dnsServingState, time.Time) {
 		DNSClientPolicies: []platformconfig.DNSClientPolicy{{NodeID: "dns-a"}}}}
 	state, err := buildDNSServingState(dnsServingCheckpoint{Positive: true, NodeID: "dns-a", GroupID: "edge-group-a", AppliedAt: now,
 		Candidate: dnsPlatformCandidate{Artifact: model.PlatformArtifact{ID: "artifact-a", ContentHash: "sha256:loaded", GenerationSequence: 12}}}, payload, "route", "dns-a", "edge-group-a", facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return state, now
 }
 
@@ -113,9 +111,7 @@ func TestDNSDecisionRetainsOriginalSweepAndProofDeadlines(t *testing.T) {
 	request.SetQuestion("target.example.test.", dns.TypeA)
 	receipt := captureDecision(t, state, request, "198.51.100.1:53", now.Add(time.Second))
 	var input dnsDecisionReplay
-	if err := json.Unmarshal(receipt.ReplayInput, &input); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(receipt.ReplayInput, &input))
 	found := 0
 	for _, stage := range input.Stages {
 		for _, entry := range stage.Entries {
@@ -218,12 +214,8 @@ func TestDNSDecisionJournalRecoveryAndTampering(t *testing.T) {
 	receipt := captureDecision(t, state, request, "192.0.2.51:1234", now)
 	journal := decisionTestJournal(t)
 	raw, _ := json.Marshal(receipt)
-	if err := os.WriteFile(filepath.Join(journal.directory, "00.json"), raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(journal.directory, "01.json"), []byte("broken"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(journal.directory, "00.json"), raw, 0600))
+	mustNoErr(t, os.WriteFile(filepath.Join(journal.directory, "01.json"), []byte("broken"), 0600))
 	journal.recover()
 	if journal.recoveryErrors.Load() != 1 || len(*journal.records.Load()) != 1 {
 		t.Fatal("invalid recovery accounting")

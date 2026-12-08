@@ -14,9 +14,7 @@ func TestPGDiscardNewSourceUploadRequiresExactCapability(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	proof := model.SourceUpload{ID: "upload_capability", TenantID: "tenant_capability", DownloadToken: "fugue_upload_capability"}
@@ -30,18 +28,14 @@ func TestPGDiscardNewSourceUploadRequiresExactCapability(t *testing.T) {
 	if err := stateStore.DiscardNewSourceUpload(proof); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("DiscardNewSourceUpload error = %v, want not found", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGDiscardNewSourceUploadRefusesDurableReference(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	proof := model.SourceUpload{ID: "upload_referenced", TenantID: "tenant_referenced", DownloadToken: "fugue_upload_referenced"}
@@ -56,18 +50,14 @@ func TestPGDiscardNewSourceUploadRefusesDurableReference(t *testing.T) {
 	if err := stateStore.DiscardNewSourceUpload(proof); !errors.Is(err, ErrConflict) {
 		t.Fatalf("DiscardNewSourceUpload referenced error = %v, want conflict", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGDiscardNewSourceUploadDeletesOnlyExactUnreferencedRow(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	stateStore := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	proof := model.SourceUpload{ID: "upload_unpublished", TenantID: "tenant_unpublished", DownloadToken: "fugue_upload_unpublished"}
@@ -82,12 +72,8 @@ func TestPGDiscardNewSourceUploadDeletesOnlyExactUnreferencedRow(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(proof.ID))
 	mock.ExpectCommit()
 
-	if err := stateStore.DiscardNewSourceUpload(proof); err != nil {
-		t.Fatalf("discard exact new source upload: %v", err)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, stateStore.DiscardNewSourceUpload(proof))
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func expectPGDiscardSourceUploadCapability(mock sqlmock.Sqlmock, proof model.SourceUpload) {

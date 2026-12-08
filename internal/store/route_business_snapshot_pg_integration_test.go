@@ -13,18 +13,11 @@ import (
 func TestRouteBusinessSnapshotPostgresIsRepeatableAcrossBusinessWrites(t *testing.T) {
 	s := billingBatchPGStore(t)
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "snapshot", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "snapshot", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "snapshot-old", "", model.AppSpec{Image: "registry.example/image:v1", Ports: []int{8080}, Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release, err := s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusServing, UpstreamURL: "http://old"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100,
 	}); err != nil {
@@ -40,18 +33,12 @@ VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now
 	}
 	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	var revision string
-	if err := tx.QueryRowContext(ctx, `SELECT pg_current_snapshot()::text`).Scan(&revision); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.QueryRowContext(ctx, `SELECT pg_current_snapshot()::text`).Scan(&revision))
 	writer, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer writer.Rollback()
 	if _, err := writer.ExecContext(ctx, `UPDATE fugue_apps SET name='snapshot-new' WHERE id=$1`, app.ID); err != nil {
 		t.Fatal(err)
@@ -69,13 +56,9 @@ VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now
 	}, completed); err != nil {
 		t.Fatal(err)
 	}
-	if err := writer.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, writer.Commit())
 	old, err := readRouteBusinessSnapshotTx(ctx, tx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if old.Revision != "postgres:"+revision {
 		t.Fatal("snapshot revision changed")
 	}
@@ -99,13 +82,9 @@ VALUES ($1,$2,$3,'deploy','running','managed','system','snapshot-test',now(),now
 	if len(old.Operations) != 1 || old.Operations[0].ID != opID || !old.Operations[0].ActiveDeploy() {
 		t.Fatalf("snapshot mixed operation completion with old serving inputs: %+v", old.Operations)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	current, err := s.CaptureRouteBusinessSnapshot(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if name, url := find(current); name != "snapshot-new" || url != "http://new" || !strings.HasPrefix(current.Revision, "postgres:") {
 		t.Fatalf("new snapshot missed commit: %s %s", name, url)
 	}

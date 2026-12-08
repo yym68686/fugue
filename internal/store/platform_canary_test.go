@@ -30,9 +30,7 @@ func testTrafficCanaryPublication(t *testing.T, address string) {
 			}
 			configureTestPlatformArtifactSigning(s)
 			if address == "" {
-				if err := s.Init(); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.Init())
 			}
 			scope := "canary-" + model.NewID("test")
 			f := prepareTrafficLKGFixture(t, s, scope, "shadow", false)
@@ -43,9 +41,7 @@ func testTrafficCanaryPublication(t *testing.T, address string) {
 				}
 				_, release, _, _, err := s.ReleasePlatformArtifact(f.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: ref, SoftOverride: override, Reason: "test bounded rollout"}, principal)
 				if ref == "cohort=test" {
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					if release.CanaryRuleRef != ref {
 						t.Fatal("cohort identity changed")
 					}

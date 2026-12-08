@@ -139,9 +139,7 @@ func TestEdgePeerFallbackUsesPinnedHTTP1AndIndependentTelemetry(t *testing.T) {
 					Summary string `json:"summary_json"`
 				}
 				if json.Unmarshal([]byte(line), &fact) == nil && fact.Type == "request_fact" {
-					if err := json.Unmarshal([]byte(fact.Summary), &summary); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, json.Unmarshal([]byte(fact.Summary), &summary))
 				}
 			}
 			if summary.Skip != tc.wantSkip || summary.ErrorClass != tc.wantClass {

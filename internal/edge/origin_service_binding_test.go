@@ -94,9 +94,7 @@ func TestOriginVIPProxyKeepsHostAndDoesNotReplayPOST(t *testing.T) {
 	defer close(finish)
 	client := &http.Client{Timeout: 2 * time.Second}
 	resp, err := client.Post(edge.URL, "text/plain", strings.NewReader("one business request"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer resp.Body.Close()
 	buf := make([]byte, len("first\n"))
 	if _, err := io.ReadFull(resp.Body, buf); err != nil || string(buf) != "first\n" || resp.StatusCode != http.StatusOK {
@@ -112,9 +110,7 @@ func TestOriginVIPBadOrOldBindingNeverDials(t *testing.T) {
 	route := vipTestRoute("192.0.2.21", 8080, now)
 	keys := bundleauth.NewKeyring("synthetic signing key", "fixture", "", "", nil)
 	signed := bundleauth.SignEdgeRouteBundleWithKeyring(model.EdgeRouteBundle{GeneratedAt: now, Routes: []model.EdgeRouteBinding{route}}, keys, time.Hour)
-	if err := bundleauth.VerifyEdgeRouteBundleWithKeyring(signed, keys, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, bundleauth.VerifyEdgeRouteBundleWithKeyring(signed, keys, now))
 	changed := vipTestRoute("192.0.2.99", 8080, now)
 	tampered := signed
 	tampered.Routes = []model.EdgeRouteBinding{changed}
@@ -149,9 +145,7 @@ func TestOriginVIPActivationRequiresExactTenantAppSelection(t *testing.T) {
 			t.Fatalf("unsafe direct target declaration admitted: %q", target)
 		}
 	}
-	if err := validateOriginDirectTargets(edgeOriginBindingDirect, "tenant/app,tenant-beta/app"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateOriginDirectTargets(edgeOriginBindingDirect, "tenant/app,tenant-beta/app"))
 	if err := validateOriginDirectTargets(edgeOriginBindingShadow, "tenant/app"); err == nil {
 		t.Fatal("shadow accepted direct target declaration")
 	}
@@ -210,9 +204,7 @@ func TestOriginVIPRenewalDoesNotChangeLogicalRouteProof(t *testing.T) {
 	withoutBinding := vipTestRoute("192.0.2.21", 8080, now)
 	withoutBinding.Upstreams[0].OriginBinding = nil
 	want, err := routeproof.Digest(withoutBinding)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, item := range []model.EdgeRouteBinding{route, renewed} {
 		if got, err := routeproof.Digest(item); err != nil || want != got {
 			t.Fatalf("origin lease changed relay proof: %q != %q (%v)", want, got, err)
@@ -232,13 +224,9 @@ func TestOriginVIPIsolatedCluster(t *testing.T) {
 		t.Skip("requires an isolated Kubernetes Service and DNS-blocked test Pod")
 	}
 	ip, rawPort, err := net.SplitHostPort(physical)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	port, err := strconv.Atoi(rawPort)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	route := vipTestRoute(ip, port, time.Now())
 	faultTag := os.Getenv("FUGUE_TEST_ISOLATED_ORIGIN_FAULT")
 	if _, err := os.Stat("/.dockerenv"); err != nil || !strings.HasPrefix(faultTag, "vip-handoff-") || port != 8080 || net.ParseIP(ip) == nil {

@@ -16,17 +16,8 @@ import (
 
 func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("Database CPU policy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "database", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "Database CPU policy")
+	project := mustCreateProject(t, st, tenant.ID, "database", "")
 	app, err := st.CreateApp(tenant.ID, project.ID, "database-app", "", model.AppSpec{
 		Image: "example/app:1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 		RightSizing: &model.AppRightSizingSpec{Mode: model.AppRightSizingModeDisabled},
@@ -35,9 +26,7 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 			Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512, MemoryLimitMebibytes: 768},
 		},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	service := app.BackingServices[0]
 	namespace := runtime.NamespaceForTenant(tenant.ID)
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
@@ -57,9 +46,7 @@ func TestReconcileManagedPostgresAutoCPUQueuesGuardedOperation(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		samples = append(samples, model.ResourceUsageSample{TenantID: tenant.ID, ProjectID: project.ID, TargetKind: managedPostgresCPUUsageSampleKind, TargetID: service.ID, ObservedAt: now.Add(-time.Duration(i+1) * time.Minute), CPUMilliCores: &cpu})
 	}
-	if err := st.RecordResourceUsageSamples(samples, time.Time{}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, st.RecordResourceUsageSamples(samples, time.Time{}))
 	var reads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reads.Add(1)
@@ -186,9 +173,7 @@ func TestAutomaticPostgresCPURequiresExactDatabaseProcess(t *testing.T) {
 	target := cloneKubeResourceRequirements(f.snapshot.Observation.DesiredResources)
 	target.Requests["cpu"] = "150m"
 	op := model.Operation{RequestedByID: managedPostgresCPURequestActor(f.snapshot, 100)}
-	if err := validateManagedPostgresAutomaticCPUTarget(op, "service-db", f.snapshot, target); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateManagedPostgresAutomaticCPUTarget(op, "service-db", f.snapshot, target))
 	for _, mutate := range []func(*managedPostgresResizeSnapshot){
 		func(s *managedPostgresResizeSnapshot) { s.Cluster.Metadata.UID = "replacement-cluster" },
 		func(s *managedPostgresResizeSnapshot) { s.Cluster.Status.SystemID = "replacement-system" },
@@ -212,9 +197,7 @@ func TestAutomaticPostgresCPUTargetRejectsNonCPUDrift(t *testing.T) {
 	target := cloneKubeResourceRequirements(current)
 	target.Requests["cpu"] = "15m"
 	op := model.Operation{RequestedByID: managedPostgresCPURequestActor(f.snapshot, 100)}
-	if err := validateManagedPostgresAutomaticCPUTarget(op, "service-db", f.snapshot, target); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateManagedPostgresAutomaticCPUTarget(op, "service-db", f.snapshot, target))
 	for _, mutate := range []func(*kubeResourceRequirements){
 		func(r *kubeResourceRequirements) { r.Requests["memory"] = "768Mi" },
 		func(r *kubeResourceRequirements) { r.Limits["memory"] = "1Gi" },
@@ -238,13 +221,9 @@ func TestExecuteManagedPostgresCPUDownscalePreservesPodAndLimits(t *testing.T) {
 	target := cloneKubeResourceRequirements(f.snapshot.Observation.DesiredResources)
 	target.Requests["cpu"] = "15m"
 	final, err := executeManagedPostgresResizeStages(context.Background(), target, config.ManagedPostgresInPlaceResizeConfig{Enabled: true, CPURequestDownscaleEnabled: true}, 5*time.Second, time.Millisecond, f.hooks())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if f.patchCalls != 1 || final.Observation.PodUID != f.initialPodUID || final.Observation.RestartCount != f.initialRestartCount {
 		t.Fatalf("unexpected mutation/restart %+v", final.Observation)
 	}
-	if err := validateManagedPostgresAutomaticCPUTarget(op, "service-db", final, target); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateManagedPostgresAutomaticCPUTarget(op, "service-db", final, target))
 }

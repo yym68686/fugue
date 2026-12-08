@@ -19,12 +19,8 @@ func TestAppActionConcurrentRetryCreatesOneOperation(t *testing.T) {
 		if os.Getenv("FUGUE_TEST_ACTION_DATABASE_URL") == "" {
 			t.Fatal(err)
 		}
-		if err := schemamigrate.MigrateEdgeInstanceFencing(context.Background(), os.Getenv("FUGUE_TEST_ACTION_DATABASE_URL")); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Init(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), os.Getenv("FUGUE_TEST_ACTION_DATABASE_URL")))
+		mustNoErr(t, s.Init())
 	}
 	defer s.db.Close()
 
@@ -32,9 +28,7 @@ func TestAppActionConcurrentRetryCreatesOneOperation(t *testing.T) {
 	project, _ := s.CreateProject(tenant.ID, "apps", "")
 	rt, _, _ := s.CreateRuntime(tenant.ID, "runtime", model.RuntimeTypeManagedOwned, "", nil)
 	app, err := s.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{Image: "example/image:latest", Replicas: 1, RuntimeID: rt.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	hash := model.AppSpecSHA256(app.Spec)
 	var wg sync.WaitGroup
 	ids := make(chan string, 16)

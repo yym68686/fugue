@@ -78,9 +78,7 @@ func TestTaskCreatePostgresRequiresSignedClosureButQueuesColdInputs(t *testing.T
 				// fresh readback pins; retention and activation are distinct.
 				var pinKey, digest string
 				var token int64
-				if err := s.db.QueryRow(`SELECT pin_key,content_hash,token FROM fugue_platform_input_local_pins LIMIT 1`).Scan(&pinKey, &digest, &token); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.db.QueryRow(`SELECT pin_key,content_hash,token FROM fugue_platform_input_local_pins LIMIT 1`).Scan(&pinKey, &digest, &token))
 				if _, err := RunCompilerInputLocalPin(t.Context(), s.databaseURL, CompilerInputLocalPinOptions{Key: pinKey, Digest: digest, ExpectedToken: token, Release: true, Apply: true}); err != nil {
 					t.Fatal(err)
 				}
@@ -114,9 +112,7 @@ func TestTaskCreatePostgresRechecksSelectorsInputsAndTargetAtomically(t *testing
 			task := model.NodeUpdateTask{ID: "new-task", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeRefreshDesiredState,
 				Payload: payload, Status: "pending", CreatedAt: now, UpdatedAt: now}
 			proof, err := s.prepareNodeTaskCreateAdmission(t.Context(), task)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			switch change {
 			case "insert":
 				insertTaskConfigurationLKG(t, s, "activation-root")
@@ -199,9 +195,7 @@ func TestTaskCreatePostgresColdQueueThenPrepareThenClaim(t *testing.T) {
 	}
 	c.TaskID, c.ExpectedPlanSHA256, c.OperationKey = task.ID, "", "create-cold-prepare"
 	preview, err := s.prepareNodeTaskInputs(t.Context(), c, false, objects, backend)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c.ExpectedPlanSHA256 = preview.PlanSHA256
 	report, err := s.prepareNodeTaskInputs(t.Context(), c, true, objects, backend)
 	if err != nil || !report.Prepared || report.TaskActivated || report.Usage.GetRequests != 1 || report.Usage.PutRequests != 0 {
@@ -217,13 +211,9 @@ func TestTaskCreatePostgresProspectiveProofCannotActivate(t *testing.T) {
 	task := model.NodeUpdateTask{ID: "prospective", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeDiagnoseNode,
 		Status: "pending", Payload: map[string]string{"artifact_id": "activation-root"}}
 	proof, err := s.prepareNodeTaskCreateAdmission(t.Context(), task)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, pins, err := s.prepareCompilerInputActivationPins(t.Context(), proof)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	called := false
 	if err := s.withPreparedCompilerInputActivation(t.Context(), proof, pins, func(context.Context, *sql.Tx) error {
 		called = true
@@ -232,9 +222,7 @@ func TestTaskCreatePostgresProspectiveProofCannotActivate(t *testing.T) {
 		t.Fatal("pending-only proof became execution authority", err, called)
 	}
 	proof, err = s.prepareCompilerInputActivation(t.Context(), []inputarchive.HotRoot{{Source: "test", ID: "neutral", Reference: inputarchive.HotReference{Kind: "artifact", ID: "activation-root"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := s.withPreparedCompilerInputTaskCreation(t.Context(), proof, func(context.Context, *sql.Tx) error {
 		called = true
 		return nil
@@ -253,9 +241,7 @@ func TestTaskCreatePostgresConcurrentPreparedCreatesDeduplicate(t *testing.T) {
 		var err error
 		proofs[i], err = s.prepareNodeTaskCreateAdmission(t.Context(), model.NodeUpdateTask{ID: id, NodeUpdaterID: "create-updater",
 			Type: model.NodeUpdateTaskTypeRefreshDesiredState, Status: "pending", CreatedAt: now, UpdatedAt: now})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	type outcome struct {
 		task model.NodeUpdateTask
@@ -285,9 +271,7 @@ func TestTaskCreatePostgresSelectorAndRevocationHoldThroughCommit(t *testing.T) 
 	task := model.NodeUpdateTask{ID: "locked-create", NodeUpdaterID: "create-updater", Type: model.NodeUpdateTaskTypeRefreshDesiredState,
 		Status: "pending", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
 	proof, err := s.prepareNodeTaskCreateAdmission(t.Context(), task)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	err = s.withPreparedCompilerInputTaskCreation(t.Context(), proof, func(ctx context.Context, tx *sql.Tx) error {
 		other, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
@@ -321,9 +305,7 @@ func TestTaskCreatePostgresOrdinaryRoleAndTenantAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	var schema string
-	if err := s.db.QueryRow(`SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT current_schema()`).Scan(&schema))
 	role := quotePostgresIntegrationIdentifier(t, "create_role_"+schema)
 	password := postgresFixturePassword()
 	if _, err := s.db.Exec("CREATE ROLE " + role + " LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '" + password + "'"); err != nil {
@@ -341,14 +323,10 @@ func TestTaskCreatePostgresOrdinaryRoleAndTenantAuthority(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	u.User = url.UserPassword("create_role_"+schema, password)
 	db, err := openPostgresDatabase(u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	ordinary := &Store{db: db, databaseURL: u.String()}

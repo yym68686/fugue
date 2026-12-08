@@ -99,13 +99,9 @@ func TestDNSAssignmentRacePreservesServingAndRetriesBoundedly(t *testing.T) {
 			cfg := config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", CachePath: filepath.Join(t.TempDir(), "cache"), BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}
 			s = NewService(cfg, nil)
 			s.PlatformTokenFile = cfg.CachePath + ".token"
-			if err := os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(s.PlatformTokenFile, []byte("pod-token"), 0600))
 			payload, routeID, err := s.verifyDNSServingRelease(parent, baseline)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			probe := func(_ context.Context, host, path, address, state string, _ time.Duration) (routeprobe.Proof, error) {
 				mu.Lock()
 				defer mu.Unlock()
@@ -127,13 +123,9 @@ func TestDNSAssignmentRacePreservesServingAndRetriesBoundedly(t *testing.T) {
 			}
 			now := time.Now().UTC()
 			checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: cfg.DNSNodeID, GroupID: cfg.EdgeGroupID, Parent: parent, Candidate: baseline, AppliedAt: now.Add(-time.Minute), Positive: true}
-			if err := s.signDNSCheckpoint(&checkpoint); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, s.signDNSCheckpoint(&checkpoint))
 			saved := mustDNSJSON(t, checkpoint)
-			if err := os.WriteFile(cfg.CachePath+".platform-serving.json", saved, 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(cfg.CachePath+".platform-serving.json", saved, 0600))
 			facts := collectDNSReadinessFacts(context.Background(), payload.Plan, payload.Policy.DNSReadiness, probe)
 			if scenario.retainedProof {
 				for i := range facts {
@@ -142,9 +134,7 @@ func TestDNSAssignmentRacePreservesServingAndRetriesBoundedly(t *testing.T) {
 				}
 			}
 			old, err = buildDNSServingState(checkpoint, payload, routeID, cfg.DNSNodeID, cfg.EdgeGroupID, facts, now.Add(-time.Hour))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			s.platformServing.Store(old)
 			s.platformServingBound.Store(true)
 			err = s.syncPlatformDNSServing(context.Background(), probe, func(*dnsServingState) error { return nil })

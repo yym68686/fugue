@@ -70,9 +70,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		r.RuntimeSnapshot.DNSSelections = append(slices.Clone(r.RuntimeSnapshot.DNSSelections), observation)
 	}
 	prior, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	payload := func(c CompileResult) DNSArtifactPayload {
 		t.Helper()
 		var v DNSArtifactPayload
@@ -223,14 +221,10 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 		handoff.PriorHolds = hold
 		handoff.Inherited = intermediate.InputSnapshot.HostedAddressReservations
 		out, err := CompileHostedFleetHandoff(next, handoff)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		old, new := intermediate.DNSArtifact, out.DNSArtifact
 		old.ScopeKey, new.ScopeKey = GlobalScopeKey, GlobalScopeKey
-		if err := ValidateHostedFleetHandoffTransition(old, new); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, ValidateHostedFleetHandoffTransition(old, new))
 		pending := capture.Desired.DNSArtifact
 		pending.ScopeKey = GlobalScopeKey
 		if err := ValidateHostedFleetHandoffTransition(old, pending); err == nil {
@@ -317,9 +311,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 	// Reverse only the host binding, retaining the current owner's deploy and
 	// cache namespace. Do not roll the application back with the route table.
 	body, err := json.Marshal(intermediate.IntentArtifact.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reverse.Intent = PlatformIntent{}
 	if err = json.Unmarshal(body, &reverse.Intent); err != nil || len(reverse.Intent.Routes) != 1 || reverse.Intent.Routes[0].DeploymentGeneration != b.DeploymentGeneration {
 		t.Fatal("reverse rewound the app deployment", err)
@@ -351,9 +343,7 @@ func runHostedPathFixture(t *testing.T, withAlias bool, four func(HostedAddressS
 	next.Intent.Generation = "independent-txt"
 	next.RuntimeSnapshot.IntentGeneration = next.Intent.Generation
 	withTXT, _, err := CompileHostedPathTransition(next, src)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	nextForward := withTXT.DNSArtifact
 	nextForward.ScopeKey = GlobalScopeKey
 	if e := ValidateScopedHostedPublicationTransition(intermediate.DNSArtifact, nextForward); e == nil {

@@ -25,13 +25,9 @@ func TestDynamicQualityTransactionIsFencedAndPreservesServingLKG(t *testing.T) {
 				}
 			})
 			previous, err := platformproducer.Decode(fixture.old)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			source, err := fixture.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			source.Content["generation"] = "dns-dynamic"
 			policy := edgequality.DefaultNetworkPolicy()
 			policy.Version = edgequality.DeliveryNetworkPolicyVersion

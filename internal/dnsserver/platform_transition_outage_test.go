@@ -37,9 +37,7 @@ func TestDNSOutageUsesExactLateTransitionProofWithinOriginalDeadline(t *testing.
 				facts = append(facts, facts...)
 			}
 			next, err := buildDNSServingState(pending, old.payload, old.routeID, s.Config.DNSNodeID, s.Config.EdgeGroupID, facts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			host := old.payload.Plan.Records[0].Hostname
 			old.transition = &dnsRecordTransition{state: next, hosts: map[string]bool{host: true}}
 			before := mustDNSJSON(t, []any{old.record, old.facts, next.record, next.facts})
@@ -73,9 +71,7 @@ func TestDNSOutageUsesExactLateTransitionProofWithinOriginalDeadline(t *testing.
 				return routeprobe.Proof{}, errors.New("unknown requirement")
 			}
 			refreshed, err := s.refreshedDNSServingFacts(context.Background(), old, probe, "control_plane_unavailable", nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			q := new(dns.Msg)
 			q.SetQuestion(dns.Fqdn(host), dns.TypeA)
 			got := refreshed.answer(q, "", time.Now().UTC())

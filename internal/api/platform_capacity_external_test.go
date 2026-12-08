@@ -44,9 +44,7 @@ func TestSingleCapacityRoundRestoresPublishedMembershipAndSurvivesRestart(t *tes
 		t.Fatal("single success did not restore candidate membership", err)
 	}
 	parent := model.PlatformArtifact{Metadata: map[string]string{}, Provenance: model.PlatformArtifactProvenance{SignedAt: later}}
-	if err := materialization.PinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, materialization.PinOfflineRecoveryEvidence(&parent, projection.RuntimeSnapshot))
 	if frozen, err := platformproducer.PublicationOfflineHolds(parent, input.OfflineEdges); err != nil || len(frozen) != 0 {
 		t.Fatal("signed publication did not preserve recovered membership", err)
 	}
@@ -161,9 +159,7 @@ func TestCapacityExternalObserverOwnsOnlyCapacityIntervals(t *testing.T) {
 		t.Fatal("cluster-local probe reset external observation")
 		return model.EdgeClientProbeReport{}, nil
 	}
-	if err := s.reconcileOfflineEdgeRecovery(context.Background(), policy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.reconcileOfflineEdgeRecovery(context.Background(), policy))
 	o, err := s.readOfflineRecovery(context.Background(), hold)
 	if err != nil || !o.LastAttempt.IsZero() {
 		t.Fatal("internal worker claimed external interval", o, err)

@@ -41,29 +41,16 @@ func TestStorageGrowthOnlyMutatesCapacityAndPreservesLegacyAffinity(t *testing.T
 	for _, scenario := range []string{"growth", "partial-retry", "pod-replaced", "postmaster-restarted", "sql-unavailable", "cluster-conflict", "affinity-changed", "late-replacement"} {
 		t.Run(scenario, func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := state.CreateTenant("Storage test")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := state.CreateProject(tenant.ID, "sample", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, state, "Storage test")
+			project := mustCreateProject(t, state, tenant.ID, "sample", "")
 			pg := &model.AppPostgresSpec{RuntimeID: model.DefaultManagedRuntimeID, StorageClassName: "expandable", StorageSize: "5Gi", PrimaryNodeName: "worker", Instances: 1, Database: "sample", User: "sample", Password: "test-password-123", ServiceName: "sample-pg"}
 			app, err := state.CreateApp(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: model.DefaultManagedRuntimeID, Image: "example/app:v1", Replicas: 1, Postgres: pg})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			desired := app.Spec
 			desired.Postgres = model.CloneAppPostgresSpec(store.OwnedManagedPostgresSpec(app))
 			desired.Postgres.StorageSize = "10Gi"
 			op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDatabaseLocalize, TargetRuntimeID: model.DefaultManagedRuntimeID, DesiredSpec: &desired})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			ns := runtimepkg.NamespaceForTenant(tenant.ID)
 			clusterName := desired.Postgres.ServiceName
 			podName := clusterName + "-1"

@@ -15,9 +15,6 @@ import (
 
 func TestRecoveredBackupRetirementFile(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	testRecoveredBackupRetirement(t, s)
 }
 
@@ -32,12 +29,8 @@ func TestRecoveredBackupRetirementPostgresIntegration(t *testing.T) {
 	}
 	s := New(dsn)
 	if err := s.Init(); err != nil {
-		if err := schemamigrate.MigrateEdgeInstanceFencing(context.Background(), dsn); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Init(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), dsn))
+		mustNoErr(t, s.Init())
 	}
 	defer s.db.Close()
 	testRecoveredBackupRetirement(t, s)
@@ -52,15 +45,11 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 	target := model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}
 	volume := strings.ReplaceAll(model.NewID("fixture"), "_", "-")
 	p, err := s.UpsertBackupPolicy(model.BackupPolicy{Name: model.NewID("policy"), Target: target, BackendID: backend.ID, Enabled: true, Schedule: "0 2 * * *", RetainCount: 3})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	create := func(status, source, suffix string, age time.Duration) model.BackupArtifact {
 		t.Helper()
 		run, err := s.CreateBackupRun(model.BackupRun{PolicyID: p.ID, Target: target, BackendID: backend.ID, Status: status, CreatedAt: now.Add(-age)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		m := model.BackupManifest{RunID: run.ID, Kind: model.BackupArtifactKindLonghornSnapshot, Format: "longhorn-remote-backup", Target: target, Metadata: map[string]string{
 			"volume_name": volume, "snapshot_name": "snapshot-" + suffix,
 			"longhorn_backup_name": "backup-" + suffix, "backup_target_name": "default",
@@ -68,9 +57,7 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 			"reconciliation_source": source,
 		}}
 		a, err := s.CreateBackupArtifact(model.BackupArtifact{RunID: run.ID, PolicyID: p.ID, Target: target, BackendID: backend.ID, Kind: m.Kind, Protected: source != "", Manifest: m, CreatedAt: now.Add(-age)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	old := create(model.BackupRunStatusFailed, "completed-engine-reconciliation", "old", 30*24*time.Hour)
@@ -144,9 +131,7 @@ func testRecoveredBackupRetirement(t *testing.T, s *Store) {
 		t.Fatalf("replacement was not preserved: %+v, %v", newer, err)
 	}
 	events, err := s.ListAuditEvents("", true, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var matching int
 	for _, event := range events {
 		if event.TargetID == old.ID && event.Action == recoveredBackupRetirementAction {

@@ -19,9 +19,7 @@ func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
 	}
 
 	stages, err := planManagedPostgresResizeStages(current, target)
-	if err != nil {
-		t.Fatalf("plan resize: %v", err)
-	}
+	mustNoErr(t, err)
 	wantNames := []string{
 		managedPostgresResizeStageLimitUpscale,
 		managedPostgresResizeStageRequestUpscale,
@@ -39,9 +37,7 @@ func TestPlanManagedPostgresResizeStagesUsesSafeDirectionOrder(t *testing.T) {
 		if len(stages[index].ChangedResources) != 1 || stages[index].ChangedResources[0] != wantChanges[index] {
 			t.Fatalf("stage %d changes: got %+v want %q", index, stages[index].ChangedResources, wantChanges[index])
 		}
-		if err := validateCompleteManagedPostgresResizeEnvelope(stages[index].Resources); err != nil {
-			t.Fatalf("stage %d is not independently valid: %v", index, err)
-		}
+		mustNoErr(t, validateCompleteManagedPostgresResizeEnvelope(stages[index].Resources))
 	}
 	if !managedPostgresResizeResourcesEqual(stages[len(stages)-1].Resources, target) {
 		t.Fatalf("final stage did not reach target: %+v", stages[len(stages)-1])
@@ -96,12 +92,8 @@ func TestManagedPostgresResizeDirectionGatesAreIndependent(t *testing.T) {
 func TestManagedPostgresResizeInvariantBaselineRejectsIdentityDrift(t *testing.T) {
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
 	baseline, err := captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation)
-	if err != nil {
-		t.Fatalf("capture baseline: %v", err)
-	}
-	if err := validateManagedPostgresResizeInvariantBaseline(baseline, cluster, observation); err != nil {
-		t.Fatalf("validate unchanged baseline: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, validateManagedPostgresResizeInvariantBaseline(baseline, cluster, observation))
 
 	tests := []struct {
 		name   string
@@ -139,33 +131,25 @@ func TestManagedPostgresResizeInvariantBaselineRejectsIdentityDrift(t *testing.T
 func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGeneration(t *testing.T) {
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
 	baseline, err := captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation)
-	if err != nil {
-		t.Fatalf("capture baseline: %v", err)
-	}
+	mustNoErr(t, err)
 
 	accepted := observation
 	accepted.Generation++
 	accepted.ResourceVersion = "201"
 	// The apiserver has accepted the new desired generation while the kubelet
 	// still reports the previously observed generation.
-	if err := advanceManagedPostgresResizeInvariantBaseline(&baseline, cluster, accepted); err != nil {
-		t.Fatalf("advance authenticated resize generation: %v", err)
-	}
+	mustNoErr(t, advanceManagedPostgresResizeInvariantBaseline(&baseline, cluster, accepted))
 	if baseline.PodGeneration != accepted.Generation {
 		t.Fatalf("baseline generation = %d, want %d", baseline.PodGeneration, accepted.Generation)
 	}
-	if err := validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, accepted); err != nil {
-		t.Fatalf("validate accepted resize while observedGeneration lags: %v", err)
-	}
+	mustNoErr(t, validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, accepted))
 	if err := validateManagedPostgresResizeInvariantBaseline(baseline, cluster, accepted); err == nil || !strings.Contains(err.Error(), "observed Pod identity") {
 		t.Fatalf("expected terminal validation to reject observedGeneration lag, got %v", err)
 	}
 
 	converged := accepted
 	converged.ObservedGeneration = converged.Generation
-	if err := validateManagedPostgresResizeInvariantBaseline(baseline, cluster, converged); err != nil {
-		t.Fatalf("validate converged resize generation: %v", err)
-	}
+	mustNoErr(t, validateManagedPostgresResizeInvariantBaseline(baseline, cluster, converged))
 	ahead := converged
 	ahead.ObservedGeneration++
 	if err := validateManagedPostgresResizeInvariantDuringResize(baseline, cluster, ahead); err == nil || !strings.Contains(err.Error(), "observed Pod identity") {
@@ -176,9 +160,7 @@ func TestManagedPostgresResizeInvariantAdvancesOnlyForOneAuthenticatedResizeGene
 func TestManagedPostgresResizeInvariantRejectsUnattributedGenerationMovement(t *testing.T) {
 	cluster, observation := managedPostgresResizeInvariantFixture(t)
 	baseline, err := captureManagedPostgresResizeInvariantBaseline("tenant-demo", "demo-postgres", cluster, observation)
-	if err != nil {
-		t.Fatalf("capture baseline: %v", err)
-	}
+	mustNoErr(t, err)
 
 	jumped := observation
 	jumped.Generation += 2

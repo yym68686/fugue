@@ -29,9 +29,7 @@ func TestRunServicePostgresResizeValidatesAndRedactsJSON(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/backing-services/svc_pg":
 			_, _ = fmt.Fprintf(w, `{"backing_service":%s}`, resizeServiceSecretJSON)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/backing-services/svc_pg/resize":
-			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = fmt.Fprintf(w, `{"backing_service":%s,"operation":{"id":"op_resize","tenant_id":"tenant_123","app_id":"app_123","service_id":"svc_pg","type":"database-resize","status":"pending","execution_mode":"managed","desired_spec":{"postgres":{"password":"operation-password-456","runtime_resources":{"cpu_millicores":250,"memory_mebibytes":768,"cpu_limit_millicores":500,"memory_limit_mebibytes":1280}}},"created_at":"2026-08-01T00:01:00Z","updated_at":"2026-08-01T00:01:00Z"}}`, resizeServiceSecretJSON)
 		default:
@@ -48,9 +46,7 @@ func TestRunServicePostgresResizeValidatesAndRedactsJSON(t *testing.T) {
 		"--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280",
 		"--wait=false",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run resize: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	want := model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 768, CPULimitMilliCores: 500, MemoryLimitMebibytes: 1280}
 	if request.RuntimeResources != want {
 		t.Fatalf("resize request=%+v want=%+v", request.RuntimeResources, want)
@@ -69,9 +65,7 @@ func TestRunServicePostgresResizeValidatesAndRedactsJSON(t *testing.T) {
 			Live      postgresResourceEnvelopeOutput `json:"live"`
 		} `json:"postgres_resources"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("decode resize output: %v body=%s", err, stdout.String())
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if payload.Requested != want || payload.Operation.ID != "op_resize" || payload.NextStep != "fugue operation watch op_resize" {
 		t.Fatalf("unexpected resize output: %+v", payload)
 	}
@@ -107,9 +101,7 @@ func TestRunServicePostgresResizeRejectsIncompleteEnvelopeBeforeHTTP(t *testing.
 		}
 	}
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := client.ResizeBackingService("svc_pg", model.ResourceSpec{
 		CPUMilliCores: 100, MemoryMebibytes: 512, CPULimitMilliCores: 200,
 	}); err == nil {
@@ -190,9 +182,7 @@ func TestRunServicePostgresResizeWaitsThroughDeferredAndInfeasibleUntilCompleted
 		"--cpu-millicores", "250", "--memory-mebibytes", "768",
 		"--cpu-limit-millicores", "500", "--memory-limit-mebibytes", "1280", "--wait",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("wait resize: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	if operationReads.Load() != 3 {
 		t.Fatalf("wait returned before terminal status after %d reads", operationReads.Load())
 	}
@@ -263,9 +253,7 @@ func TestWaitForOperationsTreatsCanceledAsTerminal(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	cli := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	_, err = cli.waitForOperations(client, []model.Operation{{ID: "op_canceled", Status: model.OperationStatusRunning}})
 	if err == nil || !strings.Contains(err.Error(), "operation op_canceled was canceled") {
@@ -293,18 +281,14 @@ func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T)
 	defer server.Close()
 
 	var jsonOut, jsonErr bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "show", "main-db"}, &jsonOut, &jsonErr); err != nil {
-		t.Fatalf("JSON service show: %v stderr=%s", err, jsonErr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "--json", "service", "show", "main-db"}, &jsonOut, &jsonErr))
 	if strings.Contains(jsonOut.String(), "service-password-123") {
 		t.Fatalf("service show leaked password: %s", jsonOut.String())
 	}
 	var payload struct {
 		Resources backingServicePostgresResourcesOutput `json:"postgres_resources"`
 	}
-	if err := json.Unmarshal(jsonOut.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(jsonOut.Bytes(), &payload))
 	if payload.Resources.Bootstrap.Status != "partial" ||
 		strings.Join(payload.Resources.Bootstrap.MissingFields, ",") != "cpu_limit_millicores" ||
 		payload.Resources.Runtime.Status != "unknown" || payload.Resources.Live.Status != "unknown" {
@@ -312,9 +296,7 @@ func TestRunServiceShowLabelsPartialRuntimeAndUnknownLiveResources(t *testing.T)
 	}
 
 	var textOut, textErr bytes.Buffer
-	if err := runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "status", "main-db"}, &textOut, &textErr); err != nil {
-		t.Fatalf("text service status: %v stderr=%s", err, textErr.String())
-	}
+	mustNoErr(t, runWithStreams([]string{"--base-url", server.URL, "--token", "token", "service", "status", "main-db"}, &textOut, &textErr))
 	for _, line := range []string{
 		"bootstrap_resources_status=partial",
 		"bootstrap_resources_missing=cpu_limit_millicores",
@@ -337,9 +319,7 @@ func TestResizeBackingServiceSendsExplicitUnlimitedCPULimit(t *testing.T) {
 		var request struct {
 			RuntimeResources map[string]int64 `json:"runtime_resources"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 		if value, present := request.RuntimeResources["cpu_limit_millicores"]; !present || value != 0 {
 			t.Fatalf("zero CPU limit omitted or changed: %+v", request)
 		}
@@ -348,11 +328,7 @@ func TestResizeBackingServiceSendsExplicitUnlimitedCPULimit(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = client.ResizeBackingService("svc_pg", model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 1024, MemoryLimitMebibytes: 2048})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }

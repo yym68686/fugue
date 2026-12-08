@@ -21,21 +21,10 @@ import (
 func newSourceSyncFixture(t *testing.T) (*store.Store, model.App) {
 	t.Helper()
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("Source fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "source-fixture", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "Source fixture")
+	project := mustCreateProject(t, st, tenant.ID, "source-fixture", "")
 	app, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "source-fixture", "", model.AppSpec{Image: "registry.example.test/fixture:stable", Replicas: 1, RuntimeID: "runtime_managed_shared"}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture", RepoBranch: "main", CommitSHA: "stable", BuildStrategy: model.AppBuildStrategyDockerfile})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return st, app
 }
 
@@ -44,13 +33,9 @@ func TestGitHubChecksAdvanceHealthyFactsAndRejectLateRebind(t *testing.T) {
 	now := time.Now().UTC()
 	svc := &Service{Store: st, Logger: log.New(io.Discard, "", 0), Config: config.ControllerConfig{GitHubSyncTimeout: time.Second}, now: func() time.Time { return now }, latestGitHubCommit: func(context.Context, string, string, string) (string, string, error) { return "stable", "main", nil }}
 	for i := 0; i < 2; i++ {
-		if err := svc.syncGitHubApps(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, svc.syncGitHubApps(context.Background()))
 		got, err := st.GetApp(app.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if got.Status.SourceSync == nil || !got.Status.SourceSync.LastCheckedAt.Equal(now) || !got.Status.SourceSync.LastSuccessAt.Equal(now) {
 			t.Fatal("successful healthy check did not advance fact")
 		}
@@ -64,20 +49,14 @@ func TestGitHubChecksAdvanceHealthyFactsAndRejectLateRebind(t *testing.T) {
 		}
 		return "new-commit", "main", nil
 	}
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops, err := st.ListOperationsByApp(app.TenantID, true, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(ops) != 0 {
 		t.Fatal("late source check queued a build after rebind")
 	}
 	got, err := st.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got.Status.SourceSync != nil || model.AppOriginSource(got).RepoBranch != "replacement" {
 		t.Fatal("late check changed rebound state")
 	}
@@ -153,9 +132,7 @@ func TestGitHubCheckWorkerDoesNotOverlapOrRecordCancellationAsFailure(t *testing
 		t.Fatal("overlapping checks")
 	}
 	got, err := st.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got.Status.SourceSync != nil {
 		t.Fatal("leadership cancellation became a repository failure")
 	}
@@ -189,29 +166,21 @@ func TestCompletedDeployReadRetriesOnlyTransientErrors(t *testing.T) {
 func TestStaleDeployGuardFindsMatchingCandidateBeyondFirstPage(t *testing.T) {
 	st, app := newSourceSyncFixture(t)
 	stale, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	live := app.Spec
 	live.Image = "registry.example.test/fixture:live"
 	matched, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &live})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := st.CompleteManagedOperation(matched.ID, "", "done"); err != nil {
 		t.Fatal(err)
 	}
 	current, err := st.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for i := 0; i < store.CompletedDeployCandidatePageSize+2; i++ {
 		other := live
 		other.Image = "registry.example.test/fixture:other"
 		op, err := st.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &other})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err := st.CompleteManagedOperation(op.ID, "", "done"); err != nil {
 			t.Fatal(err)
 		}

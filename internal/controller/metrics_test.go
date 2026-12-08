@@ -31,9 +31,7 @@ func TestMetricsHandlerReportsControllerConfiguration(t *testing.T) {
 	}, nil)
 
 	recorder := httptest.NewRecorder()
-	if err := service.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
@@ -101,9 +99,7 @@ func TestMetricsHandlerDeduplicatesImageCachePrunePlanSamples(t *testing.T) {
 	service := New(stateStore, config.ControllerConfig{}, nil)
 
 	recorder := httptest.NewRecorder()
-	if err := service.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
 	labels := `{cluster_node_name="worker-1",mode="observe",node_id="machine-1",runtime_id="runtime-1",status="planned"}`
@@ -148,9 +144,7 @@ func TestMetricsHandlerReportsRegistryMaintenanceStatus(t *testing.T) {
 	}
 
 	recorder := httptest.NewRecorder()
-	if err := service.refreshMetrics(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.refreshMetrics(context.Background()))
 	service.MetricsHandler().ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	body := recorder.Body.String()
 	for _, want := range []string{

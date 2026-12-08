@@ -18,9 +18,7 @@ func consumerRetirementFixture(t *testing.T) (*sql.DB, string, PlatformConsumerR
 	t.Helper()
 	db, address, _ := hotInventoryTestDatabase(t)
 	for range 2 {
-		if err := schemamigrate.MigratePlatformConsumerRetirements(t.Context(), address); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigratePlatformConsumerRetirements(t.Context(), address))
 	}
 	t.Setenv("FUGUE_COMPILER_INPUT_ARCHIVE_MIGRATION_ENABLED", "true")
 	c := PlatformConsumerRetirementContract{Version: 1, Actor: "test-operator", Reason: "Explicitly abandon the old identity's recovery contract", PermanentlyAbandonRecovery: true,
@@ -43,9 +41,7 @@ func consumerRetirementFixture(t *testing.T) (*sql.DB, string, PlatformConsumerR
 func retirementCounts(t *testing.T, db *sql.DB) [4]int64 {
 	t.Helper()
 	var counts [4]int64
-	if err := db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_consumer_instances),(SELECT count(*) FROM fugue_platform_shadow_consumers),(SELECT count(*) FROM fugue_platform_consumer_retirements),(SELECT epoch FROM fugue_platform_consumer_retirement_epoch WHERE singleton)`).Scan(&counts[0], &counts[1], &counts[2], &counts[3]); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT (SELECT count(*) FROM fugue_platform_consumer_instances),(SELECT count(*) FROM fugue_platform_shadow_consumers),(SELECT count(*) FROM fugue_platform_consumer_retirements),(SELECT epoch FROM fugue_platform_consumer_retirement_epoch WHERE singleton)`).Scan(&counts[0], &counts[1], &counts[2], &counts[3]))
 	return counts
 }
 
@@ -63,9 +59,7 @@ func TestConsumerRetirementPostgresRecoveryEligibilityAndInsertRejection(t *test
 		t.Fatal("live slots counted as retired", retired, err)
 	}
 	p, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := RunPlatformConsumerRetirement(t.Context(), address, c, true, p.PlanSHA256); err != nil {
 		t.Fatal(err)
 	}
@@ -133,9 +127,7 @@ func TestConsumerRetirementPostgresExactAtomicAuditedAndIdempotent(t *testing.T)
 	}
 	// ALWAYS triggers also fence old writers using replica session mode.
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.Exec(`SET LOCAL session_replication_role='replica'`); err != nil {
 		t.Fatal(err)
@@ -150,9 +142,7 @@ func TestConsumerRetirementPostgresStalePlanRollsBackWholeBatch(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			db, address, c := consumerRetirementFixture(t)
 			p, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			switch change {
 			case "heartbeat":
 				_, err = db.Exec(`UPDATE fugue_platform_consumer_instances SET sequence=sequence+1 WHERE id='old-edge_route_bundle'`)
@@ -167,9 +157,7 @@ func TestConsumerRetirementPostgresStalePlanRollsBackWholeBatch(t *testing.T) {
 			case "disabled-guard":
 				_, err = db.Exec(`ALTER TABLE fugue_platform_shadow_consumers DISABLE TRIGGER fugue_retired_consumer_root`)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			before := retirementCounts(t, db)
 			if r, err := RunPlatformConsumerRetirement(t.Context(), address, c, true, p.PlanSHA256); err == nil || r.Applied || before != retirementCounts(t, db) {
 				t.Fatal("stale plan committed a prefix", r, err)
@@ -200,9 +188,7 @@ func TestConsumerRetirementPostgresActiveTopologyAndReactivationAreFenced(t *tes
 	db, address, c := consumerRetirementFixture(t)
 	seedRetirementExpectation(t, db, c)
 	p, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = db.Exec(`UPDATE fugue_platform_artifact_releases SET status='active' WHERE id='neutral-release'`); err != nil {
 		t.Fatal(err)
 	}
@@ -247,14 +233,10 @@ func TestConsumerRetirementPostgresShadowIdentityDoesNotRetirePublication(t *tes
 		t.Fatal("identity retirement changed publication", status, selected, err)
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	roots, err := compilerInputHotRoots(t.Context(), tx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	found := false
 	for _, root := range roots {
 		if root.Source == "active-expectation" && root.ID == "neutral-expectation" {
@@ -269,13 +251,9 @@ func TestConsumerRetirementPostgresShadowIdentityDoesNotRetirePublication(t *tes
 func TestConsumerRetirementPostgresWaitsForAdmittedWriter(t *testing.T) {
 	db, address, c := consumerRetirementFixture(t)
 	p, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	w, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer w.Rollback()
 	if _, err = w.Exec(`UPDATE fugue_platform_consumer_instances SET sequence=sequence+1 WHERE id='old-edge_route_bundle'`); err != nil {
 		t.Fatal(err)
@@ -294,13 +272,9 @@ func TestConsumerRetirementPostgresWaitsForAdmittedWriter(t *testing.T) {
 func TestConsumerRetirementPostgresOldSnapshotCannotRecreateIdentity(t *testing.T) {
 	db, address, c := consumerRetirementFixture(t)
 	p, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	w, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer w.Rollback()
 	var epoch int64
 	if err = w.QueryRow(`SELECT epoch FROM fugue_platform_consumer_retirement_epoch WHERE singleton`).Scan(&epoch); err != nil {
@@ -319,9 +293,7 @@ func TestConsumerRetirementPostgresOldSnapshotCannotRecreateIdentity(t *testing.
 func TestConsumerRetirementPostgresLateFailureCannotCommitPrefix(t *testing.T) {
 	db, address, c := consumerRetirementFixture(t)
 	p, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = db.Exec(`CREATE FUNCTION neutral_retirement_failure() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.artifact_kind='edge_route_bundle' THEN RAISE EXCEPTION 'neutral late failure'; END IF; RETURN NEW; END $$;
  CREATE TRIGGER neutral_failure AFTER INSERT ON fugue_platform_consumer_retirements FOR EACH ROW EXECUTE FUNCTION neutral_retirement_failure()`); err != nil {
 		t.Fatal(err)
@@ -335,21 +307,15 @@ func TestConsumerRetirementPostgresLateFailureCannotCommitPrefix(t *testing.T) {
 func TestConsumerRetirementPostgresNativeRoots(t *testing.T) {
 	db, address, c := consumerRetirementFixture(t)
 	p, err := RunPlatformConsumerRetirement(t.Context(), address, c, false, "")
-	if err != nil {
-		t.Fatal("ordinary read-only preview", err)
-	}
+	mustNoErr(t, err)
 	if _, err = RunPlatformConsumerRetirement(t.Context(), address, c, true, p.PlanSHA256); err != nil {
 		t.Fatal("identity retirement", err)
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	roots, err := compilerInputHotRoots(t.Context(), tx)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	foundNew := false
 	for _, root := range roots {
 		if root.ID == "old-edge_route_bundle" || root.ID == "old-caddy_route_config" || strings.Contains(root.ID, "neutral-host") {
@@ -367,9 +333,7 @@ func TestConsumerRetirementPostgresNativeRoots(t *testing.T) {
 func TestConsumerRetirementPostgresOrdinaryRole(t *testing.T) {
 	db, address, c := consumerRetirementFixture(t)
 	var schema string
-	if err := db.QueryRow(`SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT current_schema()`).Scan(&schema))
 	role := model.NewID("consumer_retire_operator_test")
 	quotedRole := quotePostgresIntegrationIdentifier(t, role)
 	quotedSchema := quotePostgresIntegrationIdentifier(t, schema)
@@ -390,9 +354,7 @@ func TestConsumerRetirementPostgresOrdinaryRole(t *testing.T) {
 	u, _ := url.Parse(address)
 	u.User = url.UserPassword(role, password)
 	p, err := RunPlatformConsumerRetirement(t.Context(), u.String(), c, false, "")
-	if err != nil {
-		t.Fatal("ordinary read-only preview", err)
-	}
+	mustNoErr(t, err)
 	if _, err = RunPlatformConsumerRetirement(t.Context(), u.String(), c, true, p.PlanSHA256); err != nil {
 		t.Fatal("ordinary role retirement", err)
 	}

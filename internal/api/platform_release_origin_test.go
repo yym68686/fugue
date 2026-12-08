@@ -22,9 +22,7 @@ func TestReleaseOriginsRequireExactReadyTrafficTargets(t *testing.T) {
 				traffic.Mode, traffic.StableWeight, traffic.CandidateWeight = model.AppTrafficModeSingle, 100, 0
 			}
 			policy, err := platformconfig.ProjectPolicySnapshot(platformconfig.PolicySnapshot{Scope: "global", MinimumHealthyEdges: 1, MaxStaleSeconds: 120}, nil, []model.AppTrafficPolicy{traffic}, "policy")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			route := platformconfig.RouteIntent{Hostname: "app.example.test", OriginRef: "origin", AppID: "app-a", TenantID: "tenant-a", Enabled: true, RuntimeID: model.DefaultManagedRuntimeID, UpstreamURL: "http://canonical.example:8080"}
 			p := platformIntentProjectionResponse{Intent: platformconfig.PlatformIntent{Routes: []platformconfig.RouteIntent{route}}, Policy: policy, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, Origins: []platformconfig.OriginObservation{{Ref: "origin", ObservedAt: now, RuntimeID: route.RuntimeID, Status: model.EdgeRouteStatusUnavailable, StatusReason: "runtime invariant violation: current_image_mismatch"}}}}
 			proofs := []releaseRuntimeReadiness{{ReleaseID: "stable", Ready: true}, {ReleaseID: "candidate", Ready: true}}

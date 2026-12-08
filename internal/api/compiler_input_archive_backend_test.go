@@ -15,16 +15,11 @@ import (
 func TestManagedArchiveProvisioningIsolationResumeAndSecretRedaction(t *testing.T) {
 	t.Setenv("FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY", "synthetic-platform-archive-encryption-key")
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := db.CreateTenant("owner")
 	_, admin, _ := db.CreateAPIKey(tenant.ID, "admin", []string{"platform.admin"})
 	_, owner, _ := db.CreateAPIKey(tenant.ID, "owner", []string{"storage.admin"})
 	secret, err := db.SealObjectStorageSecret(model.DataBackendCredentials{Token: "management-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	account := strings.Repeat("a", 32)
 	if err = db.SaveObjectStorageConfig(model.ObjectStorageConfig{AccountID: account, Secret: secret}); err != nil {
 		t.Fatal(err)

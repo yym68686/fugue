@@ -36,9 +36,7 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 	}
 	digest := func(v any) string {
 		d, err := pc.Digest(v)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return d
 	}
 	config := config.DNSConfig{DNSNodeID: view.NodeID, EdgeGroupID: view.EdgeGroupID, CachePath: filepath.Join(t.TempDir(), "dns"), BundleSigningKey: "fixture-strong-key", BundleSigningKeyID: "key"}
@@ -132,13 +130,9 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 		s.platformServing.Store(parent)
 		s.platformServingBound.Store(true)
 		udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		tcp, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		s.Config.UDPAddr, s.Config.TCPAddr = udp.LocalAddr().String(), tcp.Addr().String()
 		for _, srv := range []*dns.Server{{PacketConn: udp, Handler: s}, {Listener: tcp, Handler: s}} {
 			ready := make(chan struct{})
@@ -193,9 +187,7 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 			p.SkippedForwardFrom = first[host]
 		}
 		sig, err := routeartifact.SignHostedPacket(p, s.platformDNSKeys(), at)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		h := head{p: p, cmd: sig, fs: map[routeartifact.HostedRecipient][]dnsReadinessFact{}}
 		for _, pr := range v.DNS.Plan.Probes {
 			if pr.Hostname == host {
@@ -204,9 +196,7 @@ func testSharedWireDecisions(t *testing.T, hold bool) {
 				h.fs[r] = append(h.fs[r], f)
 			}
 		}
-		if err := install(host, h); err != nil {
-			t.Fatalf("install %s/%s: %v", host, phase, err)
-		}
+		mustNoErr(t, install(host, h))
 		heads[host] = h
 		query(dns.RcodeSuccess)
 	}

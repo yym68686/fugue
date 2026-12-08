@@ -37,9 +37,7 @@ func TestDNSMigrationComparisonPreservesSelectionSemantics(t *testing.T) {
 			changed := clone()
 			tc.change(&changed)
 			result, err := comparePlatformDNSRecords([]model.EdgeDNSRecord{base}, []model.EdgeDNSRecord{changed}, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if result.Equivalent || len(result.Differences) != 1 || !slices.Contains(result.Differences[0].Fields, tc.field) {
 				t.Fatalf("lost DNS semantics: %+v", result)
 			}
@@ -67,9 +65,7 @@ func TestDNSMigrationComparisonLeasesNamesAndTXTBytes(t *testing.T) {
 		t.Fatal("comparison mutated original leases")
 	}
 	index, _, err := dnsMigrationRecordIndex([]model.EdgeDNSRecord{leased}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if index[leased.Name+"\x00TXT"]["ttl"] != float64(10) {
 		t.Fatal("remaining TTL was renewed")
 	}

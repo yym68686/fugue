@@ -77,9 +77,7 @@ func TestServingProjectionReuseRechecksLiveState(t *testing.T) {
 		t.Run(change, func(t *testing.T) {
 			s, bundle, projection := servingMemoryFixture(t)
 			verified, err := preparePlatformServingProjection(projection, s.Config.EdgeGroupID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if err = s.validatePlatformServingBundle(bundle, verified); err != nil {
 				t.Fatal(err)
 			}

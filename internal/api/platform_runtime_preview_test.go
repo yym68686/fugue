@@ -20,9 +20,7 @@ func TestRuntimeSummaryPreservesResponseMetadata(t *testing.T) {
 		OmittedRuntimeFields: append(make([]string, 0, 10), "selected_edge_group", "decision_id", "exclusion_evidence"),
 	}
 	result := original
-	if err := summarizeRuntimePreview(&result); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, summarizeRuntimePreview(&result))
 	if result.RuntimeSummary == nil || result.MigrationReady || result.PreviewMode != original.PreviewMode ||
 		!reflect.DeepEqual(original.Intent, result.Intent) || !reflect.DeepEqual(original.Policy, result.Policy) ||
 		!reflect.DeepEqual(original.Issues, result.Issues) || original.BusinessSnapshotRevision != result.BusinessSnapshotRevision ||

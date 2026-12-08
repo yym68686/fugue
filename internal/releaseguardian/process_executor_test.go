@@ -19,9 +19,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	verified := processResult(t, "verified", "forward-verified")
 	binary := writeExecutorFixture(t, "execute", snapshot.Record.RecordDigest, verified)
 	executor, err := NewProcessExecutor(binary, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, err := executor.Rollout(context.Background(), snapshot)
 	if err != nil || receipt.Status != "verified" || receipt.RecordDigest != snapshot.Record.RecordDigest || receipt.ReceiptDigest != verified.ReceiptDigest {
 		t.Fatalf("rollout receipt=%+v err=%v", receipt, err)
@@ -32,9 +30,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	noWrite = resealProcessResult(t, noWrite)
 	binary = writeExecutorFixture(t, "execute", snapshot.Record.RecordDigest, noWrite)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, err = executor.Rollout(context.Background(), snapshot)
 	if err != nil || receipt.Status != "failed-no-write" || receipt.FailureCode != noWrite.FailureClass ||
 		receipt.Reason != noWrite.Reason+": "+noWrite.FailureDetail || receipt.ReceiptDigest != noWrite.ReceiptDigest {
@@ -44,9 +40,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	compensated := processResult(t, "compensated", "continuous-health-threshold-lkg-restored")
 	binary = writeExecutorFixture(t, "restore-monitor", snapshot.Record.RecordDigest, compensated)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, err = executor.Rollback(context.Background(), snapshot)
 	if err != nil || receipt.Status != "compensated" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest {
 		t.Fatalf("rollback receipt=%+v err=%v", receipt, err)
@@ -55,9 +49,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	repaired := processResult(t, "verified", "continuous-stable-forward-repaired")
 	binary = writeExecutorFixture(t, "repair-monitor", snapshot.Record.RecordDigest, repaired)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
 	if err != nil || receipt.Status != "verified" || receipt.RecordDigest != snapshot.Record.RecordDigest {
 		t.Fatalf("repair receipt=%+v err=%v", receipt, err)
@@ -66,9 +58,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	compensatedRepair := processResult(t, "compensated", "continuous-repair-forward-unhealthy-lkg-restored")
 	binary = writeExecutorFixture(t, "repair-monitor", snapshot.Record.RecordDigest, compensatedRepair)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
 	if err != nil || receipt.Status != "compensated" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest {
 		t.Fatalf("compensated repair receipt=%+v err=%v", receipt, err)
@@ -80,9 +70,7 @@ func TestProcessExecutorBindsGuardianLeaseAndCanonicalReceipt(t *testing.T) {
 	degradedLKG = resealProcessResult(t, degradedLKG)
 	binary = writeExecutorFixture(t, "repair-monitor", snapshot.Record.RecordDigest, degradedLKG)
 	executor, err = NewProcessExecutor(binary, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, err = executor.Repair(context.Background(), snapshot)
 	if err != nil || receipt.Status != "recovery-required" || receipt.RecordDigest != snapshot.Record.LKGRecordDigest ||
 		receipt.Reason != "continuous-repair-lkg-unproven: LKG route health: public canary failed" {
@@ -95,18 +83,12 @@ func TestProcessExecutorRejectsACompensatedRepairWithUnprovenTerminalMetadata(t 
 	snapshot := processSnapshot(t)
 	result := processResult(t, "compensated", "continuous-repair-forward-unhealthy-lkg-restored")
 	raw, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := filepath.Join(t.TempDir(), "executor")
 	script := fmt.Sprintf("#!/bin/sh\nset -eu\nprintf '%%s\\n' %q\nexit 1\n", string(raw))
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
 	executor, err := NewProcessExecutor(path, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := executor.Repair(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "terminal metadata is unproven") {
 		t.Fatalf("failed repair metadata transaction was accepted: %v", err)
 	}
@@ -116,13 +98,9 @@ func TestProcessExecutorFailsClosedOnMissingReceipt(t *testing.T) {
 	configureInClusterExecutorFixture(t)
 	snapshot := processSnapshot(t)
 	path := filepath.Join(t.TempDir(), "executor")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0o700))
 	executor, err := NewProcessExecutor(path, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := executor.Rollout(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "result is unknown") {
 		t.Fatalf("unknown child result was accepted: %v", err)
 	}
@@ -133,18 +111,12 @@ func TestProcessExecutorRejectsVerifiedRolloutWithUnprovenMonitor(t *testing.T) 
 	snapshot := processSnapshot(t)
 	result := processResult(t, "verified", "forward-verified")
 	raw, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := filepath.Join(t.TempDir(), "executor")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nprintf 'monitor activation failed\\n' >&2\nexit 1\n", string(raw))
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
 	executor, err := NewProcessExecutor(path, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := executor.Rollout(t.Context(), snapshot); err == nil || !strings.Contains(err.Error(), "monitor activation failed") {
 		t.Fatalf("workload receipt was mistaken for stable metadata: %v", err)
 	}
@@ -155,18 +127,12 @@ func TestProcessExecutorRetainsTimeWindowNoWriteReceiptOnNonzeroExit(t *testing.
 	snapshot := processSnapshot(t)
 	result := processResult(t, "failed-no-write", "execution-plan-time-window-rejected")
 	raw, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := filepath.Join(t.TempDir(), "executor")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nexit 1\n", string(raw))
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
 	executor, err := NewProcessExecutor(path, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	receipt, err := executor.Rollout(context.Background(), snapshot)
 	if err != nil || receipt.Status != "failed-no-write" || receipt.ReceiptDigest != result.ReceiptDigest || receipt.RecordDigest != snapshot.Record.RecordDigest {
 		t.Fatalf("time-window rejection became unknown: receipt=%+v err=%v", receipt, err)
@@ -181,18 +147,12 @@ func TestProcessExecutorPreservesStructuredFailureWithGenericStderr(t *testing.T
 	result.FailureDetail = `read required Secret metadata "platform-tls": forbidden`
 	result = resealProcessResult(t, result)
 	raw, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := filepath.Join(t.TempDir(), "executor")
 	script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %q\nprintf 'component release failed\\n' >&2\nexit 1\n", string(raw))
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
 	executor, err := NewProcessExecutor(path, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = executor.Rollout(context.Background(), snapshot)
 	var failure *ExecutionFailureError
 	if !errors.As(err, &failure) || failure.Code != result.FailureClass ||
@@ -206,20 +166,14 @@ func TestProcessExecutorAllowsCancelledChildToEmitTerminalReceipt(t *testing.T) 
 	snapshot := processSnapshot(t)
 	result := processResult(t, "recovery-required", "terminated-before-write")
 	raw, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	directory := t.TempDir()
 	started := filepath.Join(directory, "started")
 	binary := filepath.Join(directory, "executor")
 	script := fmt.Sprintf("#!/bin/sh\nset -eu\ntrap %q TERM\n: > %q\nwhile :; do :; done\n", "printf '%s\\n' '"+string(raw)+"'; exit 1", started)
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(binary, []byte(script), 0o700))
 	executor, err := NewProcessExecutor(binary, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct {
 		receipt ExecutionReceipt
@@ -272,9 +226,7 @@ func TestProcessExecutorFailsClosedWithoutInClusterKubeconfigMaterial(t *testing
 	snapshot := processSnapshot(t)
 	binary := writeExecutorFixture(t, "execute", snapshot.Record.RecordDigest, processResult(t, "verified", "forward-verified"))
 	executor, err := NewProcessExecutor(binary, "pod-uid")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := executor.Rollout(context.Background(), snapshot); err == nil || !strings.Contains(err.Error(), "host is invalid") {
 		t.Fatalf("invalid in-cluster identity was accepted: %v", err)
 	}
@@ -284,27 +236,19 @@ func TestWriteInClusterKubeconfigUsesAProtectedTokenFileReference(t *testing.T) 
 	directory := t.TempDir()
 	caPath := filepath.Join(directory, "ca.crt")
 	tokenPath := filepath.Join(directory, "token")
-	if err := os.WriteFile(caPath, []byte("test-ca\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(caPath, []byte("test-ca\n"), 0o600))
 	const token = "test-service-account-token"
-	if err := os.WriteFile(tokenPath, []byte(token+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenPath, []byte(token+"\n"), 0o600))
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
 	t.Setenv("KUBERNETES_SERVICE_PORT_HTTPS", "443")
 	path, err := writeInClusterKubeconfig(directory, caPath, tokenPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	info, err := os.Stat(path)
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("kubeconfig mode=%v err=%v", info.Mode().Perm(), err)
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(string(raw), "tokenFile: "+tokenPath) || strings.Contains(string(raw), token) {
 		t.Fatalf("kubeconfig did not preserve token-file-only authentication: %q", raw)
 	}
@@ -314,9 +258,7 @@ func processSnapshot(t *testing.T) Snapshot {
 	t.Helper()
 	key := Key{Component: "edge-control-de", Group: "de"}
 	record, err := NewReleaseRecord(key, testSHA, testDigest, testDigest, otherDigest, testDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	files := map[string][]byte{}
 	for _, name := range executionFileNames {
 		files[name] = []byte("{}")
@@ -337,9 +279,7 @@ func processResult(t *testing.T, status, reason string) declarativerelease.Execu
 		Status: status, Reason: reason,
 	}
 	raw, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result.ReceiptDigest = digest(raw)
 	return result
 }
@@ -348,9 +288,7 @@ func resealProcessResult(t *testing.T, result declarativerelease.ExecutionResult
 	t.Helper()
 	result.ReceiptDigest = ""
 	raw, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	result.ReceiptDigest = digest(raw)
 	return result
 }
@@ -358,9 +296,7 @@ func resealProcessResult(t *testing.T, result declarativerelease.ExecutionResult
 func writeExecutorFixture(t *testing.T, operation, recordDigest string, result declarativerelease.ExecutionResult) string {
 	t.Helper()
 	raw, err := declarativerelease.CanonicalJSON(result)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := filepath.Join(t.TempDir(), "executor")
 	expectedFiles := len(executionFileNames)
 	if operation == "repair-monitor" {
@@ -371,9 +307,7 @@ func writeExecutorFixture(t *testing.T, operation, recordDigest string, result d
 		extraArgument = fmt.Sprintf("test $# = 3\ntest \"$3\" = %q", processSnapshot(t).LKGMonitorRecordDigest)
 	}
 	script := fmt.Sprintf("#!/bin/sh\nset -eu\ntest \"$1\" = %q\n%s\ntest \"$FUGUE_COMPONENT_LEASE_OWNER\" = guardian\ntest \"$FUGUE_RELEASE_GUARDIAN_POD_UID\" = pod-uid\ntest \"$FUGUE_RELEASE_GUARDIAN_RECORD_DIGEST\" = %q\ntest -n \"$FUGUE_RELEASE_TRUSTED_CURRENT_ARTIFACT\"\ntest -f \"$KUBECONFIG\"\ntest \"${KUBECONFIG%%/*}\" != \"$2\"\ntest \"$(find \"$2\" -mindepth 1 -maxdepth 1 -type f | wc -l | tr -d ' ')\" = %d\ngrep -F \"tokenFile: $FUGUE_TEST_TOKEN_FILE\" \"$KUBECONFIG\" >/dev/null\n! grep -F \"$FUGUE_TEST_TOKEN_VALUE\" \"$KUBECONFIG\" >/dev/null\nprintf '%%s\\n' %q\n", operation, extraArgument, recordDigest, expectedFiles, string(raw))
-	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, []byte(script), 0o700))
 	return path
 }
 
@@ -382,13 +316,9 @@ func configureInClusterExecutorFixture(t *testing.T) {
 	directory := t.TempDir()
 	caPath := filepath.Join(directory, "ca.crt")
 	tokenPath := filepath.Join(directory, "token")
-	if err := os.WriteFile(caPath, []byte("test-ca\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(caPath, []byte("test-ca\n"), 0o600))
 	const token = "test-service-account-token"
-	if err := os.WriteFile(tokenPath, []byte(token+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenPath, []byte(token+"\n"), 0o600))
 	t.Setenv("KUBECONFIG", "")
 	t.Setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
 	t.Setenv("KUBERNETES_SERVICE_PORT_HTTPS", "443")
@@ -428,9 +358,7 @@ func TestProcessExecutorCommittedAdoptionRequiresSuccessfulMetadataAndChildBudge
 		if failure {
 			raw = append(raw, []byte("exit 1\n")...)
 		}
-		if err := os.WriteFile(binary, raw, 0700); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(binary, raw, 0700))
 		executor, _ := NewProcessExecutor(binary, "pod-uid")
 		receipt, err := executor.AdoptCommitted(context.Background(), snapshot)
 		if failure {

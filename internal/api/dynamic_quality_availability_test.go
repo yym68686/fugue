@@ -30,13 +30,9 @@ func TestDynamicQualityUnavailablePublishesOnlyExplicitAvailability(t *testing.T
 			consumer := projection.Intent.DNSConsumers[0]
 			consumer.NodeID = "dns-b"
 			projection.Intent.DNSConsumers = append(projection.Intent.DNSConsumers, consumer)
-			if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 			allJobs, _, err := dynamicQualityRoutes(projection, policy)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var jobs []dynamicQualityJob
 			for _, job := range allJobs {
 				if job.Route.Hostname == "app.example.test" {
@@ -116,13 +112,9 @@ func TestDynamicQualityAvailabilityStillPrefersRevalidatedQuality(t *testing.T) 
 	route.BusinessExploration, route.PathPrefix = nil, ""
 	now := receipt.Snapshot.CapturedAt
 	selection, err := compileBoundPhysicalQualitySelection(receipt, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(receipt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projection, policy, _, _ := physicalQueryProjectionFixture(t)
 	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: route.Policy, RefreshQueriesPerCycle: 4, RefreshConcurrency: 2}
 	policy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: route.Hostname, Policy: model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}}}

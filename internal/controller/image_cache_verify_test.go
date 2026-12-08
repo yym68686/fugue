@@ -85,9 +85,7 @@ func TestDestinationImageCacheVerifierUsesAuthenticatedLocalGraphEndpoint(t *tes
 			t.Fatalf("authorization = %q", got)
 		}
 		var request map[string]string
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			t.Fatalf("decode request: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&request))
 		if len(request) != 1 || request["image_ref"] != imageCacheVerifyTestRef {
 			t.Fatalf("verification request body = %+v", request)
 		}
@@ -97,9 +95,7 @@ func TestDestinationImageCacheVerifierUsesAuthenticatedLocalGraphEndpoint(t *tes
 	t.Cleanup(server.Close)
 
 	result, err := newDestinationImageCacheVerifier(imageCacheVerifyTestAuthToken)(context.Background(), server.URL, imageCacheVerifyTestRef)
-	if err != nil {
-		t.Fatalf("verify destination cache: %v", err)
-	}
+	mustNoErr(t, err)
 	if !result.Available || result.CanonicalDigest != imageCacheVerifyTestDigest || len(result.ReferencedBlobs) != 1 {
 		t.Fatalf("verification result = %+v", result)
 	}
@@ -179,9 +175,7 @@ func testDestinationImageCacheVerifierRejectsCrossHostRedirect(t *testing.T, sch
 	location := upstream.URL + "/fugue/cache/v1/verify"
 	if schemeRelative {
 		parsed, err := url.Parse(location)
-		if err != nil {
-			t.Fatalf("parse upstream URL: %v", err)
-		}
+		mustNoErr(t, err)
 		location = "//" + parsed.Host + parsed.Path
 	}
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

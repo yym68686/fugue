@@ -11,29 +11,21 @@ import (
 
 func TestTelemetryCheckpointReleaseSharesOneRetainedVolumeWithoutAReadinessDeadlock(t *testing.T) {
 	raw, err := os.ReadFile("../../deploy/releases/telemetry/resources.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var set struct{ Items []json.RawMessage }
-	if err := json.Unmarshal(raw, &set); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &set))
 	var workload appsv1.Deployment
 	var volume corev1.PersistentVolumeClaim
 	for _, item := range set.Items {
 		var resource struct{ Kind string }
-		if err := json.Unmarshal(item, &resource); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(item, &resource))
 		switch resource.Kind {
 		case "Deployment":
 			err = json.Unmarshal(item, &workload)
 		case "PersistentVolumeClaim":
 			err = json.Unmarshal(item, &volume)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	if volume.Name == "" || volume.Namespace != workload.Namespace ||
 		volume.Annotations["fugue.pro/release-retain-on-rollback"] != "true" ||

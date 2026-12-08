@@ -13,18 +13,14 @@ import (
 func TestCompilerInputWriterQueueRespectsCallerDeadline(t *testing.T) {
 	s := boundedContentTestStore(t)
 	locker, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer locker.Rollback()
 	if _, err = locker.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("deadline-%d", time.Now().UnixNano()), PolicyGeneration: "policy"}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	done := make(chan error, 1)
@@ -52,18 +48,14 @@ func TestCompilerInputWriterQueueRespectsCallerDeadline(t *testing.T) {
 func TestCompilerInputWriterSurvivesQueueBeyondLegacyDeadline(t *testing.T) {
 	s := boundedContentTestStore(t)
 	locker, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer locker.Rollback()
 	if _, err = locker.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 		t.Fatal(err)
 	}
 	snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: fmt.Sprintf("queued-write-%d", time.Now().UnixNano()), PolicyGeneration: "policy"}
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
@@ -80,9 +72,7 @@ func TestCompilerInputWriterSurvivesQueueBeyondLegacyDeadline(t *testing.T) {
 		t.Fatal("bounded queued write failed", err)
 	}
 	stored, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if actual, err := platformconfig.RuntimeSnapshotDigest(stored); err != nil || actual != digest {
 		t.Fatal("queued write changed the verified input", err)
 	}
@@ -104,9 +94,7 @@ func TestCompilerInputWriterDiagnosticComponentDeadline(t *testing.T) {
 	// Distinct canonical evidence forces an INSERT rather than reusing a fixture.
 	snapshot.DNSSelections[0].PhysicalEvidence = []byte(fmt.Sprintf(`{"synthetic_component":"%d"}`, time.Now().UnixNano()))
 	digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancel()
 	if err = s.EnsurePlatformCompilerInputContext(ctx, snapshot, digest); !errors.Is(err, context.DeadlineExceeded) {

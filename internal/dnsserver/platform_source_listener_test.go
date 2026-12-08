@@ -86,15 +86,11 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 		directory := t.TempDir()
 		service := NewService(config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "cell-dns", PlatformScopeKey: compiled.DNSArtifact.ScopeKey, Zone: "example.test", CachePath: filepath.Join(directory, "cache"), BundleSigningKey: keys.PrimaryKey, BundleSigningKeyID: keys.PrimaryKeyID}, nil)
 		service.PlatformTokenFile = filepath.Join(directory, "token")
-		if err := os.WriteFile(service.PlatformTokenFile, []byte("scoped"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(service.PlatformTokenFile, []byte("scoped"), 0600))
 		return service
 	}
 	plans, err := dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	negative := false
 	probe := func(_ context.Context, hostname, path, address, state string, _ time.Duration) (routeprobe.Proof, error) {
 		for _, requirement := range plans.Probes {
@@ -128,9 +124,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 	sourceReads.Store(0)
 	driftOnRead.Store(0)
 	service := newService(t)
-	if err := service.syncPlatformDNSServingOnce(context.Background(), probe, func(*dnsServingState) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.syncPlatformDNSServingOnce(context.Background(), probe, func(*dnsServingState) error { return nil }))
 	if assignmentReads.Load() != 2 || sourceReads.Load() != 4 || receipts.Load() != 1 {
 		t.Fatalf("unexpected pre/post apply and receipt checks: assignments=%d sources=%d receipts=%d", assignmentReads.Load(), sourceReads.Load(), receipts.Load())
 	}
@@ -156,9 +150,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 		t.Fatalf("superseded assignment was not fenced: %v (receipts=%d, wire=%d)", err, receipts.Load(), wireCalls)
 	}
 	driftOnAssignmentRead.Store(0)
-	if err := service.syncPlatformDNSServingOnce(t.Context(), unexpectedProbe, checkWire); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.syncPlatformDNSServingOnce(t.Context(), unexpectedProbe, checkWire))
 	if assignmentReads.Load() != 6 || sourceReads.Load() != 6 || receipts.Load() != 2 || wireCalls != 2 || service.platformServing.Load() != previous || service.platformCheckpoint.Load() != checkpoint {
 		t.Fatalf("receipt did not take the bounded no-apply path: assignments=%d sources=%d receipts=%d wire=%d", assignmentReads.Load(), sourceReads.Load(), receipts.Load(), wireCalls)
 	}
@@ -254,9 +246,7 @@ func TestSourceContextFailureKeepsVerifiedListenerWithoutAdmittingNegativeCandid
 	}
 	snapshot.SelectionDigest, _ = dnsroutesource.SelectionDigest(snapshot)
 	plans, err = dnsroutesource.Build(compiled.DNSArtifact, snapshot, keys, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	negative = true
 	if err := service.syncPlatformDNSServingOnce(context.Background(), probe, func(*dnsServingState) error { return nil }); err == nil {
 		t.Fatal("incomplete changed source context admitted")

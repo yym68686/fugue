@@ -20,9 +20,6 @@ import (
 func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 	const fixture = "quality-shadow"
 	state := newStoreTestDatabase(t, fixture)
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	server := NewServer(state, auth.New(state, "shadow-admin"), nil, ServerConfig{})
 	now := time.Now().UTC()
 	for _, nodeID := range []string{"edge-a", "edge-b"} {
@@ -37,22 +34,16 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 		t.Fatal(err)
 	}
 	rtt := 2.5
-	if err := state.RecordEdgeNetworkSamples(context.Background(), []model.EdgeNetworkSample{{ID: "network-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-1", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_info_v1", ServiceRTTMS: &rtt, ObservedAt: now}}, now.Add(-time.Hour)); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, state.RecordEdgeNetworkSamples(context.Background(), []model.EdgeNetworkSample{{ID: "network-a", EdgeID: "edge-a", EdgeGroupID: "shared", Hostname: "app.example.test", PathPrefix: "/", TrafficClass: "streaming", RouteDigest: "sha256:" + strings.Repeat("a", 64), BundleVersion: "bundle-1", ServiceTarget: "app.tenant.svc.cluster.local:3000", Source: "service_endpoint_tcp_info_v1", ServiceRTTMS: &rtt, ObservedAt: now}}, now.Add(-time.Hour)))
 	db := openStoreTestSQL(t, fixture)
 	var before int64
-	if err := db.QueryRow(`SELECT count(*) FROM fugue_edge_quality_rollups`).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_edge_quality_rollups`).Scan(&before))
 	response := performJSONRequest(t, server, http.MethodGet, "/v1/edge/quality-shadow/app.example.test?traffic_class=streaming", "shadow-admin", nil)
 	if response.Code != 200 {
 		t.Fatal(response.Code, response.Body.String())
 	}
 	var receipt edgequality.Receipt
-	if err := json.Unmarshal(response.Body.Bytes(), &receipt); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &receipt))
 	if len(receipt.Snapshot.Observations) != 0 || len(receipt.Result.Candidates) != 2 || receipt.Result.PromotionReady || !receipt.Result.DNSUnchanged {
 		t.Fatal(receipt)
 	}
@@ -76,9 +67,7 @@ func TestPhysicalQualityShadowReadOnlyAndLegacyUnknown(t *testing.T) {
 		t.Fatal("network evidence was not covered by the receipt digest")
 	}
 	var after int64
-	if err := db.QueryRow(`SELECT count(*) FROM fugue_edge_quality_rollups`).Scan(&after); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT count(*) FROM fugue_edge_quality_rollups`).Scan(&after))
 	if before != after {
 		t.Fatal("shadow read mutated serving state")
 	}
@@ -219,9 +208,7 @@ func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 	now := time.Now().UTC()
 	sample, proof := networkWitnessFixture(now)
 	witness, err := networkwitness.FromProof(sample, "203.0.113.5", proof, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	witness.RouteWitness.NodeCapacity = &model.EdgeNetworkNodeCapacity{Source: "kubelet_node_allocatable_v1", NodeUID: "node-uid-a", ObservedAt: now.Add(-5 * time.Second),
 		ValidUntil: now.Add(115 * time.Second), CPUObservedAt: now.Add(-2 * time.Second), MemoryObservedAt: now.Add(-5 * time.Second),
 		CPUUsageNanoCores: 250_000_000, CPUAllocatableMilliCores: 1000, MemoryWorkingSetBytes: 128 << 20, MemoryAllocatableBytes: 1 << 30, Pressure: []string{}}
@@ -235,9 +222,7 @@ func TestQualityCapacityUsesWitnessDenominatorsAndOfflineBinding(t *testing.T) {
 		t.Fatal("capacity denominator or metric time lost", snapshot.Observations)
 	}
 	receipt, err := edgequality.Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := edgequality.Replay(receipt); err != nil {
 		t.Fatal(err)
 	}
@@ -280,9 +265,6 @@ func TestPhysicalQualityBatchSnapshotContextAttachment(t *testing.T) {
 func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing.T) {
 	const fixture = "quality-batch-snapshot"
 	state := newStoreTestDatabase(t, fixture)
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	server := NewServer(state, auth.New(state, "shadow-admin"), nil, ServerConfig{})
 	if _, _, err := state.UpdateEdgeHeartbeat(model.EdgeNode{
 		ID: "edge-a", EdgeGroupID: "shared", Healthy: true,
@@ -313,18 +295,14 @@ func TestPhysicalQualityBatchSnapshotReusesBatchStateAndFallsBackLive(t *testing
 
 	// Capture using batch context reuses the captured snapshot (only edge-a).
 	batchReceipt, err := server.capturePhysicalQualityPathForDNS(batchWithAdm, "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil)
-	if err != nil {
-		t.Fatalf("batch capture failed: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(batchReceipt.Snapshot.Candidates) != 1 || batchReceipt.Snapshot.Candidates[0].EdgeID != "edge-a" {
 		t.Fatalf("expected batch snapshot candidates [edge-a], got %+v", batchReceipt.Snapshot.Candidates)
 	}
 
 	// Capture outside a batch falls back to live store queries (edge-a and edge-b).
 	liveReceipt, err := server.capturePhysicalQualityPathForDNS(context.Background(), "app.example.test", "", "app.example.test", "streaming", edgeQualityRankScope{}, "", edgequality.DefaultNetworkPolicy(), nil)
-	if err != nil {
-		t.Fatalf("live capture failed: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(liveReceipt.Snapshot.Candidates) != 2 {
 		t.Fatalf("expected 2 live candidates outside batch, got %+v", liveReceipt.Snapshot.Candidates)
 	}

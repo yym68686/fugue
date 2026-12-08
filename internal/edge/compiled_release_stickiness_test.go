@@ -36,9 +36,7 @@ func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
 		}},
 	}
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	replayed, err := platformconfig.Compile(request)
 	if err != nil || !reflect.DeepEqual(compiled.RouteArtifact.Content, replayed.RouteArtifact.Content) {
 		t.Fatal("default cookie replay changed", err)
@@ -103,18 +101,12 @@ func TestCompiledDefaultCookieMatchesLegacyWeightedExecution(t *testing.T) {
 		rule.StickyCookie = "Fugue-Release-Stickiness"
 		rule.StableWeight, rule.CandidateWeight = 100-weight, weight
 		compiled, err := platformconfig.Compile(request)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		materialized, err := routeartifact.MaterializeForGroup(compiled.RouteArtifact, group)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		actual := materialized.Routes[0]
 		digest, err := routeproof.AppTrafficDigest(actual)
-		if err != nil {
-			t.Fatal("release proof", weight, err)
-		}
+		mustNoErr(t, err)
 		service := NewService(config.EdgeConfig{}, nil)
 		service.Config.EdgeID, service.Config.EdgeGroupID, service.Config.CaddyEnabled = "edge-sticky", group, true
 		materialized.Version, materialized.ValidUntil = "applied-"+strconv.Itoa(weight), now.Add(time.Minute)

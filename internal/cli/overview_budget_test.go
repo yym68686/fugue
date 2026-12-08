@@ -38,16 +38,12 @@ func TestOverviewUsesBoundedParallelReadsAndOneDeadline(t *testing.T) {
 	}))
 	defer server.Close()
 	client, err := NewClient(server.URL, "test")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	c.root.BaseURL = server.URL
 	start := time.Now()
 	result, err := c.loadAppOverviewWithin(client, "demo", 80*time.Millisecond)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
 		t.Fatalf("deadline ignored: %v", elapsed)
 	}

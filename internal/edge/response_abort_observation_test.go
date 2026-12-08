@@ -120,9 +120,7 @@ func TestProxyPreservesObservationWhenResponseCopyAborts(t *testing.T) {
 				t.Errorf("lost committed response on abort: status=%v bytes=%v accepted=%d", fact["status_code"], fact["bytes_out"], recorder.Body.Len())
 			}
 			var summary map[string]any
-			if err := json.Unmarshal([]byte(fact["summary_json"].(string)), &summary); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal([]byte(fact["summary_json"].(string)), &summary))
 			if name == "downstream_canceled" {
 				if fact["error_type"] != "client_closed" || summary["client_canceled"] != true || summary["upstream_error"] == true || fact["platform_error_class"] != "" {
 					t.Errorf("downstream cancellation mislabeled: fact=%v summary=%v", fact, summary)
@@ -246,15 +244,11 @@ func TestRealProxyAbortsTruncatedResponseWithoutReplay(t *testing.T) {
 	}))
 	defer proxy.Close()
 	req, err := http.NewRequest(http.MethodPost, proxy.URL+"/result", strings.NewReader("request"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	req.Host = "demo.fugue.pro"
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	data, readErr := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
 	select {

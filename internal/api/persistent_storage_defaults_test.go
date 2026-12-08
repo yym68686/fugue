@@ -40,10 +40,7 @@ func TestDeployFirstPersistentVolumeUsesPlatformClass(t *testing.T) {
 	_, server, key, app := setupAppConfigTestServer(t, model.AppSpec{Image: "example/service:latest", Replicas: 1, Ports: []int{8080}, RuntimeID: "runtime_managed_shared"})
 	spec := app.Spec
 	spec.PersistentStorage = &model.AppPersistentStorageSpec{Mode: "dedicated_pvc", StorageSize: "1Gi", Mounts: []model.AppPersistentStorageMount{{Path: "/data"}}}
-	rr := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", key, map[string]any{"spec": spec})
-	if rr.Code != http.StatusAccepted {
-		t.Fatalf("status=%d: %s", rr.Code, rr.Body.String())
-	}
+	rr := mustJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/deploy", key, map[string]any{"spec": spec}, http.StatusAccepted)
 	var result struct {
 		Operation model.Operation `json:"operation"`
 	}

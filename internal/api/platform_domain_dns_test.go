@@ -36,9 +36,7 @@ func TestPlatformDomainDNSReplacesExactStaticAddressesWithOwnedRouteReferences(t
 	s, result, domains := platformDomainDNSFixture(t)
 	staticBefore, _ := json.Marshal(s.dnsStaticRecords)
 	domainBefore, _ := json.Marshal(domains)
-	if err := s.projectPlatformDomainDNS(&result, domains); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.projectPlatformDomainDNS(&result, domains))
 	if len(result.DNSExclusions) != 3 || len(result.Issues) != 0 {
 		t.Fatal("static override audit incomplete", result.DNSExclusions, result.Issues)
 	}
@@ -86,9 +84,7 @@ func TestPlatformDomainDNSReplacesExactStaticAddressesWithOwnedRouteReferences(t
 func TestPlatformDomainDNSPreservesConflictingHostedAddress(t *testing.T) {
 	s, result, domains := platformDomainDNSFixture(t)
 	result.Intent.DNS = append(result.Intent.DNS, platformconfig.DNSIntent{Hostname: "example.test", Type: "A", Values: []string{"192.0.2.99"}, TTL: 600, RecordKind: model.EdgeDNSRecordKindHosted, TenantID: "other-tenant"})
-	if err := s.projectPlatformDomainDNS(&result, domains); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.projectPlatformDomainDNS(&result, domains))
 	found, issue := false, false
 	for _, record := range result.Intent.DNS {
 		found = found || record.Hostname == "example.test" && record.Type == "A" && record.TenantID == "other-tenant"

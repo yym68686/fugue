@@ -23,22 +23,16 @@ func independentImageMigrationFixture(t *testing.T) (*store.Store, *Server, stri
 	t.Helper()
 	s, server, key, owner, owned := managedPostgresLifecycleFixture(t, 0)
 	app, err := s.CreateApp(owner.TenantID, owner.ProjectID, "independent-client", "", model.AppSpec{Image: "registry.invalid/client:1", Replicas: 1, RuntimeID: owner.Spec.RuntimeID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := model.CloneAppPostgresSpec(owned.Spec.Postgres)
 	p.ServiceName = "independent-postgres"
 	svc, err := s.CreateBackingService(app.TenantID, app.ProjectID, "independent-postgres", "", model.BackingServiceSpec{Postgres: p})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.BindBackingService(app.TenantID, app.ID, svc.ID, "postgres", nil); err != nil {
 		t.Fatal(err)
 	}
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s, server, key, app, svc
 }
 
@@ -109,10 +103,7 @@ func testPostgresImageMigrationAdmission(t *testing.T, independent bool) {
 	if _, err := s.UnbindBackingService(app.Bindings[0].ID); err != store.ErrConflict {
 		t.Fatalf("unbind bypassed migration lease: %v", err)
 	}
-	deleted := performJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"?force=true", key, nil)
-	if deleted.Code != http.StatusConflict {
-		t.Fatalf("force delete bypassed migration interlock: %d %s", deleted.Code, deleted.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodDelete, "/v1/apps/"+app.ID+"?force=true", key, nil, http.StatusConflict)
 }
 
 func TestIndependentImageMigrationRejectsUnboundAndCrossProjectConsumers(t *testing.T) {
@@ -130,23 +121,16 @@ func TestIndependentImageMigrationRejectsUnboundAndCrossProjectConsumers(t *test
 			if scenario == "read-only-scope" {
 				var err error
 				_, key, err = s.CreateAPIKey(app.TenantID, "reader", []string{"app.read"})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				want = http.StatusForbidden
 			} else {
 				if _, err := s.UnbindBackingService(app.Bindings[0].ID); err != nil {
 					t.Fatal(err)
 				}
 				if scenario == "cross-project" {
-					project, err := s.CreateProject(app.TenantID, "other-project", "")
-					if err != nil {
-						t.Fatal(err)
-					}
+					project := mustCreateProject(t, s, app.TenantID, "other-project", "")
 					other, err := s.CreateApp(app.TenantID, project.ID, "other-client", "", model.AppSpec{Image: "registry.invalid/other:1", Replicas: 1, RuntimeID: app.Spec.RuntimeID})
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 					if _, err := s.BindBackingService(app.TenantID, other.ID, svc.ID, "postgres", nil); err != nil {
 						t.Fatal(err)
 					}
@@ -172,16 +156,11 @@ func TestIndependentImageMigrationRejectsUnboundAndCrossProjectConsumers(t *test
 func TestPostgresImageFastDrainBindsBudgetToPlanAndRequiresAcknowledgement(t *testing.T) {
 	state, server, key, app, service := managedPostgresLifecycleFixture(t, 0)
 	before, err := state.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := "/v1/backing-services/" + service.ID + "/migrate-image"
 	plan := func(request map[string]any) pgimage.Plan {
 		t.Helper()
-		res := performJSONRequest(t, server, http.MethodPost, path, key, request)
-		if res.Code != http.StatusOK {
-			t.Fatalf("could not obtain plan: %d %s", res.Code, res.Body.String())
-		}
+		res := mustJSONRequest(t, server, http.MethodPost, path, key, request, http.StatusOK)
 		var result struct{ Plan pgimage.Plan }
 		mustDecodeJSON(t, res, &result)
 		return result.Plan

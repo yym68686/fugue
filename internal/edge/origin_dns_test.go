@@ -37,9 +37,7 @@ func startOriginDNSTestServer(t *testing.T, network string, handler dns.HandlerF
 			address = server.Listener.Addr().String()
 		}
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ready := make(chan struct{})
 	server.NotifyStartedFunc = func() { close(ready) }
 	done := make(chan error, 1)
@@ -120,19 +118,13 @@ func TestEdgeOriginDNSFallbackUsesSameNameserverAsUDP(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			conn, err := resolver.Dial(ctx, "udp", server)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer conn.Close()
 			deadline, _ := ctx.Deadline()
-			if err := conn.SetDeadline(deadline); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, conn.SetDeadline(deadline))
 			stream := dns.Conn{Conn: conn}
 			q := new(dns.Msg).SetQuestion(edgeTestServiceHost+".", dns.TypeA)
-			if err := stream.WriteMsg(q); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, stream.WriteMsg(q))
 			if answer, err := stream.ReadMsg(); err != nil || answer.Id != q.Id || len(answer.Answer) != 1 {
 				t.Fatalf("expected matching TCP answer: %v, %v", answer, err)
 			}

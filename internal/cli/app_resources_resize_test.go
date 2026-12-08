@@ -57,9 +57,7 @@ func TestRunAppResourcesApplyEmitsDatabaseNextStepWithoutFanout(t *testing.T) {
 		} `json:"operation"`
 		NextSteps []appResourceApplyNextStep `json:"next_steps"`
 	}
-	if err := json.Unmarshal(jsonOut.Bytes(), &payload); err != nil {
-		t.Fatalf("decode app resources JSON: %v body=%s", err, jsonOut.String())
-	}
+	mustNoErr(t, json.Unmarshal(jsonOut.Bytes(), &payload))
 	if payload.Operation.ID != "op_deploy" || payload.Operation.DesiredSpec.Postgres.Password != redactedSecretValue || len(payload.NextSteps) != 1 {
 		t.Fatalf("unexpected apply payload: %+v", payload)
 	}

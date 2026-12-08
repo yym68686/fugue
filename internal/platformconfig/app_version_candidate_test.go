@@ -82,23 +82,17 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	next.ID, next.UpstreamURL, next.DeploymentGeneration = "new", "http://new:8080", "new-image"
 	req.RuntimeSnapshot.Releases = []ReleaseObservation{old}
 	first, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bind := func(c *CompileResult, id string, fence int64) (DNSArtifactPayload, PreviousTrafficPublicationReference) {
 		t.Helper()
 		for _, a := range []*model.PlatformArtifact{&c.RouteArtifact, &c.DNSArtifact, &c.TLSArtifact} {
 			a.ScopeKey, a.ID = GlobalScopeKey, id+"-"+a.ArtifactKind
 			var err error
 			a.ContentHash, err = Digest(a.Content)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		}
 		payload, err := DecodeDNSArtifact(c.DNSArtifact)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return payload, PreviousTrafficPublicationReference{
 			ReleaseSetID: id, ReleaseSetDigest: "sha256:" + strings.Repeat("b", 64), ReleaseID: "full-" + id, FencingToken: fence,
 			RouteArtifactID: c.RouteArtifact.ID, RouteArtifactDigest: c.RouteArtifact.ContentHash,
@@ -126,9 +120,7 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	req.Policy.TrafficConstraints = []TrafficPolicyConstraint{newPolicy}
 	req.RuntimeSnapshot.Releases = []ReleaseObservation{next}
 	newCompilation, err := compileWithInheritedCustody(req, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	rows := func(c CompileResult) []CompiledRoute {
 		t.Helper()
 		raw, err := json.Marshal(c.RouteArtifact.Content["routes"])
@@ -143,9 +135,7 @@ func TestAppVersionCandidatePreservesHostedCustody(t *testing.T) {
 	prior := CompileRequest{Intent: intent, RuntimeSnapshot: *withHold.RuntimeInput, OmitOriginalInput: true}
 	candidate, err := CompileAppVersionCandidateWithCustody(prior, withHold.RouteArtifact, withHold.DNSArtifact, withHold.TLSArtifact,
 		newPolicy, route.RuntimeID, "new-image", rows(withHold), rows(newCompilation), []ReleaseObservation{next}, now, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !sameHostedFleetCustody(source.Inherited, candidate.InputSnapshot.HostedAddressReservations, pin) ||
 		!reflect.DeepEqual(candidate.DNSArtifact.Content["records"], withHold.DNSArtifact.Content["records"]) ||
 		!reflect.DeepEqual(candidate.DNSArtifact.Content["query_views"], withHold.DNSArtifact.Content["query_views"]) {

@@ -153,13 +153,9 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				claims := platformcontrol.PlatformComponentIdentityClaims{Version: "v1", CredentialID: "credential", TokenID: "token", Component: old.Component, NodeID: old.NodeID, ScopeKey: scope, ArtifactKinds: []string{old.ArtifactKind}}
 				identityKeys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-admission-identity"}}
 				token, err := platformcontrol.IssuePlatformComponentIdentity(identityKeys, claims, time.Now().UTC(), time.Minute)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				claims, err = platformcontrol.ParsePlatformComponentIdentity(identityKeys, token, time.Now().UTC())
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: old.ConsumerID, Component: old.Component, NodeID: old.NodeID, ArtifactKind: old.ArtifactKind, ScopeKey: scope, ReleaseSetID: old.ReleaseSetID, ExpectedConsumerSetID: old.ExpectedConsumerSetID, FencingToken: old.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: old.Sequence + 1, IssuedAt: time.Now().UTC(), Nonce: model.NewID("capability-nonce"), GenerationSequence: old.GenerationSequence, DesiredGeneration: old.DesiredGeneration, CandidateGeneration: old.DesiredGeneration, ApplyStatus: "staged", ProbeStatus: "shadow_validated", CompatibilityCapabilities: []string{platformcontrol.TrafficReleaseCapabilityV1}}
 				if scenario == "failed facts still support recovery" {
 					h.ApplyStatus, h.ProbeStatus = "failed", "failed"
@@ -284,9 +280,7 @@ func testTrafficExecutionAdmission(t *testing.T, address string, planning bool) 
 				}
 			}
 			before, err := s.ListPlatformReleaseMessages(model.PlatformArtifactKindReleaseSet, scope, time.Time{}, 100)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			principal := testPlatformPrincipal()
 			if scenario == "soft override" {
 				principal = testPlatformSoftOverridePrincipal()

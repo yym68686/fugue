@@ -21,9 +21,7 @@ func taskTicketFixture(t *testing.T) (*Store, *archiveTestObjects, NodeTaskInput
 	s, objects, backend, contract := coldTaskAdmissionFixture(t)
 	contract.ExpectedPlanSHA256 = ""
 	plan, err := s.planNodeTaskInputPreparation(t.Context(), contract, backend)
-	if err != nil {
-		t.Fatal("trusted ticket plan", err)
-	}
+	mustNoErr(t, err)
 	return s, objects, plan
 }
 
@@ -50,9 +48,7 @@ func TestTaskPreparationTicketPostgresIsolatedRestoreThenTrustedConfirmation(t *
 	// Clearing caches/pools and disabling GET cannot substitute old chunks:
 	// the fixture dropped that relation before planning.
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(keys)
@@ -71,13 +67,9 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	contract.ExpectedPlanSHA256 = ""
 	var err error
 	plan, err = s.planNodeTaskInputPreparation(t.Context(), contract, plan.Ticket.BackendHash)
-	if err != nil {
-		t.Fatal("ordinary implicit configuration plan", err)
-	}
+	mustNoErr(t, err)
 	var schema string
-	if err := s.db.QueryRow(`SELECT current_schema()`).Scan(&schema); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT current_schema()`).Scan(&schema))
 	role := "task_prepare_role_" + strings.ReplaceAll(schema, "-", "_")
 	quotedRole := quotePostgresIntegrationIdentifier(t, role)
 	quotedSchema := quotePostgresIntegrationIdentifier(t, schema)
@@ -98,14 +90,10 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	u.User = url.UserPassword(role, password)
 	db, err := openPostgresDatabase(u.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
@@ -121,16 +109,10 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	assertPermissionDenied(`ALTER FUNCTION fugue_input_safety.zero_temp_v1() RENAME TO bypass_temp`)
 	assertPermissionDenied(`CREATE FUNCTION fugue_input_safety.bypass_temp() RETURNS int LANGUAGE sql AS 'SELECT 1'`)
 	var before, after string
-	if err := db.QueryRow(`SHOW temp_file_limit`).Scan(&before); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SHOW temp_file_limit`).Scan(&before))
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.EnforceCompilerInputZeroTemp(t.Context(), tx); err != nil {
-		t.Fatal("ordinary zero-temp bound", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, schemamigrate.EnforceCompilerInputZeroTemp(t.Context(), tx))
 	if _, err := tx.Exec(`SET LOCAL work_mem='1MB'; SET LOCAL statement_timeout='5s'; SET LOCAL max_parallel_workers_per_gather=0`); err != nil {
 		t.Fatal(err)
 	}
@@ -143,9 +125,7 @@ func TestTaskPreparationTicketPostgresOrdinaryApplicationRole(t *testing.T) {
 	if !errors.As(err, &spill) || spill.Code != "53400" {
 		t.Fatalf("zero-temp did not refuse real disk spill: %v", err)
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Rollback())
 	if err := db.QueryRow(`SHOW temp_file_limit`).Scan(&after); err != nil || after != before {
 		t.Fatal("transaction guard changed the session default", before, after, err)
 	}
@@ -244,13 +224,9 @@ func TestTaskPreparationTicketPostgresTamperExpiryAndBudgets(t *testing.T) {
 			// Even a correctly signed expired/over-budget ticket is rejected.
 			if name == "expired" || name == "future" || name == "inputs-limit" || name == "raw-limit" {
 				raw, err := taskPreparationTicketPayload(x)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				_, signature, err := signing.SignPreparation(artifacttrust.TaskPreparation, raw)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				x.Signature = signature
 			}
 			if r, err := restoreNodeTaskInputs(t.Context(), s.db, x, key, objects); err == nil || r.Usage.GetRequests != 0 || r.Prepared {
@@ -265,9 +241,7 @@ func TestTaskPreparationWorkerRejectsPlatformAndWriterSecrets(t *testing.T) {
 	for _, name := range names {
 		t.Setenv(name, "")
 	}
-	if err := taskPreparationWorkerIsolation(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, taskPreparationWorkerIsolation())
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "synthetic-forbidden-secret")

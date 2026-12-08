@@ -26,9 +26,7 @@ func coldTestDecodePod(t *testing.T, raw map[string]any) kubePod {
 	t.Helper()
 	b, _ := json.Marshal(raw)
 	var pod kubePod
-	if err := json.Unmarshal(b, &pod); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(b, &pod))
 	return pod
 }
 
@@ -46,9 +44,7 @@ func TestColdUnstartedPrimaryAndVolumeLayout(t *testing.T) {
 		}
 	}
 	st := &coldPostgresState{SourcePVC: "primary"}
-	if err := coldRecordVolumeLayout(raw, st); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, coldRecordVolumeLayout(raw, st))
 	if st.SourceDataPath != "/data/pgdata" || st.SourceMountPath != "/data" || st.SourceRunAsUser != 26 || st.SourceRunAsGroup != 26 {
 		t.Fatal("layout did not come from original Pod", st)
 	}

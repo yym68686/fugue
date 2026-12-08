@@ -68,9 +68,7 @@ FOR UPDATE SKIP LOCKED`,
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("create sqlmock db: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			now := time.Date(2026, time.July, 15, 2, 3, 4, 0, time.UTC)
@@ -97,18 +95,14 @@ FOR UPDATE SKIP LOCKED`,
 			mock.ExpectCommit()
 
 			claimed, found, err := test.claim(s, "op_lifecycle")
-			if err != nil {
-				t.Fatalf("claim postgres lifecycle operation: %v", err)
-			}
+			mustNoErr(t, err)
 			if !found {
 				t.Fatal("expected lifecycle operation to be claimed")
 			}
 			if claimed.Status != model.OperationStatusRunning || claimed.ExecutionMode != model.ExecutionModeManaged || claimed.AssignedRuntimeID != "" {
 				t.Fatalf("postgres lifecycle operation escaped managed controller: %+v", claimed)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatalf("sqlmock expectations: %v", err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -148,9 +142,7 @@ func TestPGCreateManagedPostgresSuspendLocksExactLifecycleTarget(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -210,18 +202,14 @@ func TestPGCreateManagedPostgresSuspendLocksExactLifecycleTarget(t *testing.T) {
 		AppID:     appID,
 		ServiceID: serviceID,
 	})
-	if err != nil {
-		t.Fatalf("create postgres suspend operation: %v; remaining SQL: %v", err, mock.ExpectationsWereMet())
-	}
+	mustNoErr(t, err)
 	if op.Status != model.OperationStatusPending || op.ExecutionMode != model.ExecutionModeManaged {
 		t.Fatalf("expected queued managed lifecycle operation, got %+v", op)
 	}
 	if op.ServiceID != serviceID || op.DesiredSpec == nil || op.DesiredSpec.Postgres == nil || !op.DesiredSpec.Postgres.Suspended {
 		t.Fatalf("operation lost exact suspended service intent: %+v", op)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func expectPGNoActiveAppCPUResize(mock sqlmock.Sqlmock, appID string) {
@@ -252,9 +240,7 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 			Suspended:   true,
 		},
 	})
-	if err != nil {
-		t.Fatalf("marshal existing desired spec: %v", err)
-	}
+	mustNoErr(t, err)
 	corruptDesiredSpec, err := json.Marshal(model.AppSpec{
 		Postgres: &model.AppPostgresSpec{
 			RuntimeID:   "runtime_us",
@@ -262,9 +248,7 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 			Suspended:   false,
 		},
 	})
-	if err != nil {
-		t.Fatalf("marshal corrupt desired spec: %v", err)
-	}
+	mustNoErr(t, err)
 
 	type activeOperation struct {
 		id                  string
@@ -336,9 +320,7 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("create sqlmock db: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -382,16 +364,12 @@ func TestPGCreateManagedPostgresLifecycleRetryRequiresExactUniqueActiveOperation
 					t.Fatalf("conflicting retry leaked existing operation: op=%+v result=%+v", returned, result)
 				}
 			} else {
-				if err != nil {
-					t.Fatalf("reuse exact lifecycle operation: %v", err)
-				}
+				mustNoErr(t, err)
 				if !test.wantReuse || result.Created || returned.ID != opID {
 					t.Fatalf("exact retry was not reused: op=%+v result=%+v", returned, result)
 				}
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatalf("sqlmock expectations: %v", err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -419,9 +397,7 @@ func TestPGGetActiveManagedPostgresLifecycleOperationValidatesTopologyAndDirecti
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("create sqlmock db: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -450,9 +426,7 @@ func TestPGGetActiveManagedPostgresLifecycleOperationValidatesTopologyAndDirecti
 			} else if err != nil || found != test.wantFound || op.ID != opID {
 				t.Fatalf("lookup exact lifecycle operation: op=%+v found=%t err=%v", op, found, err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatalf("sqlmock expectations: %v", err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -461,9 +435,7 @@ func TestPGCreateManagedPostgresSuspendRejectsMultipleBindings(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -498,18 +470,14 @@ func TestPGCreateManagedPostgresSuspendRejectsMultipleBindings(t *testing.T) {
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected multiple binding conflict, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -585,27 +553,21 @@ func TestPGCompleteManagedPostgresLifecycleUpdatesOnlyExactService(t *testing.T)
 		&malicious,
 		&model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "attacker/image"},
 	)
-	if err != nil {
-		t.Fatalf("complete postgres lifecycle operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.Status != model.OperationStatusCompleted || completed.ServiceID != targetService {
 		t.Fatalf("unexpected completed operation: %+v", completed)
 	}
 	if completed.DesiredSpec == nil || completed.DesiredSpec.Image != "ghcr.io/example/original:1" || completed.DesiredSpec.Postgres != nil {
 		t.Fatalf("completion accepted caller-controlled app spec or lost normalized service intent: %+v", completed.DesiredSpec)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGActiveManagedPostgresLifecycleBlocksLaterOperation(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -641,9 +603,7 @@ func TestPGActiveManagedPostgresLifecycleBlocksLaterOperation(t *testing.T) {
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected active lifecycle to block later scale, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGBindBackingServiceRejectsLifecycleLeaseAndSuspendedDatabase(t *testing.T) {
@@ -662,9 +622,7 @@ func TestPGBindBackingServiceRejectsLifecycleLeaseAndSuspendedDatabase(t *testin
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("create sqlmock db: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			now := time.Date(2026, time.July, 15, 5, 7, 8, 0, time.UTC)
@@ -687,9 +645,7 @@ func TestPGBindBackingServiceRejectsLifecycleLeaseAndSuspendedDatabase(t *testin
 			if _, err := s.BindBackingService("tenant_lifecycle", "app_consumer", "service_target", "postgres", nil); !errors.Is(err, ErrConflict) {
 				t.Fatalf("expected bind conflict, got %v", err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatalf("sqlmock expectations: %v", err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -721,9 +677,7 @@ func TestPGActiveManagedPostgresLifecycleBlocksServiceUpdateAndDelete(t *testing
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatalf("create sqlmock db: %v", err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 			now := time.Date(2026, time.July, 15, 6, 7, 8, 0, time.UTC)
@@ -740,9 +694,7 @@ func TestPGActiveManagedPostgresLifecycleBlocksServiceUpdateAndDelete(t *testing
 			if err := test.call(s); !errors.Is(err, ErrConflict) {
 				t.Fatalf("expected active lifecycle conflict, got %v", err)
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatalf("sqlmock expectations: %v", err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
@@ -751,9 +703,7 @@ func TestPGActiveManagedPostgresLifecycleBlocksUnbind(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -785,18 +735,14 @@ func TestPGActiveManagedPostgresLifecycleBlocksUnbind(t *testing.T) {
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected active lifecycle to block unbind, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGSuspendedManagedPostgresPreservesRecoveryBinding(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -820,9 +766,7 @@ func TestPGSuspendedManagedPostgresPreservesRecoveryBinding(t *testing.T) {
 	if _, err := s.UnbindBackingService(bindingID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected suspended database recovery binding to be preserved, got %v", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 type jsonArgument func([]byte) bool

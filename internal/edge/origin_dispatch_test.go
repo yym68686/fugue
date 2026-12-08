@@ -18,9 +18,7 @@ import (
 
 func TestOriginDispatchThroughRealHTTPHeaders(t *testing.T) {
 	listener, err := net.Listen("tcp", "0.0.0.0:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer listener.Close()
 	ip := originDispatchTestIPv4(t)
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -32,9 +30,7 @@ func TestOriginDispatchThroughRealHTTPHeaders(t *testing.T) {
 	defer server.Close()
 	go server.Serve(listener)
 	exerciseVIPDispatch(t, vipTestRoute(ip.String(), listener.Addr().(*net.TCPAddr).Port, time.Now()), "next-release-pod", http.StatusBadGateway, func() {
-		if err := server.Close(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, server.Close())
 	}, nil)
 }
 

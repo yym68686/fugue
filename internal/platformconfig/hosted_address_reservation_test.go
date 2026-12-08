@@ -27,9 +27,7 @@ func TestHostedPhysicalRosterSurvivesRepeatedCaptureButCannotGrantAdmission(t *t
 	selected.Values = []string{"1.1.1.1"}
 	holds := []HostedAddressHold{{"second", group, "8.8.8.8"}}
 	first, err := CaptureHostedAddressReservation(pin("one", 10), full, all, nil, nil, selected, active, holds)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snap := RuntimeSnapshot{HostedAddressReservations: []HostedAddressReservation{first}}
 	out := ConfigurationRuntimeInput(snap)
 	var buf bytes.Buffer

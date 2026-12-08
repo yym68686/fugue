@@ -30,9 +30,7 @@ func TestDNSAnswerExplanationReadsReceiptsWithoutRankingAndToleratesAuditFailure
 	}))
 	defer server.Close()
 	client, err := NewClient(server.URL, "test-token")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	client.readRetryCount = 0
 	report := dnsAnswerCheckReport{Hostname: "app.example.test", QueryName: "alias.example.test", Pass: true, Nodes: []dnsAnswerCheckNode{{DNSNodeID: "dns-a"}, {DNSNodeID: "dns-a"}, {DNSNodeID: "dns-b"}}}
 	addDNSDecisionExplanation(client, &report)
@@ -52,9 +50,7 @@ func TestDNSAnswerExplanationUsesExplicitPhysicalOwnerForHostedZones(t *testing.
 	}))
 	defer server.Close()
 	client, err := NewClient(server.URL, "test-token")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	report := dnsAnswerCheckReport{Hostname: "app.example.test", Nodes: []dnsAnswerCheckNode{
 		{DNSNodeID: "zone-inventory-a", PhysicalNodeID: "physical-a"},
 		{DNSNodeID: "zone-inventory-b", PhysicalNodeID: "physical-a"},

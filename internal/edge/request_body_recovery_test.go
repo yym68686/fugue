@@ -87,9 +87,7 @@ func recoverySummary(t *testing.T, l *recoveryLog) map[string]any {
 			continue
 		}
 		if v, ok := f["summary_json"].(string); ok {
-			if err := json.Unmarshal([]byte(v), &summary); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal([]byte(v), &summary))
 		}
 	}
 	if summary == nil {
@@ -254,9 +252,7 @@ func TestBodyBufferRecoveryConcurrentBudget(t *testing.T) {
 	cfg.RequestBodyBufferTotalMaxBytes = 128 << 10
 	s, l := recoveryService(t, cfg, origin.URL)
 	reservation, err := s.bodyBuffer.reserve(96 << 10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer reservation.release()
 	r, _ := recoveryRequest(bytes.Repeat([]byte("x"), 64<<10), "text/event-stream", "application/json")
 	w := httptest.NewRecorder()
@@ -352,9 +348,7 @@ func TestBodyBufferRecoveryEOFWhenResponseFlushClosesInput(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req, err := http.ReadRequest(bufio.NewReader(strings.NewReader("POST / HTTP/1.1\r\nHost: local\r\nContent-Length: 2\r\n\r\n" + tc.body)))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			inbound := req.Body
 			observed := &edgeProxyObservation{}
 			observeEdgeProxyRequestBody(req, observed)
@@ -368,12 +362,8 @@ func TestBodyBufferRecoveryEOFWhenResponseFlushClosesInput(t *testing.T) {
 				inbound.Close()
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := inbound.Close(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, inbound.Close())
 			if n, err := req.Body.Read(buf); n != 0 || err != tc.want {
 				t.Fatalf("trailing read = %d, %v, want 0, %v", n, err, tc.want)
 			}

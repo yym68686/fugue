@@ -16,9 +16,7 @@ import (
 func TestDNSContentCompactionPreservesExactEncoding(t *testing.T) {
 	for _, raw := range []string{`{"a":{"x":[1,true,null,"<&>"]},"b":{"x":[1,true,null,"<&>"]},"c":{"x":[2,true,null,"<&>"]}}`, `{"empty":{},"empty2":{},"null":null,"array":[],"array2":[]}`, `{"n":0,"negative":-0,"s":"0"}`} {
 		var content map[string]any
-		if err := json.Unmarshal([]byte(raw), &content); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal([]byte(raw), &content))
 		a := model.PlatformArtifact{ID: "identity", Content: content, Metadata: map[string]string{"signature": "unchanged"}}
 		before, _ := json.Marshal(a)
 		compactDNSArtifactContent(&a)
@@ -81,9 +79,7 @@ func BenchmarkDNSContentCompaction(b *testing.B) {
 func TestDNSContentCompactionRetainsSignedTransitionValidation(t *testing.T) {
 	a := celldns.Compile(t, celldns.TransitionRequest(t)).DNSArtifact
 	before, err := platformconfig.Digest(a.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	compactDNSArtifactContent(&a)
 	after, err := platformconfig.Digest(a.Content)
 	if err != nil || before != after {

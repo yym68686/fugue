@@ -104,15 +104,11 @@ func TestStaticEdgeProbeFailsClosedOnUnverifiedHTTP3(t *testing.T) {
 			t.Fatalf("unverified protocol accepted: %q %v", alt, err)
 		}
 		req.RequireProtocolCoverage = false
-		if err := verifyStaticEdgeProbe(req, result); err != nil {
-			t.Fatalf("TCP recovery probe blocked: %v", err)
-		}
+		mustNoErr(t, verifyStaticEdgeProbe(req, result))
 		req.RequireProtocolCoverage = true
 	}
 	for _, alt := range []string{"", `clear`, `h2=":443"`} {
-		if err := verifyStaticEdgeProbe(req, staticEdgeProbeResult{Status: 200, EdgeID: "candidate", PeerIP: req.IP, AltSvc: alt}); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, verifyStaticEdgeProbe(req, staticEdgeProbeResult{Status: 200, EdgeID: "candidate", PeerIP: req.IP, AltSvc: alt}))
 	}
 }
 

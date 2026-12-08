@@ -27,9 +27,7 @@ func ExternalWithheldRosterFixtureForTest(t *testing.T) (HostedAddressSource, Ho
 	t.Helper()
 	source, edit, _ := externalWithheldRosterCase(t)
 	stage, capture, err := CompileHostedPathWithCapture(edit, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	offers, err := BuildHostedScopeProposals(source, stage, capture)
 	if err != nil || len(offers) != 1 {
 		t.Fatalf("cannot offer a path on a selected three-address record with two eligible endpoints: %v", err)
@@ -41,9 +39,7 @@ func TestExternalPathReplaysOnAlreadyWithheldSignedRoster(t *testing.T) {
 	source, edit, held := externalWithheldRosterCase(t)
 	declared := slices.Clone(source.Prior.Records)
 	stage, capture, err := CompileHostedPathWithCapture(edit, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	offers, err := BuildHostedScopeProposals(source, stage, capture)
 	if err != nil || len(offers) != 1 {
 		t.Fatalf("cannot offer a path on a selected three-address record with two eligible endpoints: %v", err)
@@ -55,9 +51,7 @@ func TestExternalPathReplaysOnAlreadyWithheldSignedRoster(t *testing.T) {
 	view := source.Prior
 	for _, phase := range []string{"prepare", "forward", "withdraw"} {
 		out, err := ComposeHostedDNSPhase(view, p, phase)
-		if err != nil {
-			t.Fatalf("%s: %v", phase, err)
-		}
+		mustNoErr(t, err)
 		if !slices.Equal(out.Withheld, []HostedAddressHold{held}) || !reflect.DeepEqual(out.Views, source.Prior.QueryViews) || !reflect.DeepEqual(view.Records, declared) {
 			t.Fatalf("%s changed the physical declaration or selector", phase)
 		}

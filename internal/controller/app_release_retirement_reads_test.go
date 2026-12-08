@@ -77,9 +77,7 @@ func TestRetirementReadSlotsReleasedWithoutCachingEvidence(t *testing.T) {
 		var release []func()
 		for i := 0; i < appReleaseRetirementReadConcurrency; i++ {
 			unlock, err := acquireReleaseRetirementRead(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			release = append(release, unlock)
 		}
 		blocked, cancel := context.WithTimeout(ctx, 10*time.Millisecond)

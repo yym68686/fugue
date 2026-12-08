@@ -36,17 +36,13 @@ func TestWaitForOperationsToleratesTransientGatewayError(t *testing.T) {
 		ReadRetryCount: -1,
 		RequestTimeout: 5 * time.Second,
 	})
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cli := newCLI(&stdout, &stderr)
 	final, err := cli.waitForOperations(client, []model.Operation{{ID: "op_123", Status: model.OperationStatusPending}})
-	if err != nil {
-		t.Fatalf("wait for operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if attempts != 2 {
 		t.Fatalf("expected retry after transient gateway error, got %d attempts", attempts)
 	}

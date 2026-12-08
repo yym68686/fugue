@@ -29,9 +29,7 @@ func TestNodeUpdateTaskAdmissionHTTPErrorContract(t *testing.T) {
 			var body struct {
 				Error string `json:"error"`
 			}
-			if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(response.Body.Bytes(), &body))
 			if response.Code != test.status || body.Error != test.message {
 				t.Fatalf("status=%d error=%q", response.Code, body.Error)
 			}

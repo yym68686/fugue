@@ -21,9 +21,7 @@ func TestOperationObservationsAreBoundedAndConcurrent(t *testing.T) {
 	wg.Wait()
 	s.observeOperation("dns-snapshot-replacement-retry")()
 	value, err := s.OperationSnapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(value)
 	var result struct {
 		Stages []struct {

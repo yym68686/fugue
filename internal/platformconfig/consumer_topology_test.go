@@ -15,9 +15,7 @@ func declaredCellCompileFixture(t testing.TB) CompileRequest {
 	t.Helper()
 	intent := PlatformIntent{AuthorityCellID: "cell-a", SchemaVersion: SchemaVersion, Scope: AuthorityCellScope("cell-a"), Generation: "intent-a", EdgeTopology: &edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion, Cells: []edgetopology.AuthorityCell{{ID: "cell-a"}}, Pools: []edgetopology.ServingPool{{ID: "pool-public"}}, Edges: []edgetopology.Edge{{ID: "node-a", AuthorityCellID: "cell-a", ServingPoolIDs: []string{"pool-public"}, Capabilities: []string{"http", "tls"}, FailureDomains: map[string]string{"host": "node-a"}}}}, DNSConsumers: []DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "cell-a", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}, Routes: []RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: false}}}
 	topology, err := TrafficConsumerTopologyFromIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, _ := Digest(topology)
 	now := time.Now().UTC()
 	return CompileRequest{Intent: intent, Policy: PolicySnapshot{AuthorityCellID: "cell-a", ConsumerTopologyDigest: digest, Scope: intent.Scope, Generation: "policy-a", TrafficRolloutCohorts: []TrafficRolloutCohort{{ID: "complete", EdgeGroupIDs: []string{"cell-a"}}}}, RuntimeSnapshot: RuntimeSnapshot{CapturedAt: &now, DNSConsumers: []DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "cell-a", ObservedAt: now, A: []string{"8.8.8.8"}}}}}
@@ -27,9 +25,7 @@ func TestCellConsumerTopologyBindsIntentPolicyAndEveryArtifact(t *testing.T) {
 	req := declaredCellCompileFixture(t)
 	before, _ := json.Marshal(req)
 	compiled, err := Compile(req)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent := compiled.ReleaseArtifact
 	parent.ScopeKey = parent.Scope.Key
 	declared, err := TrafficConsumersFromRelease(parent)
@@ -38,9 +34,7 @@ func TestCellConsumerTopologyBindsIntentPolicyAndEveryArtifact(t *testing.T) {
 	}
 	for _, child := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.DNSArtifact, compiled.TLSArtifact} {
 		child.ScopeKey = child.Scope.Key
-		if err := ValidateTrafficCohortProjection(parent, child); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, ValidateTrafficCohortProjection(parent, child))
 		clone := child
 		clone.Metadata = map[string]string{}
 		for k, v := range child.Metadata {
@@ -100,9 +94,7 @@ func TestCellConsumerTopologyRejectsImplicitOrUnapprovedMembership(t *testing.T)
 			}
 			compiled, err := Compile(r)
 			if scenario == "empty projection" || scenario == "projection substitution" || scenario == "child foreign scope" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				parent, child := compiled.ReleaseArtifact, compiled.RouteArtifact
 				parent.ScopeKey = parent.Scope.Key
 				child.ScopeKey = child.Scope.Key

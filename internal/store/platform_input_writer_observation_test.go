@@ -24,20 +24,14 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 	for _, scenario := range []string{"begin", "queue-canceled", "queue-deadline", "persist", "commit", "success"} {
 		t.Run(scenario, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{db: db}
 			snapshot := platformconfig.RuntimeSnapshot{IntentGeneration: "neutral", PolicyGeneration: "policy"}
 			raw, err := platformconfig.EncodeRuntimeSnapshot(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := "other_failures"
 			begin := mock.ExpectBegin()
 			if scenario == "begin" {
@@ -92,9 +86,7 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 				}
 			}
 			observation, err := s.StorageObservation(t.Context(), "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if got := observation.(map[string]any)["compiler_input_writer_activity"]; !reflect.DeepEqual(got, after) {
 				t.Fatalf("runtime storage snapshot omitted the writer outcome: %v", got)
 			}
@@ -121,9 +113,7 @@ func TestCompilerInputOuterWriterObservesQueueAndCommitOutcomes(t *testing.T) {
 					t.Fatal("an unreached checkpoint was reported as observed", failure)
 				}
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

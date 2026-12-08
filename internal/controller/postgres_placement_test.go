@@ -119,14 +119,8 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Placement Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
 	}}); err != nil {
@@ -135,9 +129,7 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 
 	sourceRuntimeID := model.DefaultManagedRuntimeID
 	targetRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "standby-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create standby runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app := model.App{
 		ID:       "app_demo",
@@ -222,9 +214,7 @@ func TestManagedPostgresPlacementsCanonicalizesMixedCaseServiceName(t *testing.T
 	}
 
 	placements, err := svc.managedPostgresPlacements(context.Background(), app)
-	if err != nil {
-		t.Fatalf("resolve postgres placements: %v", err)
-	}
+	mustNoErr(t, err)
 
 	servicePlacements := placements["mecgod"]
 	if len(servicePlacements) != 2 {
@@ -251,14 +241,8 @@ func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Placement Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{
 			runtimepkg.LocationCountryCodeLabelKey: "us",
@@ -393,9 +377,7 @@ func TestManagedPostgresPlacementsChoosesNonOverlappingSharedSourceNode(t *testi
 	}
 
 	placements, err := svc.managedPostgresPlacements(context.Background(), app)
-	if err != nil {
-		t.Fatalf("resolve postgres placements: %v", err)
-	}
+	mustNoErr(t, err)
 
 	servicePlacements := placements["demo-postgres"]
 	if len(servicePlacements) != 2 {
@@ -416,14 +398,8 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Placement Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "us"},
 		{runtimepkg.LocationCountryCodeLabelKey: "hk"},
@@ -615,9 +591,7 @@ func TestManagedPostgresPlacementsPinsSharedPrimaryToLegacyPVCNode(t *testing.T)
 	}
 
 	placements, err := svc.managedPostgresPlacements(context.Background(), app)
-	if err != nil {
-		t.Fatalf("resolve postgres placements: %v", err)
-	}
+	mustNoErr(t, err)
 
 	servicePlacements := placements["demo-postgres"]
 	if len(servicePlacements) != 2 {
@@ -635,14 +609,8 @@ func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailov
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Placement Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
 	}}); err != nil {
@@ -814,9 +782,7 @@ func TestManagedPostgresPlacementsChoosesHealthiestSharedSourceNodeWithoutFailov
 	}
 
 	placements, err := svc.managedPostgresPlacements(context.Background(), app)
-	if err != nil {
-		t.Fatalf("resolve postgres placements: %v", err)
-	}
+	mustNoErr(t, err)
 
 	servicePlacements := placements["demo-postgres"]
 	if len(servicePlacements) != 1 {
@@ -834,14 +800,8 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Placement Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Placement Tenant")
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
 	}}); err != nil {
@@ -941,9 +901,7 @@ func TestManagedPostgresPlacementsAvoidsSharedNodeWithoutRequestHeadroom(t *test
 	}
 
 	placements, err := svc.managedPostgresPlacements(context.Background(), app)
-	if err != nil {
-		t.Fatalf("resolve postgres placements: %v", err)
-	}
+	mustNoErr(t, err)
 
 	servicePlacements := placements["demo-postgres"]
 	if len(servicePlacements) != 1 {
@@ -1010,9 +968,7 @@ func managedSharedRuntimeIDForLabels(t *testing.T, stateStore *store.Store, labe
 	t.Helper()
 
 	runtimes, err := stateStore.ListRuntimes("", true)
-	if err != nil {
-		t.Fatalf("list runtimes: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, runtimeObj := range runtimes {
 		if runtimeObj.Type != model.RuntimeTypeManagedShared {
 			continue

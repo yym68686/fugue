@@ -10,9 +10,7 @@ import (
 
 func TestAppTCPTransportIsExplicitCASConfigurationNotImageRollout(t *testing.T) {
 	raw, err := os.ReadFile("../../.github/workflows/ci.yml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var doc yaml.Node
 	if err = yaml.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
@@ -21,9 +19,7 @@ func TestAppTCPTransportIsExplicitCASConfigurationNotImageRollout(t *testing.T) 
 	// TestCIHasOneDeclarativeProductionEntryPoint checks the main-push-only
 	// hosted selector and the dependency on its exact per-job output.
 	encoded, err := yaml.Marshal(job)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source := string(encoded)
 	for _, required := range []string{"BASE_SHA: ${{ github.event.before }}", "bash scripts/app_tcp_transport_ci.sh", "fugue-production-app-tcp-transport", "cancel-in-progress: false"} {
 		if !strings.Contains(source, required) {
@@ -31,9 +27,7 @@ func TestAppTCPTransportIsExplicitCASConfigurationNotImageRollout(t *testing.T) 
 		}
 	}
 	script, err := os.ReadFile("../../scripts/app_tcp_transport_ci.sh")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	driver := string(script)
 	fence := strings.Index(driver, "git diff --exit-code HEAD origin/main -- \"$config\" \"$driver\" \"$0\" .github/workflows/ci.yml")
 	apply := strings.Index(driver, `python3 "$driver" "$config" --apply --evidence`)

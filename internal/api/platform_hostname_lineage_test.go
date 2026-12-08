@@ -10,9 +10,7 @@ import (
 func TestHostnameLineageDefaultsToBoundedMetadata(t *testing.T) {
 	st, server, tenantKey, adminKey, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	artifact, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindDNSAnswerBundle, Generation: "lineage-fixture", Content: map[string]any{"rows": []any{map[string]any{"origin_HOSTNAME": " .Target.example. "}}, "payload": strings.Repeat("x", 1<<20)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = st.ValidatePlatformArtifact(artifact.ID, []model.PlatformArtifactValidationResult{{Name: "schema", Pass: true, Severity: model.RobustnessSeverityInfo}}); err != nil {
 		t.Fatal(err)
 	}

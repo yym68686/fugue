@@ -214,12 +214,8 @@ func testPhysicalWorkerTransport(t *testing.T, scenario, dsn string) {
 		if err := s.store.Init(); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			t.Fatal(err)
 		}
-		if err := schemamigrate.MigrateEdgeInstanceFencing(t.Context(), dsn); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.store.Init(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(t.Context(), dsn))
+		mustNoErr(t, s.store.Init())
 		if _, _, err := s.store.CreateEdgeNodeToken(node); err != nil {
 			t.Fatal(err)
 		}
@@ -260,9 +256,7 @@ func testWorkerFrontStages(t *testing.T, s *Server, who platformcontrol.Platform
 	// Simulate the atomic receipt/fence commit by the active API. Both
 	// transactions' ordering is tested with real PostgreSQL in store.
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO fugue_worker_reporter_heads (node_id,revision,binding) VALUES ($1,1,$2)`,
 		who.NodeID, "sha256:"+strings.Repeat("a", 64)); err != nil {

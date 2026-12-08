@@ -49,9 +49,7 @@ func TestCellPublicationBorrowedEnvelopePreservesDecoder(t *testing.T) {
 	}
 	p := cachedCellPublicationFixture(t, 256<<10)
 	raw, err := json.Marshal(map[string]any{"policy": map[string]any{"publication_role": PublicationRoleCellDNS, "authority_cell_id": "dns-authority"}, "cell_route_publications": []CellRoutePublicationInput{p}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checkCellPublicationDecode(t, raw)
 	pubs, _, err := decodeCellRoutePublications(raw)
 	if err != nil || len(pubs) != 1 {

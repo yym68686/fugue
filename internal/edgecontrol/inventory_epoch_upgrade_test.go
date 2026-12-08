@@ -15,9 +15,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	ctx, now, group := context.Background(), time.Now().UTC().Truncate(time.Second), "cell-format-upgrade"
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStoreWithOptions(root, PersistentGroupStoreOptions{DeferInventoryEpochWrite: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := storeInventoryEpoch(t, store, group, "node-a", strings.Repeat("a", 40), 7, 1, now)
 	if _, err := validateGroupInventory(group, snapshot, false, now); err != nil {
 		t.Fatal("single authenticated legacy envelope lost readiness", err)
@@ -45,9 +43,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	// The normal writer can recover the old positive state before fresh epoch
 	// evidence arrives, but cannot count a missing epoch as a current member.
 	writer, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checkPositive := func(s *PersistentGroupStore) {
 		t.Helper()
 		after, err := s.ReadGroupServingAuthority(ctx, group)
@@ -57,9 +53,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	}
 	checkPositive(writer)
 	legacy, err := writer.ReadGroupInventory(ctx, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := validateGroupInventory(group, legacy, false, now); err == nil {
 		t.Fatal("normal writer inferred a missing original epoch")
 	}
@@ -69,9 +63,7 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 	// A code rollback to the compatibility stage reads and continues the new
 	// format, rather than deleting epoch evidence or invalidating the LKG.
 	rollback, err := OpenPersistentGroupStoreWithOptions(root, PersistentGroupStoreOptions{DeferInventoryEpochWrite: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	checkPositive(rollback)
 	snapshot = storeInventoryEpoch(t, rollback, group, "node-a", strings.Repeat("a", 40), 7, 1, now.Add(2*time.Second))
 	if _, err := validateGroupInventory(group, snapshot, false, now.Add(2*time.Second)); err != nil {
@@ -87,14 +79,10 @@ func TestInventoryEpochDeferredWriterKeepsLegacyEncodingAndPositiveLKG(t *testin
 func TestInventoryEpochDeferredWriterRejectsMembershipExpansionWithoutChangingState(t *testing.T) {
 	ctx, now, group := context.Background(), time.Now().UTC().Truncate(time.Second), "cell-format-upgrade"
 	store, err := OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{DeferInventoryEpochWrite: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := storeInventoryEpoch(t, store, group, "node-a", strings.Repeat("a", 40), 7, 1, now)
 	before, err := os.ReadFile(store.groupStatePath(group))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, minimum := range []int{1, 2} {
 		heartbeat := authorityInventoryHeartbeatFixture(group, "node-b", snapshot.Sequence, 2, now, "second-producer-not-admitted")
 		heartbeat.Inventory.ActiveEpoch.MinHealthyInstances = minimum

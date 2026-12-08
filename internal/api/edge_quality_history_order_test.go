@@ -12,9 +12,7 @@ import (
 func TestHistoricalPublishedOrderRequiresExactActualPredecessorAndOriginalTime(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
 	previous, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	at := previous.CapturedAt.Add(-48 * time.Hour)
 	previous.QualityState, previous.QualityObservedAt = "retained", &at
 	for _, scenario := range []string{"match", "order changed", "quality time changed", "missing time", "business", "scope changed"} {
@@ -51,9 +49,7 @@ func TestHistoricalPublishedOrderFallbackPreservesOldClockOnlyFromVerifiedBaseli
 		policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultPairedContinuityPolicy(), RefreshQueriesPerCycle: 4, RefreshConcurrency: 2}
 		availability := model.DNSAvailabilityPolicy{Version: model.DNSAvailabilityVersion, OrderedEdgeIDs: []string{"edge-a", "edge-b"}, RecoverySuccesses: 3, RecoveryMinSeconds: 60}
 		policy.AvailabilityRoutes = []platformconfig.DNSAvailabilityRoute{{Hostname: "app.example.test", Policy: availability}}
-		if err := projectDirectDNSQueries(&projection, policy, nodes, now); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, now))
 		for i := range projection.Policy.DNSAnswerRules {
 			if rule := &projection.Policy.DNSAnswerRules[i]; rule.Hostname == "app.example.test" {
 				rule.PhysicalOrder = &model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-b", "edge-a"}, QualityObservedAt: &at}
@@ -64,9 +60,7 @@ func TestHistoricalPublishedOrderFallbackPreservesOldClockOnlyFromVerifiedBaseli
 				projection.RuntimeSnapshot.DNSSelections[i].Reason = "physical_quality_learning_preserved_verified_order"
 			}
 		}
-		if err := applyDNSAvailabilityBaseline(&projection, "app.example.test", &availability); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, applyDNSAvailabilityBaseline(&projection, "app.example.test", &availability))
 		for _, rule := range projection.Policy.DNSAnswerRules {
 			if rule.Hostname != "app.example.test" {
 				continue

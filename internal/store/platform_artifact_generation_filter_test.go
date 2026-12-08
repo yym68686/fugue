@@ -23,9 +23,7 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 		in.Scope = model.PlatformArtifactScope{ScopeType: "global", Key: area}
 		in.ArtifactKind = kind
 		a, err := s.CreatePlatformArtifact(in)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		t.Cleanup(func() {
 			if _, err := s.db.Exec(`DELETE FROM fugue_platform_artifacts WHERE id=$1`, a.ID); err != nil {
 				t.Error(err)
@@ -42,13 +40,9 @@ func verifyPlatformArtifactGenerationFilter(t *testing.T, s *Store) {
 	for _, generation := range []string{" TargetCase ", "targetcase", "missing"} {
 		filter := model.PlatformArtifactFilter{ArtifactKind: kind, ScopeKey: scope, Generation: generation, Limit: 1}
 		full, err := s.ListPlatformArtifacts(filter)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		metadata, err := s.ListPlatformArtifactMetadata(filter)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		want := 0
 		if generation == " TargetCase " {
 			want = 1

@@ -215,13 +215,9 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 		"--reason", "repeated upstream unavailability",
 		"--metadata", "team=platform",
 	)
-	if err != nil {
-		t.Fatalf("create automation: %v", err)
-	}
+	mustNoErr(t, err)
 	var created model.AutomationPolicyResponse
-	if err := json.Unmarshal([]byte(createOutput), &created); err != nil {
-		t.Fatalf("decode create output: %v output=%q", err, createOutput)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(createOutput), &created))
 	if created.Policy.ID != "automation_policy_123" ||
 		created.Policy.Generation != 1 ||
 		created.Policy.Rules[0].Safety.ActionContractID != "app.restart" {
@@ -229,18 +225,14 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 	}
 
 	listOutput, err := runAutomationCommand(server.URL, "automation", "ls")
-	if err != nil {
-		t.Fatalf("list automation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(listOutput, "automation_policy_123") ||
 		!strings.Contains(listOutput, "restart_app") {
 		t.Fatalf("unexpected list output %q", listOutput)
 	}
 
 	showOutput, err := runAutomationCommand(server.URL, "automation", "show", "automation_policy_123")
-	if err != nil {
-		t.Fatalf("show automation: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{
 		"request_metric=http_status",
 		"request_window=3m",
@@ -263,13 +255,9 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 		"--reason", "operator reviewed",
 		"--metadata", "owner=sre",
 	)
-	if err != nil {
-		t.Fatalf("update automation: %v", err)
-	}
+	mustNoErr(t, err)
 	var updated model.AutomationPolicyResponse
-	if err := json.Unmarshal([]byte(updateOutput), &updated); err != nil {
-		t.Fatalf("decode update output: %v output=%q", err, updateOutput)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(updateOutput), &updated))
 	if updated.Policy.Generation != 2 || updated.Policy.Mode != model.GatePolicyModeDisabled {
 		t.Fatalf("unexpected updated policy: %+v", updated.Policy)
 	}
@@ -294,9 +282,7 @@ func TestAutomationCommandsCRUDUseBoundedCASContract(t *testing.T) {
 		"automation", "delete", "automation_policy_123",
 		"--generation", "2",
 	)
-	if err != nil {
-		t.Fatalf("delete automation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(deleteOutput, "deleted=true") ||
 		!strings.Contains(deleteOutput, "generation=2") {
 		t.Fatalf("unexpected delete output %q", deleteOutput)
@@ -384,17 +370,13 @@ func TestAutomationMultiRuleUpdateRequiresExplicitRule(t *testing.T) {
 		},
 	)
 	rules, err := automationRuleInputsFromPolicy(policy)
-	if err != nil {
-		t.Fatalf("convert rules: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := selectAutomationRule(rules, ""); err == nil ||
 		!strings.Contains(err.Error(), "--rule-id is required") {
 		t.Fatalf("expected ambiguous rule error, got %v", err)
 	}
 	index, err := selectAutomationRule(rules, "worker")
-	if err != nil {
-		t.Fatalf("select worker: %v", err)
-	}
+	mustNoErr(t, err)
 	if index != 1 {
 		t.Fatalf("expected worker index 1, got %d", index)
 	}
@@ -404,9 +386,7 @@ func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 	t.Parallel()
 
 	output, err := runAutomationCommand("", "automation", "--help")
-	if err != nil {
-		t.Fatalf("automation help: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, want := range []string{
 		`fugue automation create my-app --name "API unavailable recovery"`,
 		"fugue automation update automation_policy_123 --generation 1 --mode shadow",
@@ -417,9 +397,7 @@ func TestAutomationHelpDocumentsRequiredCASInputs(t *testing.T) {
 	}
 
 	deleteHelp, err := runAutomationCommand("", "automation", "delete", "--help")
-	if err != nil {
-		t.Fatalf("delete help: %v", err)
-	}
+	mustNoErr(t, err)
 	if !strings.Contains(deleteHelp, "fugue automation delete automation_policy_123 --generation 2") {
 		t.Fatalf("delete help omits CAS generation: %q", deleteHelp)
 	}

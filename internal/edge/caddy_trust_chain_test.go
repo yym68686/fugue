@@ -22,14 +22,10 @@ func TestBuildCaddyConfigOverwritesForwardedForAtLoopbackTrustBoundary(t *testin
 		CaddyProxyListenAddr: "127.0.0.1:7833",
 	}, log.New(ioDiscard{}, "", 0))
 	configBody, _, err := service.buildCaddyConfig(testBundle("routegen_caddy_xff_clean"))
-	if err != nil {
-		t.Fatalf("build caddy config: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var document map[string]any
-	if err := json.Unmarshal(configBody, &document); err != nil {
-		t.Fatalf("decode Caddy config: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(configBody, &document))
 	apps := document["apps"].(map[string]any)
 	httpApp := apps["http"].(map[string]any)
 	servers := httpApp["servers"].(map[string]any)
@@ -76,9 +72,7 @@ func TestCaddyProxyListenerRequiresExplicitLoopbackIP(t *testing.T) {
 	for _, listenAddr := range []string{"127.0.0.1:7833", "[::1]:7833"} {
 		cfg := base
 		cfg.CaddyProxyListenAddr = listenAddr
-		if err := NewService(cfg, log.New(ioDiscard{}, "", 0)).validateConfig(); err != nil {
-			t.Fatalf("expected loopback listener %q to be accepted: %v", listenAddr, err)
-		}
+		mustNoErr(t, NewService(cfg, log.New(ioDiscard{}, "", 0)).validateConfig())
 	}
 	for _, listenAddr := range []string{"0.0.0.0:7833", "[::]:7833", ":7833", "10.0.0.8:7833", "localhost:7833"} {
 		cfg := base

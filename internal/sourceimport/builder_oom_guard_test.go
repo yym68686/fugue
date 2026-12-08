@@ -14,13 +14,9 @@ func TestOOMAdmissionUsesRoundedActualAllocation(t *testing.T) {
 	const mib = int64(1 << 20)
 	const failed = int64(5 << 30)
 	policy, err := builderPolicyAfterOOM(defaultBuilderPodPolicy(), builderWorkloadProfileHeavy, failed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	demand, err := builderDemandForProfile(policy, builderWorkloadProfileHeavy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, tc := range []struct {
 		available int64
 		fits      bool
@@ -52,9 +48,7 @@ func TestOOMRecorderRequiresConfirmedCauseAndActualLimit(t *testing.T) {
 			cause = &builderConfirmedOOM{cause: cause}
 		}
 		err := recordBuilderOOM(ctx, "synthetic-build", 2, withBuilderAttemptFailure(cause, actual, builderWorkloadProfileHeavy))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if message == "OOMKilled: exit_code=137" {
 			if len(observed) != 1 || observed[0].MemoryLimitBytes != 5<<30 || observed[0].Attempt != 2 || observed[0].WorkloadProfile != "heavy" {
 				t.Fatal(observed)

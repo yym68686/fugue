@@ -102,30 +102,19 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 			}))
 			defer fakeKube.Close()
 			db := newStoreTestDatabase(t, "")
-			if err := db.Init(); err != nil {
-				t.Fatal(err)
-			}
 			backend, err := db.CreateBackupBackend(model.BackupBackend{Name: "reconciliation", Provider: model.DataBackendProviderCloudflareR2, Bucket: "bucket", Prefix: "backup-root", Endpoint: fakeS3.URL, Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "secret"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			policyID := ""
 			if mode == "legacy" {
 				policy, err := db.UpsertBackupPolicy(model.BackupPolicy{Name: "legacy-policy", Target: target, BackendID: backend.ID, Enabled: true, Schedule: "@hourly", RetainCount: 3})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				policyID = policy.ID
 			}
 			run, err := db.CreateBackupRun(model.BackupRun{ID: runID, PolicyID: policyID, Target: target, BackendID: backend.ID, Status: model.BackupRunStatusFailed, ErrorCode: "backup_failed", ErrorMessage: "artifact persistence failed", FinishedAt: &created})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if mode == "existing-artifact" {
 				_, err := db.CreateBackupArtifact(model.BackupArtifact{RunID: runID, Target: target, BackendID: backend.ID, Kind: manifest.Kind, ManifestObjectKey: logicalKey})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 			}
 			s := NewServer(db, auth.New(db, "bootstrap-test"), nil, ServerConfig{})
 			s.newBackupLonghornClient = func(string) (*kubeLogsClient, error) {
@@ -133,9 +122,7 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 			}
 			request := orphanManifestAdoptRequest{RunID: runID, ObjectKey: physicalKey}
 			preview, err := s.inspectOrphanManifestAdoption(context.Background(), request)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			wantEligible := mode == "safe" || mode == "legacy" || strings.Contains(mode, "changed") || mode == "changed-before-insert"
 			if preview.CanAdopt != wantEligible {
 				t.Fatalf("preview=%+v", preview)
@@ -159,9 +146,7 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 				var response struct {
 					Adoption orphanManifestAdoptResult `json:"adoption"`
 				}
-				if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(rec.Body.Bytes(), &response))
 				artifact, err := db.GetBackupArtifact(response.Adoption.ArtifactID, "", true)
 				if err != nil || !artifact.Protected || artifact.AppID != "" || artifact.Manifest.Metadata["restore_verification"] != "not_run" {
 					t.Fatalf("artifact=%+v err=%v", artifact, err)
@@ -194,9 +179,6 @@ func TestOrphanManifestAdoptionProtectedReconciliation(t *testing.T) {
 
 func TestOrphanManifestAdoptionRequiresPlatformAdmin(t *testing.T) {
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := db.CreateTenant("test")
 	_, token, _ := db.CreateAPIKey(tenant.ID, "storage-admin", []string{"storage.admin"})
 	s := NewServer(db, auth.New(db, ""), nil, ServerConfig{})
@@ -204,7 +186,5 @@ func TestOrphanManifestAdoptionRequiresPlatformAdmin(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	s.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status=%d %s", rec.Code, rec.Body)
-	}
+	mustStatus(t, rec, http.StatusForbidden)
 }

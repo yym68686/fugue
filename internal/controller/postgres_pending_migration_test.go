@@ -89,9 +89,7 @@ func TestRecoverUnboundPostgresMigrationReplicasProtectsDataAndObjectIdentity(t 
 				cluster.Spec.Storage.StorageClass = "source-storage"
 			}
 			err := recoverUnboundPostgresMigrationReplicas(context.Background(), client, "tenant-demo", "sample-db", cluster, managedPostgresStorageTarget{StorageClassName: "target-storage", StorageSize: "1Gi"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if !reflect.DeepEqual(deletes, tc.want) {
 				t.Fatalf("deletes %v, want %v", deletes, tc.want)
 			}
@@ -118,9 +116,7 @@ func TestPostgresExpansionLeavesMigrationSourceAndPendingTargetUntouched(t *test
 			client := &kubeClient{client: server.Client(), baseURL: server.URL}
 			svc := &Service{}
 			target := managedPostgresStorageTarget{StorageClassName: "target-storage", StorageSize: "1Gi"}
-			if err := svc.prepareManagedPostgresInPlaceStorageExpansion(context.Background(), client, "tenant-demo", "sample-db", target); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.prepareManagedPostgresInPlaceStorageExpansion(context.Background(), client, "tenant-demo", "sample-db", target))
 			if sourceClass != "target-storage" {
 				if err := svc.prepareManagedPostgresInPlaceStorageExpansionForExistingCluster(context.Background(), client, "tenant-demo", "sample-db", target); err == nil {
 					t.Fatal("explicit in-place expansion must reject changing storage class")

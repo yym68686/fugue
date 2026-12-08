@@ -49,18 +49,14 @@ func TestSourceSyncStatusSeparatesAppHistoryFromExactRelease(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		err := runWithStreams([]string{"--base-url", srv.URL, "--token", "test", "--json", "app", "source", "sync", "status", "fixture"}, &stdout, &stderr)
 		srv.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var result struct {
 			Latest    *model.Operation           `json:"latest"`
 			Scope     string                     `json:"latest_scope"`
 			Check     *model.AppSourceSyncStatus `json:"source_check"`
 			Operation *model.Operation           `json:"sync_release_operation"`
 		}
-		if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
 		if result.Latest == nil || result.Latest.ID != "op_unrelated" || result.Scope != "application" || result.Check == nil || result.Check.LastCheckedCommitSHA != "new-head" {
 			t.Fatalf("lost compatibility or check facts: %s", &stdout)
 		}

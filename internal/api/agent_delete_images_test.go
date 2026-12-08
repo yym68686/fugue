@@ -16,29 +16,16 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Agent Delete Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Agent Delete Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	token, secret, err := stateStore.CreateEnrollmentToken(tenant.ID, "default", time.Hour)
-	if err != nil {
-		t.Fatalf("create enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 	if token.ID == "" || secret == "" {
 		t.Fatal("expected enrollment token secret")
 	}
 	externalRuntime, runtimeKey, err := stateStore.ConsumeEnrollmentToken(secret, "worker-1", "https://worker-1.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("consume enrollment token: %v", err)
-	}
+	mustNoErr(t, err)
 
 	const (
 		pushBase = "registry.push.example"
@@ -62,22 +49,16 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 		PublicURL:   "https://demo.apps.example.com",
 		ServicePort: 80,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	deleteOp, err := stateStore.CreateOperation(model.Operation{
 		TenantID: tenant.ID,
 		Type:     model.OperationTypeDelete,
 		AppID:    app.ID,
 	})
-	if err != nil {
-		t.Fatalf("create delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim delete operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected delete operation to be claimable")
 	}
@@ -122,9 +103,7 @@ func TestAgentCompleteDeleteOperationBlocksWhenLiveReferenceScanIncomplete(t *te
 
 	server.Handler().ServeHTTP(recorder, req)
 
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	if len(fakeRegistry.deleted) != 0 {
 		t.Fatalf("deleted image despite incomplete live scan: %#v", fakeRegistry.deleted)
 	}

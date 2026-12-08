@@ -22,9 +22,7 @@ func TestColdTransferNumericOwnershipAcrossImages(t *testing.T) {
 	run := func(args ...string) []byte {
 		t.Helper()
 		out, err := exec.Command("docker", args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("docker: %v: %s", err, out)
-		}
+		mustNoErr(t, err)
 		return out
 	}
 	prefix := fmt.Sprintf("fugue-cold-test-%d", time.Now().UnixNano())
@@ -38,9 +36,7 @@ func TestColdTransferNumericOwnershipAcrossImages(t *testing.T) {
 	probe := func(volume string) coldFileEvidence {
 		out := run("run", "--rm", "--network", "none", "--read-only", "--user", "26:26", "--entrypoint", "python3", "-v", volume+":/data:ro", pg, "-c", coldProbeProgram, "offline", "/data/pgdata")
 		var ev coldFileEvidence
-		if err := json.Unmarshal(out, &ev); err != nil {
-			t.Fatalf("decode real probe: %v", err)
-		}
+		mustNoErr(t, json.Unmarshal(out, &ev))
 		if len(ev.MetadataEntries) < 1 {
 			t.Fatal("missing metadata witnesses")
 		}
@@ -50,24 +46,18 @@ func TestColdTransferNumericOwnershipAcrossImages(t *testing.T) {
 	transfer := func(command string) coldFileEvidence {
 		producer := exec.Command("docker", "run", "--rm", "--network", "none", "--user", "26:26", "--entrypoint", "sh", "-v", source+":/data:ro", pg, "-ec", command, "cold-copy", "/data/pgdata")
 		reader, err := producer.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var stderr bytes.Buffer
 		producer.Stderr = &stderr
-		if err := producer.Start(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, producer.Start())
 		consumer := exec.Command("docker", "run", "--rm", "--network", "none", "-i", "--entrypoint", "sh", "-v", target+":/data", receiver, "-ec", `tar -xpf - -C /data`)
 		consumer.Stdin = reader
-		out, err := consumer.CombinedOutput()
+		_, err = consumer.CombinedOutput()
 		reader.Close()
 		if producerErr := producer.Wait(); producerErr != nil {
 			t.Fatalf("producer: %v %s", producerErr, stderr.String())
 		}
-		if err != nil {
-			t.Fatalf("consumer: %v %s", err, out)
-		}
+		mustNoErr(t, err)
 		return probe(target)
 	}
 	old := transfer(strings.Replace(coldTarCommand, " --numeric-owner", "", 1))

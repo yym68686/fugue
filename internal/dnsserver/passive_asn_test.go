@@ -40,13 +40,9 @@ func passiveASNTestRuntime(t *testing.T, mode string, wins bool) (*dnsServingSta
 	}
 	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
 	signed, err := passiveasn.Sign(p, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	view, err := passiveasn.Verify(signed, model.PlatformConsumerAssignment{ArtifactID: artifact.ID, ContentHash: artifact.ContentHash, ReleaseSetID: "parent-a", ExpectedConsumerSetID: "set-a", FencingToken: 1}, "dns-a", keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return st, &dnsPassiveRuntime{view: view, node: "dns-a"}, now
 }
 
@@ -186,9 +182,7 @@ func TestPassiveASNCanSupersedeHealthyAvailabilityBaseline(t *testing.T) {
 				}
 			}
 			st, err := buildDNSServingState(st.record, p, st.routeID, "dns-a", "edge-group-a", st.facts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// Isolate the ordinary signed baseline from exploration.
 			runtime.view.CohortExploration = false
 			for _, transport := range []string{"udp", "tcp"} {
@@ -302,15 +296,11 @@ func TestPassiveASNAggregateFallbackOnWire(t *testing.T) {
 	}
 	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
 	a, err := passiveasn.Sign(p, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	assignment := st.record.Candidate.Assignment
 	assignment.ArtifactID, assignment.ContentHash = st.record.Candidate.Artifact.ID, st.record.Candidate.Artifact.ContentHash
 	rt.view, err = passiveasn.Verify(a, assignment, "dns-a", keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, test := range []struct {
 		subnet, remote, answer, why string
 		bits                        uint8
@@ -380,15 +370,11 @@ func TestPassiveASNDoesNotExploreAFrontWithAnActiveHold(t *testing.T) {
 	p.ExplorationHolds = []edgequality.PassiveEndpoint{{EdgeID: "edge-b", GroupID: "edge-group-b", Address: "9.9.9.9"}}
 	keys := bundleauth.NewKeyring("test-key", "test-id", "", "", nil)
 	signed, err := passiveasn.Sign(p, keys)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	assignment := st.record.Candidate.Assignment
 	assignment.ArtifactID, assignment.ContentHash = st.record.Candidate.Artifact.ID, st.record.Candidate.Artifact.ContentHash
 	rt.view, err = passiveasn.Verify(signed, assignment, "dns-a", keys, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	query := passiveASNTestQuery(exploredPrefix(t, now), 24)
 	capture := &dnsDecisionCapture{input: dnsDecisionReplay{Version: DNSDecisionSchema}}
 	resp := st.answerObserved(query, "198.51.100.2:53", now, capture, rt)

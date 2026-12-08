@@ -51,9 +51,7 @@ func handoffPartitionFixture(t *testing.T) (*Server, platformIntentProjectionRes
 func persistHandoffBusiness(t *testing.T, db *sql.DB, b store.RouteBusinessSnapshot) {
 	t.Helper()
 	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -64,9 +62,7 @@ func persistHandoffBusiness(t *testing.T, db *sql.DB, b store.RouteBusinessSnaps
 	encode := func(value any) []byte {
 		t.Helper()
 		raw, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return raw
 	}
 	for _, app := range b.Apps {
@@ -123,9 +119,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 	s, p, b, _ := handoffPartitionFixture(t)
 	ctx := context.Background()
 	before, _ := json.Marshal(p)
-	if err := s.guardPendingStableHandoffs(ctx, p, b); err != nil {
-		t.Fatal("handoff blocked peer/DNS configuration recovery", err)
-	}
+	mustNoErr(t, s.guardPendingStableHandoffs(ctx, p, b))
 	s.captureManagedHandoffPartitions(ctx, &p, b)
 	s.captureRetainedTrafficPartitions(ctx, &p)
 	if len(p.RuntimeSnapshot.RetainedTrafficPartitions) != 1 {
@@ -135,21 +129,15 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 	if p.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusUnavailable || p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable {
 		t.Fatal("retention invented a healthy origin/release")
 	}
-	if err := projectReadyReleaseOrigins(&p, []releaseRuntimeReadiness{{ReleaseID: "release-a", Ready: false}}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectReadyReleaseOrigins(&p, []releaseRuntimeReadiness{{ReleaseID: "release-a", Ready: false}}))
 	if p.RuntimeSnapshot.Origins[0].Status != model.EdgeRouteStatusUnavailable {
 		t.Fatal("origin projection invented readiness")
 	}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var routes []platformconfig.CompiledRoute
 	raw, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
-	if err := json.Unmarshal(raw, &routes); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &routes))
 	for _, route := range routes {
 		if route.AppID == "app-a" && (len(route.Upstreams) != 1 || route.Status == model.EdgeRouteStatusUnavailable || route.DeploymentGeneration != "deploy-old" || route.CacheNamespace != "app-a_deploy-old") {
 			t.Fatal("verified path not retained exactly", route)
@@ -169,9 +157,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 		t.Fatal("desired configuration was rewritten")
 	}
 	source, err := s.readRetainedTrafficSource(ctx, "global")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(part.Routes, source.routes["tenant-a\x00app-a"]) || !part.ExpiresAt.Equal(source.expiry("tenant-a", "app-a")) {
 		t.Fatal("retention changed source route or renewed old evidence")
 	}
@@ -179,9 +165,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 		t.Fatal("valid handoff refused admission", err)
 	}
 	stored, err := s.materializePlatformCompilation(ctx, compiled, platformProducerPrincipal(), nil)
-	if err != nil {
-		t.Fatal("valid handoff materialization failed", err)
-	}
+	mustNoErr(t, err)
 	// Ordinary shadow/gray/full convergence can advance DNS/peer inputs while
 	// keeping this exact old path. Repeated captures cannot renew its expiry.
 	for _, channel := range []string{"shadow", "gray", "full"} {
@@ -190,15 +174,11 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 			req.CanaryRuleRef = "cohort=complete"
 		}
 		_, release, _, _, err := s.store.ReleasePlatformArtifact(stored.ReleaseArtifact.ID, req, platformProducerPrincipal())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		reportServingProducerAPI(t, s, stored.ReleaseArtifact, release)
 		if channel == "full" {
 			_, _, _, _, err = s.store.VerifyPlatformArtifactReleaseLKG(release.ID, model.PlatformArtifactVerifyLKGRequest{FencingToken: release.FencingToken, Reason: "synthetic handoff convergence", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{"synthetic"}}}, platformProducerPrincipal())
-			if err != nil {
-				t.Fatal("verify", channel, err)
-			}
+			mustNoErr(t, err)
 		}
 	}
 	var next platformIntentProjectionResponse
@@ -219,9 +199,7 @@ func TestManagedHandoffPartitionPreservesPathAcrossOperationCacheAndDNSChurn(t *
 		t.Fatal(err)
 	}
 	ready, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: next.Intent, Policy: next.Policy, RuntimeSnapshot: next.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ = json.Marshal(ready.RouteArtifact.Content["routes"])
 	_ = json.Unmarshal(raw, &routes)
 	for _, route := range routes {
@@ -300,9 +278,7 @@ func TestManagedHandoffPartitionAuthorityAndOriginBoundaries(t *testing.T) {
 			s.captureManagedHandoffPartitions(context.Background(), &p, business, budget)
 			if scenario == "other origin failure" {
 				compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				var routes []platformconfig.CompiledRoute
 				data, _ := json.Marshal(compiled.RouteArtifact.Content["routes"])
 				_ = json.Unmarshal(data, &routes)
@@ -322,9 +298,7 @@ func TestManagedHandoffAdmissionRechecksDurableOperationAndExactSource(t *testin
 	s, p, b, db := handoffPartitionFixture(t)
 	s.captureManagedHandoffPartitions(context.Background(), &p, b)
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: p.Intent, Policy: p.Policy, RuntimeSnapshot: p.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = s.validateRetainedTrafficCompilation(context.Background(), compiled); err != nil {
 		t.Fatal(err)
 	}

@@ -19,9 +19,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	issue := func(component, node, scope, kind string) string {
 		t.Helper()
 		token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "assignment-reader", Component: component, NodeID: node, ScopeKey: scope, ArtifactKinds: []string{kind}}, time.Now().UTC(), time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return token
 	}
 	token := issue(model.PlatformConsumerComponentEdgeWorker, "assignment-node", "global", model.PlatformArtifactKindEdgeRouteBundle)
@@ -31,19 +29,14 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 			"intent": map[string]any{"generation": generation, "scope": "global", "routes": []any{map[string]any{"hostname": "assignment.example.test", "upstream_url": "http://origin:8080", "enabled": true}}},
 			"policy": map[string]any{"generation": "assignment-policy", "scope": "global", "minimum_healthy_edges": 1, "max_stale_seconds": 86400, "dependency_order": []string{"route", "tls", "dns"}},
 		})
-		if response.Code != http.StatusCreated {
-			t.Fatalf("compile: %d %s", response.Code, response.Body.String())
-		}
+		mustStatus(t, response, http.StatusCreated)
 		var body platformConfigCompileResponse
 		mustDecodeJSON(t, response, &body)
 		return body
 	}
 	release := func(artifact model.PlatformArtifact) model.PlatformArtifactRelease {
 		t.Helper()
-		response := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+artifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, Reason: "assignment test", IdempotencyKey: artifact.ID})
-		if response.Code != http.StatusOK {
-			t.Fatalf("release: %d %s", response.Code, response.Body.String())
-		}
+		response := mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+artifact.ID+"/release", admin, model.PlatformArtifactReleaseRequest{ReleaseChannel: model.PlatformArtifactReleaseChannelShadow, Reason: "assignment test", IdempotencyKey: artifact.ID}, http.StatusOK)
 		var body model.PlatformArtifactReleaseResponse
 		mustDecodeJSON(t, response, &body)
 		return body.Release
@@ -51,9 +44,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	buildSet := func(compiled platformConfigCompileResponse, released model.PlatformArtifactRelease, revision int64, node string) model.PlatformExpectedConsumerSet {
 		t.Helper()
 		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: released.ID, ArtifactKind: compiled.RouteArtifact.ArtifactKind, Scope: compiled.RouteArtifact.Scope, ScopeKey: compiled.RouteArtifact.ScopeKey, Generation: compiled.RouteArtifact.Generation, Revision: revision, PreparedAt: time.Now().UTC(), Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: node, EdgeGroupID: "assignment-group", Country: "US"}}}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return set
 	}
 	persist := func(set model.PlatformExpectedConsumerSet) {
@@ -80,9 +71,7 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	persist(set)
 	// An immutable historical TLS expectation belongs to this node's Worker.
 	tlsSet, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: released.ID, ArtifactKind: compiled.TLSArtifact.ArtifactKind, Scope: compiled.TLSArtifact.Scope, ScopeKey: "global", Generation: compiled.TLSArtifact.Generation, Revision: 900, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "assignment-node"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tlsSet.Consumers[0].Component = model.PlatformConsumerComponentCaddyEdgeFront
 	tlsSet.Consumers[0].ConsumerID = "caddy-edge-front:assignment-node"
 	persist(tlsSet)
@@ -209,22 +198,15 @@ func TestPlatformConsumerAssignmentUsesActiveReleaseAndVerifiedIdentity(t *testi
 	get(token, http.StatusServiceUnavailable)
 	pull(token, next.RouteArtifact.ID, invalid.ID, http.StatusServiceUnavailable)
 	// Preparation cannot associate this ReleaseSet with its predecessor's release.
-	rejected := performJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": next.ReleaseArtifact.ID, "artifact_release_id": released.ID})
-	if rejected.Code != http.StatusConflict {
-		t.Fatalf("unrelated release binding: %d %s", rejected.Code, rejected.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/platform-config/release-set/prepare-consumers", admin, map[string]any{"release_set_id": next.ReleaseArtifact.ID, "artifact_release_id": released.ID}, http.StatusConflict)
 	// One physical node may stage two explicit authorities. Each scoped
 	// credential resolves only its member; neither inherits the legacy member.
 	cellSet, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: next.ReleaseArtifact.ID, ArtifactReleaseID: nextRelease.ID, ArtifactKind: next.RouteArtifact.ArtifactKind, Scope: next.RouteArtifact.Scope, ScopeKey: "global", Generation: next.RouteArtifact.Generation, Revision: 4, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "assignment-node", EdgeGroupID: "cell-a"}, {ID: "assignment-node", EdgeGroupID: "cell-b"}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	persist(cellSet)
 	cellToken := func(authority string) string {
 		value, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{CredentialID: "cell-reader", Component: "edge-worker", NodeID: "assignment-node", AuthorityID: authority, ScopeKey: "global", ArtifactKinds: []string{next.RouteArtifact.ArtifactKind}}, time.Now().UTC(), time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return value
 	}
 	for _, cell := range []string{"cell-a", "cell-b"} {

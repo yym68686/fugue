@@ -16,9 +16,7 @@ func TestExecClusterPodExtendsHTTPTimeoutPastClientDefault(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/cluster/exec" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
-			t.Fatalf("decode request body: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&gotBody))
 		time.Sleep(75 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"namespace":"kube-system","pod":"coredns-abc","command":["sh","-lc","echo ok"],"output":"ok\n","attempt_count":1}`))
@@ -29,9 +27,7 @@ func TestExecClusterPodExtendsHTTPTimeoutPastClientDefault(t *testing.T) {
 		RequireToken:   true,
 		RequestTimeout: 10 * time.Millisecond,
 	})
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 
 	result, err := client.ExecClusterPod(clusterExecRequest{
 		Namespace: "kube-system",
@@ -39,9 +35,7 @@ func TestExecClusterPodExtendsHTTPTimeoutPastClientDefault(t *testing.T) {
 		Command:   []string{"sh", "-lc", "echo ok"},
 		Timeout:   200 * time.Millisecond,
 	})
-	if err != nil {
-		t.Fatalf("exec cluster pod: %v", err)
-	}
+	mustNoErr(t, err)
 	if result.Output != "ok\n" {
 		t.Fatalf("unexpected output %q", result.Output)
 	}

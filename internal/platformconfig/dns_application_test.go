@@ -11,9 +11,7 @@ func applicationDNSFixture() PlatformIntent {
 
 func TestApplicationDNSIntentCanBeVersionedButNotServedUnresolved(t *testing.T) {
 	intent := applicationDNSFixture()
-	if err := ValidatePlatformIntent(intent); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidatePlatformIntent(intent))
 	if err := ValidateDNSIntents(intent.DNS); err == nil {
 		t.Fatal("symbolic application reference passed wire validation")
 	}
@@ -21,9 +19,7 @@ func TestApplicationDNSIntentCanBeVersionedButNotServedUnresolved(t *testing.T) 
 		t.Fatalf("unresolved binding produced serving content: %+v %v", result, err)
 	}
 	first, err := PlatformIntentGeneration(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	normalized := NormalizePlatformIntent(intent)
 	normalized.DNS[0].Application.IPv4Policy = "ipv4_only"
 	second, err := PlatformIntentGeneration(normalized)

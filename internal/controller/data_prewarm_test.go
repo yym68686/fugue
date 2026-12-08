@@ -15,21 +15,14 @@ import (
 
 func TestPrewarmCompletionRequiresOwnedSuccessfulPodAndExactReceipt(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := st.CreateTenant("Prewarm tenant")
 	ws, err := st.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	digest := strings.Repeat("a", 64)
 	expires := now.Add(time.Hour)
 	tr, err := st.CreateDataTransfer(model.DataTransfer{TenantID: tenant.ID, WorkspaceID: ws.ID, Direction: "prewarm", Status: "running", Target: "runtime_test", BytesTotal: 4, FilesTotal: 1, Manifest: model.DataManifest{Digest: digest}, ExpiresAt: &expires, Cache: &model.DataPrewarmCache{Namespace: "system", Job: "prewarm-job", Claim: "prewarm-claim", Node: "node-test", State: "downloading", ManifestDigest: digest}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	correctNode := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
@@ -86,18 +79,11 @@ func TestPrewarmCleanupRefusesUnrelatedResources(t *testing.T) {
 
 func TestCanceledPrewarmCanCleanUpAfterRuntimeDisappears(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := st.CreateTenant("Canceled cache tenant")
 	ws, err := st.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "dataset"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	tr, err := st.CreateDataTransfer(model.DataTransfer{TenantID: tenant.ID, WorkspaceID: ws.ID, Direction: "prewarm", Status: "canceled", Target: "runtime_no_longer_exists", Cache: &model.DataPrewarmCache{Node: "former-node", State: "planned"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "GET" {
 			t.Errorf("unexpected mutation %s", r.Method)

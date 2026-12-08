@@ -34,9 +34,7 @@ func TestCreateAppStagesGitHubSource(t *testing.T) {
 			"build_strategy": "buildpacks",
 		},
 	})
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusCreated)
 
 	var response struct {
 		App model.App `json:"app"`
@@ -59,9 +57,7 @@ func TestCreateAppStagesGitHubSource(t *testing.T) {
 	}
 
 	storedApp, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get stored app: %v", err)
-	}
+	mustNoErr(t, err)
 	if storedApp.Source == nil || storedApp.Source.Type != model.AppSourceTypeGitHubPublic {
 		t.Fatalf("expected stored staged source, got %+v", storedApp.Source)
 	}
@@ -77,22 +73,10 @@ func TestCreateAppDefaultsManagedPostgresStorageClass(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Managed Postgres Storage Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Managed Postgres Storage Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
 	raiseManagedTestCap(t, s, tenant.ID)
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{ManagedPostgresStorageClass: "fugue-postgres-rwo"})
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps", apiKey, map[string]any{
@@ -109,9 +93,7 @@ func TestCreateAppDefaultsManagedPostgresStorageClass(t *testing.T) {
 			},
 		},
 	})
-	if recorder.Code != http.StatusCreated {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusCreated, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusCreated)
 
 	var response struct {
 		App model.App `json:"app"`

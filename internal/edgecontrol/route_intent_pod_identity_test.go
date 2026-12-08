@@ -94,15 +94,11 @@ func TestNeutralControlUsesOnlyBoundPodExchange(t *testing.T) {
 			}))
 			defer server.Close()
 			file := filepath.Join(t.TempDir(), "token")
-			if err := os.WriteFile(file, []byte("pod-bound-token"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(file, []byte("pod-bound-token"), 0600))
 			config := RouteIntentClientConfig{Endpoint: server.URL + RouteIntentPathV1, EdgeGroupID: "cell-a", PodTokenFile: file, IdentityNodeID: "node-a", CAFile: ca, ServerName: name, Now: func() time.Time { return now }}
 			config.ScopeKey = scope
 			client, err := NewRouteIntentClient(config)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			bindRouteIntentTestDialer(t, client, address)
 			_, err = client.FetchRouteIntents(context.Background())
 			if (err == nil) != (mode == "valid" || mode == "scoped-valid") {
@@ -178,9 +174,7 @@ func TestRouteIntentClientCachesPodCredentialAndSupportsETag304(t *testing.T) {
 	defer server.Close()
 
 	file := filepath.Join(t.TempDir(), "token")
-	if err := os.WriteFile(file, []byte("pod-bound-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(file, []byte("pod-bound-token"), 0600))
 	client, err := NewRouteIntentClient(RouteIntentClientConfig{
 		Endpoint:       server.URL + RouteIntentPathV1,
 		EdgeGroupID:    "cell-a",
@@ -190,9 +184,7 @@ func TestRouteIntentClientCachesPodCredentialAndSupportsETag304(t *testing.T) {
 		ServerName:     name,
 		Now:            func() time.Time { return currentNow },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bindRouteIntentTestDialer(t, client, address)
 
 	// 1st call: exchanges token and fetches full 200 snapshot.

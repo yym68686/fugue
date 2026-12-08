@@ -26,15 +26,9 @@ func (r *edgeReadinessCountingReader) QueryContext(ctx context.Context, query st
 
 func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateEdgeInstanceFencing(t.Context(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
+	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(t.Context(), s.databaseURL))
+	mustNoErr(t, s.Init())
 	suffix := strings.ToLower(model.NewID("readiness"))
 	id, group := "edge-"+suffix, "edge-group-"+suffix
 	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: id, EdgeGroupID: group, Healthy: true, Status: model.EdgeHealthHealthy}); err != nil {
@@ -50,25 +44,17 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 	read := func() ([]model.EdgeNodeInstance, int) {
 		t.Helper()
 		tx, err := s.db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		want, err := edgeactivationpg.ReadInstances(t.Context(), tx, "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		reader := &edgeReadinessCountingReader{sqlQueryer: tx}
 		got, err := cache.ReadInstances(t.Context(), reader)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if !reflect.DeepEqual(got, want) {
 			t.Fatal("cached readiness changed full inventory")
 		}
-		if err := tx.Commit(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, tx.Commit())
 		return got, reader.bodyQueries
 	}
 	_, cold := read()
@@ -105,14 +91,10 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 	// Freeze a database snapshot, then change the same body from a second
 	// connection. A cold lookup must still return the earlier snapshot bytes.
 	tx, err := s.db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	before, err := edgeactivationpg.ReadInstances(t.Context(), tx, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.db.Exec(`UPDATE fugue_edge_node_instances SET node_json=jsonb_set(node_json,'{tls_last_message}','"newer snapshot"'::jsonb) WHERE edge_id=$1 AND slot='a'`, id); err != nil {
 		t.Fatal(err)
 	}
@@ -120,9 +102,7 @@ func TestEdgeReadinessBodiesPostgresPreserveSnapshotAndValidation(t *testing.T) 
 	if err != nil || !reflect.DeepEqual(before, frozen) {
 		t.Fatal("body read mixed database snapshots", err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	read()
 	if _, err := s.db.Exec(`DELETE FROM fugue_edge_node_instances WHERE edge_id=$1 AND slot='a'`, id); err != nil {
 		t.Fatal(err)

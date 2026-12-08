@@ -23,9 +23,7 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 	}
 
 	parsedURL, err := url.Parse(databaseURL)
-	if err != nil {
-		t.Fatalf("parse test database URL: %v", err)
-	}
+	mustNoErr(t, err)
 	testSuffix := model.NewID("backup_gc_interlock")
 	applicationName := "fugue_backup_gc_interlock_" + testSuffix[len(testSuffix)-12:]
 	query := parsedURL.Query()
@@ -33,9 +31,7 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 	parsedURL.RawQuery = query.Encode()
 
 	stateStore := New(parsedURL.String())
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init postgres store: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
 	t.Cleanup(func() { _ = stateStore.db.Close() })
 
 	artifactIDs := make([]string, 0, 2)
@@ -52,9 +48,7 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 			Kind:   model.BackupArtifactKindControlPlanePGDump,
 			Status: model.BackupArtifactStatusActive,
 		})
-		if err != nil {
-			t.Fatalf("create %s artifact: %v", label, err)
-		}
+		mustNoErr(t, err)
 		artifactIDs = append(artifactIDs, artifact.ID)
 		return artifact
 	}
@@ -63,18 +57,12 @@ func TestBackupArtifactRestoreDeleteInterlockPostgres(t *testing.T) {
 		artifact := createArtifact("plan_wins")
 		planID := testSuffix + "_plan"
 		tx, err := stateStore.db.BeginTx(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("begin plan transaction: %v", err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		var lockedID string
-		if err := tx.QueryRow(`SELECT id FROM fugue_backup_artifacts WHERE id = $1 FOR UPDATE`, artifact.ID).Scan(&lockedID); err != nil {
-			t.Fatalf("lock artifact for plan: %v", err)
-		}
+		mustNoErr(t, tx.QueryRow(`SELECT id FROM fugue_backup_artifacts WHERE id = $1 FOR UPDATE`, artifact.ID).Scan(&lockedID))
 		targetJSON, err := json.Marshal(artifact.Target)
-		if err != nil {
-			t.Fatalf("marshal plan target: %v", err)
-		}
+		mustNoErr(t, err)
 		now := time.Now().UTC()
 		if _, err := tx.Exec(`
 INSERT INTO fugue_backup_restore_plans (id, artifact_id, target_type, target_json, mode, status, warnings_json, phases_json, created_at, updated_at)
@@ -89,16 +77,12 @@ VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
 			deleteResult <- err
 		}()
 		waitForBackupArtifactLockWait(t, stateStore, applicationName)
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit restore plan: %v", err)
-		}
+		mustNoErr(t, tx.Commit())
 		if err := <-deleteResult; !errors.Is(err, ErrConflict) {
 			t.Fatalf("waiting delete error = %v, want conflict", err)
 		}
 		persisted, err := stateStore.GetBackupArtifact(artifact.ID, "", true)
-		if err != nil {
-			t.Fatalf("get restore-protected artifact: %v", err)
-		}
+		mustNoErr(t, err)
 		if persisted.Status != model.BackupArtifactStatusActive || persisted.DeletedAt != nil {
 			t.Fatalf("restore-protected artifact changed: %+v", persisted)
 		}
@@ -107,9 +91,7 @@ VALUES ($1, $2, $3, $4, $5, $6, '[]'::jsonb, '[]'::jsonb, $7, $7)`,
 	t.Run("committed delete makes waiting restore plan conflict", func(t *testing.T) {
 		artifact := createArtifact("delete_wins")
 		tx, err := stateStore.db.BeginTx(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("begin delete transaction: %v", err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		deletedAt := time.Now().UTC()
 		if _, err := tx.Exec(`
@@ -131,16 +113,12 @@ WHERE id = $1`, artifact.ID, deletedAt); err != nil {
 			planResult <- err
 		}()
 		waitForBackupArtifactLockWait(t, stateStore, applicationName)
-		if err := tx.Commit(); err != nil {
-			t.Fatalf("commit artifact delete: %v", err)
-		}
+		mustNoErr(t, tx.Commit())
 		if err := <-planResult; !errors.Is(err, ErrConflict) {
 			t.Fatalf("waiting restore plan error = %v, want conflict", err)
 		}
 		var planCount int
-		if err := stateStore.db.QueryRow(`SELECT COUNT(*) FROM fugue_backup_restore_plans WHERE artifact_id = $1`, artifact.ID).Scan(&planCount); err != nil {
-			t.Fatalf("count rejected restore plans: %v", err)
-		}
+		mustNoErr(t, stateStore.db.QueryRow(`SELECT COUNT(*) FROM fugue_backup_restore_plans WHERE artifact_id = $1`, artifact.ID).Scan(&planCount))
 		if planCount != 0 {
 			t.Fatalf("deleted artifact gained %d restore plans", planCount)
 		}
@@ -160,9 +138,7 @@ WHERE application_name = $1
   AND state = 'active'
   AND wait_event_type = 'Lock'
   AND query LIKE '%fugue_backup_artifacts%'`, applicationName).Scan(&waiting)
-		if err != nil {
-			t.Fatalf("inspect postgres lock wait: %v", err)
-		}
+		mustNoErr(t, err)
 		if waiting > 0 {
 			return
 		}

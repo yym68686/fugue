@@ -204,9 +204,7 @@ func TestNodeLogInventoryDoesNotAdvanceOnPartialScope(t *testing.T) {
 	})
 	pod := runningLogPod("only-in-first-scope")
 	pod.Spec.NodeName = "node"
-	if err := first.apply(watch.Added, &pod, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, first.apply(watch.Added, &pod, true))
 	c.podInventory = []*logPodInventory{first, second}
 	if targets, coverage, ok := c.kubernetesLogTargets(t.Context(), ""); ok || len(targets) != 0 || coverage.matchedPods != 0 {
 		t.Fatalf("used partially synchronized scope: targets=%v coverage=%+v", targets, coverage)
@@ -223,12 +221,8 @@ func TestNodeLogInventoryRejectsReplacementTombstoneAndCapacityOverflow(t *testi
 	oldPod := newPod.DeepCopy()
 	oldPod.UID = "old"
 	i := &logPodInventory{pods: make(map[string]*corev1.Pod), available: true}
-	if err := i.apply(watch.Added, &newPod, true); err != nil {
-		t.Fatal(err)
-	}
-	if err := i.apply(watch.Deleted, oldPod, true); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, i.apply(watch.Added, &newPod, true))
+	mustNoErr(t, i.apply(watch.Deleted, oldPod, true))
 	if got, err := i.snapshot(); err != nil || len(got) != 1 || got[0].UID != "new" {
 		t.Fatal("a delayed deletion removed the replacement")
 	}

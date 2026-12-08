@@ -47,9 +47,7 @@ func previousDNSArtifactDecode(artifact model.PlatformArtifact) (DNSArtifactPayl
 
 func TestDNSArtifactDecodeMatchesPriorValidation(t *testing.T) {
 	compiled, err := Compile(dnsReadinessFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	baseline := compiled.DNSArtifact
 	// Persistence materializes the compiler's scope into the stored artifact.
 	baseline.ScopeKey = baseline.Scope.Key
@@ -58,9 +56,7 @@ func TestDNSArtifactDecodeMatchesPriorValidation(t *testing.T) {
 	}
 	clone := func() model.PlatformArtifact {
 		raw, err := json.Marshal(baseline)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var a model.PlatformArtifact
 		if err = json.Unmarshal(raw, &a); err != nil {
 			t.Fatal(err)
@@ -103,16 +99,12 @@ func TestDNSArtifactDecodeMatchesPriorValidation(t *testing.T) {
 }
 func TestDNSArtifactDecodeRereadsInputAndIsolatesResults(t *testing.T) {
 	compiled, err := Compile(dnsReadinessFixture())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a := compiled.DNSArtifact
 	a.ScopeKey = a.Scope.Key
 	before, _ := json.Marshal(a)
 	first, err := DecodeDNSArtifact(a)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(first.ReadinessPlan.Probes) == 0 {
 		t.Fatal("fixture has no proofs")
 	}

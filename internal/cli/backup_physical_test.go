@@ -89,9 +89,7 @@ func (f *physicalFake) kube(_ context.Context, body any, args ...string) (map[st
 func TestPhysicalConfigureCountNotDaysPreservesOtherFields(t *testing.T) {
 	f, opts := physicalFixture()
 	out, err := configurePhysicalBackup(context.Background(), f.kube, opts, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if out["configured"] != true || out["cleanup_blocked"] != false || !physicalBackupActivated(f.cm, f.cluster) {
 		t.Fatalf("not activated: %+v", out)
 	}

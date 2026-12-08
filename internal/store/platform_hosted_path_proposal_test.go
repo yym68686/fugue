@@ -20,9 +20,7 @@ func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
 	rows := pc.HostedDispatchRows{Owner: model.EdgeTLSAllowlistEntry{Hostname: p.Host, TenantID: "tenant-a", AppID: "app-a"}, Routes: []model.EdgeRouteIntent{{Hostname: p.Host, AppID: "app-a"}}}
 	p.Before, p.Prepared, p.After = rows, rows, rows
 	draft, err := hostedProposalDraft(p, now.Add(-time.Minute), now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.CreatePlatformArtifact(draft); err == nil {
 		t.Fatal("public create accepted")
 	}
@@ -43,9 +41,7 @@ func TestHostedProposalPureDraftCannotBecomeAnAssignment(t *testing.T) {
 		t.Fatal("signed draft", err)
 	}
 	retried, err := hostedProposalDraft(p, now, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	b, created, err := s.ensurePlatformArtifact(t.Context(), retried)
 	if err != nil || created || a.ID != b.ID || !a.CreatedAt.Equal(b.CreatedAt) {
 		t.Fatal("refreshed evidence on retry", err)

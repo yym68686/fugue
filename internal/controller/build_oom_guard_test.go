@@ -26,9 +26,7 @@ func testOOMHistoryKey(app model.App, fingerprint string) string {
 func TestOOMHistoryIsMonotonicDurableAndInputScoped(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := &Service{Store: newStoreTestDatabase(t, path)}
-	if err := s.Store.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.Store.Init())
 	app := model.App{ID: "app-fixture", TenantID: "tenant-fixture"}
 	src := model.AppSource{CommitSHA: strings.Repeat("a", 40)}
 	spec := model.AppSpec{Env: map[string]string{"BUILD_MODE": "release"}}
@@ -69,9 +67,6 @@ func TestOOMHistoryWaitsForCheckpointContentionAndHonorsCancellation(t *testing.
 	for _, canceled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "released", true: "canceled"}[canceled], func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
 			app := model.App{ID: "app-neutral", TenantID: "tenant-neutral"}
 			fingerprint := buildadmission.OOMInputFingerprint(model.AppSource{CommitSHA: strings.Repeat("c", 40)}, model.AppSpec{})
 			locked, release, holderDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
@@ -115,34 +110,25 @@ func TestOOMHistoryWaitsForCheckpointContentionAndHonorsCancellation(t *testing.
 				case <-time.After(150 * time.Millisecond):
 				}
 				unlock()
-				if err := <-done; err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, <-done)
 				raw, err := state.ReadObservationCheckpoint(t.Context(), testOOMHistoryKey(app, fingerprint))
 				history, decodeErr := buildadmission.DecodeOOMHistory(raw)
 				if err != nil || decodeErr != nil || history.MemoryLimitBytes != 7<<30 {
 					t.Fatalf("lost OOM after contention: %+v %v %v", history, err, decodeErr)
 				}
 			}
-			if err := <-holderDone; err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, <-holderDone)
 		})
 	}
 }
 
 func TestOOMHistorySeedsOnlyExecutedOOMForMatchingInputs(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := state.CreateTenant("Fixture")
 	project, _ := state.CreateProject(tenant.ID, "fixture", "")
 	src := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/service", CommitSHA: strings.Repeat("a", 40)}
 	app, err := state.CreateImportedApp(tenant.ID, project.ID, "fixture", "", model.AppSpec{Replicas: 1, Image: "registry.example/service:old"}, src, model.AppRoute{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, tc := range []struct {
 		outcome, cause, commit string
 		limit                  int64
@@ -156,14 +142,10 @@ func TestOOMHistorySeedsOnlyExecutedOOMForMatchingInputs(t *testing.T) {
 		input := src
 		input.CommitSHA = tc.commit
 		op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSource: &input, DesiredSpec: &app.Spec})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		fact := model.BuilderAttemptEvidence{Attempt: 1, Outcome: tc.outcome, MemoryLimitBytes: tc.limit, Causes: []string{tc.cause}}
 		_, err = state.RecordOperationEvidence(model.OperationEvidence{TenantID: tenant.ID, AppID: app.ID, OperationID: op.ID, Type: model.OperationEvidenceTypeBuildAttempt, ObservedAt: time.Now(), Payload: sourceimport.BuilderAttemptPayload(fact)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err := state.FailOperation(op.ID, "fixture build failure"); err != nil {
 			t.Fatal(err)
 		}
@@ -190,31 +172,18 @@ func TestOOMHistorySeedsOnlyExecutedOOMForMatchingInputs(t *testing.T) {
 
 func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("Fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := state.CreateProject(tenant.ID, "fixture", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "Fixture")
+	project := mustCreateProject(t, state, tenant.ID, "fixture", "")
 	src := model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/service", RepoBranch: "main", CommitSHA: strings.Repeat("a", 40), BuildStrategy: model.AppBuildStrategyDockerfile}
 	app, err := state.CreateImportedApp(tenant.ID, project.ID, "fixture", "", model.AppSpec{Replicas: 1, Image: "registry.example/service:old"}, src, model.AppRoute{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next := src
 	next.CommitSHA = strings.Repeat("b", 40)
 	// Capacity recovery must also resume an input whose old automatic failure
 	// budget was exhausted, without creating duplicate pending operations.
 	for i := 0; i < githubsync.MaxAutomaticFailures; i++ {
 		op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, RequestedByType: model.ActorTypeBootstrap, RequestedByID: model.OperationRequestedByGitHubSyncController, DesiredSpec: &app.Spec, DesiredSource: &next})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err := state.FailOperation(op.ID, "fixture resource failure"); err != nil {
 			t.Fatal(err)
 		}
@@ -223,9 +192,7 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 		return next.CommitSHA, "main", nil
 	}}
 	fp := buildadmission.OOMInputFingerprint(next, app.Spec)
-	if err := svc.buildAdmission().RecordOOM(context.Background(), app, "op-fixture", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: 5 << 30}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.buildAdmission().RecordOOM(context.Background(), app, "op-fixture", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: 5 << 30}))
 	available := int64(5 << 30)
 	svc.inspectBuilderOOMPlacement = func(_ context.Context, _ string, _ sourceimport.BuilderPodPolicy, _ string, _ bool, _ map[string]string, previous int64) (model.BuilderPlacementInspection, error) {
 		if previous != 5<<30 {
@@ -234,9 +201,7 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 		return model.BuilderPlacementInspection{Nodes: []model.BuilderPlacementNodeInspection{{Eligible: true, Allocation: model.BuilderResourceSnapshot{MemoryBytes: available}}}}, nil
 	}
 	for i := 0; i < 3; i++ {
-		if err := svc.syncGitHubApps(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	}
 	ops, err := state.ListOperations(tenant.ID, false)
 	if err != nil || len(ops) != githubsync.MaxAutomaticFailures {
@@ -247,12 +212,8 @@ func TestGitHubOOMAdmissionStopsRepeatedOperationsAndResumes(t *testing.T) {
 		t.Fatal(observed.Status, err)
 	}
 	available = 5<<30 + 1<<20
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := svc.syncGitHubApps(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
+	mustNoErr(t, svc.syncGitHubApps(context.Background()))
 	ops, err = state.ListOperations(tenant.ID, false)
 	if err != nil || len(ops) != githubsync.MaxAutomaticFailures+1 {
 		t.Fatal("capacity recovery did not queue exactly once", ops, err)
@@ -263,17 +224,12 @@ func TestAutoOOMAdmissionUsesResolvedProfile(t *testing.T) {
 	for _, profile := range []string{"heavy", "light"} {
 		t.Run(profile, func(t *testing.T) {
 			state := newStoreTestDatabase(t, "")
-			if err := state.Init(); err != nil {
-				t.Fatal(err)
-			}
 			svc := &Service{Store: state}
 			app := model.App{ID: "app-fixture", TenantID: "tenant-fixture"}
 			source := model.AppSource{CommitSHA: strings.Repeat("a", 40), BuildStrategy: model.AppBuildStrategyAuto}
 			spec := model.AppSpec{}
 			fp := buildadmission.OOMInputFingerprint(source, spec)
-			if err := svc.buildAdmission().RecordOOM(context.Background(), app, "op-fixture", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: 5 << 30}); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.buildAdmission().RecordOOM(context.Background(), app, "op-fixture", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: 5 << 30}))
 			// Old evidence may have no profile. Resolve it once without
 			// running a Pod; the scheduler still checks the same OOM limit.
 			admitted, err := svc.githubBuildOOMAdmission(context.Background(), app, source, spec, sourceimport.BuilderPodPolicy{})
@@ -286,9 +242,7 @@ func TestAutoOOMAdmissionUsesResolvedProfile(t *testing.T) {
 			}
 			// A smaller observation must not lower the memory fact when
 			// enriching its resolved profile.
-			if err := svc.buildAdmission().RecordOOM(context.Background(), app, "op-smaller", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: 4 << 30, WorkloadProfile: profile}); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, svc.buildAdmission().RecordOOM(context.Background(), app, "op-smaller", fp, sourceimport.BuilderOOMObservation{MemoryLimitBytes: 4 << 30, WorkloadProfile: profile}))
 			svc.inspectBuilderOOMPlacement = func(_ context.Context, _ string, _ sourceimport.BuilderPodPolicy, strategy string, _ bool, _ map[string]string, previous int64) (model.BuilderPlacementInspection, error) {
 				expected := model.AppBuildStrategyDockerfile
 				if profile == "light" {

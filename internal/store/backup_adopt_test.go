@@ -16,9 +16,7 @@ import (
 func adoptionTestBackend(t *testing.T, s *Store) model.BackupBackend {
 	t.Helper()
 	backend, err := s.CreateBackupBackend(model.BackupBackend{Name: model.NewID("test"), Provider: model.DataBackendProviderCloudflareR2, Bucket: "fixture-bucket", Endpoint: "https://example.invalid", Credentials: model.DataBackendCredentials{AccessKeyID: "test", SecretAccessKey: "test-secret"}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return backend
 }
 
@@ -33,20 +31,14 @@ func TestAdoptBackupArtifactPostgresIntegration(t *testing.T) {
 	}
 	s := New(address)
 	if err := s.Init(); err != nil {
-		if err := schemamigrate.MigrateEdgeInstanceFencing(context.Background(), address); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Init(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), address))
+		mustNoErr(t, s.Init())
 	}
 	defer s.db.Close()
 	backend := adoptionTestBackend(t, s)
 	defer s.db.Exec(`DELETE FROM fugue_backup_backends WHERE id=$1`, backend.ID)
 	run, err := s.CreateBackupRun(model.BackupRun{BackendID: backend.ID, Target: model.BackupTarget{Type: model.BackupTargetControlPlaneDatabase, Engine: model.BackupEngineLonghornSnapshot}, Status: model.BackupRunStatusFailed, ErrorMessage: "artifact persistence failed"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer s.db.Exec(`DELETE FROM fugue_backup_runs WHERE id=$1`, run.ID)
 	artifact := model.BackupArtifact{RunID: run.ID, BackendID: backend.ID, Target: run.Target, Kind: model.BackupArtifactKindLonghornSnapshot, Status: model.BackupArtifactStatusActive, Protected: true, LogicalBytes: 4096, SizeBytes: 1000}
 	stale := run
@@ -55,9 +47,7 @@ func TestAdoptBackupArtifactPostgresIntegration(t *testing.T) {
 		t.Fatalf("stale run accepted: %v", err)
 	}
 	created, err := s.AdoptBackupArtifact(artifact, run)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer s.db.Exec(`DELETE FROM fugue_backup_artifacts WHERE id=$1`, created.ID)
 	if !created.Protected || created.AppID != "" {
 		t.Fatalf("invalid platform artifact %+v", created)

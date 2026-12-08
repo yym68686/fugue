@@ -24,9 +24,7 @@ func TestRecordImportedDistributedImageStrictVerifiesExactDestinationCacheGraph(
 	const fixture = "image-evidence"
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
 	const (
 		managedRef      = "registry.fugue.internal:5000/fugue-apps/demo:image-abc123"
 		cacheEndpoint   = "http://203.0.113.20:5000"
@@ -62,23 +60,17 @@ func TestRecordImportedDistributedImageStrictVerifiesExactDestinationCacheGraph(
 			ClusterNodeName: "worker-1",
 		},
 	})
-	if err != nil {
-		t.Fatalf("record strict distributed import: %v", err)
-	}
+	mustNoErr(t, err)
 	if verifyCalls != 1 {
 		t.Fatalf("expected one exact destination local-graph verification, got %d", verifyCalls)
 	}
 	images, err := stateStore.ListImages(model.ImageFilter{AppID: app.ID, PlatformAdmin: true})
-	if err != nil {
-		t.Fatalf("list recorded images: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(images) != 1 || images[0].CanonicalDigest != canonicalDigest || images[0].LifecycleState != model.ImageLifecycleAvailable {
 		t.Fatalf("unexpected recorded image: %+v", images)
 	}
 	replicas, err := stateStore.ListImageReplicas(model.ImageReplicaFilter{ImageID: images[0].ID, PlatformAdmin: true})
-	if err != nil {
-		t.Fatalf("list first replica: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(replicas) != 1 || replicas[0].Digest != canonicalDigest || replicas[0].Status != model.ImageReplicaStatusPresent || replicas[0].CacheEndpoint != cacheEndpoint {
 		t.Fatalf("unexpected first replica: %+v", replicas)
 	}
@@ -105,9 +97,6 @@ func TestRecordImportedDistributedImageStrictRejectsIncompleteDestinationCacheGr
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			stateStore := newStoreTestDatabase(t, "")
-			if err := stateStore.Init(); err != nil {
-				t.Fatalf("init store: %v", err)
-			}
 			svc := &Service{
 				Store:  stateStore,
 				Logger: log.New(io.Discard, "", 0),
@@ -146,18 +135,9 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo:git-old",
 		Ports:     []int{8080},
@@ -171,9 +151,7 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 		CommitSHA:        "oldcommit",
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "registry.pull.example/fugue-apps/demo:git-newcommit"
@@ -187,13 +165,9 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 		DesiredSpec:   &desiredSpec,
 		DesiredSource: &desiredSource,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected deploy operation to be claimable")
 	}
@@ -211,14 +185,10 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 		},
 	}
 
-	if err := svc.handleClaimedOperation(context.Background(), claimed); err != nil {
-		t.Fatalf("handle claimed operation: %v", err)
-	}
+	mustNoErr(t, svc.handleClaimedOperation(context.Background(), claimed))
 
 	failedOp, err := stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get failed deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if failedOp.Status != model.OperationStatusFailed {
 		t.Fatalf("expected failed deploy status, got %q", failedOp.Status)
 	}
@@ -226,9 +196,7 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 		t.Fatalf("expected queued rebuild message, got %q", failedOp.ErrorMessage)
 	}
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	foundRebuild := false
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeImport && candidate.RequestedByID == model.OperationRequestedByImageRebuild {
@@ -243,25 +211,18 @@ func TestHandleClaimedOperationFailsDeployWhenManagedImageIsMissingFromRegistry(
 
 func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	tenant, _ := stateStore.CreateTenant("rebuild backoff")
 	project, _ := stateStore.CreateProject(tenant.ID, "apps", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image: "registry.fugue.internal:5000/fugue-apps/demo:old", Ports: []int{8080}, Replicas: 1, RuntimeID: "runtime_managed_shared",
 	}, model.AppSource{Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/demo", BuildStrategy: model.AppBuildStrategyDockerfile}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	failedRebuild, err := stateStore.CreateOperation(model.Operation{
 		TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeImport,
 		RequestedByType: model.ActorTypeSystem, RequestedByID: model.OperationRequestedByImageRebuild,
 		DesiredSpec: &app.Spec, DesiredSource: model.AppBuildSource(app),
 	})
-	if err != nil {
-		t.Fatalf("create failed rebuild: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim rebuild: found=%t err=%v", found, err)
 	}
@@ -269,9 +230,7 @@ func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 		t.Fatalf("fail rebuild: %v", err)
 	}
 	deploy, err := stateStore.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec})
-	if err != nil {
-		t.Fatalf("create deploy: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, found, err := stateStore.ClaimNextPendingOperation(); err != nil || !found {
 		t.Fatalf("claim deploy: found=%t err=%v", found, err)
 	}
@@ -280,9 +239,7 @@ func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 		t.Fatalf("expected deferred deploy completion, got %v", err)
 	}
 	ops, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list operations: %v", err)
-	}
+	mustNoErr(t, err)
 	rebuilds := 0
 	for _, op := range ops {
 		if op.RequestedByID == model.OperationRequestedByImageRebuild {
@@ -300,25 +257,14 @@ func TestMissingImageRebuildUsesFailureBackoff(t *testing.T) {
 
 func TestBackgroundReconcileQueuesSingleMissingImageRebuild(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("background rebuild")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "background rebuild")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image: "registry.fugue.internal:5000/fugue-apps/demo:old", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID,
 	}, model.AppSource{
 		Type: model.AppSourceTypeUpload, UploadID: "upload_rebuild", BuildStrategy: model.AppBuildStrategyDockerfile,
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0)}
 
 	err = svc.handleMissingDeployImage(context.Background(), model.Operation{}, app, deployImageTarget{RuntimeID: app.Spec.RuntimeID}, app.Spec.Image, "managed image")
@@ -331,9 +277,7 @@ func TestBackgroundReconcileQueuesSingleMissingImageRebuild(t *testing.T) {
 	}
 
 	ops, err := stateStore.ListOperationsByApp(app.TenantID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	rebuilds := 0
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeImport && candidate.RequestedByID == model.OperationRequestedByImageRebuild {
@@ -347,31 +291,18 @@ func TestBackgroundReconcileQueuesSingleMissingImageRebuild(t *testing.T) {
 
 func TestMissingInternalImageDoesNotQueueUnrebuildableImport(t *testing.T) {
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := stateStore.CreateTenant("internal image")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "internal image")
+	project := mustCreateProject(t, stateStore, tenant.ID, "apps", "")
 	ref := "registry.fugue.internal:5000/fugue-apps/runtime:missing"
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "runtime", "", model.AppSpec{Image: ref, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: ref, ResolvedImageRef: ref}, model.AppRoute{})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: stateStore, Logger: log.New(io.Discard, "", 0), registryPushBase: "registry.fugue.internal:5000", registryPullBase: "registry.fugue.internal:5000"}
 	err = svc.handleMissingDeployImage(context.Background(), model.Operation{}, app, deployImageTarget{RuntimeID: app.Spec.RuntimeID}, ref, "managed image")
 	if err == nil || !strings.Contains(err.Error(), "no rebuildable source") {
 		t.Fatalf("expected unrebuildable source rejection, got %v", err)
 	}
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, op := range ops {
 		if op.Type == model.OperationTypeImport {
 			t.Fatalf("unexpected rebuild operation: %+v", op)
@@ -383,18 +314,9 @@ func TestHandleClaimedOperationFailsDeployWhenRuntimeImageIsMissingFromRegistry(
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo:git-old",
 		Ports:     []int{8080},
@@ -408,9 +330,7 @@ func TestHandleClaimedOperationFailsDeployWhenRuntimeImageIsMissingFromRegistry(
 		CommitSHA:        "oldcommit",
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "ghcr.io/example/runtime:missing"
@@ -424,13 +344,9 @@ func TestHandleClaimedOperationFailsDeployWhenRuntimeImageIsMissingFromRegistry(
 		DesiredSpec:   &desiredSpec,
 		DesiredSource: &desiredSource,
 	})
-	if err != nil {
-		t.Fatalf("create deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected deploy operation to be claimable")
 	}
@@ -453,14 +369,10 @@ func TestHandleClaimedOperationFailsDeployWhenRuntimeImageIsMissingFromRegistry(
 		},
 	}
 
-	if err := svc.handleClaimedOperation(context.Background(), claimed); err != nil {
-		t.Fatalf("handle claimed operation: %v", err)
-	}
+	mustNoErr(t, svc.handleClaimedOperation(context.Background(), claimed))
 
 	failedOp, err := stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get failed deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if failedOp.Status != model.OperationStatusFailed {
 		t.Fatalf("expected failed deploy status, got %q", failedOp.Status)
 	}
@@ -473,22 +385,11 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "web", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "web", "")
 	targetRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "target", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	app, err := stateStore.CreateImportedApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo:git-old",
@@ -503,9 +404,7 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 		CommitSHA:        "oldcommit",
 		ResolvedImageRef: "registry.push.example/fugue-apps/demo:git-old",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.RuntimeID = targetRuntime.ID
@@ -518,13 +417,9 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 		DesiredSpec:     &desiredSpec,
 		DesiredSource:   &desiredSource,
 	})
-	if err != nil {
-		t.Fatalf("create migrate operation: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := stateStore.ClaimNextPendingOperation()
-	if err != nil {
-		t.Fatalf("claim migrate operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected migrate operation to be claimable")
 	}
@@ -542,14 +437,10 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 		},
 	}
 
-	if err := svc.handleClaimedOperation(context.Background(), claimed); err != nil {
-		t.Fatalf("handle claimed operation: %v", err)
-	}
+	mustNoErr(t, svc.handleClaimedOperation(context.Background(), claimed))
 
 	failedOp, err := stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get failed migrate operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if failedOp.Status != model.OperationStatusFailed {
 		t.Fatalf("expected failed migrate status, got %q", failedOp.Status)
 	}
@@ -557,9 +448,7 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 		t.Fatalf("expected queued rebuild message, got %q", failedOp.ErrorMessage)
 	}
 	ops, err := stateStore.ListOperationsByApp(tenant.ID, false, app.ID)
-	if err != nil {
-		t.Fatalf("list app operations: %v", err)
-	}
+	mustNoErr(t, err)
 	foundRebuild := false
 	for _, candidate := range ops {
 		if candidate.Type == model.OperationTypeImport && candidate.RequestedByID == model.OperationRequestedByImageRebuild {
@@ -571,9 +460,7 @@ func TestHandleClaimedOperationFailsMigrateWhenManagedImageIsMissingFromRegistry
 		t.Fatal("expected missing image to queue an import rebuild")
 	}
 	gotApp, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if gotApp.Spec.RuntimeID != app.Spec.RuntimeID {
 		t.Fatalf("expected app runtime to remain %q, got %q", app.Spec.RuntimeID, gotApp.Spec.RuntimeID)
 	}
@@ -613,9 +500,7 @@ func TestEnsureManagedDeployImageReadyInspectsPullBaseRuntimeViaPushBase(t *test
 		},
 	}
 
-	if err := svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}); err != nil {
-		t.Fatalf("ensure deploy image ready: %v", err)
-	}
+	mustNoErr(t, svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}))
 	if len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef {
 		t.Fatalf("expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
 	}
@@ -627,9 +512,7 @@ func TestEnsureManagedDeployImageReadyDoesNotInspectPullBaseAliasAfterPushRefMis
 	const fixture = "image-evidence"
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
 
 	managedRef := "registry.push.example/fugue-apps/demo:git-newcommit"
 	runtimePullRef := "registry.pull.example/fugue-apps/runtime@sha256:abc123"
@@ -678,9 +561,7 @@ func TestEnsureManagedDeployImageReadyDoesNotInspectPullBaseAliasAfterPushRefMis
 		},
 	}
 
-	if err := svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}); err != nil {
-		t.Fatalf("ensure deploy image ready: %v", err)
-	}
+	mustNoErr(t, svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}))
 	if len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef {
 		t.Fatalf("expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
 	}
@@ -692,9 +573,7 @@ func TestEnsureManagedDeployImageReadyAllowsRuntimeDigestWhenManagedSourceTagIsS
 	const fixture = "image-evidence"
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
 
 	managedRef := "registry.push.example/fugue-apps/demo:git-old"
 	runtimePullRef := "registry.pull.example/fugue-apps/demo@sha256:abc123"
@@ -744,9 +623,7 @@ func TestEnsureManagedDeployImageReadyAllowsRuntimeDigestWhenManagedSourceTagIsS
 		},
 	}
 
-	if err := svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}); err != nil {
-		t.Fatalf("expected runtime digest evidence to satisfy stale managed source tag, got %v", err)
-	}
+	mustNoErr(t, svc.ensureManagedDeployImageReady(context.Background(), app, runtimepkg.SchedulingConstraints{}))
 	if len(inspected) != 2 || inspected[0] != managedRef || inspected[1] != runtimePushRef {
 		t.Fatalf("expected inspect refs [%q %q], got %v", managedRef, runtimePushRef, inspected)
 	}
@@ -780,9 +657,7 @@ func TestManagedReconcileImageGuardTrustsMatchingServingDeployment(t *testing.T)
 		runtimepkg.FugueAnnotationReleaseKey: svc.expectedManagedAppReleaseKey(app, scheduling),
 	}
 	payload, err := json.Marshal(deployment)
-	if err != nil {
-		t.Fatalf("marshal deployment: %v", err)
-	}
+	mustNoErr(t, err)
 	client := &kubeClient{
 		baseURL: "https://kubernetes.example",
 		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -793,9 +668,7 @@ func TestManagedReconcileImageGuardTrustsMatchingServingDeployment(t *testing.T)
 		})},
 	}
 
-	if err := svc.ensureManagedReconcileDeployImageReady(context.Background(), client, "tenant-demo", app, scheduling); err != nil {
-		t.Fatalf("matching serving deployment should satisfy image guard: %v", err)
-	}
+	mustNoErr(t, svc.ensureManagedReconcileDeployImageReady(context.Background(), client, "tenant-demo", app, scheduling))
 }
 
 func TestManagedReconcileImageGuardChecksChangedRelease(t *testing.T) {
@@ -817,9 +690,7 @@ func TestManagedReconcileImageGuardChecksChangedRelease(t *testing.T) {
 	setKubeDeploymentPrimaryImage(&deployment, app.Name, "registry.fugue.internal:5000/fugue-apps/demo:git-current")
 	deployment.Metadata.Annotations = map[string]string{runtimepkg.FugueAnnotationReleaseKey: "release-current"}
 	payload, err := json.Marshal(deployment)
-	if err != nil {
-		t.Fatalf("marshal deployment: %v", err)
-	}
+	mustNoErr(t, err)
 	client := &kubeClient{
 		baseURL: "https://kubernetes.example",
 		client: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -839,9 +710,7 @@ func TestDeployImageRefAvailableUsesLocationEvidenceWhenNodeLocalBuilderRegistry
 	const fixture = "image-evidence"
 	stateStore := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant_1")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, stateStore.Init())
 
 	app := model.App{
 		ID:       "app_1",
@@ -876,9 +745,7 @@ func TestDeployImageRefAvailableUsesLocationEvidenceWhenNodeLocalBuilderRegistry
 	}
 
 	exists, err := svc.deployImageRefAvailable(context.Background(), app, deployImageTarget{}, managedRef)
-	if err != nil {
-		t.Fatalf("deploy image ref available: %v", err)
-	}
+	mustNoErr(t, err)
 	if !exists {
 		t.Fatal("expected location evidence to make deploy image available")
 	}
@@ -888,24 +755,14 @@ func TestStrictDistributedDeploySchedulesTargetReplicaInsteadOfRegistryFallback(
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Distributed Deploy Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Distributed Deploy Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-source", "https://worker-source.example.com", nil, "worker-source", "machine-source", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage}); err != nil {
 		t.Fatalf("enroll source updater: %v", err)
 	}
 	targetUpdater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-target", "https://worker-target.example.com", nil, "worker-target", "machine-target", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})
-	if err != nil {
-		t.Fatalf("enroll target updater: %v", err)
-	}
+	mustNoErr(t, err)
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           "app_1",
@@ -913,9 +770,7 @@ func TestStrictDistributedDeploySchedulesTargetReplicaInsteadOfRegistryFallback(
 		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
@@ -958,16 +813,12 @@ func TestStrictDistributedDeploySchedulesTargetReplicaInsteadOfRegistryFallback(
 		t.Fatalf("expected pending deploy image replication, got available=%v err=%v", available, err)
 	}
 	tasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true, Status: model.ImageReplicationTaskStatusPending})
-	if err != nil {
-		t.Fatalf("list replication tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != targetUpdater.ClusterNodeName {
 		t.Fatalf("expected deploy-blocking target replication task, got %+v", tasks)
 	}
 	nodeTasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, targetUpdater.ID, model.NodeUpdateTaskStatusPending)
-	if err != nil {
-		t.Fatalf("list node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodeTasks) != 1 || nodeTasks[0].Type != model.NodeUpdateTaskTypeReplicateAppImage {
 		t.Fatalf("expected replicate-app-image node task, got %+v", nodeTasks)
 	}
@@ -977,24 +828,14 @@ func TestStrictDistributedDeployUsesTargetLocationWhenReplicaLeaseExpired(t *tes
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Distributed Location Deploy Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Distributed Location Deploy Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-source", "https://worker-source.example.com", nil, "worker-source", "machine-source", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage}); err != nil {
 		t.Fatalf("enroll source updater: %v", err)
 	}
 	targetUpdater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-target", "https://worker-target.example.com", nil, "worker-target", "machine-target", "v6", "join-v1", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages})
-	if err != nil {
-		t.Fatalf("enroll target updater: %v", err)
-	}
+	mustNoErr(t, err)
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           "app_1",
@@ -1002,9 +843,7 @@ func TestStrictDistributedDeployUsesTargetLocationWhenReplicaLeaseExpired(t *tes
 		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	expired := now.Add(-time.Hour)
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
@@ -1072,23 +911,17 @@ func TestStrictDistributedDeployUsesTargetLocationWhenReplicaLeaseExpired(t *tes
 		RuntimeID:       targetUpdater.RuntimeID,
 		ClusterNodeName: targetUpdater.ClusterNodeName,
 	}, image.ImageRef)
-	if err != nil {
-		t.Fatalf("deploy image ref available: %v", err)
-	}
+	mustNoErr(t, err)
 	if !available {
 		t.Fatal("expected target image location evidence to make deploy image available")
 	}
 	tasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true, Status: model.ImageReplicationTaskStatusPending})
-	if err != nil {
-		t.Fatalf("list replication tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 0 {
 		t.Fatalf("expected no target replication task when location is present, got %+v", tasks)
 	}
 	nodeTasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, targetUpdater.ID, "")
-	if err != nil {
-		t.Fatalf("list node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(nodeTasks) != 0 {
 		t.Fatalf("expected no node update task when location is present, got %+v", nodeTasks)
 	}
@@ -1098,13 +931,7 @@ func TestStrictDistributedDeployReportsStaleInventoryInsteadOfRebuildWhenLocatio
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Distributed Stale Inventory Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Distributed Stale Inventory Tenant")
 	imageRef := "registry.fugue.internal:5000/fugue-apps/demo:git-abc"
 	app := model.App{
 		ID:       "app_1",
@@ -1127,9 +954,7 @@ func TestStrictDistributedDeployReportsStaleInventoryInsteadOfRebuildWhenLocatio
 		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		LifecycleState:  model.ImageLifecycleLost,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
@@ -1180,9 +1005,7 @@ func TestStrictDistributedDeployReportsStaleInventoryInsteadOfRebuildWhenLocatio
 		t.Fatalf("expected stale inventory error not rebuild guidance, got %q", err.Error())
 	}
 	refreshedImage, err := stateStore.GetImage(image.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("get refreshed image: %v", err)
-	}
+	mustNoErr(t, err)
 	if refreshedImage.LifecycleState != model.ImageLifecycleAvailable {
 		t.Fatalf("expected location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
 	}
@@ -1192,13 +1015,7 @@ func TestImageReplicaPolicyRestoresLostImageWhenLocationEvidenceExists(t *testin
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Replica Policy Location Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Replica Policy Location Tenant")
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           "app_1",
@@ -1206,9 +1023,7 @@ func TestImageReplicaPolicyRestoresLostImageWhenLocationEvidenceExists(t *testin
 		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		LifecycleState:  model.ImageLifecycleLost,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
@@ -1242,13 +1057,9 @@ func TestImageReplicaPolicyRestoresLostImageWhenLocationEvidenceExists(t *testin
 		Config: config.ControllerConfig{ImageStoreMode: "distributed", ImageStoreMinReplicas: 2, ImageStoreTargetReplicas: 2},
 	}
 
-	if err := svc.ensureImageReplicaPolicy(context.Background(), image); err != nil {
-		t.Fatalf("ensure image replica policy: %v", err)
-	}
+	mustNoErr(t, svc.ensureImageReplicaPolicy(context.Background(), image))
 	refreshedImage, err := stateStore.GetImage(image.ID, tenant.ID, false)
-	if err != nil {
-		t.Fatalf("get refreshed image: %v", err)
-	}
+	mustNoErr(t, err)
 	if refreshedImage.LifecycleState != model.ImageLifecycleAvailable {
 		t.Fatalf("expected location evidence to restore lost image, got %q", refreshedImage.LifecycleState)
 	}
@@ -1258,24 +1069,14 @@ func TestStrictDistributedDeployPinnedManagedSharedTargetUsesClusterNode(t *test
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Pinned Shared Deploy Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Pinned Shared Deploy Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-source", "https://worker-source.example.com", nil, "worker-source", "machine-source", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage}); err != nil {
 		t.Fatalf("enroll source updater: %v", err)
 	}
 	targetUpdater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-target", "https://worker-target.example.com", nil, "worker-target", "machine-target", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})
-	if err != nil {
-		t.Fatalf("enroll target updater: %v", err)
-	}
+	mustNoErr(t, err)
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           "app_1",
@@ -1283,9 +1084,7 @@ func TestStrictDistributedDeployPinnedManagedSharedTargetUsesClusterNode(t *test
 		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
@@ -1331,9 +1130,7 @@ func TestStrictDistributedDeployPinnedManagedSharedTargetUsesClusterNode(t *test
 		t.Fatalf("expected pending deploy image replication, got available=%v err=%v", available, err)
 	}
 	tasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true, Status: model.ImageReplicationTaskStatusPending})
-	if err != nil {
-		t.Fatalf("list replication tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 1 || tasks[0].Priority != model.ImageReplicationPriorityDeployBlocking || tasks[0].TargetClusterNodeName != targetUpdater.ClusterNodeName {
 		t.Fatalf("expected deploy-blocking target replication task, got %+v", tasks)
 	}
@@ -1343,25 +1140,13 @@ func TestStrictDistributedDeployAllowsAbstractManagedSharedTargetWithHealthyRepl
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Abstract Shared Deploy Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Abstract Shared Deploy Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	sourceUpdater, _, err := stateStore.EnrollNodeUpdater(nodeSecret, "worker-source", "https://worker-source.example.com", nil, "worker-source", "machine-source", "v2", "join-v2", []string{"heartbeat", "tasks", model.NodeUpdateTaskTypeReplicateAppImage})
-	if err != nil {
-		t.Fatalf("enroll source updater: %v", err)
-	}
+	mustNoErr(t, err)
 	sharedRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "managed-shared-abstract", model.RuntimeTypeManagedShared, "", nil)
-	if err != nil {
-		t.Fatalf("create shared runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
 		AppID:           "app_1",
@@ -1369,9 +1154,7 @@ func TestStrictDistributedDeployAllowsAbstractManagedSharedTargetWithHealthyRepl
 		CanonicalDigest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
@@ -1410,16 +1193,12 @@ func TestStrictDistributedDeployAllowsAbstractManagedSharedTargetWithHealthyRepl
 	available, err := svc.deployImageRefAvailable(context.Background(), app, deployImageTarget{
 		RuntimeID: sharedRuntime.ID,
 	}, image.ImageRef)
-	if err != nil {
-		t.Fatalf("deploy image ref available: %v", err)
-	}
+	mustNoErr(t, err)
 	if !available {
 		t.Fatal("expected healthy replica to allow abstract managed-shared deploy target")
 	}
 	tasks, err := stateStore.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true, Status: model.ImageReplicationTaskStatusPending})
-	if err != nil {
-		t.Fatalf("list replication tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 0 {
 		t.Fatalf("expected no deploy-blocking replication task for abstract target, got %+v", tasks)
 	}
@@ -1429,13 +1208,7 @@ func TestStrictDistributedDeployWithoutImageIndexDoesNotInspectRegistry(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Registryless Missing Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Registryless Missing Tenant")
 	imageRef := "registry.fugue.internal:5000/fugue-apps/missing:git-abc"
 	app := model.App{
 		ID:       "app_1",
@@ -1458,9 +1231,7 @@ func TestStrictDistributedDeployWithoutImageIndexDoesNotInspectRegistry(t *testi
 	}
 
 	available, err := svc.deployImageRefAvailable(context.Background(), app, deployImageTarget{}, imageRef)
-	if err != nil {
-		t.Fatalf("deploy image ref available: %v", err)
-	}
+	mustNoErr(t, err)
 	if available {
 		t.Fatal("expected missing registryless image without index or location evidence to be unavailable")
 	}
@@ -1470,13 +1241,7 @@ func TestStrictDistributedDeployUsesLegacyLocationEvidenceWithoutRegistryFallbac
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Registryless Location Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Registryless Location Tenant")
 	imageRef := "registry.fugue.internal:5000/fugue-apps/legacy:git-abc"
 	app := model.App{
 		ID:       "app_1",
@@ -1516,9 +1281,7 @@ func TestStrictDistributedDeployUsesLegacyLocationEvidenceWithoutRegistryFallbac
 		RuntimeID:       "runtime_1",
 		ClusterNodeName: "worker-1",
 	}, imageRef)
-	if err != nil {
-		t.Fatalf("deploy image ref available: %v", err)
-	}
+	mustNoErr(t, err)
 	if !available {
 		t.Fatal("expected node-local location evidence to make strict distributed deploy available")
 	}
@@ -1528,13 +1291,7 @@ func TestStrictDistributedDeployIgnoresExpiredLegacyLocationEvidence(t *testing.
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Expired Registryless Location Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Expired Registryless Location Tenant")
 	imageRef := "registry.fugue.internal:5000/fugue-apps/legacy:git-abc"
 	app := model.App{
 		ID:       "app_1",
@@ -1571,9 +1328,7 @@ func TestStrictDistributedDeployIgnoresExpiredLegacyLocationEvidence(t *testing.
 		RuntimeID:       "runtime_1",
 		ClusterNodeName: "worker-1",
 	}, imageRef)
-	if err != nil {
-		t.Fatalf("deploy image ref available: %v", err)
-	}
+	mustNoErr(t, err)
 	if available {
 		t.Fatal("expired image-location evidence must not make a missing image deployable")
 	}
@@ -1583,17 +1338,9 @@ func TestScheduleImageHydrationSkipsLegacyUpdaterWithoutWarning(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Hydration Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -1605,9 +1352,7 @@ func TestScheduleImageHydrationSkipsLegacyUpdaterWithoutWarning(t *testing.T) {
 		"join-v1",
 		nil,
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var logs bytes.Buffer
 	svc := &Service{
@@ -1620,9 +1365,7 @@ func TestScheduleImageHydrationSkipsLegacyUpdaterWithoutWarning(t *testing.T) {
 	svc.scheduleImageHydration(context.Background(), app, target, "registry.example/app@sha256:abc")
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
-	if err != nil {
-		t.Fatalf("list node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 0 {
 		t.Fatalf("expected no hydrate task for legacy updater, got %+v", tasks)
 	}
@@ -1635,17 +1378,9 @@ func TestScheduleImageHydrationCreatesTaskForCapableUpdater(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Hydration Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -1657,9 +1392,7 @@ func TestScheduleImageHydrationCreatesTaskForCapableUpdater(t *testing.T) {
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store:  stateStore,
@@ -1671,9 +1404,7 @@ func TestScheduleImageHydrationCreatesTaskForCapableUpdater(t *testing.T) {
 	svc.scheduleImageHydration(context.Background(), app, deployImageTarget{RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName}, imageRef)
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
-	if err != nil {
-		t.Fatalf("list node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 1 {
 		t.Fatalf("expected one hydrate task, got %+v", tasks)
 	}
@@ -1686,17 +1417,9 @@ func TestScheduleImageHydrationSkipsFilesystemPressureTarget(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Hydration Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-pressure",
@@ -1708,9 +1431,7 @@ func TestScheduleImageHydrationSkipsFilesystemPressureTarget(t *testing.T) {
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.UpsertImageCacheInventory(model.ImageCacheNodeInventory{
 		NodeID:                updater.MachineID,
 		RuntimeID:             updater.RuntimeID,
@@ -1732,9 +1453,7 @@ func TestScheduleImageHydrationSkipsFilesystemPressureTarget(t *testing.T) {
 	svc.scheduleImageHydration(context.Background(), app, deployImageTarget{RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName}, "registry.example/app@sha256:abc")
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
-	if err != nil {
-		t.Fatalf("list node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 0 {
 		t.Fatalf("expected pressure target to skip hydrate task, got %+v", tasks)
 	}
@@ -1748,21 +1467,10 @@ func TestScheduleImageHydrationSkipsRecentlyMissingImageLocation(t *testing.T) {
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Hydration Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	reportTenant, err := stateStore.CreateTenant("Image Reporter Tenant")
-	if err != nil {
-		t.Fatalf("create reporter tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
+	reportTenant := mustCreateTenant(t, stateStore, "Image Reporter Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -1774,9 +1482,7 @@ func TestScheduleImageHydrationSkipsRecentlyMissingImageLocation(t *testing.T) {
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store:  stateStore,
@@ -1800,9 +1506,7 @@ func TestScheduleImageHydrationSkipsRecentlyMissingImageLocation(t *testing.T) {
 	svc.scheduleImageHydration(context.Background(), app, deployImageTarget{RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName}, imageRef)
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
-	if err != nil {
-		t.Fatalf("list node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 0 {
 		t.Fatalf("expected recent missing location to suppress hydrate task, got %+v", tasks)
 	}
@@ -1813,17 +1517,9 @@ func TestScheduleImageHydrationRetriesOldMissingImageLocation(t *testing.T) {
 
 	storePath := filepath.Join(t.TempDir(), "postgres-fixture")
 	stateStore := newStoreTestDatabase(t, storePath)
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Hydration Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -1835,9 +1531,7 @@ func TestScheduleImageHydrationRetriesOldMissingImageLocation(t *testing.T) {
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store:  stateStore,
@@ -1855,13 +1549,9 @@ func TestScheduleImageHydrationRetriesOldMissingImageLocation(t *testing.T) {
 		Status:          model.ImageLocationStatusMissing,
 		LastSeenAt:      &seenAt,
 	})
-	if err != nil {
-		t.Fatalf("upsert old missing image location: %v", err)
-	}
+	mustNoErr(t, err)
 	result, err := openStoreTestSQL(t, storePath).Exec(`UPDATE fugue_image_locations SET updated_at = $2 WHERE id = $1`, location.ID, seenAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if n, err := result.RowsAffected(); err != nil || n != 1 {
 		t.Fatalf("age image location: updated %d records: %v", n, err)
 	}
@@ -1869,9 +1559,7 @@ func TestScheduleImageHydrationRetriesOldMissingImageLocation(t *testing.T) {
 	svc.scheduleImageHydration(context.Background(), app, deployImageTarget{RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName}, imageRef)
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
-	if err != nil {
-		t.Fatalf("list node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 1 {
 		t.Fatalf("expected old missing location to allow hydrate retry, got %+v", tasks)
 	}
@@ -1884,17 +1572,9 @@ func TestScheduleImageHydrationNormalizesLegacyManagedRegistryRef(t *testing.T) 
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Image Hydration Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Image Hydration Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	updater, _, err := stateStore.EnrollNodeUpdater(
 		nodeSecret,
 		"worker-1",
@@ -1906,9 +1586,7 @@ func TestScheduleImageHydrationNormalizesLegacyManagedRegistryRef(t *testing.T) 
 		"join-v2",
 		[]string{"heartbeat", "tasks", model.NodeUpdateTaskTypePrepullAppImages},
 	)
-	if err != nil {
-		t.Fatalf("enroll node updater: %v", err)
-	}
+	mustNoErr(t, err)
 
 	svc := &Service{
 		Store:            stateStore,
@@ -1923,9 +1601,7 @@ func TestScheduleImageHydrationNormalizesLegacyManagedRegistryRef(t *testing.T) 
 	svc.scheduleImageHydration(context.Background(), app, deployImageTarget{RuntimeID: updater.RuntimeID, ClusterNodeName: updater.ClusterNodeName}, legacyRef)
 
 	tasks, err := stateStore.ListNodeUpdateTasks(tenant.ID, false, updater.ID, "")
-	if err != nil {
-		t.Fatalf("list node update tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(tasks) != 1 {
 		t.Fatalf("expected one hydrate task, got %+v", tasks)
 	}

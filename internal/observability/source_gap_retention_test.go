@@ -23,9 +23,7 @@ func TestGapHistoryConcurrentProjection(t *testing.T) {
 	}
 	wg.Wait()
 	value, err := p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	history := value.(map[string]any)["gap_history"].(map[string]any)
 	rows := history["receipts"].([]logGapObservation)
 	if len(rows) != logGapReceiptLimit || history["total"] != uint64(400) || history["evicted"] != uint64(400-logGapReceiptLimit) {
@@ -48,9 +46,7 @@ func TestGapHistorySurvivesDetailTruncationAndSourceEviction(t *testing.T) {
 		p.observeLogSource(logSourceObservation{Identity: fmt.Sprintf("pending-%04d", i), ObservedAt: now.Add(time.Second), PendingAt: now, Outcome: "cycle_budget"})
 	}
 	value, err := p.DiagnosticSources(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot := value.(map[string]any)
 	if snapshot["truncated"] != true || snapshot["evicted_sources"] == uint64(0) {
 		t.Fatal("fixture did not exercise both detail truncation and source eviction")

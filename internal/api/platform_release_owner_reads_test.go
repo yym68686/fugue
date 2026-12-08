@@ -102,9 +102,7 @@ func TestReleaseOwnerReadsOnlyReferencedReplicaSets(t *testing.T) {
 			client := &managedAppStatusClient{baseURL: server.URL, client: server.Client(), bearerToken: "synthetic-token"}
 			got := original
 			got.releasePods, got.releaseReplicaSets = nil, nil
-			if err := client.captureReleaseEndpointOwners(context.Background(), &got); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, client.captureReleaseEndpointOwners(context.Background(), &got))
 			if ownerReads.Load() != int64(wantReads) || podPages.Load() != 2 {
 				t.Fatal("ownership reads not deduplicated/paginated", ownerReads.Load(), podPages.Load())
 			}
@@ -233,9 +231,7 @@ func TestReleaseOwnerReadsBoundConcurrentRequests(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	client := &managedAppStatusClient{baseURL: server.URL, client: server.Client()}
-	if err := client.captureReleaseEndpointOwners(ctx, &snapshot); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, client.captureReleaseEndpointOwners(ctx, &snapshot))
 	if count.Load() != 12 || maximum.Load() != 4 || len(snapshot.releaseReplicaSets) != 12 {
 		t.Fatal("owner request concurrency or coverage changed", count.Load(), maximum.Load())
 	}

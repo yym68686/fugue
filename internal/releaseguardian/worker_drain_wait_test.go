@@ -16,13 +16,9 @@ func TestPersistedWorkerDrainResumesOnlySameCandidate(t *testing.T) {
 	store := &fakeStore{snapshot: s}
 	exec := &fakeExecutor{rollout: &ExecutionReceipt{Status: "failed-no-write", Reason: "inactive-worker-before-write", RecordDigest: s.Record.RecordDigest, ReceiptDigest: testDigest, WorkerDrainPlanDigest: testDigest}}
 	c, err := NewController(ModeWrite, store, exec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c.now = func() time.Time { return now }
-	if err := c.Reconcile(context.Background(), s.Key); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, c.Reconcile(context.Background(), s.Key))
 	wait := store.status
 	s.PreviousStatus = &wait
 	if !WaitingForWorkerDrain(s) || store.status.State != StateRolloutPending || exec.rollouts != 1 || exec.rollbacks != 0 {
@@ -31,9 +27,7 @@ func TestPersistedWorkerDrainResumesOnlySameCandidate(t *testing.T) {
 	store.snapshot = s
 	// A new controller process must recover the wait from stored state.
 	c, err = NewController(ModeWrite, store, exec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c.now = func() time.Time { return now }
 	if err := c.Reconcile(context.Background(), s.Key); err != nil || exec.rollouts != 1 {
 		t.Fatalf("extra rollout before readiness interval, %v", err)
@@ -74,9 +68,7 @@ func TestWorkerDrainReceiptMustProveNoWritesAndExactPlan(t *testing.T) {
 			}
 			binary := writeExecutorFixture(t, "execute", s.Record.RecordDigest, result)
 			executor, err := NewProcessExecutor(binary, "pod-uid")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			received, err := executor.Rollout(context.Background(), s)
 			if (err != nil) != (tc.change != nil) || err == nil && received.WorkerDrainPlanDigest != testDigest {
 				t.Fatalf("receipt=%+v error=%v", received, err)

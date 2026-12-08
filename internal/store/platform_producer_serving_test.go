@@ -42,9 +42,7 @@ func newServingFixture(t *testing.T, _ string, legacyPolicyInput ...bool) servin
 		snapshot := platformconfig.RuntimeSnapshot{Facts: map[string]any{"neutral_policy_source": true}}
 		var err error
 		coldDigest, err = platformconfig.RuntimeSnapshotDigest(snapshot)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if err = s.ensureLegacyCompilerInputFixture(snapshot, coldDigest); err != nil {
 			t.Fatal(err)
 		}
@@ -63,9 +61,7 @@ func newServingFixture(t *testing.T, _ string, legacyPolicyInput ...bool) servin
 	save := func(kind, scope, generation string, content any) model.PlatformArtifact {
 		t.Helper()
 		raw, err := json.Marshal(content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var value map[string]any
 		json.Unmarshal(raw, &value)
 		metadata := map[string]string{}
@@ -73,13 +69,9 @@ func newServingFixture(t *testing.T, _ string, legacyPolicyInput ...bool) servin
 			metadata["input_snapshot_digest"] = coldDigest
 		}
 		a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: value, Metadata: metadata})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	generation := model.NewID("base-input")
@@ -94,9 +86,7 @@ func newServingFixture(t *testing.T, _ string, legacyPolicyInput ...bool) servin
 	p := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: model.NewID("producer"), Mode: "serving", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 300, RequireApplicationDomains: true, RequireDNSQueryPolicy: true, RequireRouteDefaults: true, StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, DNSPolicyArtifactID: sourceArtifact.ID, DNSPolicyDigest: sourceArtifact.ContentHash, Serving: &platformproducer.ServingPolicy{CanaryRuleRef: "cohort=test", GrayMinSeconds: 1, FullMinSeconds: 1, RolloutTimeoutSeconds: 60}}
 	owner := save(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, p.Generation, p)
 	_, authority, _, _, err := s.ReleasePlatformArtifact(owner.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return servingFixture{s: s, policy: p, authority: authority, input: input, base: base, coldDigest: coldDigest, coldObjects: coldObjects}
 }
 
@@ -107,20 +97,14 @@ func (f servingFixture) candidate(t *testing.T) model.PlatformArtifact {
 	request := platformconfig.CompileRequest{Intent: platformconfig.PlatformIntent{Generation: generation, Scope: "global", Routes: []platformconfig.RouteIntent{{Hostname: "app.example.test", UpstreamURL: "http://origin:8080", Enabled: true}}, DNSConsumers: []platformconfig.DNSConsumerIntent{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", Zones: []string{"example.test"}, ProbeLabel: "probe", ProbeTTL: 60}}}, Policy: f.input, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSConsumers: []platformconfig.DNSConsumerObservation{{NodeID: "dns-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"8.8.8.8"}}}}}
 	request.Policy.Generation = generation
 	compiled, err := platformconfig.Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prepareCompiledInputPin(t, f.s, compiled)
 	save := func(a model.PlatformArtifact) model.PlatformArtifact {
 		t.Helper()
 		a, err := f.s.CreatePlatformArtifact(a)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = f.s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	save(compiled.PolicyArtifact)
@@ -153,24 +137,16 @@ func prepareProducedPublication(t *testing.T, s *Store, parent model.PlatformArt
 	topology := platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a"}}, DNSNodes: []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test"}}}
 	for n, id := range parent.Content["artifact_ids"].([]any) {
 		child, err := s.GetPlatformArtifact(id.(string))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: parent.ID, ArtifactReleaseID: r.ID, ArtifactKind: child.ArtifactKind, Scope: child.Scope, ScopeKey: "global", Generation: child.Generation, Revision: now.UnixNano() + int64(n), PreparedAt: now, Topology: topology})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		set, err = s.CreatePlatformExpectedConsumerSet(set)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if !report {
 			continue
 		}
 		previous, err := s.ListPlatformConsumers(child.ArtifactKind, "global")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, c := range platformcontrol.ProjectExpectedConsumerOwners(set).Consumers {
 			seq := int64(1)
 			for _, old := range previous {
@@ -181,13 +157,9 @@ func prepareProducedPublication(t *testing.T, s *Store, parent model.PlatformArt
 			keys := platformcontrol.PlatformComponentIdentityKeyring{ActiveKeyID: "key", Keys: map[string]string{"key": "synthetic-serving-producer-identity"}}
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "credential", TokenID: "token", Component: c.Component, NodeID: c.NodeID, ScopeKey: "global", ArtifactKinds: []string{child.ArtifactKind}}
 			token, err := platformcontrol.IssuePlatformComponentIdentity(keys, claims, now, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			claims, err = platformcontrol.ParsePlatformComponentIdentity(keys, token, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: c.ConsumerID, Component: c.Component, NodeID: c.NodeID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: r.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", Sequence: seq, IssuedAt: time.Now().UTC(), Nonce: model.NewID("nonce"), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, ApplyStatus: "applied", ProbeStatus: "passed", ActualGeneration: child.Generation, LKGGeneration: child.Generation, CompatibilityCapabilities: []string{platformcontrol.TrafficReleaseCapabilityV1}}
 			if r.ReleaseChannel == "shadow" {
 				h.ActualGeneration = ""
@@ -199,9 +171,7 @@ func prepareProducedPublication(t *testing.T, s *Store, parent model.PlatformArt
 				h.ProbeStatus = "failed"
 			}
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = s.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, time.Now().UTC(), platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
 				t.Fatal(err)
 			}
@@ -221,9 +191,7 @@ func ageProducerPublication(t *testing.T, s *Store, id string, age time.Duration
 func assertProducedExpectationsPublished(t *testing.T, s *Store, parent model.PlatformArtifact, release model.PlatformArtifactRelease) {
 	t.Helper()
 	kinds, err := platformconfig.ValidateReleaseComposition(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	sets, err := s.ListPlatformExpectedConsumerSets(model.PlatformExpectedConsumerSetFilter{ReleaseSetID: parent.ID, ArtifactReleaseID: release.ID})
 	if err != nil || len(sets) != len(kinds) {
 		t.Fatal("active release exposed incomplete topology", len(sets), len(kinds), err)
@@ -235,9 +203,7 @@ func assertProducedExpectationsPublished(t *testing.T, s *Store, parent model.Pl
 		}
 		seen[set.ArtifactKind] = true
 		observed, err := s.ListPlatformConsumers(set.ArtifactKind, set.ScopeKey)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, fact := range observed {
 			if fact.ExpectedConsumerSetID == set.ID {
 				t.Fatal("promotion fabricated evidence for its new expectation")
@@ -264,28 +230,20 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 	p := producerTestPrincipal()
 	candidate := f.candidate(t)
 	_, shadow, _, _, err := s.ReleaseProducedPlatformArtifact(candidate.ID, f.authority.ID, "", p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, _, err = s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "gray", "", "", "missing", "cohort=test", p); !errors.Is(err, ErrConflict) {
 		t.Fatal("automatic bootstrap accepted", err)
 	}
 	// Seed the explicit operator baseline through real gray/full verification.
 	baseline := prepareTrafficLKGFixture(t, s, "global", "gray", true)
 	_, full, _, _, err := s.ReleasePlatformArtifact(baseline.parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reportProducedPublication(t, s, baseline.parent, full, true)
 	_, full, _, lkg, err := s.VerifyPlatformArtifactReleaseLKG(full.ID, completePlatformVerificationRequest(full.FencingToken, false), testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate = f.candidate(t)
 	_, shadow, _, _, err = s.ReleaseProducedPlatformArtifact(candidate.ID, f.authority.ID, shadow.ID, p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reportProducedPublication(t, s, candidate, shadow, true)
 
 	// Failure to persist even one expectation must roll back the release,
@@ -306,9 +264,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 	}
 
 	_, gray, _, _, err := s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "gray", baseline.release.ID, full.ID, lkg.ArtifactID, "cohort=test", p)
-	if err != nil {
-		t.Fatal("gray", err)
-	}
+	mustNoErr(t, err)
 	assertProducedExpectationsPublished(t, s, candidate, gray)
 	if _, _, _, _, err = s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "full", full.ID, full.ID, lkg.ArtifactID, "", p); !errors.Is(err, ErrConflict) {
 		t.Fatal("gray age or missing applied facts accepted", err)
@@ -319,9 +275,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 	ageProducerPublication(t, s, shadow.ID, 5*time.Second)
 	ageProducerPublication(t, s, gray.ID, 2*time.Second)
 	_, next, _, _, err := s.ReleaseProducedTrafficArtifact(candidate.ID, f.authority.ID, "full", full.ID, full.ID, lkg.ArtifactID, "", p)
-	if err != nil {
-		t.Fatal("full", err)
-	}
+	mustNoErr(t, err)
 	assertProducedExpectationsPublished(t, s, candidate, next)
 	request := completePlatformVerificationRequest(next.FencingToken, false)
 	if _, _, _, _, err = s.VerifyProducedTrafficLKG(next.ID, f.authority.ID, lkg.ArtifactID, request, p); !errors.Is(err, ErrConflict) {
@@ -334,9 +288,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 	// scope lock: the guard must read the committed revocation, not a
 	// preflight snapshot. No serving or recovery pointer may change.
 	tx, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if err = pgLockPromotionScope(context.Background(), tx, platformproducer.Scope, true); err != nil {
 		t.Fatal(err)
@@ -379,9 +331,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 	}
 
 	_, next, _, positive, err := s.VerifyProducedTrafficLKG(next.ID, f.authority.ID, lkg.ArtifactID, request, p)
-	if err != nil {
-		t.Fatal("verify", err)
-	}
+	mustNoErr(t, err)
 	if positive.ArtifactID != candidate.ID {
 		t.Fatal("wrong LKG")
 	}
@@ -393,9 +343,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 		}
 		failed := f.candidate(t)
 		_, freshShadow, _, _, err := s.ReleaseProducedPlatformArtifact(failed.ID, f.authority.ID, shadow.ID, p)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		shadow = freshShadow
 		prepareProducedPublication(t, s, failed, freshShadow, false, false)
 		for _, bad := range []struct{ previous, baseline, cohort string }{
@@ -408,9 +356,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 			}
 		}
 		_, badGray, _, _, err := s.ReleaseProducedTrafficArtifact(failed.ID, f.authority.ID, "gray", gray.ID, next.ID, positive.ArtifactID, "cohort=test", p)
-		if err != nil {
-			t.Fatal("next gray", phase, err)
-		}
+		mustNoErr(t, err)
 		gray = badGray
 		badRelease := badGray
 		if phase == "full" {
@@ -419,9 +365,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 			ageProducerPublication(t, s, freshShadow.ID, 5*time.Second)
 			ageProducerPublication(t, s, badGray.ID, 2*time.Second)
 			_, badRelease, _, _, err = s.ReleaseProducedTrafficArtifact(failed.ID, f.authority.ID, "full", next.ID, next.ID, positive.ArtifactID, "", p)
-			if err != nil {
-				t.Fatal("failing full", err)
-			}
+			mustNoErr(t, err)
 			next = badRelease
 		}
 		reportProducedPublication(t, s, failed, badRelease, false)
@@ -440,17 +384,11 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 			var content map[string]any
 			json.Unmarshal(raw, &content)
 			a, err := s.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: f.policy.Generation, Content: content})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			a, err = s.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "policy", Pass: true}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			_, f.authority, _, _, err = s.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := rollback(oldAuthority.ID); !errors.Is(err, ErrConflict) {
 				t.Fatal("superseded authority mutated serving", err)
 			}
@@ -473,9 +411,7 @@ func testProducedTrafficLifecycle(t *testing.T, dsn string) {
 			}
 		}
 		restored, err := rollback(f.authority.ID)
-		if err != nil {
-			t.Fatal("rollback of invalid source", phase, err)
-		}
+		mustNoErr(t, err)
 		if restored.ArtifactID != positive.ArtifactID || !reflect.DeepEqual(before, trafficLKGState(t, s, "global")) {
 			t.Fatal("rollback changed verified recovery pointers")
 		}

@@ -27,13 +27,9 @@ func TestManagedArchiveConfigurationLoadsSharedReaderAndWriterWithoutEnvironment
 		}
 	})
 	reader, err := s.SealObjectStorageSecret(model.DataBackendCredentials{AccessKeyID: "reader-key", SecretAccessKey: "reader-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	writer, err := s.SealObjectStorageSecret(model.DataBackendCredentials{AccessKeyID: "writer-key", SecretAccessKey: "writer-secret"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	account := strings.Repeat("a", 32)
 	config := model.ObjectStorageConfig{AccountID: account, CompilerInputArchive: &model.CompilerInputArchiveBackend{ID: "platform_archive_fixture", AccountID: account, Bucket: "isolated-archive", Prefix: "inputs", State: "provisioning", Reader: reader, Writer: writer, ReaderConfigured: true, WriterConfigured: true, ProtectionVerifiedAt: &now, RetentionPolicySHA256: strings.Repeat("b", 64)}}
@@ -65,9 +61,7 @@ func TestManagedArchiveConfigurationLoadsSharedReaderAndWriterWithoutEnvironment
 		t.Fatal("role changes physical backend binding")
 	}
 	tx, finish, err := s.BeginCompilerInputReadLease(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer finish()
 	r, configured, err = resolveCompilerInputArchiveConfig(t.Context(), tx, false)
 	if err != nil || !configured || r.AccessKeyID != "reader-key" {

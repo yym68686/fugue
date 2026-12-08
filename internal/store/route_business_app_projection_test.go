@@ -38,30 +38,19 @@ func assertRouteExecutionProjection(t *testing.T, got, full model.App) {
 func TestRouteBusinessSnapshotPostgresOmitsExecutionPayloadAndRetainsRouteEnvironment(t *testing.T) {
 	s := billingBatchPGStore(t)
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "route-projection", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "route-projection", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "route-projection", "", model.AppSpec{Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	spec := routeBusinessExecutionFixture().Spec
 	raw, err := json.Marshal(spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.db.Exec(`UPDATE fugue_apps SET spec_json=$2 WHERE id=$1`, app.ID, raw); err != nil {
 		t.Fatal(err)
 	}
 	full, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot, err := s.CaptureRouteBusinessSnapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var got *model.App
 	for i := range snapshot.Apps {
 		if snapshot.Apps[i].ID == app.ID {
@@ -75,22 +64,16 @@ func TestRouteBusinessSnapshotPostgresOmitsExecutionPayloadAndRetainsRouteEnviro
 	// Read the actual SQL projection, before scanApp or normalize can discard
 	// fields, so this also guards the database-to-API transfer reduction.
 	var projected []byte
-	if err := s.db.QueryRow(`SELECT spec_json FROM (SELECT `+routeBusinessAppSelectColumns+` FROM fugue_apps WHERE id=$1) projected`, app.ID).Scan(&projected); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT spec_json FROM (SELECT `+routeBusinessAppSelectColumns+` FROM fugue_apps WHERE id=$1) projected`, app.ID).Scan(&projected))
 	var projectedSpec model.AppSpec
-	if err := json.Unmarshal(projected, &projectedSpec); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(projected, &projectedSpec))
 	assertRouteExecutionProjection(t, model.App{Spec: projectedSpec}, model.App{Spec: spec})
 	if len(projected)*100 >= len(raw) {
 		t.Fatalf("large execution payload crossed SQL projection: %d of %d bytes", len(projected), len(raw))
 	}
 	t.Logf("spec SQL result: %d -> %d bytes", len(raw), len(projected))
 	var persisted []byte
-	if err := s.db.QueryRow(`SELECT spec_json FROM fugue_apps WHERE id=$1`, app.ID).Scan(&persisted); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT spec_json FROM fugue_apps WHERE id=$1`, app.ID).Scan(&persisted))
 	var retained model.AppSpec
 	if err := json.Unmarshal(persisted, &retained); err != nil || !reflect.DeepEqual(retained, spec) {
 		t.Fatal("configuration mutation", err)

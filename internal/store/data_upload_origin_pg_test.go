@@ -10,21 +10,14 @@ import (
 
 func TestWorkspaceUploadOriginUpdateIsAtomic(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	tenant, err := s.CreateTenant("workspace-origin")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "workspace-origin")
 	ws, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "workspace-origin"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	transfer, err := s.CreateDataTransfer(model.DataTransfer{
 		WorkspaceID: ws.ID, Direction: model.DataTransferDirectionUpload,
 		Status: model.DataTransferStatusPlanned, Source: "cli", Target: "fixture-store",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	const object, upload = "blobs/fixture", "fixture-upload"
 	plan := transfer
 	plan.PlanBlobs = []model.DataTransferPlanBlob{{ObjectKey: object, UploadMode: model.DataBlobUploadModeMultipart, UploadID: upload}}
@@ -47,9 +40,7 @@ func TestWorkspaceUploadOriginUpdateIsAtomic(t *testing.T) {
 	}
 	assertUnchanged(transfer, 0)
 	committed, err := s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateDataTransferUploadOrigins(plan, []DataMultipartUploadOrigin{origin}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale plan was not fenced: %v", err)
 	}

@@ -29,9 +29,7 @@ func TestSourceUploadConcurrencyLimitReturns429WithRetryAfter(t *testing.T) {
 		secondFinish()
 		t.Fatal("expected the second source upload to be rejected")
 	}
-	if secondRecorder.Code != http.StatusTooManyRequests {
-		t.Fatalf("expected status %d, got %d", http.StatusTooManyRequests, secondRecorder.Code)
-	}
+	mustStatus(t, secondRecorder, http.StatusTooManyRequests)
 	if got := secondRecorder.Header().Get("Retry-After"); got != "5" {
 		t.Fatalf("expected Retry-After 5, got %q", got)
 	}
@@ -106,9 +104,7 @@ func TestDecodeImportUploadMultipartRejectsUnsupportedArchiveAs415(t *testing.T)
 	req := httptest.NewRequest(http.MethodPost, "/v1/apps/import-upload", body)
 	req.Header.Set("Content-Type", contentType)
 	recorder := httptest.NewRecorder()
-	if err := parseImportUploadMultipart(recorder, req); err != nil {
-		t.Fatalf("parse multipart request: %v", err)
-	}
+	mustNoErr(t, parseImportUploadMultipart(recorder, req))
 	t.Cleanup(func() {
 		if req.MultipartForm != nil {
 			_ = req.MultipartForm.RemoveAll()

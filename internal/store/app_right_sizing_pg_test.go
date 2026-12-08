@@ -14,9 +14,7 @@ func TestPGUpdateAppRightSizingPersistsControlPlanePolicyWithoutOperation(t *tes
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 
@@ -70,13 +68,9 @@ ORDER BY b.created_at ASC, s.created_at ASC
 		WindowHours: 24,
 		MinSamples:  6,
 	})
-	if err != nil {
-		t.Fatalf("update app right-sizing policy: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := updated.Spec.RightSizing; got == nil || got.Mode != model.AppRightSizingModeRecommend || got.WindowHours != 24 || got.MinSamples != 6 {
 		t.Fatalf("unexpected persisted right-sizing policy: %+v", got)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("unmet SQL expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

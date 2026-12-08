@@ -29,14 +29,10 @@ func TestStaticDNSCompileAddsIndependentAuthorityWithoutReadiness(t *testing.T) 
 	r := staticDNSCompileFixture()
 	before, _ := json.Marshal(r)
 	compiled, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(compiled.DNSArtifact.Content["readiness_plan"])
 	var plan DNSReadinessPlan
-	if err := json.Unmarshal(raw, &plan); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &plan))
 	independent := 0
 	for _, p := range plan.Probes {
 		if p.StaticEdge != nil {

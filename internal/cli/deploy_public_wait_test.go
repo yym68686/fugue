@@ -77,9 +77,7 @@ func TestPublicAppWaitRefreshesStaleObservationInsteadOfReportingSuccess(t *test
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 			defer cancel()
 			client, err := newClientWithOptions(server.URL, "token", clientOptions{Context: ctx, ReadRetryCount: -1})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			cli := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 			// The loopback route is deliberately unreachable by the public-only
 			// transport. A refreshed observation must still not count as public
@@ -107,9 +105,7 @@ func TestPublicAppWaitRefreshesObservationAfterSlowPublicRecovery(t *testing.T) 
 	}))
 	defer server.Close()
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{Context: context.Background(), ReadRetryCount: -1})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	cli := newCLI(&bytes.Buffer{}, &bytes.Buffer{})
 	err = cli.waitForPublicAppWithProbe(client, &app, func(_ context.Context, target string) error {
 		if target != app.Route.PublicURL || hits != 0 {

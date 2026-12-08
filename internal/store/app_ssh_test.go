@@ -16,22 +16,11 @@ func TestAppSSHKeyCRUDAndTenantIsolation(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenantA, err := s.CreateTenant("tenant-a")
-	if err != nil {
-		t.Fatalf("create tenant a: %v", err)
-	}
-	tenantB, err := s.CreateTenant("tenant-b")
-	if err != nil {
-		t.Fatalf("create tenant b: %v", err)
-	}
+	tenantA := mustCreateTenant(t, s, "tenant-a")
+	tenantB := mustCreateTenant(t, s, "tenant-b")
 
 	keyA, err := s.CreateSSHKey(tenantA.ID, "laptop", testSSHPublicKey)
-	if err != nil {
-		t.Fatalf("create ssh key a: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CreateSSHKey(tenantA.ID, "duplicate", testSSHPublicKey); !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected duplicate active key conflict, got %v", err)
 	}
@@ -40,31 +29,23 @@ func TestAppSSHKeyCRUDAndTenantIsolation(t *testing.T) {
 	}
 
 	keysA, err := s.ListSSHKeys(tenantA.ID, false)
-	if err != nil {
-		t.Fatalf("list tenant a keys: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(keysA) != 1 || keysA[0].ID != keyA.ID {
 		t.Fatalf("expected only tenant a key, got %+v", keysA)
 	}
 	allKeys, err := s.ListSSHKeys("", true)
-	if err != nil {
-		t.Fatalf("list all keys: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(allKeys) != 2 {
 		t.Fatalf("expected platform admin to see two keys, got %+v", allKeys)
 	}
 
 	deleted, err := s.DeleteSSHKey(keyA.ID)
-	if err != nil {
-		t.Fatalf("delete key: %v", err)
-	}
+	mustNoErr(t, err)
 	if deleted.ID != keyA.ID {
 		t.Fatalf("unexpected deleted key: %+v", deleted)
 	}
 	keysA, err = s.ListSSHKeys(tenantA.ID, false)
-	if err != nil {
-		t.Fatalf("list tenant a keys after delete: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(keysA) != 0 {
 		t.Fatalf("expected tenant a key to be deleted, got %+v", keysA)
 	}
@@ -72,21 +53,10 @@ func TestAppSSHKeyCRUDAndTenantIsolation(t *testing.T) {
 
 func TestAppSSHConcurrentPortAllocationIsUnique(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "acme")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "us-runtime", model.RuntimeTypeManagedShared, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 
 	const appCount = 8
 	apps := make([]model.App, appCount)
@@ -96,9 +66,7 @@ func TestAppSSHConcurrentPortAllocationIsUnique(t *testing.T) {
 			RuntimeID: runtimeObj.ID,
 			Replicas:  1,
 		})
-		if err != nil {
-			t.Fatalf("create app %d: %v", i, err)
-		}
+		mustNoErr(t, err)
 		apps[i] = app
 	}
 
@@ -149,44 +117,27 @@ func TestAppSSHAllocatesPortsAndRoutesByEdgeGroup(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "acme")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "us-runtime", model.RuntimeTypeManagedOwned, "", map[string]string{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
 		runtimepkg.EdgeGroupIDLabelKey:         "edge-group-public-a",
 	})
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	key, err := s.CreateSSHKey(tenant.ID, "laptop", testSSHPublicKey)
-	if err != nil {
-		t.Fatalf("create ssh key: %v", err)
-	}
+	mustNoErr(t, err)
 	appA, err := s.CreateApp(tenant.ID, project.ID, "agent-a", "", model.AppSpec{
 		Image:     "example/agent:ssh",
 		RuntimeID: runtimeObj.ID,
 		Replicas:  1,
 	})
-	if err != nil {
-		t.Fatalf("create app a: %v", err)
-	}
+	mustNoErr(t, err)
 	appB, err := s.CreateApp(tenant.ID, project.ID, "agent-b", "", model.AppSpec{
 		Image:     "example/agent:ssh",
 		RuntimeID: runtimeObj.ID,
 		Replicas:  1,
 	})
-	if err != nil {
-		t.Fatalf("create app b: %v", err)
-	}
+	mustNoErr(t, err)
 
 	updatedA, endpointA, err := s.UpsertAppSSHConfig(appA.ID, AppSSHUpdate{
 		Enabled:          true,
@@ -195,9 +146,7 @@ func TestAppSSHAllocatesPortsAndRoutesByEdgeGroup(t *testing.T) {
 		PublicPortStart:  23000,
 		PublicPortEnd:    23001,
 	})
-	if err != nil {
-		t.Fatalf("enable app a ssh: %v", err)
-	}
+	mustNoErr(t, err)
 	if endpointA.PublicPort != 23000 || endpointA.EdgeGroupID != "edge-group-public-a" {
 		t.Fatalf("unexpected endpoint a: %+v", endpointA)
 	}
@@ -212,24 +161,18 @@ func TestAppSSHAllocatesPortsAndRoutesByEdgeGroup(t *testing.T) {
 		PublicPortStart: 23000,
 		PublicPortEnd:   23001,
 	})
-	if err != nil {
-		t.Fatalf("enable app b ssh: %v", err)
-	}
+	mustNoErr(t, err)
 	if endpointB.PublicPort != 23001 {
 		t.Fatalf("expected second app to get next public port, got %+v", endpointB)
 	}
 
 	routes, err := s.ListEdgeSSHRoutes(AppSSHRouteOptions{EdgeGroupID: "edge-group-public-a"})
-	if err != nil {
-		t.Fatalf("list routes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(routes) != 2 {
 		t.Fatalf("expected two routes for us edge group, got %+v", routes)
 	}
 	filtered, err := s.ListEdgeSSHRoutes(AppSSHRouteOptions{EdgeGroupID: "edge-group-public-b"})
-	if err != nil {
-		t.Fatalf("list filtered routes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(filtered) != 0 {
 		t.Fatalf("expected no routes for de edge group, got %+v", filtered)
 	}
@@ -239,29 +182,16 @@ func TestAppSSHMarksExternalOwnedRuntimeUnsupported(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("acme")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "acme")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	runtimeObj, _, err := s.CreateRuntime(tenant.ID, "external", model.RuntimeTypeExternalOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := s.CreateApp(tenant.ID, project.ID, "agent", "", model.AppSpec{
 		Image:     "example/agent:ssh",
 		RuntimeID: runtimeObj.ID,
 		Replicas:  1,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	_, endpoint, err := s.UpsertAppSSHConfig(app.ID, AppSSHUpdate{
 		Enabled:         true,
 		AuthorizedKeys:  []string{testSSHPublicKey},
@@ -269,16 +199,12 @@ func TestAppSSHMarksExternalOwnedRuntimeUnsupported(t *testing.T) {
 		PublicPortStart: 24000,
 		PublicPortEnd:   24000,
 	})
-	if err != nil {
-		t.Fatalf("enable ssh: %v", err)
-	}
+	mustNoErr(t, err)
 	if endpoint.Status != model.AppSSHEndpointStatusUnsupported {
 		t.Fatalf("expected unsupported endpoint, got %+v", endpoint)
 	}
 	routes, err := s.ListEdgeSSHRoutes(AppSSHRouteOptions{})
-	if err != nil {
-		t.Fatalf("list routes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(routes) != 0 {
 		t.Fatalf("unsupported endpoint must not publish routes, got %+v", routes)
 	}

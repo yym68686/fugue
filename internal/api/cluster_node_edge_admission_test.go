@@ -32,9 +32,7 @@ func TestManagedEdgeCapabilityRejectsOldOrIncompleteGuardian(t *testing.T) {
 		t.Fatal("old Guardian accepted")
 	}
 	deployment.Annotations[edgecohort.CapabilityAnnotation] = edgecohort.CapabilityV1
-	if err := s.validateManagedEdgeCohortCapability(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.validateManagedEdgeCohortCapability(context.Background()))
 	deployment.Status.UpdatedReplicas = 0
 	if s.validateManagedEdgeCohortCapability(context.Background()) == nil {
 		t.Fatal("incomplete rollout accepted")
@@ -95,9 +93,7 @@ func TestEdgeAdmissionRespectsAndReleasesAuthorityLease(t *testing.T) {
 	}
 	fenceStatus, writes = http.StatusNotFound, 0
 	release, err := acquireEdgeEnrollmentLease(context.Background(), c, "fixture-system", "edge-group-fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err = release(); err != nil {
 		t.Fatal(err)
 	}

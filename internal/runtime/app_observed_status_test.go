@@ -103,9 +103,7 @@ func TestObservedStatusJSONAlwaysCarriesClusterAndGenerationFields(t *testing.T)
 	payload, err := json.Marshal(model.AppObservedStatus{
 		Phase: "unknown", EvidenceSource: AppObservationSourceKubernetesAPI, Reason: AppObservationReasonKubernetesQueryFailed,
 	})
-	if err != nil {
-		t.Fatalf("marshal observed status: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, field := range []string{`"cluster_id":""`, `"generation":0`, `"observed_generation":0`} {
 		if !strings.Contains(string(payload), field) {
 			t.Fatalf("observed contract omitted %s: %s", field, payload)

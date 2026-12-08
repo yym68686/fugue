@@ -14,9 +14,7 @@ func TestNormalizeContainerImageRefAppliesDefaultRegistryAndTag(t *testing.T) {
 	t.Parallel()
 
 	got, err := normalizeContainerImageRef("nginx")
-	if err != nil {
-		t.Fatalf("normalize image ref: %v", err)
-	}
+	mustNoErr(t, err)
 	if got != "index.docker.io/library/nginx:latest" {
 		t.Fatalf("unexpected normalized image ref: %q", got)
 	}
@@ -123,9 +121,7 @@ func TestValidateMirroredImageReferenceWithClients(t *testing.T) {
 			return []byte("{}"), nil
 		},
 	)
-	if err != nil {
-		t.Fatalf("validate mirrored image ref: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(manifestRefs) != 2 || manifestRefs[0] != imageRef || manifestRefs[1] != wantDigestRef {
 		t.Fatalf("unexpected manifest lookup refs: %v", manifestRefs)
 	}
@@ -191,9 +187,7 @@ func TestMirroredImageReferenceMatchesDigestWithClients(t *testing.T) {
 			return []byte("{}"), nil
 		},
 	)
-	if err != nil {
-		t.Fatalf("match mirrored image ref: %v", err)
-	}
+	mustNoErr(t, err)
 	if !matches {
 		t.Fatal("expected mirrored image ref to match digest")
 	}
@@ -214,9 +208,7 @@ func TestMirroredImageReferenceMatchesDigestWithClientsDetectsMismatch(t *testin
 			return []byte("{}"), nil
 		},
 	)
-	if err != nil {
-		t.Fatalf("match mirrored image ref: %v", err)
-	}
+	mustNoErr(t, err)
 	if matches {
 		t.Fatal("expected mirrored image ref mismatch to return false")
 	}
@@ -229,9 +221,7 @@ func TestDigestReferenceFromImageRef(t *testing.T) {
 		"registry.internal.example/fugue-apps/demo:image-0123456789ab",
 		"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	)
-	if err != nil {
-		t.Fatalf("digest reference from image ref: %v", err)
-	}
+	mustNoErr(t, err)
 	want := "registry.internal.example/fugue-apps/demo@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	if got != want {
 		t.Fatalf("unexpected digest reference %q want %q", got, want)
@@ -261,9 +251,7 @@ else:
 	})
 
 	stack, suppress, err := detectImageBackgroundOverrideFromImage(img, configFile)
-	if err != nil {
-		t.Fatalf("detect image background override: %v", err)
-	}
+	mustNoErr(t, err)
 	if stack != "python" {
 		t.Fatalf("expected detected stack python, got %q", stack)
 	}
@@ -293,9 +281,7 @@ if __name__ == "__main__":
 	})
 
 	stack, suppress, err := detectImageBackgroundOverrideFromImage(img, configFile)
-	if err != nil {
-		t.Fatalf("detect image background override: %v", err)
-	}
+	mustNoErr(t, err)
 	if stack != "python" {
 		t.Fatalf("expected detected stack python, got %q", stack)
 	}
@@ -330,24 +316,16 @@ func newTestImageWithConfig(t *testing.T, files map[string]string, config v1.Con
 	}
 
 	img, err := crane.Image(fileMap)
-	if err != nil {
-		t.Fatalf("create test image: %v", err)
-	}
+	mustNoErr(t, err)
 
 	configFile, err := img.ConfigFile()
-	if err != nil {
-		t.Fatalf("read base config file: %v", err)
-	}
+	mustNoErr(t, err)
 	configFile.Config = config
 
 	img, err = mutate.ConfigFile(img, configFile)
-	if err != nil {
-		t.Fatalf("apply config file: %v", err)
-	}
+	mustNoErr(t, err)
 
 	configFile, err = img.ConfigFile()
-	if err != nil {
-		t.Fatalf("read updated config file: %v", err)
-	}
+	mustNoErr(t, err)
 	return img, configFile
 }

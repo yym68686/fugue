@@ -12,10 +12,7 @@ func TestPlatformStateReadRequiresArtifactAuthority(t *testing.T) {
 		scope string
 		want  int
 	}{{"app.read", 403}, {"artifact.read", 200}} {
-		_, key, err := s.CreateAPIKey(app.TenantID, tc.scope, []string{tc.scope})
-		if err != nil {
-			t.Fatal(err)
-		}
+		_, key := mustCreateAPIKey(t, s, app.TenantID, tc.scope, []string{tc.scope})
 		r := performJSONRequest(t, server, http.MethodGet, path, key, nil)
 		if r.Code != tc.want {
 			t.Fatalf("%s: %d", tc.scope, r.Code)

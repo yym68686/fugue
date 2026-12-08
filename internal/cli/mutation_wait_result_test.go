@@ -56,15 +56,11 @@ func TestMutationWaitReturnsCompletedOperation(t *testing.T) {
 			defer server.Close()
 			var stdout, stderr bytes.Buffer
 			command := append([]string{"--base-url", server.URL, "--token", "test", "--json"}, args...)
-			if err := runWithStreams(command, &stdout, &stderr); err != nil {
-				t.Fatalf("run: %v; %s", err, stderr.String())
-			}
+			mustNoErr(t, runWithStreams(command, &stdout, &stderr))
 			var result struct {
 				Operation model.Operation `json:"operation"`
 			}
-			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
 			if result.Operation.Status != "completed" || result.Operation.ResultMessage != "runtime verified" || polls != 2 {
 				t.Fatalf("stale result: %+v; polls=%d", result.Operation, polls)
 			}

@@ -18,15 +18,11 @@ func TestPostgresProducerLocksExactImmutablePolicyScope(t *testing.T) {
 	for _, scope := range []string{platformproducer.Scope, platformproducer.Scope + ":cell-a", "global"} {
 		t.Run(scope, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			mock.ExpectBegin()
 			tx, err := db.Begin()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			columns := strings.Fields("id artifact_id artifact_kind scope_key scope_json generation release_channel status lane_key fencing_token version idempotency_key candidate_generation serving_unverified_generation verified_lkg_generation pinned_rollback_generation verification_state verification_evidence_json verified_at rollback_target_generation canary_rule_ref override_mode override_expires_at bypassed_invariants_json reason released_by_type released_by_id released_at created_at updated_at")
 			now := time.Now().UTC()
 			rows := sqlmock.NewRows(columns).AddRow("policy-release", "policy", model.PlatformArtifactKindPolicySnapshot, scope, `{}`, "generation", "shadow", "active", "lane", 1, 1, "", "", "", "", "", "", `{}`, nil, "", "", "", nil, `[]`, "", "", "", now, now, now)
@@ -41,9 +37,7 @@ func TestPostgresProducerLocksExactImmutablePolicyScope(t *testing.T) {
 			}
 			mock.ExpectRollback()
 			tx.Rollback()
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }

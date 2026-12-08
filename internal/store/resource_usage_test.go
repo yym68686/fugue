@@ -12,13 +12,7 @@ func TestRecordResourceUsageSamplesPrunesAndListsByTarget(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("resource-samples")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "resource-samples")
 
 	now := time.Date(2026, 4, 29, 12, 0, 0, 0, time.UTC)
 	oldCPU := int64(10)
@@ -49,14 +43,10 @@ func TestRecordResourceUsageSamplesPrunesAndListsByTarget(t *testing.T) {
 	}, time.Time{}); err != nil {
 		t.Fatalf("record samples: %v", err)
 	}
-	if err := s.RecordResourceUsageSamples(nil, now.Add(-2*time.Hour)); err != nil {
-		t.Fatalf("prune samples: %v", err)
-	}
+	mustNoErr(t, s.RecordResourceUsageSamples(nil, now.Add(-2*time.Hour)))
 
 	samples, err := s.ListResourceUsageSamples(tenant.ID, model.ClusterNodeWorkloadKindApp, "app_a", time.Time{})
-	if err != nil {
-		t.Fatalf("list samples: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(samples) != 1 {
 		t.Fatalf("expected one current app sample, got %+v", samples)
 	}
@@ -69,17 +59,8 @@ func TestCreateAppRejectsInvalidResourcePolicyFields(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Resource Policy Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Resource Policy Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 
 	cases := []struct {
 		name string

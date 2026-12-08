@@ -17,13 +17,9 @@ func TestImageReplicationTaskAdvisoryLockIdentityIsTextSafeAndUnambiguous(t *tes
 	second.TargetNodeID = "b\x00c"
 
 	left, err := imageReplicationTaskAdvisoryLockIdentity(first)
-	if err != nil {
-		t.Fatalf("encode first identity: %v", err)
-	}
+	mustNoErr(t, err)
 	right, err := imageReplicationTaskAdvisoryLockIdentity(second)
-	if err != nil {
-		t.Fatalf("encode second identity: %v", err)
-	}
+	mustNoErr(t, err)
 	if strings.ContainsRune(left, '\x00') || strings.ContainsRune(right, '\x00') {
 		t.Fatal("advisory lock identity must be valid PostgreSQL text without NUL bytes")
 	}

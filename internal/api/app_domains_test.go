@@ -35,9 +35,7 @@ func TestPutAppDomainVerifiesWithCNAMEOnly(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{
 		"hostname": "www.example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var putResponse struct {
 		Domain         model.AppDomain       `json:"domain"`
 		Availability   appDomainAvailability `json:"availability"`
@@ -64,9 +62,7 @@ func TestPutAppDomainVerifiesWithCNAMEOnly(t *testing.T) {
 	}
 
 	found, err := s.GetAppByHostname("www.example.com")
-	if err != nil {
-		t.Fatalf("lookup verified custom domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if found.ID != app.ID {
 		t.Fatalf("expected app %s, got %s", app.ID, found.ID)
 	}
@@ -82,9 +78,7 @@ func TestPutAppDomainManagedDNSCreatesHostedRecord(t *testing.T) {
 		"dns_mode": "managed",
 		"hostname": "example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var putResponse struct {
 		Domain model.AppDomain `json:"domain"`
 	}
@@ -98,9 +92,7 @@ func TestPutAppDomainManagedDNSCreatesHostedRecord(t *testing.T) {
 	}
 
 	record, err := s.GetDNSRecord(zone.ID, putResponse.Domain.DNSRecordID)
-	if err != nil {
-		t.Fatalf("get managed DNS record: %v", err)
-	}
+	mustNoErr(t, err)
 	if record.Type != model.DNSRecordTypeFUGUEAPP ||
 		record.Name != "@" ||
 		record.Source != model.DNSRecordSourceAppDomain ||
@@ -121,14 +113,9 @@ func TestGetAppDomainDiagnosisPassesManagedDNS(t *testing.T) {
 		"dns_mode": "managed",
 		"hostname": "example.com",
 	})
-	if putRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, putRecorder.Code, putRecorder.Body.String())
-	}
+	mustStatus(t, putRecorder, http.StatusOK)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname=example.com", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname=example.com", apiKey, nil, http.StatusOK)
 	var response struct {
 		Diagnosis appDomainDiagnosis `json:"diagnosis"`
 	}
@@ -165,9 +152,7 @@ func TestVerifyAppDomainRestoresManagedDNSFromOwnedRecord(t *testing.T) {
 		SourceRefID:   "example.com",
 		Status:        model.DNSRecordStatusActive,
 	}, false)
-	if err != nil {
-		t.Fatalf("put managed DNS record: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC().Add(-time.Hour)
 	if _, err := s.PutAppDomain(model.AppDomain{
 		Hostname:         "example.com",
@@ -190,9 +175,7 @@ func TestVerifyAppDomainRestoresManagedDNSFromOwnedRecord(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains/verify", apiKey, map[string]any{
 		"hostname": "example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var response struct {
 		Domain   model.AppDomain `json:"domain"`
 		Verified bool            `json:"verified"`
@@ -227,13 +210,9 @@ func TestPutAppDomainManagedDNSDoesNotOverwriteUserRecord(t *testing.T) {
 		"dns_mode": "managed",
 		"hostname": "example.com",
 	})
-	if recorder.Code != http.StatusConflict {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusConflict, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusConflict)
 	records, err := s.ListDNSRecords(zone.ID)
-	if err != nil {
-		t.Fatalf("list hosted DNS records: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, record := range records {
 		if record.Source == model.DNSRecordSourceAppDomain {
 			t.Fatalf("managed app domain must not create app_domain record on conflict: %+v", records)
@@ -265,10 +244,7 @@ func TestListAppDomainsRefreshesStalePendingDomain(t *testing.T) {
 	}
 	resolver.cname["www.example.com"] = expectedTarget + "."
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains", apiKey, nil, http.StatusOK)
 	var response struct {
 		Domains []model.AppDomain `json:"domains"`
 	}
@@ -284,9 +260,7 @@ func TestListAppDomainsRefreshesStalePendingDomain(t *testing.T) {
 		t.Fatalf("expected verification metadata to be refreshed, got %+v", domain)
 	}
 	persisted, err := s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get refreshed domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.Status != model.AppDomainStatusVerified || persisted.DNSStatus != model.AppDomainDNSStatusReady {
 		t.Fatalf("expected refreshed domain to persist, got %+v", persisted)
 	}
@@ -316,10 +290,7 @@ func TestGetAppDomainDiagnosisRefreshesStalePendingDomain(t *testing.T) {
 	}
 	resolver.cname["www.example.com"] = expectedTarget + "."
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname=www.example.com", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname=www.example.com", apiKey, nil, http.StatusOK)
 	var response struct {
 		Diagnosis appDomainDiagnosis `json:"diagnosis"`
 	}
@@ -337,9 +308,7 @@ func TestGetAppDomainDiagnosisRefreshesStalePendingDomain(t *testing.T) {
 		}
 	}
 	persisted, err := s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get refreshed domain: %v", err)
-	}
+	mustNoErr(t, err)
 	if persisted.Status != model.AppDomainStatusVerified || persisted.DNSStatus != model.AppDomainDNSStatusReady {
 		t.Fatalf("expected refreshed diagnosis domain to persist, got %+v", persisted)
 	}
@@ -357,9 +326,7 @@ func TestPutAppDomainVerifiesWithFlattenedTargetIPs(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{
 		"hostname": "example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var putResponse struct {
 		Domain model.AppDomain `json:"domain"`
 	}
@@ -384,9 +351,7 @@ func TestPutAppDomainCreatesPendingClaimBeforeDNSIsConfigured(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{
 		"hostname": "www.example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var putResponse struct {
 		Domain       model.AppDomain       `json:"domain"`
 		Availability appDomainAvailability `json:"availability"`
@@ -406,9 +371,7 @@ func TestPutAppDomainCreatesPendingClaimBeforeDNSIsConfigured(t *testing.T) {
 	}
 
 	found, err := s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("expected pending hostname to be claimed, got %v", err)
-	}
+	mustNoErr(t, err)
 	if found.Status != model.AppDomainStatusPending {
 		t.Fatalf("expected stored domain to stay pending, got %+v", found)
 	}
@@ -425,9 +388,7 @@ func TestCustomDomainTargetStaysStableWhenAppRouteChanges(t *testing.T) {
 		PublicURL:   "https://renamed.apps.example.com",
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("update app route: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := server.primaryCustomDomainTarget(updatedApp); got != expectedTarget {
 		t.Fatalf("expected stable target %q after route change, got %q", expectedTarget, got)
 	}
@@ -436,9 +397,7 @@ func TestCustomDomainTargetStaysStableWhenAppRouteChanges(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+updatedApp.ID+"/domains", apiKey, map[string]any{
 		"hostname": "www.example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	var putResponse struct {
 		Domain model.AppDomain `json:"domain"`
 	}
@@ -466,9 +425,7 @@ func TestEdgeTLSAskAutoVerifiesPendingDomain(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/tls/ask?token=edge-secret&domain=www.example.com", nil)
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	if contentType := recorder.Header().Get("Content-Type"); contentType != "text/plain" {
 		t.Fatalf("expected text/plain response, got %q", contentType)
 	}
@@ -477,9 +434,7 @@ func TestEdgeTLSAskAutoVerifiesPendingDomain(t *testing.T) {
 	}
 
 	domain, err := s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get app domain after ask: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.Status != model.AppDomainStatusVerified {
 		t.Fatalf("expected app domain to be auto-verified, got %+v", domain)
 	}
@@ -635,9 +590,7 @@ func TestPutAppDomainAllowsPlatformAdminToClaimPlatformRoot(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", platformAdminKey, map[string]any{
 		"hostname": "fugue.pro",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var putResponse struct {
 		Domain model.AppDomain `json:"domain"`
@@ -662,9 +615,7 @@ func TestPutAppDomainRejectsPlatformRootForTenantAdmin(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{
 		"hostname": "fugue.pro",
 	})
-	if recorder.Code != http.StatusBadRequest {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusBadRequest, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusBadRequest)
 	if !strings.Contains(recorder.Body.String(), "platform-managed hostnames") {
 		t.Fatalf("expected platform-managed hostname error, got body=%s", recorder.Body.String())
 	}
@@ -678,10 +629,7 @@ func TestGetAppDomainAvailabilityAllowsOnlyPlatformAdminForPlatformRoot(t *testi
 
 	_, server, apiKey, platformAdminKey, app, _ := setupAppDomainTestServerWithDomains(t, "fugue.pro")
 
-	tenantRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/availability?hostname=fugue.pro", apiKey, nil)
-	if tenantRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, tenantRecorder.Code, tenantRecorder.Body.String())
-	}
+	tenantRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/availability?hostname=fugue.pro", apiKey, nil, http.StatusOK)
 	var tenantResponse struct {
 		Availability appDomainAvailability `json:"availability"`
 	}
@@ -693,10 +641,7 @@ func TestGetAppDomainAvailabilityAllowsOnlyPlatformAdminForPlatformRoot(t *testi
 		t.Fatalf("expected platform-managed hostname error, got %+v", tenantResponse.Availability)
 	}
 
-	adminRecorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/availability?hostname=fugue.pro", platformAdminKey, nil)
-	if adminRecorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, adminRecorder.Code, adminRecorder.Body.String())
-	}
+	adminRecorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/availability?hostname=fugue.pro", platformAdminKey, nil, http.StatusOK)
 	var adminResponse struct {
 		Availability appDomainAvailability `json:"availability"`
 	}
@@ -761,9 +706,7 @@ func TestEdgeDomainsListsOnlyManagedVerifiedCustomDomains(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/domains?token=edge-secret", nil)
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Domains []struct {
@@ -792,23 +735,17 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{
 		"hostname": "www.example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	errorReport := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
 		"hostname":         "www.example.com",
 		"tls_status":       model.AppDomainTLSStatusError,
 		"tls_last_message": "certificate issuance failed",
 	})
-	if errorReport.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, errorReport.Code, errorReport.Body.String())
-	}
+	mustStatus(t, errorReport, http.StatusOK)
 
 	domain, err := s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get app domain after error report: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.TLSStatus != model.AppDomainTLSStatusError {
 		t.Fatalf("expected error TLS status, got %+v", domain)
 	}
@@ -828,14 +765,10 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 		"tls_status":       model.AppDomainTLSStatusReady,
 		"tls_last_message": "ignored",
 	})
-	if readyReport.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, readyReport.Code, readyReport.Body.String())
-	}
+	mustStatus(t, readyReport, http.StatusOK)
 
 	domain, err = s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get app domain after ready report: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.TLSStatus != model.AppDomainTLSStatusPending {
 		t.Fatalf("expected pending TLS status without a shared certificate, got %+v", domain)
 	}
@@ -854,14 +787,10 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 		"metadata_json":   metadataJSON,
 		"issuer_storage":  "acme-v02.api.letsencrypt.org-directory",
 	})
-	if readyWithCert.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, readyWithCert.Code, readyWithCert.Body.String())
-	}
+	mustStatus(t, readyWithCert, http.StatusOK)
 
 	domain, err = s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get app domain after ready report with cert: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.TLSStatus != model.AppDomainTLSStatusReady {
 		t.Fatalf("expected ready TLS status after shared certificate upload, got %+v", domain)
 	}
@@ -877,14 +806,10 @@ func TestEdgeDomainTLSReportUpdatesVerifiedDomainStatus(t *testing.T) {
 		"tls_status":       model.AppDomainTLSStatusPending,
 		"tls_last_message": "warmup retry still pending",
 	})
-	if pendingAfterCert.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, pendingAfterCert.Code, pendingAfterCert.Body.String())
-	}
+	mustStatus(t, pendingAfterCert, http.StatusOK)
 
 	domain, err = s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get app domain after pending report with shared cert: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.TLSStatus != model.AppDomainTLSStatusReady {
 		t.Fatalf("expected shared certificate to prevent TLS downgrade, got %+v", domain)
 	}
@@ -903,9 +828,7 @@ func TestEdgeDomainTLSReportAllowsSubpathRouteOnSameHostname(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{
 		"hostname": "www.example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	if _, err := s.CreateAppWithRoute(app.TenantID, app.ProjectID, "api", "", model.AppSpec{
 		Image:     "ghcr.io/example/api:latest",
 		Ports:     []int{8000},
@@ -926,13 +849,9 @@ func TestEdgeDomainTLSReportAllowsSubpathRouteOnSameHostname(t *testing.T) {
 		"tls_status":       model.AppDomainTLSStatusPending,
 		"tls_last_message": "warmup check",
 	})
-	if report.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, report.Code, report.Body.String())
-	}
+	mustStatus(t, report, http.StatusOK)
 	domain, err := s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get app domain after TLS report: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.TLSStatus != model.AppDomainTLSStatusPending || domain.TLSLastMessage != "warmup check" {
 		t.Fatalf("expected TLS report to update the custom domain, got %+v", domain)
 	}
@@ -948,9 +867,7 @@ func TestEdgeDomainTLSReportAcceptsPlatformRootCustomDomain(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", platformAdminKey, map[string]any{
 		"hostname": "fugue.pro",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	certPEM, keyPEM, metadataJSON := generateTestTLSCertificateBundle(t, "fugue.pro")
 	report := performJSONRequest(t, server, http.MethodPost, "/v1/edge/domains/tls-report?token=edge-secret", "", map[string]any{
@@ -961,14 +878,10 @@ func TestEdgeDomainTLSReportAcceptsPlatformRootCustomDomain(t *testing.T) {
 		"metadata_json":   metadataJSON,
 		"issuer_storage":  "acme-v02.api.letsencrypt.org-directory",
 	})
-	if report.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, report.Code, report.Body.String())
-	}
+	mustStatus(t, report, http.StatusOK)
 
 	domain, err := s.GetAppDomain("fugue.pro")
-	if err != nil {
-		t.Fatalf("get app domain after ready report: %v", err)
-	}
+	mustNoErr(t, err)
 	if domain.TLSStatus != model.AppDomainTLSStatusReady {
 		t.Fatalf("expected ready TLS status, got %+v", domain)
 	}
@@ -987,14 +900,9 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains", apiKey, map[string]any{
 		"hostname": "www.example.com",
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
-	diagnosisResponse := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname=www.example.com", apiKey, nil)
-	if diagnosisResponse.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, diagnosisResponse.Code, diagnosisResponse.Body.String())
-	}
+	diagnosisResponse := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/domains/diagnosis?hostname=www.example.com", apiKey, nil, http.StatusOK)
 	var diagnosisEnvelope struct {
 		Diagnosis appDomainDiagnosis `json:"diagnosis"`
 	}
@@ -1013,9 +921,7 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 		"metadata_json":   metadataJSON,
 		"issuer_storage":  "acme-v02.api.letsencrypt.org-directory",
 	})
-	if putBundle.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, putBundle.Code, putBundle.Body.String())
-	}
+	mustStatus(t, putBundle, http.StatusOK)
 	var putBundleEnvelope struct {
 		Certificate model.EdgeTLSCertificate `json:"certificate"`
 		Domain      model.AppDomain          `json:"domain"`
@@ -1025,10 +931,7 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 		t.Fatalf("expected shared bundle upload to mark TLS ready, got %+v", putBundleEnvelope.Domain)
 	}
 
-	getBundle := performJSONRequest(t, server, http.MethodGet, "/v1/edge/domains/www.example.com/tls-bundle?token=edge-secret", "", nil)
-	if getBundle.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, getBundle.Code, getBundle.Body.String())
-	}
+	getBundle := mustJSONRequest(t, server, http.MethodGet, "/v1/edge/domains/www.example.com/tls-bundle?token=edge-secret", "", nil, http.StatusOK)
 	var getBundleEnvelope struct {
 		Certificate model.EdgeTLSCertificate `json:"certificate"`
 	}
@@ -1038,9 +941,7 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 	}
 
 	domain, err := s.GetAppDomain("www.example.com")
-	if err != nil {
-		t.Fatalf("get app domain after bundle upload: %v", err)
-	}
+	mustNoErr(t, err)
 	domain.TLSStatus = model.AppDomainTLSStatusPending
 	domain.TLSReadyAt = nil
 	domain.TLSLastCheckedAt = nil
@@ -1052,9 +953,7 @@ func TestAppDomainDiagnosisAndRepairUseSharedTLSCertificate(t *testing.T) {
 	repairResponse := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/domains/repair", apiKey, map[string]any{
 		"hostname": "www.example.com",
 	})
-	if repairResponse.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, repairResponse.Code, repairResponse.Body.String())
-	}
+	mustStatus(t, repairResponse, http.StatusOK)
 	var repairEnvelope struct {
 		Domain    model.AppDomain    `json:"domain"`
 		Diagnosis appDomainDiagnosis `json:"diagnosis"`
@@ -1086,14 +985,10 @@ func generateTestTLSCertificateBundleAt(t *testing.T, hostname string, notBefore
 	t.Helper()
 
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatalf("generate key: %v", err)
-	}
+	mustNoErr(t, err)
 	serialLimit := new(big.Int).Lsh(big.NewInt(1), 62)
 	serialNumber, err := rand.Int(rand.Reader, serialLimit)
-	if err != nil {
-		t.Fatalf("generate serial: %v", err)
-	}
+	mustNoErr(t, err)
 	template := x509.Certificate{
 		SerialNumber: serialNumber,
 		Subject: pkix.Name{
@@ -1107,14 +1002,10 @@ func generateTestTLSCertificateBundleAt(t *testing.T, hostname string, notBefore
 		BasicConstraintsValid: true,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &template, &template, &priv.PublicKey, priv)
-	if err != nil {
-		t.Fatalf("create certificate: %v", err)
-	}
+	mustNoErr(t, err)
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyBytes, err := x509.MarshalECPrivateKey(priv)
-	if err != nil {
-		t.Fatalf("marshal private key: %v", err)
-	}
+	mustNoErr(t, err)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyBytes})
 	metadata := `{"issuer_storage":"acme-v02.api.letsencrypt.org-directory"}`
 	return strings.TrimSpace(string(certPEM)), strings.TrimSpace(string(keyPEM)), metadata
@@ -1129,26 +1020,11 @@ func setupAppDomainTestServerWithDomains(t *testing.T, appBaseDomain string) (*s
 	t.Helper()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("App Domain Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := s.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
-	_, platformAdminKey, err := s.CreateAPIKey(tenant.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create platform admin key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "App Domain Tenant")
+	project := mustCreateProject(t, s, tenant.ID, "demo", "")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "app.deploy"})
+	_, platformAdminKey := mustCreateAPIKey(t, s, tenant.ID, "platform-admin", []string{"platform.admin"})
 	routeHostname := "demo." + appBaseDomain
 	app, err := s.CreateAppWithRoute(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
@@ -1161,9 +1037,7 @@ func setupAppDomainTestServerWithDomains(t *testing.T, appBaseDomain string) (*s
 		PublicURL:   "https://" + routeHostname,
 		ServicePort: 8080,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:                          appBaseDomain,
@@ -1194,9 +1068,7 @@ type fakeAppDomainResolver struct {
 func mustTime(t *testing.T, raw string) time.Time {
 	t.Helper()
 	value, err := time.Parse(time.RFC3339, raw)
-	if err != nil {
-		t.Fatalf("parse time %q: %v", raw, err)
-	}
+	mustNoErr(t, err)
 	return value
 }
 

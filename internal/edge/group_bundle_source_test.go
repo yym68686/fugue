@@ -31,9 +31,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	key := []byte("0123456789abcdef0123456789abcdef")
 	root := t.TempDir()
 	tokenFile := filepath.Join(root, "reader-token")
-	if err := os.WriteFile(tokenFile, []byte(readerToken+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte(readerToken+"\n"), 0o600))
 	keyringFile := filepath.Join(root, "verifier-keyring.json")
 	writeEdgeVerifierKeyring(t, keyringFile, groupID, keyID, key)
 	cachePath := filepath.Join(root, "routes-cache.json")
@@ -95,9 +93,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 		VerifierKeyringFile: keyringFile,
 	}, log.New(io.Discard, "", 0))
 	defer service.cancelCurrentCaddyWarmup()
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("edge-control sync failed while Core was blackholed: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
 	if status.RouteBundleSource != edgeControlRouteSourceV1 || status.PublicationSequence != 1 || status.RecoveryEpoch != 0 || status.ServingGeneration != "generation-one" {
 		t.Fatalf("unexpected first publication status: %+v", status)
@@ -138,9 +134,7 @@ func TestEdgeControlRouteSourceSurvivesCoreBlackholeAndRejectsGroupReplayAndBlac
 	// A process restart verifies and restores the independently signed group LKG
 	// without consulting Core.
 	restarted := NewServiceWithRouteBundleSource(service.Config, service.RouteBundleSource, log.New(io.Discard, "", 0))
-	if err := restarted.LoadCache(); err != nil {
-		t.Fatalf("restart could not restore group LKG: %v", err)
-	}
+	mustNoErr(t, restarted.LoadCache())
 	if got := restarted.Status(); got.PublicationSequence != 1 || got.ServingGeneration != "generation-one" || !got.Healthy {
 		t.Fatalf("restart restored the wrong group LKG: %+v", got)
 	}
@@ -170,9 +164,7 @@ func TestEdgeControlReaderCredentialNeverEntersRequestURLOrURLError(t *testing.T
 	const readerToken = "reader-token-0123456789-abcdef-0123456789"
 	root := t.TempDir()
 	tokenFile := filepath.Join(root, "token")
-	if err := os.WriteFile(tokenFile, []byte(readerToken), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte(readerToken), 0o600))
 	service := NewServiceWithRouteBundleSource(config.EdgeConfig{
 		APIURL: "http://core.invalid", EdgeToken: "heartbeat-token", EdgeID: "edge-us-1", EdgeGroupID: "edge-group-country-us",
 	}, RouteBundleSourceConfig{
@@ -180,9 +172,7 @@ func TestEdgeControlReaderCredentialNeverEntersRequestURLOrURLError(t *testing.T
 		VerifierKeyringFile: filepath.Join(root, "verifier.json"),
 	}, log.New(io.Discard, "", 0))
 	request, _, err := service.newRoutesRequestWithSelection(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	urlError := fmt.Errorf("request failed: %s", request.URL.String())
 	if request.URL.Query().Get("token") != "" || strings.Contains(request.URL.String(), readerToken) || strings.Contains(urlError.Error(), readerToken) ||
 		request.Header.Get("Authorization") != "Bearer "+readerToken {
@@ -226,9 +216,7 @@ func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *t
 	now := time.Now().UTC()
 	root := t.TempDir()
 	tokenFile := filepath.Join(root, "reader-token")
-	if err := os.WriteFile(tokenFile, []byte(readerToken+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte(readerToken+"\n"), 0o600))
 	keyringFile := filepath.Join(root, "verifier-keyring.json")
 	writeEdgeVerifierKeyring(t, keyringFile, groupID, keyID, key)
 	activationFile := writeInventoryActivationFixtureWithBundle(t, now, groupID, model.EdgeSlotA, strings.Repeat("1", 40), "generation-current")
@@ -291,12 +279,8 @@ func TestInactiveWorkerLoadsCandidateWithoutChangingActiveWorkerOrAuthority(t *t
 	}
 	active := newWorker(model.EdgeSlotA, "active-cache.json")
 	inactive := newWorker(model.EdgeSlotB, "inactive-cache.json")
-	if err := active.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("active worker current sync: %v", err)
-	}
-	if err := inactive.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("inactive worker candidate sync: %v", err)
-	}
+	mustNoErr(t, active.SyncOnce(context.Background()))
+	mustNoErr(t, inactive.SyncOnce(context.Background()))
 	activeStatus, inactiveStatus := active.Status(), inactive.Status()
 	if activeStatus.CandidateBundleLoaded || activeStatus.ServingGeneration != "generation-current" || activeStatus.RouteCount != 2 {
 		t.Fatalf("active worker was changed by candidate loading: %+v", activeStatus)
@@ -325,9 +309,7 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	root := t.TempDir()
 	tokenFile := filepath.Join(root, "reader-token")
-	if err := os.WriteFile(tokenFile, []byte("reader-token-0123456789-abcdef-0123456789\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte("reader-token-0123456789-abcdef-0123456789\n"), 0o600))
 	keyringFile := filepath.Join(root, "keyring.json")
 	writeEdgeVerifierKeyring(t, keyringFile, groupID, keyID, key)
 	activationFile := writeInventoryActivationFixture(t, time.Now().UTC(), groupID, model.EdgeSlotA, strings.Repeat("1", 40))
@@ -348,9 +330,7 @@ func TestInactiveWorkerTreatsEmptyCandidateAsHealthyLKG(t *testing.T) {
 		TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile,
 	}, log.New(io.Discard, "", 0))
 	service.recordSyncSuccess(current, strconv.Quote(current.Version), time.Now().UTC(), false)
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("empty candidate should retain LKG: %v", err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
 	if !status.Healthy || status.StaleCache || status.LastError != "" || status.ServingGeneration != current.Generation {
 		t.Fatalf("empty candidate degraded cached worker: %+v", status)
@@ -398,9 +378,7 @@ func TestEmptyCandidateRetriesFailedCaddyWithVerifiedCache(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	root := t.TempDir()
 	tokenFile, keyringFile := filepath.Join(root, "reader-token"), filepath.Join(root, "keyring.json")
-	if err := os.WriteFile(tokenFile, []byte("reader-token-0123456789-abcdef-0123456789\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte("reader-token-0123456789-abcdef-0123456789\n"), 0600))
 	writeEdgeVerifierKeyring(t, keyringFile, groupID, keyID, key)
 	activationFile := writeInventoryActivationFixture(t, time.Now().UTC(), groupID, model.EdgeSlotA, strings.Repeat("1", 40))
 	activationBefore, _ := os.ReadFile(activationFile)
@@ -430,29 +408,21 @@ func TestEmptyCandidateRetriesFailedCaddyWithVerifiedCache(t *testing.T) {
 	service := NewServiceWithRouteBundleSource(config.EdgeConfig{APIURL: "http://127.0.0.1:1", EdgeToken: "heartbeat-token", EdgeID: "edge-test", EdgeGroupID: groupID, EdgeSlot: model.EdgeSlotB, CachePath: filepath.Join(root, "cache.json"), HTTPTimeout: time.Second, MaxStale: time.Hour, CaddyEnabled: true, CaddyAdminURL: caddy.URL, CaddyListenAddr: "127.0.0.1:18080", CaddyProxyListenAddr: "127.0.0.1:18081", CaddyTLSMode: caddyTLSModeOff}, RouteBundleSourceConfig{URL: routes.URL + edgeControlBundlePath, CandidateURL: routes.URL + edgeControlCandidateBundlePath, TokenFile: tokenFile, VerifierKeyringFile: keyringFile, ActivationStateFile: activationFile}, log.New(io.Discard, "", 0))
 	defer service.cancelCurrentCaddyWarmup()
 	bundle := signedEdgeControlTestBundle(groupID, "verified-cache", 1, 0, keyID, key)
-	if err := service.writeCache(cacheFile{Version: cacheFileVersion, ETag: strconv.Quote(bundle.Version), CachedAt: time.Now().UTC(), RouteBundleSource: edgeControlRouteSourceV1, PublicationSequence: 1, Bundle: bundle}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.writeCache(cacheFile{Version: cacheFileVersion, ETag: strconv.Quote(bundle.Version), CachedAt: time.Now().UTC(), RouteBundleSource: edgeControlRouteSourceV1, PublicationSequence: 1, Bundle: bundle}))
 	cacheBefore, _ := os.ReadFile(service.Config.CachePath)
-	if err := service.LoadCache(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.LoadCache())
 	publicationBefore, _ := service.currentRoutePublicationAndBundle()
 	if err := service.applyCurrentCaddyConfig(context.Background()); err == nil {
 		t.Fatal("startup apply unexpectedly succeeded")
 	}
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	if service.Status().Healthy || service.Status().CaddyLastError == "" {
 		t.Fatal("failed retry masked Caddy failure")
 	}
 	mu.Lock()
 	ready = true
 	mu.Unlock()
-	if err := service.SyncOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, service.SyncOnce(context.Background()))
 	status := service.Status()
 	if !status.Healthy || status.CaddyLastError != "" || status.CaddyAppliedVersion != bundle.Version || service.metricSnapshot().Metrics.CaddyRouteCount == 0 {
 		t.Fatalf("empty candidate never recovered cached Caddy: %+v", status)
@@ -477,9 +447,7 @@ func TestInactiveWorkerRejectsEmptyCandidateAfterActivationChanges(t *testing.T)
 	key := []byte("0123456789abcdef0123456789abcdef")
 	root := t.TempDir()
 	tokenFile := filepath.Join(root, "reader-token")
-	if err := os.WriteFile(tokenFile, []byte("reader-token-0123456789-abcdef-0123456789\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(tokenFile, []byte("reader-token-0123456789-abcdef-0123456789\n"), 0o600))
 	keyringFile := filepath.Join(root, "keyring.json")
 	writeEdgeVerifierKeyring(t, keyringFile, groupID, keyID, key)
 	now := time.Now().UTC()
@@ -491,9 +459,7 @@ func TestInactiveWorkerRejectsEmptyCandidateAfterActivationChanges(t *testing.T)
 			WorkerImageDigest: "sha256:" + strings.Repeat("3", 64), Operation: edgegroupfront.ActivationOperationPromote,
 			Reason: "activate worker while candidate request is running",
 		}, now.Add(time.Second))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer routeServer.Close()
@@ -525,9 +491,7 @@ func TestCandidateRouteSourceRejectsActivationChangeAndCrossSlotRecord(t *testin
 		TokenFile:    filepath.Join(root, "token"), VerifierKeyringFile: filepath.Join(root, "keyring"),
 		ActivationStateFile: activationFile,
 	}, log.New(io.Discard, "", 0))
-	if err := validateEdgeControlRouteSourceConfig(service.edgeRouteSourceConfig()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateEdgeControlRouteSourceConfig(service.edgeRouteSourceConfig()))
 	selection, err := service.selectRouteBundleSource()
 	if err != nil || !selection.candidate {
 		t.Fatalf("inactive candidate selection failed: selection=%+v err=%v", selection, err)
@@ -590,13 +554,9 @@ func TestActiveWorkerRejectsCurrentPublicationOutsideActivationGeneration(t *tes
 	promoted := oldCurrent
 	promoted.Generation = selection.expectedGeneration
 	promoted.PublicationSequence++
-	if err := validateRouteBundleActivationBinding(selection, promoted); err != nil {
-		t.Fatalf("active worker rejected activation-bound current: %v", err)
-	}
+	mustNoErr(t, validateRouteBundleActivationBinding(selection, promoted))
 	selection.candidate = true
-	if err := validateRouteBundleActivationBinding(selection, oldCurrent); err != nil {
-		t.Fatalf("inactive candidate was incorrectly bound to current generation: %v", err)
-	}
+	mustNoErr(t, validateRouteBundleActivationBinding(selection, oldCurrent))
 }
 
 func TestActiveWorkerAcceptsOnlyActivationBoundCurrentRefresh(t *testing.T) {
@@ -604,16 +564,12 @@ func TestActiveWorkerAcceptsOnlyActivationBoundCurrentRefresh(t *testing.T) {
 		expectedGeneration: "routes-current", expectedPublicationSequence: 11341, expectedRecoveryEpoch: 109}
 	current := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-country-de",
 		Generation: "routes-current", PublicationSequence: 11341, RecoveryEpoch: 109}
-	if err := validateRouteBundleActivationBinding(selection, current); err != nil {
-		t.Fatalf("activation-bound promoted current was rejected: %v", err)
-	}
+	mustNoErr(t, validateRouteBundleActivationBinding(selection, current))
 	refreshed := current
 	refreshed.PublicationSequence++
 	refreshed.RecoveryEpoch++
 	refreshed.Generation = "routes-refreshed"
-	if err := validateRouteBundleActivationBinding(selection, refreshed); err != nil {
-		t.Fatalf("newer current publication after the activation anchor was rejected: %v", err)
-	}
+	mustNoErr(t, validateRouteBundleActivationBinding(selection, refreshed))
 	for name, mutate := range map[string]func(*routePublicationMetadata){
 		"old sequence":        func(value *routePublicationMetadata) { value.PublicationSequence = 11340 },
 		"recovery regression": func(value *routePublicationMetadata) { value.RecoveryEpoch = 108 },
@@ -688,9 +644,7 @@ func TestCandidatePublicationMayStartAtIndependentRecoveryEpoch(t *testing.T) {
 	candidate.CandidateRecord = "sha256:" + strings.Repeat("a", 64)
 	candidate.ReleaseRecord = "sha256:" + strings.Repeat("b", 64)
 	candidate.WorkerSlot = model.EdgeSlotB
-	if err := validateRoutePublicationAdvance(current, candidate); err != nil {
-		t.Fatalf("candidate was rejected solely for independent recovery epoch: %v", err)
-	}
+	mustNoErr(t, validateRoutePublicationAdvance(current, candidate))
 	candidate.Candidate = false
 	if err := validateRoutePublicationAdvance(current, candidate); err == nil {
 		t.Fatal("ordinary publication regressed recovery epoch was accepted")
@@ -734,9 +688,7 @@ func TestCandidatePublicationCanPromoteToCurrentOnRecoveryAdvance(t *testing.T) 
 	current.CandidateRecord = ""
 	current.ReleaseRecord = ""
 	current.WorkerSlot = ""
-	if err := validateRoutePublicationAdvance(previousCandidate, current); err != nil {
-		t.Fatalf("candidate-to-current authority transition was rejected: %v", err)
-	}
+	mustNoErr(t, validateRoutePublicationAdvance(previousCandidate, current))
 	current.RecoveryEpoch = previousCandidate.RecoveryEpoch
 	if err := validateRoutePublicationAdvance(previousCandidate, current); err == nil {
 		t.Fatal("candidate-to-current transition without recovery advance was accepted")
@@ -762,10 +714,6 @@ func writeEdgeVerifierKeyring(t *testing.T, path, groupID, keyID string, key []b
 		Group: edgeRouteVerifierKeyring{GroupID: groupID, PrimaryKeyID: keyID, PrimaryKey: base64.RawURLEncoding.EncodeToString(key)},
 	}
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 }

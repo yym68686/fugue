@@ -34,9 +34,7 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	state, server, _, admin, _, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	if address != "" {
 		state = store.New(address)
-		if err := state.Init(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, state.Init())
 		state.ConfigurePlatformArtifactSigning(server.bundleKeyring())
 		server.store = state
 	}
@@ -80,9 +78,7 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	}
 	shadow := release("shadow")
 	partial, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: compiled.ReleaseArtifact.ID, ArtifactReleaseID: shadow.ID, ArtifactKind: compiled.RouteArtifact.ArtifactKind, ScopeKey: "global", Scope: compiled.RouteArtifact.Scope, Generation: compiled.RouteArtifact.Generation, Revision: 1, Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{node}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = state.CreatePlatformExpectedConsumerSet(partial); err != nil {
 		t.Fatal(err)
 	}
@@ -107,9 +103,7 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 		t.Fatal(err)
 	}
 	consumers, err := state.ListPlatformConsumers(partial.ArtifactKind, partial.ScopeKey)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if status := platformcontrol.EvaluateConsumerConvergence(partial, consumers, time.Now(), server.platformConvergenceBinding(partial)); status.Pass || status.RequiredPassing != 0 {
 		t.Fatal("unverified legacy receipt passed", status)
 	}
@@ -137,24 +131,16 @@ func testReleaseConvergenceBinding(t *testing.T, address string) {
 	report := func(set model.PlatformExpectedConsumerSet, r model.PlatformArtifactRelease, sequence int64) {
 		t.Helper()
 		child, err := server.consumerAssignmentChild(compiled.ReleaseArtifact, set.ArtifactKind)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for _, expected := range set.Consumers {
 			at := time.Now().UTC()
 			claims := platformcontrol.PlatformComponentIdentityClaims{Version: "v1", CredentialID: "credential", TokenID: "token", Component: expected.Component, NodeID: expected.NodeID, ScopeKey: set.ScopeKey, ArtifactKinds: []string{set.ArtifactKind}, IssuedAtUnix: at.Unix(), ExpiresAtUnix: at.Add(time.Minute).Unix()}
 			h, err := platformcontrol.BindPlatformConsumerHeartbeatToExpectedSet(claims, set, platformcontrol.PlatformConsumerHeartbeatEnvelope{Sequence: sequence, GenerationSequence: child.GenerationSequence, FencingToken: r.FencingToken, IssuedAt: at, Nonce: fmt.Sprintf("%032d", sequence), ProtocolVersion: "v1", SchemaVersion: "v1", ActualGeneration: set.ExpectedGeneration, LKGGeneration: "lkg", ApplyStatus: "applied", ProbeStatus: "passed"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			token, err := platformcontrol.IssuePlatformComponentIdentity(identityKeyring, claims, at, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// Wrong authority must not consume the durable sequence cursor.
 			for _, field := range []string{"fence", "sequence"} {
 				bad := h

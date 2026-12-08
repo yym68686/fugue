@@ -36,13 +36,9 @@ func TestManagedAppChildAuditSkipsUnchangedWritesAtFleetScale(t *testing.T) {
 		service, _ := managedAppChildFixture(false)
 		for _, object := range []map[string]any{deploy, service} {
 			objectMapField(object, "metadata")["name"] = fmt.Sprintf("app-%d", i)
-			if err := c.applyObject(ctx, object, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, c.applyObject(ctx, object, nil))
 		}
-		if err := c.replaceObjectSpec(ctx, deploy); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, c.replaceObjectSpec(ctx, deploy))
 	}
 	if patches.Load() != 0 || gets.Load() != 2*appCount {
 		t.Fatalf("GET=%d PATCH=%d", gets.Load(), patches.Load())
@@ -100,18 +96,14 @@ func TestManagedAppChildAuditRepairsDriftAndDoesNotSuppressOwnership(t *testing.
 			defer server.Close()
 			c := &kubeClient{baseURL: server.URL, client: server.Client()}
 			ctx := withManagedAppWriteObservation(context.Background(), &kubeWriteStats{})
-			if err := c.applyObject(ctx, wanted, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, c.applyObject(ctx, wanted, nil))
 			if patched.Load() != 1 {
 				t.Fatalf("drift did not produce an apply: PATCH=%d", patched.Load())
 			}
 			if tc.deployment {
 				// Our simulated admission retained the drift after SSA. The
 				// existing full-spec repair must continue to run.
-				if err := c.replaceObjectSpec(ctx, wanted); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, c.replaceObjectSpec(ctx, wanted))
 				if patched.Load() != 2 {
 					t.Fatalf("drift persisted after apply: PATCH=%d", patched.Load())
 				}

@@ -24,9 +24,7 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 	groupID := "edge-group-country-us"
 	stateDir := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	nodeID := "edge-us-node-1"
 	keyringDir, token := writeInventoryPlatformIdentityGroupFixture(t, now, groupID, nodeID)
 	if _, err := loadInventoryPlatformIdentityKeyring(filepath.Join(keyringDir, groupID+".json"), "edge-group-country-de"); err == nil {
@@ -36,9 +34,7 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 		Store: store, GroupIDs: []string{groupID}, KeyringDir: keyringDir,
 		Authority: "edge-control", PublicationEnabled: true, Path: GroupAuthorityInventoryHeartbeatPathV1, Now: func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-us-b", "inventory-us-1", true)
 	inventory.ObservedAt = now
 	inventory.Generation = ProducerInventoryEnvelopeGeneration(1)
@@ -50,9 +46,7 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 		Nonce: "heartbeat-us-00000001", Inventory: inventory,
 	}
 	queryBody, err := json.Marshal(envelope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	queryRecorder := httptest.NewRecorder()
 	queryRequest := httptest.NewRequest(http.MethodPost, GroupAuthorityInventoryHeartbeatPathV1+"?token=forbidden", bytesReader(queryBody))
 	queryRequest.Header.Set("Content-Type", "application/json")
@@ -68,9 +62,7 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 		t.Fatalf("heartbeat status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
 	var receipt GroupInventoryHeartbeatReceipt
-	if err := json.Unmarshal(recorder.Body.Bytes(), &receipt); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &receipt))
 	if receipt.Schema != GroupInventoryHeartbeatReceiptSchemaV1 || receipt.GroupID != groupID || receipt.Sequence != 1 || receipt.Generation == inventory.Generation || receipt.InventoryDigest == "" ||
 		receipt.Authority != "edge-control" || !receipt.Publication || receipt.ProducerNodeID != nodeID || receipt.ProducerGeneration != 1 {
 		t.Fatalf("unexpected receipt: %+v", receipt)
@@ -80,9 +72,7 @@ func TestGroupInventoryHeartbeatAuthenticatesAndAdvancesExactGroupCAS(t *testing
 		t.Fatalf("stored inventory = %+v, %v", stored, err)
 	}
 	restarted, err := OpenPersistentGroupStore(stateDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	producer, exists, err := restarted.ReadGroupInventoryProducerState(context.Background(), groupID)
 	if err != nil || !exists || producer.Generation != 1 || len(producer.Observations) != 1 || producer.Observations[0].NodeID != nodeID {
 		t.Fatalf("restarted producer cursor=%+v exists=%t err=%v", producer, exists, err)
@@ -104,9 +94,7 @@ func TestAuthorityInventoryProducerRejectsCrossGroupReplayAndIsolatesStaleGroup(
 	current := time.Date(2026, 8, 4, 18, 0, 0, 0, time.UTC)
 	groups := []string{"edge-group-country-de", "edge-group-country-us"}
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	type producerFixture struct {
 		handler http.Handler
 		token   string
@@ -179,14 +167,10 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 	now := time.Date(2026, 8, 4, 9, 0, 0, 0, time.UTC)
 	groups := []string{"edge-group-country-de", "edge-group-country-us"}
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, groupID := range groups {
 		inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "legacy-"+groupID+"-b", "legacy-"+groupID+"-1", false)
-		if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	}
 	signer := &fixtureGroupSigner{keys: map[string][]byte{
 		groups[0]: bytes.Repeat([]byte{0x51}, 32), groups[1]: bytes.Repeat([]byte{0x52}, 32),
@@ -194,9 +178,7 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }, InventoryMaxAge: GroupInventoryHeartbeatMaxAge}
 	publisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	initial, err := compiler.Reconcile(ctx, routeIntentFixture(), groups)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if published, err := publisher.Publish(ctx, initial); err != nil || published.Published != 2 {
 		t.Fatalf("initial legacy publication=%+v err=%v", published, err)
 	}
@@ -213,9 +195,7 @@ func TestAuthorityInventoryProducerPreservesLegacyGroupLKGUntilThatGroupReports(
 		Authority: "edge-control", PublicationEnabled: true, Path: GroupAuthorityInventoryHeartbeatPathV1,
 		Now: func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	heartbeat := authorityInventoryHeartbeatFixture(groups[1], usNodeID, 1, 1, now, "heartbeat-us-cutover-0001")
 	if recorder := performAuthorityInventoryHeartbeat(t, handler, heartbeat, token); recorder.Code != http.StatusCreated {
 		t.Fatalf("US producer cutover status=%d body=%s", recorder.Code, recorder.Body.String())
@@ -266,25 +246,19 @@ func TestGroupInventoryHeartbeatFailsClosedBeforeStore(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			store, err := OpenPersistentGroupStore(privateStateDir(t))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			keyFile, secret := writeInventoryWriterKeyringFixture(t, now, false)
 			handler, err := NewGroupInventoryHeartbeatHandler(GroupInventoryHeartbeatHandlerConfig{
 				Store: store, GroupIDs: []string{groupID}, KeyringFile: keyFile, Now: func() time.Time { return now },
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			inventory := groupInventoryFixture(groupID, model.EdgeSlotA, "epoch-de-a", "inventory-de-1", false)
 			envelope := GroupInventoryHeartbeat{
 				Schema: GroupInventoryHeartbeatSchemaV1, KeyID: "writer-current", GroupID: groupID,
 				ExpectedSequence: 0, IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(),
 				Nonce: "heartbeat-de-00000001", Inventory: inventory,
 			}
-			if err := SignGroupInventoryHeartbeat(&envelope, secret); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, SignGroupInventoryHeartbeat(&envelope, secret))
 			test.mutate(&envelope)
 			recorder := performInventoryHeartbeat(t, handler, envelope)
 			if recorder.Code < 400 || recorder.Code >= 500 {
@@ -303,45 +277,31 @@ func TestGroupInventoryHeartbeatKeyringProjectionRotatesAndRevokes(t *testing.T)
 	now := time.Date(2026, 8, 4, 16, 30, 0, 0, time.UTC)
 	groupID := "edge-group-country-us"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	root := t.TempDir()
 	firstSecret := []byte("0123456789abcdef0123456789abcdef")
 	secondSecret := []byte("abcdef0123456789abcdef0123456789")
 	writeInventoryKeyringVersion(t, root, "..v1", now, "writer-first", firstSecret, false)
 	writeInventoryKeyringVersion(t, root, "..v2", now, "writer-second", secondSecret, false)
-	if err := os.Symlink("..v1", filepath.Join(root, "..data")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("..data/keyring.json", filepath.Join(root, "keyring.json")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Symlink("..v1", filepath.Join(root, "..data")))
+	mustNoErr(t, os.Symlink("..data/keyring.json", filepath.Join(root, "keyring.json")))
 	handler, err := NewGroupInventoryHeartbeatHandler(GroupInventoryHeartbeatHandlerConfig{
 		Store: store, GroupIDs: []string{groupID}, KeyringFile: filepath.Join(root, "keyring.json"), Now: func() time.Time { return now },
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	makeEnvelope := func(sequence uint64, keyID string, secret []byte) GroupInventoryHeartbeat {
 		inventory := groupInventoryFixture(groupID, model.EdgeSlotB, "epoch-us-b", "inventory-us-"+keyID, false)
 		inventory.Sequence = sequence
 		value := GroupInventoryHeartbeat{Schema: GroupInventoryHeartbeatSchemaV1, KeyID: keyID, GroupID: groupID, FaultDomainID: inventory.FaultDomainID, EdgePoolID: inventory.EdgePoolID, ExpectedSequence: sequence - 1,
 			IssuedAtUnix: now.Unix(), ExpiresAtUnix: now.Add(time.Minute).Unix(), Nonce: "heartbeat-rotation-" + keyID, Inventory: inventory}
-		if err := SignGroupInventoryHeartbeat(&value, secret); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, SignGroupInventoryHeartbeat(&value, secret))
 		return value
 	}
 	if recorder := performInventoryHeartbeat(t, handler, makeEnvelope(1, "writer-first", firstSecret)); recorder.Code != http.StatusCreated {
 		t.Fatalf("first key status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
-	if err := os.Remove(filepath.Join(root, "..data")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("..v2", filepath.Join(root, "..data")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Remove(filepath.Join(root, "..data")))
+	mustNoErr(t, os.Symlink("..v2", filepath.Join(root, "..data")))
 	if recorder := performInventoryHeartbeat(t, handler, makeEnvelope(2, "writer-first", firstSecret)); recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("rotated-out key status=%d body=%s", recorder.Code, recorder.Body.String())
 	}
@@ -357,9 +317,7 @@ func performInventoryHeartbeat(t *testing.T, handler http.Handler, envelope Grou
 func performInventoryHeartbeatAtPath(t *testing.T, handler http.Handler, envelope GroupInventoryHeartbeat, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(envelope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, path, bytesReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -370,9 +328,7 @@ func performInventoryHeartbeatAtPath(t *testing.T, handler http.Handler, envelop
 func performAuthorityInventoryHeartbeat(t *testing.T, handler http.Handler, envelope GroupInventoryHeartbeat, token string) *httptest.ResponseRecorder {
 	t.Helper()
 	body, err := json.Marshal(envelope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, GroupAuthorityInventoryHeartbeatPathV1, bytesReader(body))
 	request.Header.Set("Content-Type", "application/json")
@@ -418,9 +374,7 @@ func TestInventoryTopologyRequiresCompleteCanonicalPair(t *testing.T) {
 			t.Fatalf("invalid topology pair was accepted: %+v", value)
 		}
 	}
-	if err := validateInventoryTopology("fault-domain-primary", "edge-pool-public"); err != nil {
-		t.Fatalf("canonical topology pair was rejected: %v", err)
-	}
+	mustNoErr(t, validateInventoryTopology("fault-domain-primary", "edge-pool-public"))
 }
 
 func TestAuthorityBootstrapEligibilityIsExactlyBoundAndNeverServingHealthy(t *testing.T) {
@@ -437,9 +391,7 @@ func TestAuthorityBootstrapEligibilityIsExactlyBoundAndNeverServingHealthy(t *te
 		ValidUntil: time.Unix(value.ExpiresAtUnix, 0).UTC(),
 	}
 	identity := GroupInventoryProducerIdentity{NodeID: nodeID, GroupID: groupID}
-	if err := validateAuthorityInventoryProducerHeartbeat(value, identity, now); err != nil {
-		t.Fatalf("valid bootstrap eligibility: %v", err)
-	}
+	mustNoErr(t, validateAuthorityInventoryProducerHeartbeat(value, identity, now))
 	mutations := []func(*GroupInventoryHeartbeat){
 		func(v *GroupInventoryHeartbeat) {
 			v.Inventory.Instances[0].BootstrapEligibility.GroupID = "edge-group-other"
@@ -478,9 +430,7 @@ func TestGroupInventoryHeartbeatBindsFaultDomainAndPoolAcrossEnvelope(t *testing
 	value.Inventory.ActiveEpoch.EdgePoolID = value.EdgePoolID
 	value.Inventory.Instances[0].FaultDomainID = value.FaultDomainID
 	value.Inventory.Instances[0].EdgePoolID = value.EdgePoolID
-	if err := validateGroupInventoryHeartbeat(value, value.GroupID); err != nil {
-		t.Fatalf("valid topology binding: %v", err)
-	}
+	mustNoErr(t, validateGroupInventoryHeartbeat(value, value.GroupID))
 
 	mutations := []func(*GroupInventoryHeartbeat){
 		func(v *GroupInventoryHeartbeat) { v.Inventory.EdgePoolID = "edge-pool-other" },
@@ -516,29 +466,21 @@ func writeInventoryPlatformIdentityGroupFixture(t *testing.T, now time.Time, gro
 		ActiveKeyID: activeKeyID, ActiveKey: activeKey,
 	}
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(root, groupID+".json"), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(filepath.Join(root, groupID+".json"), raw, 0o600))
 	keyring := platformcontrol.DerivePlatformComponentIdentityKeyring(activeKey, activeKeyID, "", "", nil)
 	token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, platformcontrol.PlatformComponentIdentityClaims{
 		CredentialID: "inventory-producer-credential", Component: model.PlatformConsumerComponentEdgeWorker,
 		NodeID: nodeID, ScopeKey: groupID, ArtifactKinds: []string{model.PlatformArtifactKindEdgeRouteBundle},
 	}, now, 5*time.Minute)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return root, token
 }
 
 func writeInventoryKeyringVersion(t *testing.T, root, name string, now time.Time, keyID string, secret []byte, revoked bool) {
 	t.Helper()
 	directory := filepath.Join(root, name)
-	if err := os.Mkdir(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Mkdir(directory, 0o700))
 	value := map[string]any{
 		"schema":     InventoryWriterKeyringSchemaV1,
 		"generation": 1,
@@ -548,12 +490,8 @@ func writeInventoryKeyringVersion(t *testing.T, root, name string, now time.Time
 		}},
 	}
 	data, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(directory, "keyring.json"), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, os.WriteFile(filepath.Join(directory, "keyring.json"), data, 0o600))
 }
 
 func bytesReader(data []byte) *bytes.Reader { return bytes.NewReader(data) }

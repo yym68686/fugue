@@ -19,38 +19,25 @@ func TestAppReleaseWorkloadBinding(t *testing.T) {
 
 func TestAppReleaseWorkloadBindingPostgres(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateAppReleaseWorkload(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
+	mustNoErr(t, schemamigrate.MigrateAppReleaseWorkload(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "revision", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "revision", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "revision", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	testAppReleaseWorkloadBinding(t, s, app)
 }
 
 func testAppReleaseWorkloadBinding(t *testing.T, s *Store, app model.App) {
 	t.Helper()
 	op, err := s.CreateOperation(model.Operation{TenantID: app.TenantID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &app.Spec, ExecutionMode: model.ExecutionModeManaged})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, claimed, err := s.TryClaimPendingOperation(op.ID)
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v %t", err, claimed)
 	}
 	release, err := s.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: app.ID, Role: model.AppReleaseRoleCandidate, Status: model.AppReleaseStatusCreating, RuntimeID: "runtime", ResolvedImageRef: app.Spec.Image, DeploymentName: "revision", ServiceName: "revision", SpecSnapshot: &app.Spec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	workload := model.AppReleaseWorkload{OperationID: op.ID, Namespace: "tenant", DeploymentName: "revision", DeploymentUID: "deployment-uid", DeploymentGeneration: 1, ServiceName: "revision", ServiceUID: "service-uid", ReleaseKey: "key", RuntimeID: "runtime", ImageRef: app.Spec.Image}
 	for _, field := range []string{"operation", "image", "target", "owner", "stale"} {
 		expected, w := release, workload

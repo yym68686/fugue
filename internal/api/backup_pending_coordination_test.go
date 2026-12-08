@@ -49,9 +49,7 @@ func newPendingLonghornBackup(t *testing.T, trigger string) (*store.Store, model
 		Name: "snapshot-policy", TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID,
 		Target: target, BackendID: fixture.victimBackend.ID, Enabled: true, Schedule: "0 3 * * *",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	due := time.Now().UTC().Add(-time.Minute)
 	policy.NextRunAt = &due
 	if _, err := fixture.stateStore.UpsertBackupPolicy(policy); err != nil {
@@ -61,9 +59,7 @@ func newPendingLonghornBackup(t *testing.T, trigger string) (*store.Store, model
 		PolicyID: policy.ID, Target: target, BackendID: fixture.victimBackend.ID,
 		TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID, Trigger: trigger,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return fixture.stateStore, run
 }
 
@@ -72,9 +68,7 @@ func waitPendingBackupStatus(t *testing.T, stateStore *store.Store, id, status s
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		run, err := stateStore.GetBackupRun(id, "", true)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if run.Status == status {
 			return run
 		}
@@ -191,9 +185,7 @@ func TestAcceptedOrdinaryBackupResumesWithoutRepeatingEffects(t *testing.T) {
 		TenantID: app.TenantID, ProjectID: app.ProjectID, AppID: app.ID,
 		BackendID: fixture.victimBackend.ID, Trigger: model.BackupRunTriggerManual,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	old := time.Now().UTC().Add(-24 * time.Hour)
 	if _, err := stateStore.UpdateBackupRun(run.ID, store.BackupRunUpdate{HeartbeatAt: timePtrPtr(&old)}); err != nil {
 		t.Fatal(err)

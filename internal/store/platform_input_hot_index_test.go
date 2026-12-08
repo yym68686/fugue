@@ -18,15 +18,9 @@ import (
 
 func installHotIndexTest(t *testing.T, db *sql.DB, address string) {
 	t.Helper()
-	if err := schemamigrate.MigrateCompilerInputHotIndex(t.Context(), address); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateCompilerInputHotIndex(t.Context(), address); err != nil {
-		t.Fatal("idempotent migration", err)
-	}
-	if err := schemamigrate.VerifyCompilerInputHotIndex(t.Context(), db); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.MigrateCompilerInputHotIndex(t.Context(), address))
+	mustNoErr(t, schemamigrate.MigrateCompilerInputHotIndex(t.Context(), address))
+	mustNoErr(t, schemamigrate.VerifyCompilerInputHotIndex(t.Context(), db))
 }
 
 func seedHotIndexDNS(t *testing.T, db *sql.DB, id string, bytes int) inputarchive.HotReference {
@@ -35,13 +29,9 @@ func seedHotIndexDNS(t *testing.T, db *sql.DB, id string, bytes int) inputarchiv
 	a := celldns.Compile(t, req).DNSArtifact
 	a.Content["query_views"] = strings.Repeat("x", bytes)
 	content, err := json.Marshal(a.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	metadata, err := json.Marshal(a.Metadata)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
  VALUES($1,'dns_answer_bundle','neutral-scope',$1,'validated',$2,$3,$4,now(),now())`, id, a.ContentHash, content, metadata); err != nil {
 		t.Fatal(err)
@@ -52,9 +42,7 @@ func seedHotIndexDNS(t *testing.T, db *sql.DB, id string, bytes int) inputarchiv
 func readHotIndexTest(t *testing.T, tx inputQueryer, refs []inputarchive.HotReference, indexed bool) map[inputarchive.HotReference]inputarchive.HotNode {
 	t.Helper()
 	nodes, err := resolveCompilerInputHotBatchWithIndex(t.Context(), tx, refs, nil, indexed)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return nodes
 }
 
@@ -63,9 +51,7 @@ func TestHotIndexPostgresDerivesGuardsAndInvalidatesEverySourceUpdate(t *testing
 	installHotIndexTest(t, db, address)
 	ref := seedHotIndexDNS(t, db, "neutral-index-dns", 2<<20)
 	var originalMetadata []byte
-	if err := db.QueryRow(`SELECT metadata_json FROM fugue_platform_artifacts WHERE id=$1`, ref.ID).Scan(&originalMetadata); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT metadata_json FROM fugue_platform_artifacts WHERE id=$1`, ref.ID).Scan(&originalMetadata))
 	want := readHotIndexTest(t, db, []inputarchive.HotReference{ref}, false)
 	// Missing entries preserve the same bounded source path.
 	if got := readHotIndexTest(t, db, []inputarchive.HotReference{ref}, true); !reflect.DeepEqual(got, want) {
@@ -94,9 +80,7 @@ func TestHotIndexPostgresDerivesGuardsAndInvalidatesEverySourceUpdate(t *testing
 		t.Fatal("caller supplied projection was trusted")
 	}
 	snapshot, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer snapshot.Rollback()
 	if got := readHotIndexTest(t, snapshot, []inputarchive.HotReference{ref}, true); !reflect.DeepEqual(got, want) {
 		t.Fatal("snapshot baseline differs")
@@ -115,9 +99,7 @@ func TestHotIndexPostgresDerivesGuardsAndInvalidatesEverySourceUpdate(t *testing
 		t.Fatal(err)
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.Exec(`UPDATE fugue_platform_artifacts SET content_json=content_json WHERE id=$1`, ref.ID); err != nil {
 		t.Fatal(err)
@@ -167,9 +149,7 @@ func TestHotIndexPostgresOrdinaryRoleUsesFixedZeroTempGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, err := url.Parse(address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	u.User = url.UserPassword(role, password)
 	report, err := RunCompilerInputHotIndex(t.Context(), u.String(), CompilerInputHotIndexOptions{Limit: 1, Apply: true})
 	if err != nil || !report.Applied || report.Selected != 1 || report.NextAfterID != ref.ID || report.RetirementAuthorized {
@@ -184,9 +164,7 @@ func TestHotIndexPostgresPreservesNullMissingAndSourceByteBounds(t *testing.T) {
 	for _, field := range []string{"lineage", "policy", "cell_route_publications", "previous_traffic_publication", "cell_dns_source"} {
 		for _, null := range []bool{false, true} {
 			tx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			statement := `UPDATE fugue_platform_artifacts SET content_json=content_json-$1 WHERE id=$2`
 			if null {
 				statement = `UPDATE fugue_platform_artifacts SET content_json=jsonb_set(content_json,ARRAY[$1::text],'null') WHERE id=$2`
@@ -226,9 +204,7 @@ func TestHotIndexPostgresMeasuresProjectionReadsAndBatchRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err = tx.Exec(`SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit=0; SET LOCAL jit=off`); err != nil {
 		t.Fatal(err)

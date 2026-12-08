@@ -76,22 +76,16 @@ func rehearsalMaterial(t *testing.T, dir string) {
 	now := time.Now()
 	root, _, issue := relayFixtureCertificates(t, now)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	rehearsalWrite(t, dir, "ca.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: root.Raw}))
 	rehearsalWrite(t, dir, "verify", []byte(hex.EncodeToString(pub)))
 	rehearsalWrite(t, dir, "sign", priv)
 	for i, endpoint := range []relayroute.Endpoint{rehearsalIngress, rehearsalEgress} {
 		subdir := filepath.Join(dir, endpoint.Edge)
-		if err := os.Mkdir(subdir, 0700); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.Mkdir(subdir, 0700))
 		cert := issue(endpoint.TLSName, int64(i)+2)
 		der, err := x509.MarshalPKCS8PrivateKey(cert.PrivateKey)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		rehearsalWrite(t, subdir, "leaf.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Leaf.Raw}))
 		rehearsalWrite(t, subdir, "key.pem", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
 	}
@@ -101,9 +95,7 @@ func rehearsalMaterial(t *testing.T, dir string) {
 
 func rehearsalWrite(t *testing.T, dir, name string, data []byte) {
 	t.Helper()
-	if err := lkgcache.AtomicWriteFile(filepath.Join(dir, name), data, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, lkgcache.AtomicWriteFile(filepath.Join(dir, name), data, 0600))
 }
 
 func rehearsalRoute() model.EdgeRouteBinding {
@@ -136,14 +128,10 @@ func rehearsalPolicy(t *testing.T, dir, mode string, generation uint64) []byte {
 		t.Fatal("invalid fixture signing key")
 	}
 	raw, err := json.Marshal(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	k := ed25519.PrivateKey(key)
 	signed, err := json.Marshal(relayroute.SignedPolicy{Payload: raw, Signature: ed25519.Sign(k, raw)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := relayroute.Verify(signed, k.Public().(ed25519.PublicKey), now); err != nil {
 		t.Fatal(err)
 	}
@@ -191,9 +179,7 @@ func rehearsalServe(t *testing.T, server *http.Server, serve func() error) {
 
 func rehearsalOrigin(t *testing.T, dir string) {
 	listener, err := net.Listen("tcp", rehearsalOriginListen)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	srv := &http.Server{ReadHeaderTimeout: 2 * time.Second}
 	srv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(io.LimitReader(r.Body, 1024))

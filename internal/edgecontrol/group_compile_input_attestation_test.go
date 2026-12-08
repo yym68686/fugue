@@ -17,18 +17,14 @@ func TestGroupCompileInputAttestationNativeCASAndCurrentTrust(t *testing.T) {
 		t.Fatal("native CAS omitted durable attestation requirement", err)
 	}
 	keys, err := loadGroupBundleSigningKeyring(filepath.Join(keyDir, group+".json"), group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	input := state.RetentionInputs[0]
 	if input.Attestation == nil || !verifyGroupCompileInputAttestation(input, keys) || input.Attestation.InputDigest == digestJSON(input) {
 		t.Fatal("original input was not independently authenticated")
 	}
 	// Revocation must block admission without making protected history unreadable.
 	reopened, err := OpenPersistentGroupStore(s.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	read, err := reopened.readGroupState(path, group)
 	if err != nil || !sameGroupCompileValue(read.RetentionInputs[0], input) {
 		t.Fatal("restart changed protected original", err)
@@ -89,9 +85,7 @@ func TestGroupCompileInputAttestationRejectsRechecksummedSemanticEquivalent(t *t
 		t.Fatal("fixture must pass structural replay checks")
 	}
 	state.RetentionInputs[0] = bad
-	if err := s.writeGroupState(path, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeGroupState(path, state))
 	out, err := ExportGroupOriginalEvidence(t.Context(), path, group, keyDir, []string{state.Published.Bundle.Generation})
 	if err != nil || len(out.Generations[0].CompileInputs) != 1 || len(out.Generations[0].PublicationBindings) != 0 || out.AdmissionAuthenticated {
 		t.Fatal("rechecksummed original acquired signed publication provenance", err)
@@ -105,14 +99,10 @@ func TestGroupCompileInputAttestationLegacyPrefixNeverBackfilled(t *testing.T) {
 	state, _ := s.readGroupState(path, group)
 	state.RetentionInputs[0].Attestation = nil
 	state.CompileInputAttestationsRequired = false
-	if err := s.writeGroupState(path, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.writeGroupState(path, state))
 	legacy := cloneGroupCompileInput(state.RetentionInputs[0])
 	reopened, err := OpenPersistentGroupStoreWithOptions(s.root, PersistentGroupStoreOptions{CompileInputKeyringDir: s.compileInputKeyringDir})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	compileInputRun(t, reopened, group, now, intent)
 	intent.Generation = "next-native-source"
 	compileInputRun(t, reopened, group, now, intent)
@@ -147,9 +137,7 @@ func TestGroupCompileInputAttestationMissingPolicyRefusesWholeCAS(t *testing.T) 
 	before, _ := os.ReadFile(path)
 	// Option false cannot append an unsigned source to a sealed group.
 	reopened, err := OpenPersistentGroupStore(s.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	intent.Generation = "new-without-policy"
 	if b := compileInputRun(t, reopened, group, now, intent); b.Succeeded != 0 || b.Failed != 1 {
 		t.Fatal("missing policy admitted successful generation", b)
@@ -158,9 +146,7 @@ func TestGroupCompileInputAttestationMissingPolicyRefusesWholeCAS(t *testing.T) 
 	if !bytes.Equal(before, after) {
 		t.Fatal("missing policy partially committed CAS")
 	}
-	if err := os.WriteFile(filepath.Join(s.compileInputKeyringDir, group+".json"), []byte(`{}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(s.compileInputKeyringDir, group+".json"), []byte(`{}`), 0o600))
 	if b := compileInputRun(t, s, group, now, intent); b.Succeeded != 0 || b.Failed != 1 {
 		t.Fatal("invalid policy admitted source", b)
 	}

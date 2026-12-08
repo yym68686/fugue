@@ -34,9 +34,7 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 			var body struct {
 				Status runtime.ManagedAppStatus `json:"status"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode blocked status: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patched = body.Status
 			return okJSONResponse(`{}`), nil
 		default:
@@ -75,9 +73,7 @@ func TestPatchManagedAppDeployImageBlockedStatusUsesLiveServingState(t *testing.
 	// An unchanged blocked status must still re-read the live Deployment before
 	// suppressing a redundant status PATCH.
 	managed.Status = patched
-	if err := patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause); err != nil {
-		t.Fatalf("expected unchanged verified status to be idempotent, got %v", err)
-	}
+	mustNoErr(t, patchManagedAppDeployImageBlockedStatus(context.Background(), client, managed.Metadata.Namespace, managed, app, cause))
 	if getCount != 2 || patchCount != 1 {
 		t.Fatalf("expected two live reads and one status patch, got reads=%d patches=%d", getCount, patchCount)
 	}
@@ -144,9 +140,7 @@ func TestPatchManagedAppDeployImageBlockedStatusFailsClosedWithoutLiveReadyDeplo
 					var body struct {
 						Status runtime.ManagedAppStatus `json:"status"`
 					}
-					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-						t.Fatalf("decode blocked status: %v", err)
-					}
+					mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 					patched = body.Status
 					return okJSONResponse(`{}`), nil
 				default:
@@ -212,9 +206,7 @@ func TestReconcileManagedAppRepeatedImageBlockRevalidatesLiveDeployment(t *testi
 			var body struct {
 				Status runtime.ManagedAppStatus `json:"status"`
 			}
-			if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
-				t.Fatalf("decode blocked status: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&body))
 			patched = body.Status
 			return okJSONResponse(`{}`), nil
 		default:
@@ -275,9 +267,7 @@ func deployImageBlockedTestManagedApp(t *testing.T, app model.App) runtime.Manag
 	t.Helper()
 	managedMap := runtime.BuildManagedAppObject(app, runtime.SchedulingConstraints{})
 	managed, err := runtime.ManagedAppObjectFromMap(managedMap)
-	if err != nil {
-		t.Fatalf("build managed app: %v", err)
-	}
+	mustNoErr(t, err)
 	managed.Metadata.Generation = 4
 	managed.Status = runtime.ManagedAppStatus{
 		Phase:                   runtime.ManagedAppPhaseReady,

@@ -133,9 +133,7 @@ func TestPassiveASNRetainsLatestOriginalComparisonThroughRestart(t *testing.T) {
 	}
 	raw, _ := json.Marshal(saved)
 	var restored passiveASNCheckpoint
-	if err := json.Unmarshal(raw, &restored); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &restored))
 	for _, next := range [][]edgequality.PassiveASNComparison{nil, {cmp}} {
 		got, changed, _ := checkpoint.RetainComparisons(restored, "mapping", next)
 		if changed || got.Comparisons[cmp.Key()].Preferred != "edge-a" {
@@ -180,13 +178,9 @@ func TestPassiveASNAuthorizedCacheBehavior(t *testing.T) {
 		},
 	}
 	validRaw, err := json.Marshal(validPolicy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var validPolicyMap any
-	if err := json.Unmarshal(validRaw, &validPolicyMap); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(validRaw, &validPolicyMap))
 
 	validHash := "sha256:test-passive-asn-auth-valid-0001"
 	validArtifact := model.PlatformArtifact{

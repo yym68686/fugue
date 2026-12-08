@@ -21,9 +21,7 @@ func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 		settings.Policy.CompilerInputChunks = false
 	})
 	holder, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer holder.Rollback()
 	if _, err = holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290); UPDATE fugue_platform_input_archive_control SET writes_fenced=true WHERE singleton`); err != nil {
 		t.Fatal(err)
@@ -37,9 +35,7 @@ func TestCompilerInputJSONBQueuedWriterSeesCommittedFence(t *testing.T) {
 	for {
 		var waiting bool
 		err = s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND classid::bigint=$1 AND objid::bigint=$2 AND objsubid=1)`, lockID>>32, lockID&0xffffffff).Scan(&waiting)
-		if err != nil {
-			t.Fatal("queued writer never reached the common barrier", err)
-		}
+		mustNoErr(t, err)
 		if waiting {
 			break
 		}
@@ -71,16 +67,10 @@ func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 	})
 	snapshot, digest := chunkedInputFixture(t)
 	before := compilerInputWriterStats.snapshot()
-	if err := s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {
-		t.Fatal("unfenced policy-disabled writer", err)
-	}
+	mustNoErr(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest))
 	var created time.Time
-	if err := s.db.QueryRow(`SELECT created_at FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&created); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {
-		t.Fatal("idempotent JSONB ensure", err)
-	}
+	mustNoErr(t, s.db.QueryRow(`SELECT created_at FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest).Scan(&created))
+	mustNoErr(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest))
 	var unchanged bool
 	if err := s.db.QueryRow(`SELECT created_at=$2 FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest, created).Scan(&unchanged); err != nil || !unchanged {
 		t.Fatal("idempotent ensure changed the canonical observation", err)
@@ -91,9 +81,7 @@ func TestCompilerInputJSONBWriterUsesBarrierAndCallerBudget(t *testing.T) {
 	}
 
 	holder, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer holder.Rollback()
 	if _, err = holder.Exec(`SELECT pg_advisory_xact_lock(315609238744290)`); err != nil {
 		t.Fatal(err)
@@ -165,17 +153,13 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 			}
 			digest, _ := platformconfig.RuntimeSnapshotDigest(snapshot)
 			before := compilerInputWriterStats.snapshot()
-			if err := s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest); err != nil {
-				t.Fatal("fenced writer depended on old chunks", err)
-			}
+			mustNoErr(t, s.EnsurePlatformCompilerInputContext(t.Context(), snapshot, digest))
 			after := compilerInputWriterStats.snapshot()
 			if after["attempts"].(uint64) != before["attempts"].(uint64)+1 || after["successful_returns"].(uint64) != before["successful_returns"].(uint64)+1 {
 				t.Fatal("redirected writer counted more than one outer outcome", before, after)
 			}
 			m, err := readInputManifest(t.Context(), s.db, digest)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			wantFormat := map[string]string{"jsonb": inputFormatV1, "v1": inputFormatV1, "v2": inputFormatCodecV2, "v3": inputFormatSharedV3, "v4": inputFormatSeparatedV4, "separated-budget-fallback": inputFormatCodecV2}[policy]
 			if m.Format != wantFormat || ((m.Format == inputFormatV1 || m.Format == inputFormatCodecV2) && m.Location != "hot") {
 				t.Fatal("fenced policy/fallback chose the wrong representation", m)
@@ -185,16 +169,12 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 				t.Fatal("fenced input leaked into legacy storage", jsonRows, oldRows, err)
 			}
 			db, err := openPostgresDatabase(s.databaseURL)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			t.Cleanup(func() { db.Close() })
 			restarted := &Store{db: db, databaseURL: s.databaseURL, dbReady: true, compilerInputArchiveReadLeaseEnabled: true, compilerInputArchiveObjects: &writerRejectArchiveObjects{}}
 			// Restart with chunks policy off, independent of the writer's format.
 			got, err := restarted.GetPlatformCompilerInput(digest)
-			if err != nil {
-				t.Fatal("fresh process could not read independent bytes", err)
-			}
+			mustNoErr(t, err)
 			if actual, err := platformconfig.RuntimeSnapshotDigest(got); err != nil || actual != digest {
 				t.Fatal("restart changed original full SHA", actual, err)
 			}
@@ -206,13 +186,9 @@ func testCompilerInputCurrentWriterPolicies(t *testing.T, fenced bool) {
 			now := time.Now().UTC()
 			artifact := model.PlatformArtifact{Content: map[string]any{"normal_artifact": policy}, CreatedAt: now, UpdatedAt: now}
 			artifact.ContentHash, err = artifactcontent.Hash(artifact.Content)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			artifactTx, err := db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer artifactTx.Rollback()
 			if _, err = platformArtifactBodies.Put(t.Context(), artifactTx, artifact, false); err != nil {
 				t.Fatal("input fence blocked normal artifact payloads", err)
@@ -242,9 +218,7 @@ func TestCompilerInputColdWriterRequiresPreparedLocalBytesAcrossPolicies(t *test
 	// cold route. No archive environment/credentials are needed by a writer.
 	s.compilerInputArchiveReadLeaseEnabled = false
 	snapshot, err := s.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal("fixture's original full-SHA read", err)
-	}
+	mustNoErr(t, err)
 	s.compilerInputArchiveReadLeaseEnabled = true
 	reject := &writerRejectArchiveObjects{}
 	s.compilerInputArchiveObjects = reject

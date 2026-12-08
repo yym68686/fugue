@@ -19,9 +19,7 @@ import (
 func seedVerifiedDNSDelegationFixture(t *testing.T, s *Server, zone string, compiledExtras ...platformconfig.RouteIntent) {
 	t.Helper()
 	nodes, err := s.store.ListDNSNodes("")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	consumers := []platformconfig.DNSConsumerIntent{}
 	observations := []platformconfig.DNSConsumerObservation{}
 	authorities := []platformconfig.DNSAuthorityPolicy{}
@@ -87,29 +85,19 @@ func seedVerifiedDNSDelegationFixture(t *testing.T, s *Server, zone string, comp
 	producer := platformproducer.Policy{SchemaVersion: platformproducer.Schema, Generation: "delegation-producer", Mode: "shadow", InputSource: "business-static-intent", TargetScope: "global", IntervalSeconds: 30, RefreshSeconds: 300, StaticIntentArtifactID: base.ID, StaticIntentDigest: base.ContentHash, DNSPolicyArtifactID: pa.ID, DNSPolicyDigest: pa.ContentHash, HostedZoneTemplates: templates}
 	authority := save(model.PlatformArtifactKindPolicySnapshot, platformproducer.Scope, producer.Generation, producer)
 	_, pr, _, _, err := s.store.ReleasePlatformArtifact(authority.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy := platformconfig.PolicySnapshot{Scope: "global", Generation: "delegation-compiled-policy", DNSReadiness: probe, DNSAuthorities: authorities, DNSClientPolicies: clients, TrafficRolloutCohorts: policyInput.Cohorts}
 	intent.Generation = "delegation-compiled-intent"
 	intent.Routes = append(intent.Routes, compiledExtras...)
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now, DNSConsumers: observations, Facts: map[string]any{"configuration_producer": map[string]any{"policy_release_id": pr.ID, "source_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "static_intent_artifact_id": base.ID, "static_intent_digest": base.ContentHash, "dns_policy_artifact_id": pa.ID, "dns_policy_digest": pa.ContentHash}}}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	c, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil, platformCompilationSource{PolicyReleaseID: pr.ID, SourceDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", StaticIntentID: base.ID, StaticIntentDigest: base.ContentHash, DNSPolicyID: pa.ID, DNSPolicyDigest: pa.ContentHash})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, gray, _, _, err := s.store.ReleasePlatformArtifact(c.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "gray", CanaryRuleRef: "cohort=complete"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal("release gray", err)
-	}
+	mustNoErr(t, err)
 	reportServingProducerAPI(t, s, c.ReleaseArtifact, gray)
 	_, _, _, _, err = s.store.VerifyPlatformArtifactReleaseLKG(gray.ID, model.PlatformArtifactVerifyLKGRequest{FencingToken: gray.FencingToken, AllowInitialLKG: true, Reason: "verified synthetic baseline", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{"synthetic"}}}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }
 
 func TestDelegationNeverFallsBackToEnvironmentOrDraft(t *testing.T) {
@@ -160,30 +148,20 @@ func TestVerifiedDelegationBindsHistoricalSourcesAndRejectsInvalidSource(t *test
 		t.Fatal(err)
 	}
 	producerRelease, err := state.GetPlatformArtifactRelease(parent.Metadata[platformproducer.PolicyReleaseMetadata])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source, err := state.GetPlatformArtifact(producerRelease.ArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p, err := platformproducer.Decode(source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p.Generation = "new-unverified-authority"
 	p.HostedZoneTemplates = nil
 	b, _ := json.Marshal(p)
 	content := map[string]any{}
 	json.Unmarshal(b, &content)
 	a, err := state.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: platformproducer.Scope}, Generation: p.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	a, err = state.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "new draft", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, _, err = state.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal()); err != nil {
 		t.Fatal(err)
 	}
@@ -215,9 +193,7 @@ func TestPinnedDelegationUsesExplicitTemplateAndUnexpiredDeclaredGlue(t *testing
 		t.Fatal("undeclared zone accepted without template")
 	}
 	hint, err := dnsDelegationHintsFromPinned("new.example.test", intent, p, []platformproducer.HostedZoneTemplate{{NodeID: "dns-a", TemplateZone: "example.test"}}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(hint.Nameservers, []string{"ns.example.test"}) || !reflect.DeepEqual(hint.ARecords["ns.example.test"], []string{"192.0.2.2"}) || len(hint.ARecords) != 1 {
 		t.Fatal("authority/glue mixed with ambient records or expiry", hint)
 	}

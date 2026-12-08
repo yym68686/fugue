@@ -17,13 +17,9 @@ func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconf
 	t.Helper()
 	f := physicalDNSReconfigurationFixture(t, database)
 	previous, err := platformproducer.Decode(f.old)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source, err := f.s.GetPlatformArtifact(previous.DNSPolicyArtifactID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source.Content["generation"] = "recovery-source"
 	if scenario == "retained_hold" {
 		source.Content["offline_edges"] = []platformproducer.OfflineEdge{{EdgeID: "edge-b", EdgeGroupID: "edge-group-b", PublicIPv4: "8.8.4.4", Reason: "quota_exhausted"}}
@@ -73,9 +69,7 @@ func availabilityRecoveryFixture(t *testing.T, database, scenario string) reconf
 		if scenario == "expired_lkg" {
 			f.lkg.ExpiresAt = at.Add(-time.Second)
 			f.lkg, err = platformsafety.SignPlatformLKGSnapshot(f.lkg, f.s.platformArtifactSigningKeyring())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		} else {
 			f.lkg.VerificationEvidenceHash = "sha256:" + strings.Repeat("b", 64)
 		}
@@ -129,13 +123,9 @@ func testAvailabilityRecoveryTransaction(t *testing.T, database, scenario string
 	t.Helper()
 	f := availabilityRecoveryFixture(t, database, scenario)
 	_, fullBefore, _, err := f.s.GetActivePlatformArtifact(model.PlatformArtifactKindReleaseSet, "global", "full")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	lkgBefore, err := f.s.GetPlatformLKG(model.PlatformArtifactKindReleaseSet, "global")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	released, err := f.release()
 	if (scenario == "success" || scenario == "retained_hold") != (err == nil) {
 		t.Fatalf("%s: unexpected result %v", scenario, err)

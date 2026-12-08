@@ -20,18 +20,10 @@ func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Runtime Alignment Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Runtime Alignment Tenant")
 	ownedRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "owned-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create owned runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
 	}}); err != nil {
@@ -39,9 +31,7 @@ func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 	}
 
 	runtimes, err := stateStore.ListRuntimes("", true)
-	if err != nil {
-		t.Fatalf("list runtimes: %v", err)
-	}
+	mustNoErr(t, err)
 
 	sharedRuntimeID := ""
 	for _, runtimeObj := range runtimes {
@@ -191,9 +181,7 @@ func TestManagedPostgresPlacementMutationRejectsPVCOnlyEvidence(t *testing.T) {
 	}
 
 	_, changed, err := svc.managedPostgresPlacementMutationForObservedPrimary(context.Background(), app)
-	if err != nil {
-		t.Fatalf("plan managed postgres placement: %v", err)
-	}
+	mustNoErr(t, err)
 	if changed {
 		t.Fatal("PVC selected-node evidence must not authorize a placement mutation without a serving Pod/IP witness")
 	}
@@ -203,18 +191,9 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Observed Failover Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Observed Failover Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "")
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "jp"},
 		{runtimepkg.LocationCountryCodeLabelKey: "us"},
@@ -222,9 +201,7 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 		t.Fatalf("sync managed shared runtimes: %v", err)
 	}
 	runtimes, err := stateStore.ListRuntimes("", true)
-	if err != nil {
-		t.Fatalf("list runtimes: %v", err)
-	}
+	mustNoErr(t, err)
 	sourceRuntimeID := ""
 	targetRuntimeID := ""
 	for _, runtimeObj := range runtimes {
@@ -271,25 +248,19 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 		DockerfilePath: "Dockerfile",
 		CommitSHA:      "head",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{
 		{runtimepkg.LocationCountryCodeLabelKey: "us"},
 	}); err != nil {
 		t.Fatalf("resync managed shared runtimes: %v", err)
 	}
 	sourceRuntime, err := stateStore.GetRuntime(sourceRuntimeID)
-	if err != nil {
-		t.Fatalf("get source runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if sourceRuntime.Status != model.RuntimeStatusOffline {
 		t.Fatalf("expected source runtime offline, got %q", sourceRuntime.Status)
 	}
 	targetRuntime, err := stateStore.GetRuntime(targetRuntimeID)
-	if err != nil {
-		t.Fatalf("get target runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if targetRuntime.Status != model.RuntimeStatusActive {
 		t.Fatalf("expected target runtime active, got %q", targetRuntime.Status)
 	}
@@ -366,9 +337,7 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 	}
 
 	updatedApp, changed, err := svc.observedManagedPostgresDesiredApp(context.Background(), app)
-	if err != nil {
-		t.Fatalf("sync observed managed postgres desired app: %v", err)
-	}
+	mustNoErr(t, err)
 	if !changed {
 		t.Fatal("expected observed managed postgres desired app to change state")
 	}
@@ -397,9 +366,7 @@ func TestObservedManagedPostgresDesiredAppConsumesOfflineFailoverTarget(t *testi
 	}
 
 	storedApp, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get synced app: %v", err)
-	}
+	mustNoErr(t, err)
 	storedPostgres := store.OwnedManagedPostgresSpec(storedApp)
 	if storedPostgres == nil {
 		t.Fatal("expected stored app to retain managed postgres")
@@ -419,9 +386,7 @@ func TestObservedManagedPostgresDesiredAppCorrectsBoundSameRuntimeNode(t *testin
 	svc := managedPostgresPlacementControllerService(t, stateStore, app, service, runtimeObj.ID, "node-current")
 
 	updated, changed, err := svc.observedManagedPostgresDesiredApp(context.Background(), app)
-	if err != nil {
-		t.Fatalf("correct bound same-runtime node: %v", err)
-	}
+	mustNoErr(t, err)
 	if !changed {
 		t.Fatal("expected same-runtime primary node correction")
 	}
@@ -433,9 +398,7 @@ func TestObservedManagedPostgresDesiredAppCorrectsBoundSameRuntimeNode(t *testin
 		t.Fatalf("bound correction did not persist exact runtime/node: %+v", postgres)
 	}
 	storedService, err := stateStore.GetBackingService(service.ID)
-	if err != nil {
-		t.Fatalf("get corrected bound service: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := storedService.Spec.Postgres.PrimaryNodeName; got != "node-current" {
 		t.Fatalf("stored bound primary node = %q, want node-current", got)
 	}
@@ -446,22 +409,16 @@ func TestObservedManagedPostgresDesiredAppRejectsUnconsumedRuntimeMismatch(t *te
 
 	stateStore, app, service, sourceRuntime := newBoundManagedPostgresPlacementControllerFixture(t)
 	observedRuntime, _, err := stateStore.CreateRuntime(app.TenantID, "observed-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create observed runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	svc := managedPostgresPlacementControllerService(t, stateStore, app, service, observedRuntime.ID, "node-observed")
 
 	updated, changed, err := svc.observedManagedPostgresDesiredApp(context.Background(), app)
-	if err != nil {
-		t.Fatalf("reject unconsumed runtime mismatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if changed {
 		t.Fatalf("runtime mismatch without legal failover consumption changed app: %+v", updated)
 	}
 	storedService, err := stateStore.GetBackingService(service.ID)
-	if err != nil {
-		t.Fatalf("get service after rejected runtime mismatch: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := storedService.Spec.Postgres.RuntimeID; got != sourceRuntime.ID {
 		t.Fatalf("rejected runtime mismatch changed desired runtime to %q", got)
 	}
@@ -479,17 +436,13 @@ func TestAppWithBackingServicePostgresKeepsSwitchoverStageEphemeral(t *testing.T
 	stage.Instances = 2
 	stage.SynchronousReplicas = 1
 	rendered, err := appWithBackingServicePostgres(service.ID, app, stage)
-	if err != nil {
-		t.Fatalf("build ephemeral backing-service stage: %v", err)
-	}
+	mustNoErr(t, err)
 	renderedPostgres := store.OwnedManagedPostgresSpec(rendered)
 	if renderedPostgres == nil || renderedPostgres.FailoverTargetRuntimeID != stage.FailoverTargetRuntimeID {
 		t.Fatalf("rendered stage did not contain target state: %+v", renderedPostgres)
 	}
 	stored, err := stateStore.GetBackingService(service.ID)
-	if err != nil {
-		t.Fatalf("get persisted service after ephemeral stage: %v", err)
-	}
+	mustNoErr(t, err)
 	if stored.Spec.Postgres.FailoverTargetRuntimeID != "" || stored.Spec.Postgres.Instances != service.Spec.Postgres.Instances {
 		t.Fatalf("ephemeral stage changed persisted backing service: %+v", stored.Spec.Postgres)
 	}
@@ -500,43 +453,26 @@ func newBoundManagedPostgresPlacementControllerFixture(
 ) (*store.Store, model.App, model.BackingService, model.Runtime) {
 	t.Helper()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init bound placement store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Bound Placement")
-	if err != nil {
-		t.Fatalf("create bound placement tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "bound-placement", "")
-	if err != nil {
-		t.Fatalf("create bound placement project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Bound Placement")
+	project := mustCreateProject(t, stateStore, tenant.ID, "bound-placement", "")
 	runtimeObj, _, err := stateStore.CreateRuntime(tenant.ID, "source-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create bound placement runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "bound-placement", "", model.AppSpec{
 		Image: "ghcr.io/example/bound:1", Replicas: 1, RuntimeID: runtimeObj.ID,
 	})
-	if err != nil {
-		t.Fatalf("create bound placement app: %v", err)
-	}
+	mustNoErr(t, err)
 	service, err := stateStore.CreateBackingService(tenant.ID, project.ID, "bound-postgres", "", model.BackingServiceSpec{
 		Postgres: &model.AppPostgresSpec{
 			Database: "bound", User: "bound", Password: "secret", ServiceName: "bound-postgres",
 			RuntimeID: runtimeObj.ID, PrimaryNodeName: "node-stored", StorageSize: "1Gi", Instances: 1,
 		},
 	})
-	if err != nil {
-		t.Fatalf("create bound placement service: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.BindBackingService(tenant.ID, app.ID, service.ID, "postgres", nil); err != nil {
 		t.Fatalf("bind placement service: %v", err)
 	}
 	app, err = stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("reload bound placement app: %v", err)
-	}
+	mustNoErr(t, err)
 	return stateStore, app, service, runtimeObj
 }
 
@@ -598,22 +534,11 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := stateStore.CreateTenant("Deploy Alignment Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "demo", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Deploy Alignment Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "demo", "")
 	ownedRuntime, _, err := stateStore.CreateRuntime(tenant.ID, "owned-runtime", model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatalf("create owned runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if err := stateStore.SyncManagedSharedLocationRuntimes([]map[string]string{{
 		runtimepkg.LocationCountryCodeLabelKey: "us",
 	}}); err != nil {
@@ -621,9 +546,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 	}
 
 	runtimes, err := stateStore.ListRuntimes("", true)
-	if err != nil {
-		t.Fatalf("list runtimes: %v", err)
-	}
+	mustNoErr(t, err)
 	sharedRuntimeID := ""
 	for _, runtimeObj := range runtimes {
 		if runtimeObj.Type != model.RuntimeTypeManagedShared {
@@ -657,9 +580,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 		ComposeService: "web",
 		CommitSHA:      "oldcommit",
 	}, model.AppRoute{})
-	if err != nil {
-		t.Fatalf("create imported app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	desiredSpec := app.Spec
 	desiredSpec.Image = "ghcr.io/example/demo:new"
@@ -674,9 +595,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 		DesiredSpec:   &desiredSpec,
 		DesiredSource: &desiredSource,
 	})
-	if err != nil {
-		t.Fatalf("create deploy op: %v", err)
-	}
+	mustNoErr(t, err)
 
 	op, claimed, err := stateStore.TryClaimPendingOperation(op.ID)
 	if err != nil || !claimed {
@@ -753,22 +672,16 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 		},
 	}
 
-	if err := svc.executeManagedOperation(context.Background(), op); err != nil {
-		t.Fatalf("execute managed deploy: %v", err)
-	}
+	mustNoErr(t, svc.executeManagedOperation(context.Background(), op))
 
 	completedOp, err := stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("get completed op: %v", err)
-	}
+	mustNoErr(t, err)
 	if completedOp.Status != model.OperationStatusCompleted {
 		t.Fatalf("expected completed deploy op, got %q", completedOp.Status)
 	}
 
 	storedApp, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get deployed app: %v", err)
-	}
+	mustNoErr(t, err)
 	if storedApp.Source == nil {
 		t.Fatal("expected deployed app source to be preserved")
 	}
@@ -787,9 +700,7 @@ func TestExecuteManagedOperationDeployDoesNotConsumeLivePostgresPlacement(t *tes
 	}
 
 	manifestBytes, err := os.ReadFile(completedOp.ManifestPath)
-	if err != nil {
-		t.Fatalf("read rendered manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	manifest := string(manifestBytes)
 	wantAlias := runtimepkg.ComposeServiceAliasName(app.ProjectID, "api")
 	if !strings.Contains(manifest, "name: "+wantAlias) {

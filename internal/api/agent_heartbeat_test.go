@@ -14,24 +14,14 @@ func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Cell Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Cell Tenant")
 	_, nodeSecret, err := stateStore.CreateNodeKey(tenant.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	runtimeObj, runtimeKey, err := func() (model.Runtime, string, error) {
 		_, runtimeObj, runtimeKey, err := stateStore.BootstrapNode(nodeSecret, "worker-1", "https://old.example.com", map[string]string{"user": "kept"}, "worker-1", "fingerprint-1")
 		return runtimeObj, runtimeKey, err
 	}()
-	if err != nil {
-		t.Fatalf("bootstrap node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/agent/heartbeat", runtimeKey, map[string]any{
@@ -52,14 +42,10 @@ func TestAgentHeartbeatPersistsCellSnapshotLabels(t *testing.T) {
 			Peers: []runtime.CellPeer{{Hostname: "fugue-worker-2", IP: "100.64.0.11", Online: true}},
 		},
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	updated, err := stateStore.GetRuntime(runtimeObj.ID)
-	if err != nil {
-		t.Fatalf("get runtime: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.Endpoint != "100.64.0.10" {
 		t.Fatalf("expected endpoint to follow cell snapshot, got %q", updated.Endpoint)
 	}

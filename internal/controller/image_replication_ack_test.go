@@ -14,9 +14,7 @@ func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t 
 	const fixture = "image-evidence"
 	s := newStoreTestDatabase(t, fixture)
 	seedControllerStoreTenant(t, fixture, "tenant")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	image, err := s.UpsertImage(model.Image{
 		TenantID:        "tenant",
@@ -25,9 +23,7 @@ func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t 
 		CanonicalDigest: digest,
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("create image: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = s.UpsertImageReplicationTask(model.ImageReplicationTask{
 		ID:                    "replication-1",
 		ImageID:               image.ID,
@@ -38,9 +34,7 @@ func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t 
 		Priority:              model.ImageReplicationPriorityDeployBlocking,
 		Status:                model.ImageReplicationTaskStatusPending,
 	})
-	if err != nil {
-		t.Fatalf("create replication task: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	if _, err := s.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
@@ -54,13 +48,9 @@ func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t 
 		t.Fatalf("create wrong-target replica: %v", err)
 	}
 	svc := &Service{Store: s}
-	if err := svc.completeSatisfiedImageReplicationTasks(context.Background()); err != nil {
-		t.Fatalf("check unsatisfied task: %v", err)
-	}
+	mustNoErr(t, svc.completeSatisfiedImageReplicationTasks(context.Background()))
 	refreshed, err := s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true})
-	if err != nil {
-		t.Fatalf("list replication task: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(refreshed) != 1 || refreshed[0].Status != model.ImageReplicationTaskStatusPending {
 		t.Fatalf("wrong-target replica must not complete task: %+v", refreshed)
 	}
@@ -75,13 +65,9 @@ func TestCompleteSatisfiedImageReplicationTasksRequiresTargetCanonicalReplica(t 
 	}); err != nil {
 		t.Fatalf("create target replica: %v", err)
 	}
-	if err := svc.completeSatisfiedImageReplicationTasks(context.Background()); err != nil {
-		t.Fatalf("complete satisfied task: %v", err)
-	}
+	mustNoErr(t, svc.completeSatisfiedImageReplicationTasks(context.Background()))
 	refreshed, err = s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{ImageID: image.ID, PlatformAdmin: true})
-	if err != nil {
-		t.Fatalf("list completed replication task: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(refreshed) != 1 || refreshed[0].Status != model.ImageReplicationTaskStatusCompleted {
 		t.Fatalf("canonical target replica should complete task: %+v", refreshed)
 	}

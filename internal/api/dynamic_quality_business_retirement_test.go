@@ -14,9 +14,7 @@ func TestBusinessRetirementReturnsHostnameToDynamicLearningOnlyAfterExplicitRemo
 	policy.ECSEnabled, policy.ExplorationPercent = false, 0
 	policy.OrderedProjection = &platformconfig.DNSOrderedProjection{DefaultOrder: model.DNSPhysicalOrder{Version: "physical-order-v1", OrderedEdgeIDs: []string{"edge-a", "edge-b"}}}
 	policy.DynamicQuality = &platformconfig.DynamicQualityPolicy{Mode: "all_dynamic", Policy: edgequality.DefaultDeliveryNetworkPolicy(), RefreshQueriesPerCycle: 8, RefreshConcurrency: 2}
-	if err := projectDirectDNSQueries(&projection, policy, nodes, at); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, projectDirectDNSQueries(&projection, policy, nodes, at))
 	for _, expires := range []time.Time{at.Add(time.Hour), at.Add(-time.Hour)} {
 		policy.PhysicalRoutes = []platformconfig.PhysicalQualityRoute{{Hostname: "app.example.test", BusinessExploration: &model.BusinessEdgeExplorationPolicy{IntentID: "intent-a", ExpiresAt: expires}}}
 		jobs, states, err := dynamicQualityRoutes(projection, policy)

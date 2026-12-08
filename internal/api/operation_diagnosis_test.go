@@ -23,9 +23,7 @@ func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
 	fakeRegistry.images[newImageRef] = missing
 
 	app, err := stateStore.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("reload app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	spec := app.Spec
 	source := app.Source
@@ -38,14 +36,9 @@ func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
 		DesiredSpec:     &spec,
 		DesiredSource:   source,
 	})
-	if err != nil {
-		t.Fatalf("create pending deploy operation: %v", err)
-	}
+	mustNoErr(t, err)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -69,21 +62,10 @@ func TestGetOperationDiagnosisExplainsMissingManagedImage(t *testing.T) {
 func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 	t.Parallel()
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Replication Diagnosis Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "replication-diagnosis", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Replication Diagnosis Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "replication-diagnosis", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "replication-app", "", model.AppSpec{Image: "nginx:latest", Replicas: 1})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	spec := app.Spec
 	op, err := stateStore.CreateOperation(model.Operation{
 		TenantID:    tenant.ID,
@@ -91,9 +73,7 @@ func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &spec,
 	})
-	if err != nil {
-		t.Fatalf("create operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, claimed, err := stateStore.TryClaimPendingOperation(op.ID); err != nil || !claimed {
 		t.Fatalf("claim operation: claimed=%v err=%v", claimed, err)
 	}
@@ -101,14 +81,10 @@ func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 		t.Fatalf("requeue operation: %v", err)
 	}
 	op, err = stateStore.GetOperation(op.ID)
-	if err != nil {
-		t.Fatalf("reload operation: %v", err)
-	}
+	mustNoErr(t, err)
 	server := &Server{store: stateStore}
 	diagnosis, err := server.diagnosePendingOperation(op, model.App{}, false)
-	if err != nil {
-		t.Fatalf("diagnose operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if diagnosis.Category != "deploy-image-replication-pending" {
 		t.Fatalf("category = %q, want deploy-image-replication-pending", diagnosis.Category)
 	}
@@ -120,14 +96,8 @@ func TestDiagnosePendingImageReplicationDoesNotReportQueueETA(t *testing.T) {
 func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	t.Parallel()
 	st := newStoreTestDatabase(t, "")
-	tenant, err := st.CreateTenant("Topology Diagnosis")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := st.CreateProject(tenant.ID, "topology-diagnosis", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "Topology Diagnosis")
+	project := mustCreateProject(t, st, tenant.ID, "topology-diagnosis", "")
 	source := model.AppSource{
 		Type: model.AppSourceTypeGitHubPublic, RepoURL: "https://github.com/example/fixture",
 		RepoBranch: "main", CommitSHA: "old", ComposeService: "worker",
@@ -139,38 +109,26 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 		},
 	}
 	provider, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "current-worker", "", providerSpec, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	retired, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "retired-worker", "", model.AppSpec{
 		RuntimeID: providerSpec.RuntimeID, Image: "nginx:latest", Replicas: 1,
 	}, source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SyncManagedAppObservedStatus(retired.ID, "disabled", 0, "", nil, nil, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, st.SyncManagedAppObservedStatus(retired.ID, "disabled", 0, "", nil, nil, nil))
 	now := time.Now().UTC()
-	if err := st.SyncManagedAppObservedStatus(provider.ID, "deployed", 1, "", &now, &now, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, st.SyncManagedAppObservedStatus(provider.ID, "deployed", 1, "", &now, &now, nil))
 	target := source
 	target.CommitSHA = "target"
 	activation, err := st.CreateOperation(model.Operation{
 		TenantID: tenant.ID, AppID: provider.ID, Type: model.OperationTypeDeploy,
 		DesiredSpec: &providerSpec, DesiredSource: &target,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	source.ComposeService = "web"
 	app, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "web", "", model.AppSpec{
 		RuntimeID: providerSpec.RuntimeID, Image: "nginx:latest", Replicas: 1,
 	}, source)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	target.ComposeService = "web"
 	target.ComposeDependsOn = []string{"worker"}
 	spec := app.Spec
@@ -185,9 +143,7 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	}
 	server := &Server{store: st}
 	diagnosis, err := server.diagnosePendingOperation(op, app, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if diagnosis.Category != "compose-dependency-active" || !strings.Contains(diagnosis.Summary, "target") ||
 		len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].OperationID != activation.ID ||
 		diagnosis.BlockedBy[0].AppName != provider.Name {
@@ -195,9 +151,7 @@ func TestDiagnosePendingGitHubTopologyDeployUsesBoundApp(t *testing.T) {
 	}
 	op.RequestedByID = "manual"
 	diagnosis, err = server.diagnosePendingOperation(op, app, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if len(diagnosis.BlockedBy) != 1 || diagnosis.BlockedBy[0].AppID != provider.ID {
 		t.Fatalf("manual deployment should use the same bound app, got %+v", diagnosis)
 	}
@@ -232,9 +186,7 @@ func TestDiagnoseFailedOperationExplainsMissingManifest(t *testing.T) {
 	}
 
 	diagnosis, err := server.diagnoseFailedOperation(context.Background(), op, app, true)
-	if err != nil {
-		t.Fatalf("diagnose failed operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if diagnosis.Category != "image-manifest-missing" {
 		t.Fatalf("expected image-manifest-missing, got %+v", diagnosis)
 	}
@@ -253,50 +205,27 @@ func TestOperationDiagnosisIncludesControllerLaneOccupants(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Lane Diagnosis Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Lane Diagnosis Tenant")
 	raiseManagedTestCap(t, stateStore, tenant.ID)
-	project, err := stateStore.CreateProject(tenant.ID, "ops", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
-	_, apiKey, err := stateStore.CreateAPIKey(tenant.ID, "reader", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	project := mustCreateProject(t, stateStore, tenant.ID, "ops", "")
+	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "reader", []string{"app.read"})
 	appA, err := stateStore.CreateApp(tenant.ID, project.ID, "active", "", model.AppSpec{Image: "ghcr.io/example/active", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	if err != nil {
-		t.Fatalf("create active app: %v", err)
-	}
+	mustNoErr(t, err)
 	appB, err := stateStore.CreateApp(tenant.ID, project.ID, "pending", "", model.AppSpec{Image: "ghcr.io/example/pending", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	if err != nil {
-		t.Fatalf("create pending app: %v", err)
-	}
+	mustNoErr(t, err)
 	activeSpec := appA.Spec
 	activeOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appA.ID, DesiredSpec: &activeSpec})
-	if err != nil {
-		t.Fatalf("create active op: %v", err)
-	}
+	mustNoErr(t, err)
 	claimed, found, err := stateStore.TryClaimPendingOperation(activeOp.ID)
 	if err != nil || !found {
 		t.Fatalf("claim active op found=%v err=%v", found, err)
 	}
 	pendingSpec := appB.Spec
 	pendingOp, err := stateStore.CreateOperation(model.Operation{TenantID: tenant.ID, Type: model.OperationTypeDeploy, AppID: appB.ID, DesiredSpec: &pendingSpec})
-	if err != nil {
-		t.Fatalf("create pending op: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+pendingOp.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+pendingOp.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
 	}
@@ -355,13 +284,9 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 		DesiredSpec:     &spec,
 		DesiredSource:   &source,
 	})
-	if err != nil {
-		t.Fatalf("create import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	op, err = stateStore.FailOperation(op.ID, "select builder placement: no eligible builder nodes for profile heavy")
-	if err != nil {
-		t.Fatalf("fail import operation: %v", err)
-	}
+	mustNoErr(t, err)
 	_, err = stateStore.RecordOperationEvidence(model.OperationEvidence{
 		TenantID: app.TenantID, AppID: app.ID, OperationID: op.ID,
 		Type: model.OperationEvidenceTypeBuildAttempt, Source: "import_controller", Severity: "error", Confidence: "confirmed",
@@ -369,14 +294,9 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 		Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 3, Outcome: "rejected"},
 			"builder_diagnostics": map[string]any{"builder_placement": inspection}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -418,9 +338,7 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 		Summary: "Build attempt 4 rejected", PayloadVersion: 1,
 		Payload: map[string]any{"build_attempt": model.BuilderAttemptEvidence{Attempt: 4, Outcome: "rejected"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil)
 	response.Diagnosis = model.OperationDiagnosis{}
 	mustDecodeJSON(t, recorder, &response)
@@ -432,9 +350,7 @@ func TestGetOperationDiagnosisExplainsBuilderPlacementFailure(t *testing.T) {
 func TestLegacyBuilderAdmissionDiagnosisDoesNotGuessAutoProfile(t *testing.T) {
 	state, server, key, app, op := setupOperationEvidenceAPITest(t)
 	_, err := state.FailOperation(op.ID, "select builder placement: builder_memory_not_increased: no eligible memory allocation")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	response := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", key, nil)
 	var payload struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`
@@ -449,38 +365,22 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Backup Diagnosis Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "ops", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Backup Diagnosis Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "ops", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "demo", "", model.AppSpec{
 		Image:     "ghcr.io/example/demo:latest",
 		RuntimeID: "runtime_managed_shared",
 		Replicas:  1,
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
-	_, apiKey, err := stateStore.CreateAPIKey(tenant.ID, "reader", []string{"app.read"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	mustNoErr(t, err)
+	_, apiKey := mustCreateAPIKey(t, stateStore, tenant.ID, "reader", []string{"app.read"})
 	backend, err := stateStore.CreateBackupBackend(model.BackupBackend{
 		Name:     "r2",
 		Provider: model.DataBackendProviderCloudflareR2,
 		Bucket:   "bucket",
 		Endpoint: "https://example.r2.cloudflarestorage.com",
 	})
-	if err != nil {
-		t.Fatalf("create backup backend: %v", err)
-	}
+	mustNoErr(t, err)
 	target := model.BackupTarget{Type: model.BackupTargetAppDatabase, TenantID: tenant.ID, ProjectID: project.ID, AppID: app.ID, Database: "appdb"}
 	policy, err := stateStore.UpsertBackupPolicy(model.BackupPolicy{
 		TenantID:  tenant.ID,
@@ -493,9 +393,7 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 		Status:    model.BackupPolicyStatusActive,
 		Schedule:  model.BackupDefaultSchedule,
 	})
-	if err != nil {
-		t.Fatalf("create backup policy: %v", err)
-	}
+	mustNoErr(t, err)
 	run, err := stateStore.CreateBackupRun(model.BackupRun{
 		PolicyID:     policy.ID,
 		TenantID:     tenant.ID,
@@ -508,13 +406,9 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 		ErrorCode:    "pg_dump_failed",
 		ErrorMessage: "pg_dump exited non-zero",
 	})
-	if err != nil {
-		t.Fatalf("create failed backup run: %v", err)
-	}
+	mustNoErr(t, err)
 	runs, err := stateStore.ListBackupRuns(store.BackupRunFilter{AppID: app.ID, PlatformAdmin: true, Limit: 20})
-	if err != nil {
-		t.Fatalf("list backup runs: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(runs) != 1 || runs[0].ID != run.ID {
 		t.Fatalf("expected failed backup run to be app-visible, got %+v", runs)
 	}
@@ -525,19 +419,12 @@ func TestOperationDiagnosisOmitsUnrelatedFailedBackup(t *testing.T) {
 		AppID:       app.ID,
 		DesiredSpec: &spec,
 	})
-	if err != nil {
-		t.Fatalf("create op: %v", err)
-	}
+	mustNoErr(t, err)
 	op, err = stateStore.FailOperation(op.ID, "deploy failed")
-	if err != nil {
-		t.Fatalf("fail op: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/operations/"+op.ID+"/diagnosis", apiKey, nil, http.StatusOK)
 
 	var response struct {
 		Diagnosis model.OperationDiagnosis `json:"diagnosis"`

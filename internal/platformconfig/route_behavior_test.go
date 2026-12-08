@@ -10,9 +10,7 @@ import (
 func TestValidateRouteBehaviorBindsCacheAndRequestPolicies(t *testing.T) {
 	policies := []model.CachePolicy{{ID: "assets", Kind: model.CachePolicyKindStaticAssets, HostnameScope: "app.example", PathPatterns: []string{"/assets/*"}, MethodAllowlist: []string{"GET", "HEAD"}, StatusAllowlist: []int{200}, TTLSeconds: 60, PurgeMode: model.CachePolicyPurgeModeGeneration}}
 	route := RouteIntent{Hostname: "app.example", UpstreamURL: "https://origin.example", Enabled: true, CachePolicyID: "assets", CacheNamespace: "app_gen1"}
-	if err := ValidateRouteBehavior([]RouteIntent{route}, policies); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidateRouteBehavior([]RouteIntent{route}, policies))
 	for name, mutate := range map[string]func(*RouteIntent, *[]model.CachePolicy){
 		"missing namespace": func(r *RouteIntent, _ *[]model.CachePolicy) { r.CacheNamespace = "" },
 		"unknown policy":    func(r *RouteIntent, _ *[]model.CachePolicy) { r.CachePolicyID = "missing" },
@@ -28,16 +26,12 @@ func TestValidateRouteBehaviorBindsCacheAndRequestPolicies(t *testing.T) {
 		})
 	}
 	disabled := []model.CachePolicy{{ID: "off", Kind: model.CachePolicyKindDisabled}}
-	if err := ValidateRouteBehavior([]RouteIntent{{Hostname: "app.example", UpstreamURL: "https://origin.example", Enabled: true, CachePolicyID: "off"}}, disabled); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidateRouteBehavior([]RouteIntent{{Hostname: "app.example", UpstreamURL: "https://origin.example", Enabled: true, CachePolicyID: "off"}}, disabled))
 	validBody := model.EdgeRequestBodyPolicy{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"}, MaxBytes: 1024, TimeoutSeconds: 10, MaxConcurrent: 2, RetryAfterSeconds: 5}
 	withBody := route
 	withBody.CachePolicyID = ""
 	withBody.RequestBodyPolicies = []model.EdgeRequestBodyPolicy{validBody}
-	if err := ValidateRouteBehavior([]RouteIntent{withBody}, nil); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, ValidateRouteBehavior([]RouteIntent{withBody}, nil))
 	badBody := withBody
 	badBody.RequestBodyPolicies = []model.EdgeRequestBodyPolicy{{Name: "upload", Methods: []string{"POST"}, Paths: []string{"/upload"}, MaxBytes: 1024, TimeoutSeconds: 10, MaxConcurrent: 2}}
 	if err := ValidateRouteBehavior([]RouteIntent{badBody}, nil); err == nil {

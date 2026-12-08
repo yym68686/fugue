@@ -14,23 +14,13 @@ import (
 func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	databaseURL := requireEdgePostgresTestURL(t)
 	pg := New(databaseURL)
-	if err := pg.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, pg.Init())
 
 	suffix := model.NewID("edgeexclusionpg")
-	tenant, err := pg.CreateTenant("edge exclusion " + suffix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := pg.CreateProject(tenant.ID, "edge exclusion", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, pg, "edge exclusion "+suffix)
+	project := mustCreateProject(t, pg, tenant.ID, "edge exclusion", "")
 	app, err := pg.CreateAppWithRoute(tenant.ID, project.ID, "edge exclusion", "", model.AppSpec{Image: "example.invalid/test:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppRoute{Hostname: suffix + ".example.test", BaseDomain: "example.test", PublicURL: "https://" + suffix + ".example.test", ServicePort: 8080})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edgeID, groupID := "edge-"+suffix, "edge-group-"+suffix
 	if _, _, err := pg.UpdateEdgeHeartbeat(model.EdgeNode{ID: edgeID, EdgeGroupID: groupID, Status: model.EdgeHealthUnknown}); err != nil {
 		t.Fatal(err)
@@ -41,15 +31,11 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	})
 
 	now, err := pg.EdgeRoutePolicyTime()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	expires := now.Add(30 * time.Minute)
 	input := model.EdgeRoutePolicy{Hostname: app.Route.Hostname, AppID: app.ID, TenantID: tenant.ID, ExcludedEdgeGroupIDs: []string{groupID}, ExclusionReason: "signature failure", ExclusionOwnerDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", ExclusionExpiresAt: &expires, MinHealthyEdgeNodes: 1, RoutePolicy: model.EdgeRoutePolicyEnabled}
 	pgCreated, err := pg.PutEdgeRoutePolicyCAS(input, 0, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	if pgCreated.ExclusionScope != model.EdgeExclusionScopeEdgeGroup || pgCreated.ExclusionGeneration != 1 ||
 		pgCreated.ExclusionOwnerDigest != input.ExclusionOwnerDigest || pgCreated.ExclusionReason != input.ExclusionReason {
@@ -57,17 +43,11 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	}
 
 	second := New(databaseURL)
-	if err := second.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, second.Init())
 	clockA, err := pg.EdgeRoutePolicyTime()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	clockB, err := second.EdgeRoutePolicyTime()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if delta := clockA.Sub(clockB); delta < -2*time.Second || delta > 2*time.Second {
 		t.Fatalf("database lifecycle clocks diverged: %s vs %s", clockA, clockB)
 	}
@@ -92,9 +72,7 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 		t.Fatalf("PG CAS wins = %d, want 1", wins.Load())
 	}
 	stored, err := pg.GetEdgeRoutePolicy(input.Hostname)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if stored.ExclusionGeneration != 2 || stored.ExclusionFence == pgCreated.ExclusionFence {
 		t.Fatalf("PG CAS did not advance: %+v", stored)
 	}
@@ -103,9 +81,7 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	}
 	active := healthyEdgeTestInstance(edgeID, groupID, model.EdgeSlotB, "pod-b", "release-b")
 	state, err := pg.GetEdgeActivationState()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state = advanceEdgeActivationTest(t, pg, state, model.EdgeActivationPhaseShadow, nil, nil, "")
 	heartbeatEdgeInstanceTwice(t, pg, active)
 	expected := []model.EdgeExpectedInstance{{EdgeID: edgeID, EdgeGroupID: groupID, Slot: active.Slot, InstanceUID: active.InstanceUID, ReleaseEpoch: active.ReleaseEpoch}}
@@ -114,16 +90,12 @@ func TestEdgeRoutePolicyExclusionPostgresCAS(t *testing.T) {
 	state = advanceEdgeActivationTest(t, pg, state, model.EdgeActivationPhaseActive, expected, nil, "api-generation-edge-exclusion")
 	_ = advanceEdgeActivationTest(t, pg, state, model.EdgeActivationPhaseEnforced, expected, nil, "api-generation-edge-exclusion")
 	stored, err = pg.GetEdgeRoutePolicy(input.Hostname)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	cleared := stored
 	cleared.EdgeGroupID = groupID
 	cleared.ExcludedEdgeGroupIDs = nil
 	cleared, err = pg.PutEdgeRoutePolicyCAS(cleared, stored.ExclusionGeneration, stored.ExclusionFence)
-	if err != nil {
-		t.Fatalf("atomic PG evidence-backed clear: %v", err)
-	}
+	mustNoErr(t, err)
 	if model.EdgeRoutePolicyHasExclusions(cleared) || cleared.ExclusionGeneration != stored.ExclusionGeneration+1 {
 		t.Fatalf("PG clear did not preserve CAS semantics: %+v", cleared)
 	}

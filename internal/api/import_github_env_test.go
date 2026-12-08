@@ -12,18 +12,9 @@ func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreat
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Import Env Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "importer", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Import Env Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:    "apps.example.com",
@@ -55,9 +46,7 @@ func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreat
 			"APP_ENV":        "production",
 		},
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
@@ -66,9 +55,7 @@ func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreat
 	mustDecodeJSON(t, recorder, &response)
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if got := app.Spec.Env["OPENAI_API_KEY"]; got != "sk-demo" {
 		t.Fatalf("expected app env OPENAI_API_KEY=sk-demo, got %q", got)
 	}
@@ -95,9 +82,7 @@ func TestImportGitHubStoresRequestedEnvStartupCommandAndPersistentStorageOnCreat
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec on queued operation")
 	}
@@ -125,18 +110,9 @@ func TestImportGitHubBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Import GitHub Background Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "importer", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Import GitHub Background Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		AppBaseDomain:    "apps.example.com",
@@ -151,9 +127,7 @@ func TestImportGitHubBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 		"network_mode":    model.AppNetworkModeBackground,
 		"service_port":    8080,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
@@ -162,9 +136,7 @@ func TestImportGitHubBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	mustDecodeJSON(t, recorder, &response)
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.NetworkMode != model.AppNetworkModeBackground {
 		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeBackground, app.Spec.NetworkMode)
 	}
@@ -176,9 +148,7 @@ func TestImportGitHubBackgroundModeSkipsRouteAndServicePort(t *testing.T) {
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec on queued operation")
 	}
@@ -194,18 +164,9 @@ func TestImportGitHubInternalModeSkipsRouteButExposesInternalService(t *testing.
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	tenant, err := s.CreateTenant("Import GitHub Internal Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "importer", []string{"app.write", "app.deploy"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Import GitHub Internal Tenant")
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "importer", []string{"app.write", "app.deploy"})
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{
 		RegistryPushBase: "registry.internal.example",
@@ -219,9 +180,7 @@ func TestImportGitHubInternalModeSkipsRouteButExposesInternalService(t *testing.
 		"network_mode":    model.AppNetworkModeInternal,
 		"service_port":    7777,
 	})
-	if recorder.Code != http.StatusAccepted {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusAccepted, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusAccepted)
 
 	var response struct {
 		App       model.App       `json:"app"`
@@ -237,9 +196,7 @@ func TestImportGitHubInternalModeSkipsRouteButExposesInternalService(t *testing.
 	}
 
 	app, err := s.GetApp(response.App.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if app.Spec.NetworkMode != model.AppNetworkModeInternal {
 		t.Fatalf("expected app network mode %q, got %q", model.AppNetworkModeInternal, app.Spec.NetworkMode)
 	}
@@ -251,9 +208,7 @@ func TestImportGitHubInternalModeSkipsRouteButExposesInternalService(t *testing.
 	}
 
 	op, err := s.GetOperation(response.Operation.ID)
-	if err != nil {
-		t.Fatalf("get operation: %v", err)
-	}
+	mustNoErr(t, err)
 	if op.DesiredSpec == nil {
 		t.Fatal("expected desired spec on queued operation")
 	}

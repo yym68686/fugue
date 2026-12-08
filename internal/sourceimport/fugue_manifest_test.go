@@ -9,15 +9,9 @@ import (
 
 func TestInspectFugueManifestFromRepoParsesExplicitTopology(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "apps", "api"), 0o755); err != nil {
-		t.Fatalf("mkdir api dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write root Dockerfile: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "apps", "api", "Dockerfile"), []byte("FROM scratch\nEXPOSE 8000\n"), 0o644); err != nil {
-		t.Fatalf("write api Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "apps", "api"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "apps", "api", "Dockerfile"), []byte("FROM scratch\nEXPOSE 8000\n"), 0o644))
 	manifest := `version: 1
 primary_service: web
 services:
@@ -53,9 +47,7 @@ services:
     password: secret
     service_name: explicit-db
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -65,9 +57,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if parsed.ManifestPath != "fugue.yaml" {
 		t.Fatalf("unexpected manifest path: %q", parsed.ManifestPath)
 	}
@@ -116,9 +106,7 @@ services:
 
 func TestInspectFugueManifestV2ParsesProjectPolicies(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 2
 project:
   name: demo
@@ -156,24 +144,16 @@ intent:
   region_preference: [hk]
   budget_monthly_usd: 20
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{RepoDir: repoDir, RepoOwner: "example", RepoName: "demo", Branch: "main", CommitSHA: "abcdef123456", DefaultAppName: "demo"})
-	if err != nil {
-		t.Fatalf("inspect v2 manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if parsed.Version != 2 || parsed.Project == nil || parsed.Project.Name != "demo" || parsed.Observability == nil || parsed.Release == nil || parsed.Intent == nil {
 		t.Fatalf("unexpected v2 metadata: %+v", parsed)
 	}
 	plan, err := AnalyzeNormalizedTopology(parsed.Topology(), "")
-	if err != nil {
-		t.Fatalf("analyze v2 topology: %v", err)
-	}
+	mustNoErr(t, err)
 	env, _, err := ResolveTopologyServiceEnvironment(plan, "api", TopologyDeployment{ServicePublicHosts: map[string]string{"web": "demo.fugue.pro"}})
-	if err != nil {
-		t.Fatalf("resolve v2 environment: %v", err)
-	}
+	mustNoErr(t, err)
 	if env["APP_PUBLIC_URL"] != "https://demo.fugue.pro" || env["PASSKEY_RP_ID"] != "demo.fugue.pro" || env["PASSKEY_ORIGINS"] != "https://demo.fugue.pro" {
 		t.Fatalf("unexpected v2 runtime references: %#v", env)
 	}
@@ -181,9 +161,7 @@ intent:
 
 func TestInspectFugueManifestParsesGeneratedEnv(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 1
 services:
   web:
@@ -200,9 +178,7 @@ services:
       SESSION_KEY: {}
       TOKEN_FROM_LIST: random
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -212,9 +188,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(parsed.Services) != 1 {
 		t.Fatalf("expected 1 service, got %d", len(parsed.Services))
 	}
@@ -232,15 +206,9 @@ services:
 
 func TestInspectFugueManifestParsesDomainsAndEntrypoints(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "api"), 0o755); err != nil {
-		t.Fatalf("mkdir api dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "api", "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644); err != nil {
-		t.Fatalf("write api Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "api"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "api", "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644))
 	manifest := `version: 1
 primary_service: web
 domains:
@@ -263,9 +231,7 @@ services:
       context: api
       dockerfile: Dockerfile
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -275,9 +241,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(parsed.Domains) != 1 {
 		t.Fatalf("expected one domain, got %+v", parsed.Domains)
 	}
@@ -307,9 +271,7 @@ services:
 
 func TestInspectFugueManifestParsesNestedEntrypointRoutes(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 1
 primary_service: api
 entrypoints:
@@ -330,9 +292,7 @@ services:
       context: .
       dockerfile: Dockerfile
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -342,9 +302,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(parsed.Entrypoints) != 1 {
 		t.Fatalf("expected one entrypoint, got %+v", parsed.Entrypoints)
 	}
@@ -362,9 +320,7 @@ services:
 
 func TestInspectFugueManifestRejectsMultiplePublicServicesWithoutPrimary(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 1
 services:
   web:
@@ -378,9 +334,7 @@ services:
       context: .
       dockerfile: Dockerfile
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	_, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -397,9 +351,7 @@ services:
 
 func TestInspectFugueManifestAllowsSinglePublicServiceWithoutPrimary(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 1
 services:
   web:
@@ -412,9 +364,7 @@ services:
       context: .
       dockerfile: Dockerfile
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -424,9 +374,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if parsed.PrimaryService != "web" {
 		t.Fatalf("expected inferred primary service web, got %q", parsed.PrimaryService)
 	}
@@ -434,9 +382,7 @@ services:
 
 func TestInspectFugueManifestSupportsBackgroundWorkers(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 1
 primary_service: web
 services:
@@ -451,9 +397,7 @@ services:
       context: .
       dockerfile: Dockerfile
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -463,9 +407,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var workerService ComposeService
 	for _, service := range parsed.Services {
@@ -487,9 +429,7 @@ services:
 
 func TestInspectFugueManifestRejectsPublicBackgroundService(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 1
 services:
   web:
@@ -499,9 +439,7 @@ services:
       context: .
       dockerfile: Dockerfile
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	_, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -518,12 +456,8 @@ services:
 
 func TestInspectFugueManifestParsesTemplateMetadata(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "apps", "web"), 0o755); err != nil {
-		t.Fatalf("mkdir web dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "apps", "web", "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "apps", "web"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "apps", "web", "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 1
 primary_service: web
 template:
@@ -553,9 +487,7 @@ services:
       context: apps/web
       dockerfile: Dockerfile
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -565,9 +497,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "storefront",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if parsed.Template == nil {
 		t.Fatal("expected template metadata to be parsed")
 	}
@@ -596,9 +526,7 @@ services:
 
 func TestInspectFugueManifestParsesBackingServicesAndBindings(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 3000\n"), 0o644))
 	manifest := `version: 1
 primary_service: api
 services:
@@ -620,9 +548,7 @@ backing_services:
     service_type: redis
     image: redis:7-alpine
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -632,9 +558,7 @@ backing_services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(parsed.Services) != 3 {
 		t.Fatalf("expected 3 services, got %d", len(parsed.Services))
 	}
@@ -667,12 +591,8 @@ backing_services:
 
 func TestInspectFugueManifestMergesPersistentStorageSettings(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "state"), 0o755); err != nil {
-		t.Fatalf("mkdir state dir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "state"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 8080\n"), 0o644))
 	manifest := `version: 1
 services:
   gateway:
@@ -687,9 +607,7 @@ services:
       storage_size: 512Mi
       storage_class_name: fast-rwo
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -699,9 +617,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(parsed.Services) != 1 {
 		t.Fatalf("expected 1 service, got %d", len(parsed.Services))
 	}
@@ -722,9 +638,7 @@ services:
 
 func TestInspectFugueManifestParsesNetworkPolicy(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 7777\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\nEXPOSE 7777\n"), 0o644))
 	manifest := `version: 1
 services:
   runtime:
@@ -747,9 +661,7 @@ services:
           - app_id: app_gateway
             ports: [7777]
 `
-	if err := os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644); err != nil {
-		t.Fatalf("write fugue manifest: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "fugue.yaml"), []byte(manifest), 0o644))
 
 	parsed, err := inspectFugueManifestFromRepo(clonedGitHubRepo{
 		RepoOwner:      "example",
@@ -759,9 +671,7 @@ services:
 		CommitSHA:      "abcdef123456",
 		DefaultAppName: "demo",
 	})
-	if err != nil {
-		t.Fatalf("inspect fugue manifest: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(parsed.Services) != 1 {
 		t.Fatalf("expected 1 service, got %d", len(parsed.Services))
 	}

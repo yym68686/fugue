@@ -26,9 +26,6 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "postgres-fixture")
 	s := newStoreTestDatabase(t, path)
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	createEdgeInstanceControl(t, s, "edge-de-1", "edge-group-country-de")
 	legacy := model.EdgeNode{ID: "edge-de-1", EdgeGroupID: "edge-group-country-de", Healthy: true, Status: model.EdgeHealthHealthy, TLSStatus: model.EdgeTLSStatusReady, RouteBundleVersion: "legacy", CaddyRouteCount: 1}
 	if _, _, err := s.UpdateEdgeHeartbeat(legacy); err != nil {
@@ -74,9 +71,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		observed[0].TokenHash != "" || activation.Generation != state.Generation || activation.RouteAuthority != model.EdgeRouteAuthorityLegacy {
 		t.Fatalf("observation did not match authoritative legacy inventory: nodes=%+v activation=%+v err=%v", observed, activation, err)
 	}
-	if err := s.RefreshPassiveASNRouteInventory(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RefreshPassiveASNRouteInventory(t.Context()))
 	var projected []evidence.RouteNode
 	raw := readProjected(s)
 	if err := json.Unmarshal(raw, &projected); err != nil || len(projected) != 1 ||
@@ -108,9 +103,7 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 		observed[0].TokenHash != "" || activation.Generation != state.Generation || activation.RouteAuthority != model.EdgeRouteAuthorityActiveEpoch {
 		t.Fatalf("observation lacks the active epoch identity: nodes=%+v activation=%+v err=%v", observed, activation, err)
 	}
-	if err := s.RefreshPassiveASNRouteInventory(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.RefreshPassiveASNRouteInventory(t.Context()))
 	raw = readProjected(s)
 	projected = nil
 	if err := json.Unmarshal(raw, &projected); err != nil || len(projected) != 1 || projected[0].ID != candidate.EdgeID ||
@@ -128,9 +121,6 @@ func TestEdgeActivationPhasedCutoverAndCrashReplay(t *testing.T) {
 	}
 
 	reopened := newStoreTestDatabase(t, path)
-	if err := reopened.Init(); err != nil {
-		t.Fatalf("reopen after cutover: %v", err)
-	}
 	replayed, err := reopened.GetEdgeActivationState()
 	if err != nil || replayed.Generation != state.Generation || replayed.Phase != state.Phase || len(replayed.Receipts) != len(state.Receipts) {
 		t.Fatalf("durable activation replay drifted: state=%+v err=%v", replayed, err)
@@ -177,9 +167,7 @@ func TestEdgeActivationRejectsSkippedOrUnhealthyFence(t *testing.T) {
 func advanceEdgeActivationTest(t *testing.T, s *Store, current model.EdgeActivationState, phase string, expected []model.EdgeExpectedInstance, epochs []model.EdgeActiveEpoch, apiGeneration string) model.EdgeActivationState {
 	t.Helper()
 	next, err := s.AdvanceEdgeActivation(edgeActivationTestAdvance(current, phase, expected, epochs, apiGeneration))
-	if err != nil {
-		t.Fatalf("advance %s -> %s: %v", current.Phase, phase, err)
-	}
+	mustNoErr(t, err)
 	return next
 }
 

@@ -75,9 +75,7 @@ func TestDisconnectedPodCleanupRequiresTerminalStateAndUID(t *testing.T) {
 			}))
 			defer server.Close()
 			err := (&Service{}).cleanupStrandedPodsBySelector(t.Context(), &kubeClient{baseURL: server.URL, client: server.Client()}, "tenant-example", "app=example", "app")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			want := 0 // API terminal phase alone also cannot fence an unavailable node.
 			if deletes != want {
 				t.Fatalf("%s deletion count %d, want %d", phase, deletes, want)

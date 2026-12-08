@@ -47,9 +47,7 @@ func TestRotationIncompleteCRIDoesNotMaskGzipTruncation(t *testing.T) {
 	if _, err := io.WriteString(z, "2026-01-01T00:00:00Z stdout F incomplete"); err != nil {
 		t.Fatal(err)
 	}
-	if err := z.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, z.Close())
 	r := &rotationLogReader{
 		files:   []rotationLogFile{{"0.log.20260101-000001", "0.log.20260101-000001.gz"}, {"0.log", "0.log"}},
 		current: io.NopCloser(strings.NewReader("")),
@@ -114,9 +112,7 @@ func TestCursorRetainedIncompleteCRIRetriesWithoutQuarantiningNode(t *testing.T)
 				return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 			})
 			client, err := kubernetes.NewForConfigAndClient(&rest.Config{Host: "http://unused.invalid", QPS: 1000, Burst: 1000}, &http.Client{Transport: transport})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			c.client = client
 			rotationPoll(t, c, target)
 			cur, observation := c.cursors[key], c.pipeline.sourceObservations[key]

@@ -80,22 +80,16 @@ func TestConsumerReadsDiscardMixedParentAuthority(t *testing.T) {
 func assignmentReadStageCounts(t *testing.T, s *Server) map[string]uint64 {
 	t.Helper()
 	value, err := s.OperationSnapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var snapshot struct {
 		Stages []struct {
 			Stage string `json:"stage"`
 			Count uint64 `json:"count"`
 		} `json:"stages"`
 	}
-	if err := json.Unmarshal(raw, &snapshot); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &snapshot))
 	out := map[string]uint64{}
 	for _, row := range snapshot.Stages {
 		out[row.Stage] = row.Count

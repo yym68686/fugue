@@ -33,13 +33,9 @@ func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
 			prepare := func() (*compilerInputActivationProof, []compilerInputPinBinding) {
 				t.Helper()
 				proof, err := s.prepareOrdinaryCompilerInputProof(ctx, nil, nil, nil, nil, reads)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				proof, pins, err := s.prepareCompilerInputActivationPins(ctx, proof)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				return proof, pins
 			}
 			first, pins := prepare()
@@ -68,9 +64,7 @@ func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("first reader did not enter apply", ctx.Err())
 			}
-			if err := s.withPreparedCompilerInputActivation(ctx, second, otherPins, func(context.Context, *sql.Tx) error { return nil }); err != nil {
-				t.Fatal("independent read serialized behind another read", err)
-			}
+			mustNoErr(t, s.withPreparedCompilerInputActivation(ctx, second, otherPins, func(context.Context, *sql.Tx) error { return nil }))
 			// Both positive selection and absence still fence changes to this
 			// witness, including SQL outside Fugue's advisory-lock protocol.
 			blocked := []string{
@@ -90,9 +84,7 @@ func TestPlatformInputReadPostgresConcurrentLKGSelectors(t *testing.T) {
 			}
 			for _, query := range append(blocked, unrelated...) {
 				tx, err := s.db.BeginTx(ctx, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err := tx.ExecContext(ctx, `SET LOCAL lock_timeout='50ms'`); err != nil {
 					_ = tx.Rollback()
 					t.Fatal(err)

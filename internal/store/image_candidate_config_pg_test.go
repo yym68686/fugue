@@ -12,23 +12,14 @@ import (
 
 func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "candidate-projection", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "candidate-projection", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "candidate-projection", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	seed, err := s.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeImport, DesiredSpec: cloneAppSpec(&app.Spec), DesiredSource: &model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: app.Spec.Image}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var ids []string
 	for i := 0; i < 4; i++ {
 		id := seed.ID
@@ -39,9 +30,7 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 			}
 		}
 		raw, err := marshalOperationSourceState(model.Operation{ConfigBaseSpec: &model.AppSpec{Env: map[string]string{"PAYLOAD": strings.Repeat(string(rune('a'+i)), 1<<20)}}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		ids = append(ids, id)
 		status := []string{model.OperationStatusPending, model.OperationStatusCompleted, model.OperationStatusCompleted, model.OperationStatusFailed}[i]
 		if _, err := s.db.Exec(`UPDATE fugue_operations SET desired_source_json=$3::jsonb,created_at=$2,updated_at=$2,status=$4 WHERE id=$1`, id, base.Add(time.Duration(i)*time.Minute), raw, status); err != nil {
@@ -51,16 +40,12 @@ func TestImageCandidateOperationsConfigOnlyExcludesConfiguration(t *testing.T) {
 	assertProjection := func(t *testing.T) {
 		t.Helper()
 		var oversized, configKeys int
-		if err := s.db.QueryRow(`SELECT count(*) FILTER (WHERE octet_length(source::text)>1024),count(*) FILTER (WHERE source ? 'config_base_spec') FROM fugue_image_candidate_operations WHERE app_id=$1`, app.ID).Scan(&oversized, &configKeys); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.db.QueryRow(`SELECT count(*) FILTER (WHERE octet_length(source::text)>1024),count(*) FILTER (WHERE source ? 'config_base_spec') FROM fugue_image_candidate_operations WHERE app_id=$1`, app.ID).Scan(&oversized, &configKeys))
 		if oversized != 0 || configKeys != 0 {
 			t.Fatalf("image candidate projection retained deployment configuration: oversized=%d config_keys=%d", oversized, configKeys)
 		}
 		all, err := s.ListImageOperationsByApps(tenant.ID, false, []string{app.ID})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		sort.Slice(all[app.ID], func(i, j int) bool { return all[app.ID][i].CreatedAt.Before(all[app.ID][j].CreatedAt) })
 		want := CompactImageCandidateOperations(all[app.ID])
 		got, err := s.ListImageCandidateOperationsByApps(tenant.ID, false, []string{app.ID})

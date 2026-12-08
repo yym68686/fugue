@@ -41,9 +41,7 @@ func TestEdgeRouteIntentsRequireExactEdgeControlIdentity(t *testing.T) {
 			if test.claims != nil {
 				var err error
 				token, err = platformcontrol.IssuePlatformComponentIdentity(keyring, *test.claims, time.Now().UTC(), 5*time.Minute)
-				if err != nil {
-					t.Fatalf("issue platform component identity: %v", err)
-				}
+				mustNoErr(t, err)
 			}
 			recorder := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id=edge-group-test", token, nil)
 			if recorder.Code != test.wantStatus {
@@ -67,9 +65,7 @@ func TestNeutralRouteIntentsRequireExactSignedAuthority(t *testing.T) {
 		claims := edgeRouteIntentTestClaims(model.PlatformConsumerComponentEdgeControl, "global", []string{model.PlatformArtifactKindEdgeRouteIntent})
 		claims.AuthorityID, claims.NodeID = tc.authority, "node-a"
 		token, err := platformcontrol.IssuePlatformComponentIdentity(keyring, *claims, time.Now().UTC(), time.Minute)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		r := performJSONRequest(t, server, http.MethodGet, "/v1/edge/route-intents?edge_group_id="+tc.group, token, nil)
 		if r.Code != tc.want {
 			t.Fatalf("authority=%q group=%q got=%d want=%d", tc.authority, tc.group, r.Code, tc.want)
@@ -88,15 +84,10 @@ func TestEdgeRouteIntentUsesVerifiedRouteArtifactLKG(t *testing.T) {
 			"hostname": "artifact.fugue.pro", "upstream_url": "http://artifact:8080", "enabled": true,
 		}}},
 	})
-	if create.Code != http.StatusCreated {
-		t.Fatalf("create route artifact: %d %s", create.Code, create.Body.String())
-	}
+	mustStatus(t, create, http.StatusCreated)
 	var created model.PlatformArtifactResponse
 	mustDecodeJSON(t, create, &created)
-	validate := performJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false})
-	if validate.Code != http.StatusOK {
-		t.Fatalf("validate route artifact: %d %s", validate.Code, validate.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/artifacts/"+created.Artifact.ID+"/validate", platformAdminKey, map[string]any{"dry_run": false}, http.StatusOK)
 	seedVerifiedPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	releaseAndVerifyFullPlatformArtifactAPI(t, server, platformAdminKey, created.Artifact.ID)
 	snapshot, found, err := server.edgeRouteIntentSnapshotFromVerifiedArtifact()
@@ -158,9 +149,7 @@ func TestEdgeRouteIntentSnapshotIsIndependentOfMixedEdgeInventory(t *testing.T) 
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents", nil)
 
 	before, err := server.deriveEdgeRouteIntentSnapshot(req, storeState)
-	if err != nil {
-		t.Fatalf("derive route intents before edge inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	if before.SchemaVersion != model.EdgeRouteIntentSchemaVersionV1 || before.Generation == "" || len(before.Routes) != 1 {
 		t.Fatalf("unexpected initial route intent snapshot: %+v", before)
 	}
@@ -174,9 +163,7 @@ func TestEdgeRouteIntentSnapshotIsIndependentOfMixedEdgeInventory(t *testing.T) 
 		edgeRouteIntentActiveInstance("edge-de-1", "edge-group-country-de", "51.38.126.103"),
 	}
 	for _, instance := range active {
-		if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, instance.Node); err != nil {
-			t.Fatalf("record active edge heartbeat: %v", err)
-		}
+		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, instance.Node))
 	}
 	activateExactEpochForAPITest(t, storeState, active...)
 	for _, legacy := range []model.EdgeNode{
@@ -189,17 +176,13 @@ func TestEdgeRouteIntentSnapshotIsIndependentOfMixedEdgeInventory(t *testing.T) 
 	}
 
 	after, err := server.deriveEdgeRouteIntentSnapshot(req, storeState)
-	if err != nil {
-		t.Fatalf("derive route intents after mixed edge inventory: %v", err)
-	}
+	mustNoErr(t, err)
 	if before.Generation != after.Generation || !reflect.DeepEqual(before.Routes, after.Routes) || !reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) || !reflect.DeepEqual(before.CachePolicies, after.CachePolicies) {
 		t.Fatalf("edge inventory changed route intent: before=%+v after=%+v", before, after)
 	}
 
 	payload, err := json.Marshal(after)
-	if err != nil {
-		t.Fatalf("marshal route intent snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	for _, forbidden := range []string{
 		`"edge_group_id"`, `"selected_edge_group"`, `"fallback_edge_group_id"`,
 		`"healthy_edge_node_count"`, `"edge_redundancy_status"`, `"edge_redundancy_reason"`,
@@ -264,9 +247,7 @@ func TestValidateEdgeRouteIntentSnapshotForDiagnosticsRejectsDrift(t *testing.T)
 	intent.Generation = edgeRouteIntentGeneration(intent)
 	snapshot := model.EdgeRouteIntentSnapshot{SchemaVersion: model.EdgeRouteIntentSchemaVersionV1, Routes: []model.EdgeRouteIntent{intent}}
 	snapshot.Generation = edgeRouteIntentSnapshotGeneration(snapshot)
-	if err := validateEdgeRouteIntentSnapshotForDiagnostics(snapshot); err != nil {
-		t.Fatalf("expected canonical snapshot to validate: %v", err)
-	}
+	mustNoErr(t, validateEdgeRouteIntentSnapshotForDiagnostics(snapshot))
 
 	drifted := snapshot
 	drifted.Routes = append([]model.EdgeRouteIntent(nil), snapshot.Routes...)
@@ -328,21 +309,15 @@ func TestEdgeRouteIntentEndpointReadIsDeterministic(t *testing.T) {
 		edgeRouteIntentActiveInstance("edge-de-1", "edge-group-country-de", "51.38.126.103"),
 	}
 	for _, instance := range active {
-		if err := recordActiveEdgeHeartbeatForAPITest(t, storeState, instance.Node); err != nil {
-			t.Fatalf("record active edge heartbeat: %v", err)
-		}
+		mustNoErr(t, recordActiveEdgeHeartbeatForAPITest(t, storeState, instance.Node))
 	}
 	activateExactEpochForAPITest(t, storeState, active...)
 
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/route-intents", nil)
 	before, err := server.deriveEdgeRouteIntentSnapshot(req, storeState)
-	if err != nil {
-		t.Fatalf("derive first route intent snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	after, err := server.deriveEdgeRouteIntentSnapshot(req, storeState)
-	if err != nil {
-		t.Fatalf("derive second route intent snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	if before.Generation != after.Generation ||
 		!reflect.DeepEqual(before.Routes, after.Routes) ||
 		!reflect.DeepEqual(before.TLSAllowlist, after.TLSAllowlist) ||

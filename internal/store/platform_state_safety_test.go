@@ -52,17 +52,13 @@ func TestShadowAndGrayLedgerEntriesNeverClaimProductionServingProperty(t *testin
 		}
 		return true
 	}
-	if err := quick.Check(property, &quick.Config{MaxCount: 200}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, quick.Check(property, &quick.Config{MaxCount: 200}))
 }
 
 func TestGrayReleaseCannotEscapeBoundedCanaryScope(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 	artifact := createValidatedPlatformArtifact(
 		t,
 		s,
@@ -91,18 +87,14 @@ func TestGrayReleaseCannotEscapeBoundedCanaryScope(t *testing.T) {
 func TestPlatformOverrideAuditFailureAbortsReleaseTransaction(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 	artifact, err := s.CreatePlatformArtifact(model.PlatformArtifact{
 		ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy,
 		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
 		Generation:   "audit-signing-failure",
 		Content:      map[string]any{"min_healthy_edges": 1},
 	})
-	if err != nil {
-		t.Fatalf("create artifact: %v", err)
-	}
+	mustNoErr(t, err)
 
 	s.ConfigurePlatformArtifactSigning(bundleauth.NewKeyring(
 		"",
@@ -128,9 +120,7 @@ func TestPlatformOverrideAuditFailureAbortsReleaseTransaction(t *testing.T) {
 		t.Fatal("release was persisted despite audit signing failure")
 	}
 	events, err := s.ListAuditEvents("", true, 0)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(events) != 0 {
 		t.Fatalf("audit transaction partially committed: %+v", events)
 	}
@@ -139,18 +129,14 @@ func TestPlatformOverrideAuditFailureAbortsReleaseTransaction(t *testing.T) {
 func TestPlatformOverrideAuthorizationIsEnforcedAtStoreBoundary(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	configureTestPlatformArtifactSigning(s)
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
+	mustNoErr(t, s.Init())
 	artifact, err := s.CreatePlatformArtifact(model.PlatformArtifact{
 		ArtifactKind: model.PlatformArtifactKindTrafficSafetyPolicy,
 		Scope:        model.PlatformArtifactScope{ScopeType: "global"},
 		Generation:   "store-authorization-boundary",
 		Content:      map[string]any{"min_healthy_edges": 1},
 	})
-	if err != nil {
-		t.Fatalf("create artifact: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, _, err := s.ReleasePlatformArtifact(artifact.ID, model.PlatformArtifactReleaseRequest{
 		ReleaseChannel: model.PlatformArtifactReleaseChannelShadow,
 		SoftOverride:   true,
@@ -173,9 +159,6 @@ func TestPlatformOverrideAuthorizationIsEnforcedAtStoreBoundary(t *testing.T) {
 
 func TestOrdinaryAuditAppendCannotInjectPlatformSafetyChain(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	if err := s.AppendAuditEvent(model.AuditEvent{
 		Action:        "forged",
 		TargetType:    "platform_artifact_release",
@@ -185,9 +168,7 @@ func TestOrdinaryAuditAppendCannotInjectPlatformSafetyChain(t *testing.T) {
 		t.Fatalf("ordinary audit append accepted reserved chain fields: %v", err)
 	}
 	events, err := s.ListAuditEvents("", true, 0)
-	if err != nil {
-		t.Fatalf("list audit events: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(events) != 0 {
 		t.Fatalf("forged chain event was persisted: %+v", events)
 	}

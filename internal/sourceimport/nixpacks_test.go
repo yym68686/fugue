@@ -10,14 +10,10 @@ import (
 
 func TestDetectAutoImportInputsPrefersDockerfile(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
-		t.Fatalf("write Dockerfile: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "Dockerfile"), []byte("FROM scratch\n"), 0o644))
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
-	if err != nil {
-		t.Fatalf("detect auto inputs: %v", err)
-	}
+	mustNoErr(t, err)
 	if buildStrategy != model.AppBuildStrategyDockerfile {
 		t.Fatalf("expected dockerfile strategy, got %q", buildStrategy)
 	}
@@ -34,17 +30,11 @@ func TestDetectAutoImportInputsPrefersDockerfile(t *testing.T) {
 
 func TestDetectAutoImportInputsUsesReadyStaticSite(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repoDir, "dist"), 0o755); err != nil {
-		t.Fatalf("mkdir dist: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(repoDir, "dist", "index.html"), []byte("<html></html>"), 0o644); err != nil {
-		t.Fatalf("write index.html: %v", err)
-	}
+	mustNoErr(t, os.MkdirAll(filepath.Join(repoDir, "dist"), 0o755))
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "dist", "index.html"), []byte("<html></html>"), 0o644))
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
-	if err != nil {
-		t.Fatalf("detect auto inputs: %v", err)
-	}
+	mustNoErr(t, err)
 	if buildStrategy != model.AppBuildStrategyStaticSite {
 		t.Fatalf("expected static-site strategy, got %q", buildStrategy)
 	}
@@ -58,14 +48,10 @@ func TestDetectAutoImportInputsUsesReadyStaticSite(t *testing.T) {
 
 func TestDetectAutoImportInputsPrefersBuildpacksForSupportedApps(t *testing.T) {
 	repoDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(repoDir, "package.json"), []byte(`{"name":"demo"}`), 0o644); err != nil {
-		t.Fatalf("write package.json: %v", err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(repoDir, "package.json"), []byte(`{"name":"demo"}`), 0o644))
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
-	if err != nil {
-		t.Fatalf("detect auto inputs: %v", err)
-	}
+	mustNoErr(t, err)
 	if buildStrategy != model.AppBuildStrategyBuildpacks {
 		t.Fatalf("expected buildpacks strategy, got %q", buildStrategy)
 	}
@@ -88,9 +74,7 @@ uvicorn.run(app, port=4684)
 	}
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
-	if err != nil {
-		t.Fatalf("detect auto inputs: %v", err)
-	}
+	mustNoErr(t, err)
 	if buildStrategy != model.AppBuildStrategyBuildpacks {
 		t.Fatalf("expected buildpacks strategy, got %q", buildStrategy)
 	}
@@ -112,9 +96,7 @@ version = "0.1.0"
 	}
 
 	buildStrategy, sourceDir, dockerfilePath, buildContextDir, err := detectAutoImportInputs(repoDir, "", "", "")
-	if err != nil {
-		t.Fatalf("detect auto inputs: %v", err)
-	}
+	mustNoErr(t, err)
 	if buildStrategy != model.AppBuildStrategyNixpacks {
 		t.Fatalf("expected nixpacks strategy, got %q", buildStrategy)
 	}
@@ -217,12 +199,8 @@ else:
 			repoDir := t.TempDir()
 			for file, content := range tt.files {
 				fullPath := filepath.Join(repoDir, file)
-				if err := os.MkdirAll(filepath.Dir(fullPath), 0o755); err != nil {
-					t.Fatalf("mkdir %s: %v", filepath.Dir(fullPath), err)
-				}
-				if err := os.WriteFile(fullPath, []byte(content), 0o644); err != nil {
-					t.Fatalf("write %s: %v", file, err)
-				}
+				mustNoErr(t, os.MkdirAll(filepath.Dir(fullPath), 0o755))
+				mustNoErr(t, os.WriteFile(fullPath, []byte(content), 0o644))
 			}
 			gotProv, gotPort, gotPublic := detectZeroConfigProviderAndPortSignal(repoDir, ".")
 			if gotProv != tt.wantProv || gotPort != tt.wantPort || gotPublic != tt.wantPublic {

@@ -9,48 +9,31 @@ import (
 
 func TestRolloutConstraintPolicyOperation(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	testRolloutConstraintPolicyOperation(t, s)
 }
 
 func TestRolloutConstraintPolicyOperationPostgres(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
 	testRolloutConstraintPolicyOperation(t, s)
 }
 
 func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	t.Helper()
-	tenant, err := s.CreateTenant(model.NewID("constraint-policy"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "policy", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, model.NewID("constraint-policy"))
+	project := mustCreateProject(t, s, tenant.ID, "policy", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{
 		Image: "registry.example/service:v1", Replicas: 1, Ports: []int{8080},
 		Continuity: &model.AppContinuityPolicy{ZeroDowntime: &model.AppZeroDowntimePolicy{Enabled: true, Mode: model.AppZeroDowntimeModeSafe, Strategy: model.AppZeroDowntimeStrategyStableCandidate}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Continuity = model.CloneAppContinuityPolicy(app.Spec.Continuity)
 	desired.Continuity.ZeroDowntime.Gate = &model.AppReleaseGatePolicy{LatencyCohortModel: true}
 	op, err := s.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &desired})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	before, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(before.Status, app.Status) {
 		t.Fatal("policy enqueue changed runtime status")
 	}
@@ -59,24 +42,18 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 		t.Fatal("claim", err)
 	}
 	before, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(before.Status, app.Status) {
 		t.Fatal("policy claim changed runtime status")
 	}
 	releases, err := s.ListAppReleases(model.AppReleaseFilter{TenantID: app.TenantID, AppID: app.ID, PlatformAdmin: true, IncludeRetired: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	completed, err := s.CompleteRolloutConstraintPolicyOperation(op, before, "policy recorded")
 	if err != nil || completed.Status != model.OperationStatusCompleted {
 		t.Fatal("complete", err)
 	}
 	after, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(after.Spec, desired) {
 		t.Fatal("policy not stored exactly")
 	}
@@ -98,9 +75,7 @@ func testRolloutConstraintPolicyOperation(t *testing.T, s *Store) {
 	second.Continuity = model.CloneAppContinuityPolicy(after.Spec.Continuity)
 	second.Continuity.ZeroDowntime.RetireGraceSeconds = 900
 	op2, err := s.CreateOperation(model.Operation{AppID: app.ID, TenantID: app.TenantID, Type: model.OperationTypeDeploy, ExecutionMode: model.ExecutionModeManaged, DesiredSpec: &second})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op2, claimed, err = s.TryClaimPendingOperation(op2.ID)
 	if err != nil || !claimed {
 		t.Fatal(err)

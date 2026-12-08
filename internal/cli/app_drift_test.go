@@ -96,9 +96,7 @@ func TestReconcileWaitFlagPreservesPlanAndAllowsQueueOnlyApply(t *testing.T) {
 		var out, stderr bytes.Buffer
 		err := runWithStreams(args, &out, &stderr)
 		srv.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if apply && (writes != 1 || !strings.Contains(out.String(), `"outcome": "queued"`)) {
 			t.Fatal(out.String())
 		}

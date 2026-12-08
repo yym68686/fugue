@@ -28,9 +28,7 @@ func TestPlatformPolicyLKGStorageFailureIsUnavailable(t *testing.T) {
 					ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{Key: "global"},
 					Generation: "policy-lkg-test", Content: map[string]any{"test": true},
 				})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				// The foreign key prevents a dangling artifact. A malformed
 				// artifact body still exercises failure after LKG lookup.
 				if _, err := db.Exec(`
@@ -43,10 +41,7 @@ VALUES ('policy-lkg', $1, $2, 'global', $3, $4, now()+interval '1 hour', now(), 
 					t.Fatal(err)
 				}
 			}
-			response := performJSONRequest(t, server, http.MethodGet, "http://localhost/v1/admin/platform-config/policy-lkg", admin, nil)
-			if response.Code != http.StatusServiceUnavailable {
-				t.Fatalf("failed policy lookup must preserve the caller's LKG with 503: %d %s", response.Code, response.Body.String())
-			}
+			response := mustJSONRequest(t, server, http.MethodGet, "http://localhost/v1/admin/platform-config/policy-lkg", admin, nil, http.StatusServiceUnavailable)
 			if strings.Contains(response.Body.String(), `"artifact":`) || strings.Contains(response.Body.String(), `"lkg":`) {
 				t.Fatal("unusable recovery state must not be returned as a policy")
 			}

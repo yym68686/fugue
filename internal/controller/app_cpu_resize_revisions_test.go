@@ -26,19 +26,12 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 	for _, scenario := range []string{"ready", "not-ready", "unstable", "pending", "pending-scheduled", "pending-running", "lost-response", "retired", "replacement", "restart-compensation", "foreign-owner", "policy-blocked", "actual-missing"} {
 		t.Run(scenario, func(t *testing.T) {
 			st := newStoreTestDatabase(t, "")
-			if err := st.Init(); err != nil {
-				t.Fatal(err)
-			}
 			tenant, _ := st.CreateTenant("Resize Tenant")
 			project, _ := st.CreateProject(tenant.ID, "services", "")
 			app, err := st.CreateApp(tenant.ID, project.ID, "service", "", model.AppSpec{RuntimeID: "runtime_managed_shared", Image: "registry.example/service:one", Replicas: 1,
 				Resources: &model.ResourceSpec{CPUMilliCores: 100, MemoryMebibytes: 128, MemoryLimitMebibytes: 256}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := st.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, st.SyncManagedAppObservedStatus(app.ID, "ready", 1, "serving", nil, nil, nil))
 			app, _ = st.GetApp(app.ID)
 			desired := app.Spec
 			desired.Resources = model.CloneResourceSpec(app.Spec.Resources)
@@ -50,9 +43,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 				desired.Resources.MemoryMebibytes = 96
 			}
 			op, err := st.CreateAppRequestResizeOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: opType, DesiredSpec: &desired}, app.Spec)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, claimed, err := st.TryClaimPendingOperation(op.ID)
 			if err != nil || !claimed {
 				t.Fatal(err)
@@ -138,9 +129,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 					name := parts[len(parts)-2]
 					pod := pods[name]
 					var patch kubeResizePodPatch
-					if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, json.NewDecoder(r.Body).Decode(&patch))
 					journal, recorded, err := (&Service{Store: st}).loadAppRequestResizeJournal(op)
 					wantPods := 2
 					if scenario == "foreign-owner" || scenario == "policy-blocked" || scenario == "actual-missing" || scenario == "unstable" {
@@ -230,9 +219,7 @@ func testAppRequestResizeRevisions(t *testing.T, dimension string) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if patches[serving+"-pod"] != 1 {
 				t.Fatal("serving patch repeated", patches)
 			}

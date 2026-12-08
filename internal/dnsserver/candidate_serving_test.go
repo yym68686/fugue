@@ -48,9 +48,7 @@ func TestUnselectedDNSCandidateKeepsVerifiedServingWithoutInventoryCredential(t 
 	defer server.Close()
 	dir := t.TempDir()
 	token := filepath.Join(dir, "candidate-token")
-	if err := os.WriteFile(token, []byte("candidate-pod-token"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(token, []byte("candidate-pod-token"), 0600))
 	cfg := config.DNSConfig{APIURL: server.URL, DNSNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test", CachePath: filepath.Join(dir, "candidate", "cache"), PublicIPv4: "192.0.2.8", ListenAddr: ":7834", UDPAddr: "127.0.0.1:5353", TCPAddr: "127.0.0.1:5353", BundleSigningKey: "synthetic-dns-serving-secret", BundleSigningKeyID: "key"}
 	s := NewService(cfg, nil)
 	s.PlatformTokenFile = token
@@ -61,9 +59,7 @@ func TestUnselectedDNSCandidateKeepsVerifiedServingWithoutInventoryCredential(t 
 		t.Fatal("fresh candidate served without a verified artifact")
 	}
 	payload, routeID, err := s.verifyDNSServingRelease(parent, candidate)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	probe := func(_ context.Context, host, path, address, _ string, _ time.Duration) (routeprobe.Proof, error) {
 		for _, req := range payload.Plan.Probes {
 			if req.Hostname == host && req.Path == path && req.Address == address {
@@ -74,14 +70,10 @@ func TestUnselectedDNSCandidateKeepsVerifiedServingWithoutInventoryCredential(t 
 		return routeprobe.Proof{}, errors.New("unexpected probe")
 	}
 	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer udp.Close()
 	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tcp.Close()
 	s.Config.UDPAddr, s.Config.TCPAddr = udp.LocalAddr().String(), tcp.Addr().String()
 	udpServer, tcpServer := &dns.Server{PacketConn: udp, Handler: s}, &dns.Server{Listener: tcp, Handler: s}

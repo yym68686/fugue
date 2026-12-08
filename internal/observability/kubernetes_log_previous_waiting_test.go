@@ -58,9 +58,7 @@ func TestKubernetesLogCollectionReadsPreviousWhileReplacementWaiting(t *testing.
 			}))
 			defer server.Close()
 			client, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			p := NewPipeline(Config{Enabled: true, QueueSize: 8, KubernetesLogMaxLinesPerCycle: 8, KubernetesLogPollInterval: time.Second}, nil)
 			c := newKubernetesLogCollectorWithClient(p, client)
 			c.collectOnce(t.Context())

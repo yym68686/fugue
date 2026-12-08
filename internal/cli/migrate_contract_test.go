@@ -15,14 +15,10 @@ import (
 func TestMigrationScannerNeverReportsArgumentsOrCredentialFiles(t *testing.T) {
 	dir := t.TempDir()
 	script := "fugue --token 'synthetic-secret-arg' env ls private-app\nfugue app env ls current-app\n\"$FUGUE_BIN\" app release ls private-app\n"
-	if err := os.WriteFile(filepath.Join(dir, "deploy.sh"), []byte(script), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "deploy.sh"), []byte(script), 0600))
 	os.WriteFile(filepath.Join(dir, ".env"), []byte("fugue env ls private-env-value"), 0600)
 	result, err := scanCommandMigrations([]string{dir})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(result)
 	if len(result.Findings) != 2 || !result.Findings[1].ReviewRequired {
 		t.Fatal(string(raw))
@@ -66,9 +62,7 @@ func TestExplicitResourceOutputVersionPreservesLegacyDefault(t *testing.T) {
 	for _, version := range []string{"legacy", "v1"} {
 		var out, stderr bytes.Buffer
 		err := runWithStreams([]string{"--base-url", server.URL, "--token", "test", "--json", "app", "release", "versions", "demo", "--output-version", version}, &out, &stderr)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var payload map[string]any
 		json.Unmarshal(out.Bytes(), &payload)
 		if version == "legacy" {

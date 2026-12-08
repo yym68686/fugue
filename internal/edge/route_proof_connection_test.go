@@ -32,13 +32,9 @@ func TestCaddyRouteProofRejectionDrainIsRequestScoped(t *testing.T) {
 	service := NewService(config.EdgeConfig{EdgeGroupID: "group-a", CaddyListenAddr: "127.0.0.1:18443", CaddyProxyListenAddr: "127.0.0.1:7833"}, nil)
 	bundle := model.EdgeRouteBundle{Routes: []model.EdgeRouteBinding{{Hostname: "app.example.test", EdgeGroupID: "group-a", RoutePolicy: model.EdgeRoutePolicyEnabled, Status: model.EdgeRouteStatusActive}}}
 	raw, _, err := service.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document map[string]any
-	if err := json.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &document))
 	routes := document["apps"].(map[string]any)["http"].(map[string]any)["servers"].(map[string]any)["fugue_edge"].(map[string]any)["routes"].([]any)
 	proxies := 0
 	for _, route := range routes {
@@ -152,9 +148,7 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 				r.Header.Set(routeproof.RequestHeader, "1")
 				r.Header.Set(routeproof.NonceHeader, nonce)
 				response, err := client.Do(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer response.Body.Close()
 				if response.StatusCode != wantStatus {
 					t.Fatalf("status=%d want=%d", response.StatusCode, wantStatus)
@@ -177,9 +171,7 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 				r, _ := http.NewRequest(http.MethodGet, "https://example.com/app-error/"+strconv.Itoa(status), nil)
 				r.Host = "app.example.test"
 				response, err := client.Do(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				body, err := io.ReadAll(response.Body)
 				response.Body.Close()
 				if err != nil || response.StatusCode != status || string(body) != "application error" || response.Header.Get("X-Application-Error") != "unchanged" || response.Close || connects.Load() != 1 {
@@ -195,9 +187,7 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 				r, _ := http.NewRequest(http.MethodGet, "https://example.com/stream", nil)
 				r.Host = "app.example.test"
 				stream, err = client.Do(r)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer stream.Body.Close()
 				prefix := make([]byte, len("before\n"))
 				if _, err = io.ReadFull(stream.Body, prefix); err != nil || string(prefix) != "before\n" {
@@ -228,26 +218,18 @@ func TestRejectedRouteProofReleasesBackendAffinity(t *testing.T) {
 func routeProofAffinityCaddy(t *testing.T, binary string, upstream *httptest.Server, bundle model.EdgeRouteBundle, h2 bool) (string, *x509.Certificate) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	address := listener.Addr().String()
 	listener.Close()
 	certificate, key := testCaddyTLSKeyPairAt(t, "example.com", time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
 	block, _ := pem.Decode([]byte(certificate))
 	leaf, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	service := NewService(config.EdgeConfig{EdgeGroupID: "group-a", CaddyListenAddr: address, CaddyProxyListenAddr: upstream.Listener.Addr().String()}, nil)
 	raw, _, err := service.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document map[string]any
-	if err := json.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &document))
 	apps := document["apps"].(map[string]any)
 	server := apps["http"].(map[string]any)["servers"].(map[string]any)["fugue_edge"].(map[string]any)
 	server["automatic_https"] = map[string]any{"disable": true}
@@ -273,9 +255,7 @@ func routeProofAffinityCaddy(t *testing.T, binary string, upstream *httptest.Ser
 	document["logging"] = map[string]any{"logs": map[string]any{"default": map[string]any{"writer": map[string]any{"output": "discard"}}, "fugue_edge_access": map[string]any{"writer": map[string]any{"output": "discard"}, "include": []string{"http.log.access.fugue_edge_access"}}}}
 	raw, _ = json.Marshal(document)
 	path := filepath.Join(directory, "config.json")
-	if err := os.WriteFile(path, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, raw, 0600))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	command := exec.CommandContext(ctx, binary, "run", "--config", path)
 	logPath := filepath.Join(directory, "caddy.log")

@@ -30,13 +30,9 @@ func TestHTTPCacheGCExpiryAndStaleWindow(t *testing.T) {
 	} {
 		data, _ := json.Marshal(edgeHTTPCacheEntry{Version: 1, ExpiresAt: tc.expires, StaleUntil: tc.stale, Namespace: "sample", Body: []byte("response")})
 		path := filepath.Join(s.Config.AssetCachePath, tc.name+".json")
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(path, data, 0600))
 	}
-	if err := s.collectHTTPCache(context.Background(), now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.collectHTTPCache(context.Background(), now))
 	for _, n := range []string{"expired", "legacy-expired"} {
 		if _, err := os.Stat(filepath.Join(s.Config.AssetCachePath, n+".json")); !os.IsNotExist(err) {
 			t.Fatalf("expired file remains: %s", n)
@@ -56,9 +52,7 @@ func TestHTTPCacheGCCapacityConcurrentWrites(t *testing.T) {
 	s := NewService(config.EdgeConfig{AssetCachePath: t.TempDir()}, nil)
 	state := s.httpCacheDisk()
 	state.limit = 32 << 10
-	if err := s.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
 	var wg sync.WaitGroup
 	for i := 0; i < 100; i++ {
 		wg.Add(1)
@@ -85,13 +79,9 @@ func TestHTTPCacheGCCapacityConcurrentWrites(t *testing.T) {
 	}
 	// A startup inventory over budget evicts old entries down to the low watermark.
 	for _, name := range []string{"old.json", "new.json"} {
-		if err := os.WriteFile(filepath.Join(s.Config.AssetCachePath, name), gcTestBody(t, 20000), 0600); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, os.WriteFile(filepath.Join(s.Config.AssetCachePath, name), gcTestBody(t, 20000), 0600))
 	}
-	if err := s.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
 	if state.used > state.limit*8/10 || state.removed[1] == 0 {
 		t.Fatalf("capacity did not converge: %+v", state)
 	}
@@ -101,28 +91,18 @@ func TestHTTPCacheGCConfinesFilesAndBypassesWithoutInventory(t *testing.T) {
 	root := t.TempDir()
 	cache := filepath.Join(root, "http-cache")
 	outside := filepath.Join(root, "routes-cache.json")
-	if err := os.WriteFile(outside, []byte("LKG"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(outside, []byte("LKG"), 0600))
 	s := NewService(config.EdgeConfig{AssetCachePath: cache}, nil)
-	if err := s.storeHTTPCacheFile(filepath.Join(cache, "pre-init.json"), []byte("skip")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.storeHTTPCacheFile(filepath.Join(cache, "pre-init.json"), []byte("skip")))
 	if _, err := os.Stat(cache); !os.IsNotExist(err) {
 		t.Fatal("uninitialized write touched disk")
 	}
-	if err := s.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(root, filepath.Join(cache, "escape")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
+	mustNoErr(t, os.Symlink(root, filepath.Join(cache, "escape")))
 	if err := s.storeHTTPCacheFile(filepath.Join(cache, "escape", "routes-cache.json"), []byte("bad")); err == nil {
 		t.Fatal("write followed escaping symlink")
 	}
-	if err := s.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
 	if data, _ := os.ReadFile(outside); string(data) != "LKG" {
 		t.Fatal("LKG changed")
 	}
@@ -136,9 +116,7 @@ func TestHTTPCacheGCConfinesFilesAndBypassesWithoutInventory(t *testing.T) {
 func gcTestBody(t *testing.T, size int) []byte {
 	t.Helper()
 	data, err := json.Marshal(edgeHTTPCacheEntry{Version: 1, Namespace: "sample", ExpiresAt: time.Now().Add(time.Hour), Body: []byte(strings.Repeat("x", size))})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return data
 }
 
@@ -147,12 +125,8 @@ func TestHTTPCacheGCDoesNotEvictUnknownData(t *testing.T) {
 	s.httpCacheDisk().limit = 4096
 	path := filepath.Join(s.Config.AssetCachePath, "routes-cache.json")
 	data := []byte(`{"version":2,"bundle":"` + strings.Repeat("LKG", 4096) + `"}`)
-	if err := os.WriteFile(path, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, data, 0600))
+	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
 	if got, err := os.ReadFile(path); err != nil || string(got) != string(data) {
 		t.Fatal("unrecognized state deleted")
 	}
@@ -161,12 +135,8 @@ func TestHTTPCacheGCDoesNotEvictUnknownData(t *testing.T) {
 func TestHTTPCacheGCRemovesEmptyNamespacesAndDoesNotBlockTraffic(t *testing.T) {
 	s := NewService(config.EdgeConfig{AssetCachePath: t.TempDir()}, nil)
 	empty := filepath.Join(s.Config.AssetCachePath, "obsolete", "nested")
-	if err := os.MkdirAll(empty, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.collectHTTPCache(context.Background(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.MkdirAll(empty, 0700))
+	mustNoErr(t, s.collectHTTPCache(context.Background(), time.Now()))
 	if _, err := os.Stat(filepath.Dir(empty)); !os.IsNotExist(err) {
 		t.Fatal("empty namespace remains")
 	}
@@ -180,9 +150,7 @@ func TestHTTPCacheGCRemovesEmptyNamespacesAndDoesNotBlockTraffic(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	case <-time.After(time.Second):
 		t.Fatal("metrics or traffic waits for collector")
 	}

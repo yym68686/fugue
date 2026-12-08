@@ -29,9 +29,7 @@ func TestAgentRestartUsesPersistedIdentityWithoutEnrollment(t *testing.T) {
 	const runtimeKey = "enrollment-fixture-key"
 	dir := t.TempDir()
 	statePath := filepath.Join(dir, "agent-state.json")
-	if err := os.WriteFile(statePath, []byte(`{"runtime_id":"runtime_fixture","runtime_key":"enrollment-fixture-key"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(statePath, []byte(`{"runtime_id":"runtime_fixture","runtime_key":"enrollment-fixture-key"}`), 0o600))
 	cellPath := filepath.Join(dir, "cell-store.json")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -99,9 +97,7 @@ func TestAgentPollFailureWritesRuntimeAutonomyWAL(t *testing.T) {
 		t.Fatal("expected poll failure")
 	}
 	records, err := localwal.ReadAll(walPath)
-	if err != nil {
-		t.Fatalf("read wal: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(records) != 1 || records[0].Component != "runtime-agent" || records[0].Action != "control_plane_poll_failed" {
 		t.Fatalf("unexpected wal records: %+v", records)
 	}
@@ -152,9 +148,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 			if completed {
 				tasks = nil
 			}
-			if err := json.NewEncoder(w).Encode(map[string]any{"tasks": tasks}); err != nil {
-				t.Fatalf("encode tasks: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(map[string]any{"tasks": tasks}))
 		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/agent/operations/"):
 			completeCalls++
 			if completeCalls == 1 {
@@ -163,9 +157,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 			}
 			completed = true
 			w.Header().Set("Content-Type", "application/json")
-			if err := json.NewEncoder(w).Encode(map[string]any{"operation": task.Operation}); err != nil {
-				t.Fatalf("encode operation: %v", err)
-			}
+			mustNoErr(t, json.NewEncoder(w).Encode(map[string]any{"operation": task.Operation}))
 		default:
 			http.NotFound(w, r)
 		}
@@ -174,9 +166,7 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 
 	tempDir := t.TempDir()
 	cellStore, err := OpenCellStore(filepath.Join(tempDir, "cell-store.json"))
-	if err != nil {
-		t.Fatalf("open cell store: %v", err)
-	}
+	mustNoErr(t, err)
 	service := NewAgentService(config.AgentConfig{
 		ServerURL:        server.URL,
 		RuntimeKey:       "runtime_key",
@@ -187,30 +177,22 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	}, log.New(io.Discard, "", 0))
 	service.CellStore = cellStore
 
-	if err := service.pollAndProcess(context.Background()); err != nil {
-		t.Fatalf("first poll: %v", err)
-	}
+	mustNoErr(t, service.pollAndProcess(context.Background()))
 	if completeCalls != 1 {
 		t.Fatalf("expected first completion attempt, got %d", completeCalls)
 	}
 	pending, err := cellStore.CountPendingCompletions()
-	if err != nil {
-		t.Fatalf("count pending completions: %v", err)
-	}
+	mustNoErr(t, err)
 	if pending != 1 {
 		t.Fatalf("expected one pending completion, got %d", pending)
 	}
 	cellStoreData, err := os.ReadFile(filepath.Join(tempDir, "cell-store.json"))
-	if err != nil {
-		t.Fatalf("read cell store file: %v", err)
-	}
+	mustNoErr(t, err)
 	if strings.Contains(string(cellStoreData), "nginx:1.27") || strings.Contains(string(cellStoreData), "desired_spec") {
 		t.Fatalf("cell store persisted raw desired task payload: %s", string(cellStoreData))
 	}
 
-	if err := service.pollAndProcess(context.Background()); err != nil {
-		t.Fatalf("second poll: %v", err)
-	}
+	mustNoErr(t, service.pollAndProcess(context.Background()))
 	if completeCalls != 1 {
 		t.Fatalf("expected pending completion to avoid duplicate local apply before backoff, got %d calls", completeCalls)
 	}
@@ -222,16 +204,12 @@ func TestAgentCompletionOutboxReplaysAfterControlPlaneRecovery(t *testing.T) {
 	cellStore.state.Outbox[0].NextAttemptAt = time.Now().UTC().Add(-time.Second)
 	cellStore.mu.Unlock()
 
-	if err := service.pollAndProcess(context.Background()); err != nil {
-		t.Fatalf("third poll: %v", err)
-	}
+	mustNoErr(t, service.pollAndProcess(context.Background()))
 	if completeCalls != 2 {
 		t.Fatalf("expected replayed completion after control plane recovery, got %d calls", completeCalls)
 	}
 	pending, err = cellStore.CountPendingCompletions()
-	if err != nil {
-		t.Fatalf("count pending completions after replay: %v", err)
-	}
+	mustNoErr(t, err)
 	if pending != 0 {
 		t.Fatalf("expected completion outbox to drain, got %d", pending)
 	}
@@ -242,9 +220,7 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 
 	tempDir := t.TempDir()
 	cellStore, err := OpenCellStore(filepath.Join(tempDir, "cell-store.json"))
-	if err != nil {
-		t.Fatalf("open cell store: %v", err)
-	}
+	mustNoErr(t, err)
 	service := NewAgentService(config.AgentConfig{
 		RuntimeKey:       "runtime_key",
 		RuntimeID:        "runtime_external",
@@ -307,14 +283,10 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 			UpdatedAt: now,
 		},
 	}
-	if err := cellStore.RecordDesiredTask(task); err != nil {
-		t.Fatalf("record desired task: %v", err)
-	}
+	mustNoErr(t, cellStore.RecordDesiredTask(task))
 
 	snapshot, err := service.RefreshCellSnapshot(context.Background())
-	if err != nil {
-		t.Fatalf("refresh snapshot: %v", err)
-	}
+	mustNoErr(t, err)
 	if snapshot.Mesh.Provider != "tailscale" || snapshot.Mesh.IP != "100.64.0.10" {
 		t.Fatalf("expected tailscale mesh snapshot, got %+v", snapshot.Mesh)
 	}
@@ -325,9 +297,7 @@ func TestAgentCellSnapshotCachesMeshAndRoutes(t *testing.T) {
 		t.Fatalf("expected one cached route, got %d", snapshot.RouteCount)
 	}
 	routes, err := cellStore.ListRoutes()
-	if err != nil {
-		t.Fatalf("list routes: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(routes) != 1 || routes[0].Hostname != "demo.apps.example.com" {
 		t.Fatalf("expected cached app route, got %+v", routes)
 	}
@@ -338,9 +308,7 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 
 	tempDir := t.TempDir()
 	cellStore, err := OpenCellStore(filepath.Join(tempDir, "cell-store.json"))
-	if err != nil {
-		t.Fatalf("open cell store: %v", err)
-	}
+	mustNoErr(t, err)
 	service := NewAgentService(config.AgentConfig{
 		RuntimeID:        "runtime_external",
 		RuntimeName:      "worker-1",
@@ -395,9 +363,7 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 			UpdatedAt: now,
 		},
 	}
-	if err := cellStore.RecordDesiredTask(task); err != nil {
-		t.Fatalf("record desired task: %v", err)
-	}
+	mustNoErr(t, cellStore.RecordDesiredTask(task))
 	if _, err := service.RefreshCellSnapshot(context.Background()); err != nil {
 		t.Fatalf("refresh snapshot: %v", err)
 	}
@@ -413,9 +379,7 @@ func TestCellHTTPHandlerExposesSystemState(t *testing.T) {
 		Snapshot CellSnapshot `json:"snapshot"`
 		Routes   []CellRoute  `json:"routes"`
 	}
-	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
-		t.Fatalf("decode cell bundle: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal(recorder.Body.Bytes(), &payload))
 	if payload.Snapshot.Mesh.IP != "100.64.0.10" {
 		t.Fatalf("expected mesh ip in snapshot, got %+v", payload.Snapshot.Mesh)
 	}
@@ -453,19 +417,13 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 	defer peerServer.Close()
 
 	host, portRaw, err := net.SplitHostPort(strings.TrimPrefix(peerServer.URL, "http://"))
-	if err != nil {
-		t.Fatalf("split peer server address: %v", err)
-	}
+	mustNoErr(t, err)
 	port, err := strconv.Atoi(portRaw)
-	if err != nil {
-		t.Fatalf("parse peer server port: %v", err)
-	}
+	mustNoErr(t, err)
 
 	tempDir := t.TempDir()
 	cellStore, err := OpenCellStore(filepath.Join(tempDir, "cell-store.json"))
-	if err != nil {
-		t.Fatalf("open cell store: %v", err)
-	}
+	mustNoErr(t, err)
 	service := NewAgentService(config.AgentConfig{
 		RuntimeID:         "runtime_external",
 		WorkDir:           filepath.Join(tempDir, "work"),
@@ -484,13 +442,9 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 			Online:   true,
 		}},
 	})
-	if err != nil {
-		t.Fatalf("refresh cell peers: %v", err)
-	}
+	mustNoErr(t, err)
 	observations, err := cellStore.ListPeerObservations()
-	if err != nil {
-		t.Fatalf("list peer observations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(observations) != 1 {
 		t.Fatalf("expected one peer observation, got %+v", observations)
 	}
@@ -498,9 +452,7 @@ func TestRefreshCellPeersStoresPeerSnapshot(t *testing.T) {
 		t.Fatalf("expected stored peer snapshot, got %+v", observations[0])
 	}
 	count, err := cellStore.CountPeerObservations()
-	if err != nil {
-		t.Fatalf("count peer observations: %v", err)
-	}
+	mustNoErr(t, err)
 	if count != 1 {
 		t.Fatalf("expected one observed peer, got %d", count)
 	}

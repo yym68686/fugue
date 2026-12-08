@@ -29,9 +29,7 @@ func TestRichTextRequiresExperimentFlag(t *testing.T) {
 		"--color", "never",
 		"app", "status", "demo",
 	}, &stdout, &stderr)
-	if err != nil {
-		t.Fatalf("run app status: %v stderr=%s", err, stderr.String())
-	}
+	mustNoErr(t, err)
 	out := stdout.String()
 	if strings.Contains(out, "┌ App demo") {
 		t.Fatalf("expected rich output to stay disabled without experiment flag, got %q", out)
@@ -81,9 +79,7 @@ func runRichCommand(t *testing.T, baseURL string, args ...string) string {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	commandArgs := append([]string{"--base-url", baseURL, "--token", "token", "--interactive", "always", "--color", "never"}, args...)
-	if err := runWithStreams(commandArgs, &stdout, &stderr); err != nil {
-		t.Fatalf("run rich command %v: %v stderr=%s", args, err, stderr.String())
-	}
+	mustNoErr(t, runWithStreams(commandArgs, &stdout, &stderr))
 	return stdout.String()
 }
 

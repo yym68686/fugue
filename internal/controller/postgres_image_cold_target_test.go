@@ -57,9 +57,7 @@ func TestImageMigrationAcceptsOnlyCompletedServingColdTarget(t *testing.T) {
 				clusterName, clusterUID = source, state.SourceUID
 			}
 			rawState, err := json.Marshal(state)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			svc := corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: endpoint, Namespace: namespace, UID: "service-uid"}, Spec: corev1.ServiceSpec{Selector: map[string]string{
 				cloudNativePGClusterLabel: state.TargetName, cloudNativePGInstanceRoleLabel: "primary",
 			}}}
@@ -139,15 +137,11 @@ func TestImageMigrationAcceptsOnlyCompletedServingColdTarget(t *testing.T) {
 			cluster.Metadata.Annotations = map[string]string{coldMigrationAnnotation: marker}
 			cluster.Status.SystemID = systemID
 			pod, err := json.Marshal(corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: namespace, UID: types.UID(podUID)}, Status: corev1.PodStatus{PodIP: podIP}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			postgres := model.AppPostgresSpec{ServiceName: target, EndpointServiceName: endpoint}
 			err = client.verifyImageMigrationColdTarget(context.Background(), namespace, serviceID, postgres, cluster, pod)
 			if wantError == "" {
-				if err != nil {
-					t.Fatalf("completed cold target should be accepted: %v", err)
-				}
+				mustNoErr(t, err)
 			} else if err == nil || !strings.Contains(err.Error(), wantError) {
 				t.Fatalf("want rejection containing %q, got %v", wantError, err)
 			}

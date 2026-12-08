@@ -38,9 +38,7 @@ func TestManagedPostgresAutomaticResizeSharesDurablePrimaryBlock(t *testing.T) {
 		}
 	}
 	submit(f.store, cpu)
-	if err := f.store.Close(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, f.store.Close())
 	restarted := newStoreTestDatabase(t, f.path)
 	submit(restarted, mem)
 	for i := range 2 {

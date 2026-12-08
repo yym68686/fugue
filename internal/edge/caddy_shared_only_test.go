@@ -78,9 +78,7 @@ func TestSharedOnlyTLSValidatesAndReloadsSharedCertificate(t *testing.T) {
 	}))
 	defer admin.Close()
 	s.Config.CaddyAdminURL = admin.URL
-	if err := s.validateConfig(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.validateConfig())
 	for i := 0; i < 2; i++ {
 		cert, key := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-60*24*time.Hour), time.Now().Add(time.Hour))
 		if _, err := s.installSharedCaddyTLSCertificate(host, caddyTLSCertificateBundle{CertificatePEM: cert, PrivateKeyPEM: key, IssuerStorage: defaultCaddyIssuerStorage}); err != nil {
@@ -100,9 +98,7 @@ func TestSharedOnlyTLSValidatesAndReloadsSharedCertificate(t *testing.T) {
 		t.Fatal("unchanged shared certificate caused reload", err, loads)
 	}
 	certPath, _, _, _ := s.loadedCaddyTLSFiles(host)
-	if err := os.WriteFile(certPath, []byte("corrupt"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(certPath, []byte("corrupt"), 0600))
 	if _, _, _, ok := s.loadedCaddyTLSFiles(host); ok {
 		t.Fatal("corrupt shared material accepted")
 	}
@@ -129,9 +125,7 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	s, bundle, host := sharedOnlyTLSFixture(t)
 	freeAddress := func() string {
 		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer l.Close()
 		return l.Addr().String()
 	}
@@ -145,25 +139,17 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 	}
 	install()
 	raw, _, err := s.buildCaddyConfig(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var document map[string]any
-	if err := json.Unmarshal(raw, &document); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &document))
 	document["storage"] = map[string]any{"module": "file_system", "root": s.Config.CaddyDataDir}
 	raw, _ = json.Marshal(document)
 	dir := t.TempDir()
 	configFile := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(configFile, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(configFile, raw, 0600))
 	ctx, cancel := context.WithCancel(context.Background())
 	logFile, err := os.Create(filepath.Join(dir, "caddy.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer logFile.Close()
 	cmd := exec.CommandContext(ctx, binary, "run", "--config", configFile)
 	cmd.Env = append(os.Environ(), "XDG_CONFIG_HOME="+dir, "XDG_DATA_HOME="+dir)
@@ -196,9 +182,7 @@ func TestRealCaddySharedOnlyServesAndReloadsWithoutIssuance(t *testing.T) {
 		return sha256.Sum256(conn.ConnectionState().PeerCertificates[0].Raw), nil
 	}
 	before, err := certificate(host)
-	if err != nil {
-		t.Fatal("near-expiry shared certificate did not serve", err)
-	}
+	mustNoErr(t, err)
 	if _, err := certificate("unconfigured.example.test"); err == nil {
 		t.Fatal("unconfigured hostname acquired certificate")
 	}

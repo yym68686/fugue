@@ -119,9 +119,7 @@ func expectPGPlacementRuntimeForUpdate(
 func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create placement sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -154,24 +152,18 @@ func TestPGSyncObservedManagedPostgresPlacementPersistsBoundNodeInOneTransaction
 	updated, err := s.SyncObservedManagedPostgresPlacement(
 		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
 	)
-	if err != nil {
-		t.Fatalf("sync PostgreSQL-backed placement: %v", err)
-	}
+	mustNoErr(t, err)
 	postgres := OwnedManagedPostgresSpec(updated)
 	if postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.PrimaryNodeName != desired.PrimaryNodeName {
 		t.Fatalf("PostgreSQL-backed placement did not persist exact bound target: %+v", postgres)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("placement SQL expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create failover placement sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -211,25 +203,19 @@ func TestPGSyncObservedManagedPostgresPlacementConsumesOfflineFailoverAtomically
 	updated, err := s.SyncObservedManagedPostgresPlacement(
 		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
 	)
-	if err != nil {
-		t.Fatalf("consume PostgreSQL-backed offline failover: %v", err)
-	}
+	mustNoErr(t, err)
 	postgres := OwnedManagedPostgresSpec(updated)
 	if postgres == nil || postgres.RuntimeID != desired.RuntimeID || postgres.FailoverTargetRuntimeID != "" ||
 		postgres.PrimaryNodeName != desired.PrimaryNodeName {
 		t.Fatalf("offline failover was not persisted atomically: %+v", postgres)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("offline failover placement SQL expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomically(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create switchover placement sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -274,24 +260,18 @@ func TestPGCompleteManagedPostgresSwitchoverPersistsPlacementAndCompletedAtomica
 		operationID, "/tmp/switchover.yaml", "switchover complete",
 		pgPlacementMutation(tenantID, projectID, appID, serviceID, current, desired, desired.RuntimeID, desired.PrimaryNodeName),
 	)
-	if err != nil {
-		t.Fatalf("complete PostgreSQL-backed switchover placement: %v", err)
-	}
+	mustNoErr(t, err)
 	if completed.Status != model.OperationStatusCompleted || completed.CompletedAt == nil ||
 		completed.TargetRuntimeID != desired.RuntimeID {
 		t.Fatalf("PostgreSQL-backed switchover did not complete: %+v", completed)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("switchover placement SQL expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestPGCompleteManagedPostgresSwitchoverRejectsCompetingActiveOperationBeforeWrite(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create competing placement sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	const (
@@ -332,7 +312,5 @@ func TestPGCompleteManagedPostgresSwitchoverRejectsCompetingActiveOperationBefor
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("competing operation completion error = %v, want conflict", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("competing placement SQL expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

@@ -68,13 +68,9 @@ func TestBackupInventoryResumesAcrossReplicasAndPreservesComplete(t *testing.T) 
 			fmt.Fprint(w, `<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>backup-root/apps/tenant_b/p/a/old</Key><Size>20</Size></Contents></ListBucketResult>`)
 		}
 	})
-	if err := newBackupInventoryTestWriter(state, BackupInventoryConfig{}).Advance(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, newBackupInventoryTestWriter(state, BackupInventoryConfig{}).Advance(t.Context()))
 	usage, err := a.loadBackupUsage(t.Context(), "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if usage.PhysicalBytes != nil || !usage.Reconciliation.Refreshing {
 		t.Fatalf("partial scan became complete: %+v", usage)
 	}
@@ -131,13 +127,9 @@ func TestInventorySeparatesDeclaredRepositoryBlocksFromArtifactObjects(t *testin
 	fake.put("backup-root/"+artifact.ManifestObjectKey, 123, old)
 	fake.put("backup-root/shared-repository/blocks/chunk", 456, old)
 	fake.put("backup-root/shared-repository-old/not-owned", 7, old)
-	if err := newBackupInventoryTestWriter(state, BackupInventoryConfig{}).Advance(t.Context()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, newBackupInventoryTestWriter(state, BackupInventoryConfig{}).Advance(t.Context()))
 	usage, err := s.loadBackupUsage(t.Context(), "", true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r := usage.Reconciliation
 	if usage.PhysicalBytes == nil || *usage.PhysicalBytes != 586 || r.RepositoryManagedBytes != 456 || r.RepositoryManagedObjectCount != 1 || r.OrphanedObjectCount != 1 || r.OrphanedBytes != 7 || r.SizeMismatchCount != 0 || r.InvalidReferenceCount != 0 {
 		t.Fatalf("repository blocks or snapshot upload size misclassified: %+v", usage)

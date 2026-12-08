@@ -13,37 +13,24 @@ import (
 
 func TestDeleteObjectStoreRetainsOtherStoresAndRequiresRevokedGrants(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
 	seedStoreTestIdentity(t, s, "tenant", "project", "")
 	for _, id := range []string{"one", "two"} {
-		if err := s.SaveObjectStore(model.ObjectStore{ID: id, TenantID: "tenant", ProjectID: "project", Name: id, Status: "active"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.SaveObjectStorageCredential(model.ObjectStorageCredentialRecord{Credential: model.ObjectStorageCredential{ID: "grant-" + id, StoreID: id, Name: "writer", Status: "active"}}); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.SaveObjectStore(model.ObjectStore{ID: id, TenantID: "tenant", ProjectID: "project", Name: id, Status: "active"}))
+		mustNoErr(t, s.SaveObjectStorageCredential(model.ObjectStorageCredentialRecord{Credential: model.ObjectStorageCredential{ID: "grant-" + id, StoreID: id, Name: "writer", Status: "active"}}))
 	}
 	v, _ := s.GetObjectStore("one")
 	if err := s.DeleteObjectStore(v.ID); !errors.Is(err, ErrConflict) {
 		t.Fatal("active store removed", err)
 	}
 	v.Status = "deleting"
-	if err := s.SaveObjectStore(v); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SaveObjectStore(v))
 	if err := s.DeleteObjectStore(v.ID); !errors.Is(err, ErrConflict) {
 		t.Fatal("live grant removed", err)
 	}
 	recs, _ := s.ListObjectStorageCredentials(v.ID)
 	recs[0].Credential.Status = "revoked"
-	if err := s.SaveObjectStorageCredential(recs[0]); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.DeleteObjectStore(v.ID); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SaveObjectStorageCredential(recs[0]))
+	mustNoErr(t, s.DeleteObjectStore(v.ID))
 	if _, err := s.GetObjectStore("two"); err != nil {
 		t.Fatal("other store removed", err)
 	}
@@ -60,9 +47,7 @@ func TestDeleteObjectStoreRetainsOtherStoresAndRequiresRevokedGrants(t *testing.
 
 func TestDeleteObjectStorePostgresRollsBackCredentialRemovalOnFailure(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
 	v, _ := json.Marshal(model.ObjectStore{ID: "one", Status: "deleting"})
@@ -76,7 +61,5 @@ func TestDeleteObjectStorePostgresRollsBackCredentialRemovalOnFailure(t *testing
 	if err := s.DeleteObjectStore("one"); err == nil {
 		t.Fatal("failed store removal committed")
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

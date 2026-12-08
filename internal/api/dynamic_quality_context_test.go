@@ -111,9 +111,7 @@ func TestQualityContextReaderPreservesDigestAndRejections(t *testing.T) {
 func TestQualityContextReaderRebuildsAtProjectionBoundary(t *testing.T) {
 	projection, jobs := qualityContextFixture()
 	first, err := newDynamicQualityContextReader(projection, jobs)(jobs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projection.RuntimeSnapshot.DNSSelections[0].Candidates[0].EdgeID = "replacement-edge"
 	second, err := newDynamicQualityContextReader(projection, jobs)(jobs[0])
 	if err != nil || first == second {
@@ -133,16 +131,12 @@ func TestQualityContextReaderRebuildsAtProjectionBoundary(t *testing.T) {
 func TestQualityContextReaderDoesNotMutateProjection(t *testing.T) {
 	projection, jobs := qualityContextFixture()
 	before, err := platformconfig.Digest(projection)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	read := newDynamicQualityContextReader(projection, jobs)
 	values := []string{}
 	for _, job := range jobs {
 		value, err := read(job)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		values = append(values, value)
 	}
 	after, err := platformconfig.Digest(projection)

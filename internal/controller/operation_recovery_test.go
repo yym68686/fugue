@@ -17,36 +17,21 @@ import (
 func recoveryFixture(t *testing.T) (*Service, model.App, model.Operation) {
 	t.Helper()
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("Recovery Tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := state.CreateProject(tenant.ID, "recovery", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "Recovery Tenant")
+	project := mustCreateProject(t, state, tenant.ID, "recovery", "")
 	app, err := state.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "service", "", model.AppSpec{Image: "registry.example/service:old", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID, Ports: []int{8080}}, model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: "registry.example/service:old"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	desired := app.Spec
 	desired.Image = "registry.example/service:next"
 	source := model.AppSource{Type: model.AppSourceTypeDockerImage, ImageRef: desired.Image}
 	op, err := state.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeDeploy, DesiredSpec: &desired, DesiredSource: &source, DesiredOriginSource: &source, RequestedByID: model.OperationRequestedByGitHubSyncController})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	op, ok, err := state.TryClaimPendingOperation(op.ID)
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
 	app, err = state.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	svc := &Service{Store: state, Config: config.ControllerConfig{KubectlApply: true}, Logger: log.New(io.Discard, "", 0)}
 	return svc, app, op
 }
@@ -60,13 +45,9 @@ func TestRecoverReadyDeployWithoutWorkloadWritesOrReplay(t *testing.T) {
 			expected.Spec.RolloutIntent = rolloutIntentForManagedOperation(op, app, expected)
 			expected = s.Renderer.PrepareApp(expected)
 			scheduling, err := s.managedSchedulingConstraints(expected.Spec.RuntimeID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			managed, err := runtime.ManagedAppObjectFromMap(runtime.BuildManagedAppObject(expected, scheduling))
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			managed.Metadata.UID = "original-object"
 			managed.Metadata.Generation = 1
 			managed.Status.Phase = runtime.ManagedAppPhaseError
@@ -130,13 +111,9 @@ func TestRecoverReadyDeployWithoutWorkloadWritesOrReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			current, err := s.Store.GetOperation(op.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			actual, err := s.Store.GetApp(app.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if scenario == "ready" {
 				if current.Status != model.OperationStatusCompleted || actual.Spec.Image != expected.Spec.Image || model.AppOriginSource(actual).ImageRef != expected.Spec.Image {
 					t.Fatalf("not recovered: status=%s image=%s", current.Status, actual.Spec.Image)

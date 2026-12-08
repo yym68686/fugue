@@ -16,21 +16,13 @@ func TestHotRouteProjectedValuesOwnTheirBytes(t *testing.T) {
 	for _, source := range []model.PlatformArtifact{compiled.RouteArtifact, compiled.TLSArtifact} {
 		source.Content["ignored_view"] = strings.Repeat("x", 96<<10)
 		content, err := json.Marshal(source.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		metadata, err := json.Marshal(source.Metadata)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		source.Content = nil
-		if err := decodeCompilerInputHotArtifactJSON(&source, content, metadata); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, decodeCompilerInputHotArtifactJSON(&source, content, metadata))
 		before, err := json.Marshal(source)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for i := range content {
 			content[i] = 'x'
 		}
@@ -54,13 +46,9 @@ func TestHotRouteLargePolicyPreservesFullObjectBehavior(t *testing.T) {
 			"padding": strings.Repeat("x", 96<<10),
 		}
 		content, err := json.Marshal(source.Content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		metadata, err := json.Marshal(source.Metadata)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		source.Content = nil
 		assertHotRouteDecodeEquivalent(t, source, content, metadata, int64(len(content)))
 		for _, policy := range []string{`null`, `[]`, `42`, `{"nested":1e309}`, `{"n":1e-9999}`, `{"n":9007199254740993}`} {

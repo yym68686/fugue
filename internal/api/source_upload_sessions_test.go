@@ -13,9 +13,6 @@ import (
 
 func TestSourceUploadSessionResumeAndExactOnceSubmission(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := st.CreateTenant("Upload session tenant")
 	_, key, _ := st.CreateAPIKey(tenant.ID, "uploader", []string{"app.write", "app.deploy"})
 	_, otherKey, _ := st.CreateAPIKey(tenant.ID, "other key", []string{"app.write", "app.deploy"})
@@ -37,9 +34,7 @@ func TestSourceUploadSessionResumeAndExactOnceSubmission(t *testing.T) {
 		var out struct {
 			Session model.SourceUploadSession `json:"session"`
 		}
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(w.Body.Bytes(), &out))
 		return out.Session
 	}
 	archive := mustTarGz(t, map[string]string{"index.html": "<h1>example</h1>"})

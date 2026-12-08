@@ -22,21 +22,12 @@ func TestAppReleaseRetirementFence(t *testing.T) {
 
 func TestAppReleaseRetirementFencePostgres(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
+	mustNoErr(t, schemamigrate.MigrateAppReleaseRetirement(context.Background(), os.Getenv("FUGUE_TEST_DATABASE_URL")))
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "release-fence", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "release-fence", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "release-fence", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	testAppReleaseRetirementFence(t, s, app)
 }
 
@@ -44,17 +35,13 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 	t.Helper()
 	create := func(role, status string) model.AppRelease {
 		r, err := s.CreateAppRelease(model.AppRelease{AppID: app.ID, TenantID: app.TenantID, Role: role, Status: status})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return r
 	}
 	stable := create(model.AppReleaseRoleStable, model.AppReleaseStatusServing)
 	previous := create(model.AppReleaseRolePrevious, model.AppReleaseStatusDraining)
 	policy, err := s.UpsertAppTrafficPolicy(model.AppTrafficPolicy{AppID: app.ID, TenantID: app.TenantID, Mode: model.AppTrafficModeSingle, StableReleaseID: stable.ID, StableWeight: 100})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	bad := stable
 	bad.Role, bad.Status = model.AppReleaseRoleRetired, model.AppReleaseStatusRetired
 	if _, err = s.appReleases().Update(bad); !errors.Is(err, ErrConflict) {
@@ -66,9 +53,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 		t.Fatalf("generic Store update retired a release without a witness: %v", err)
 	}
 	retired, err := s.AppReleaseRetirement(app.TenantID, app.ID).RetireDrained(t.Context(), previous, stable, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	previous.Status, previous.Role = model.AppReleaseStatusServing, model.AppReleaseRoleStable
 	if _, err = s.UpdateAppRelease(previous); !errors.Is(err, ErrConflict) {
 		t.Fatalf("stale writer reactivated release: %v", err)
@@ -139,13 +124,9 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 				}
 				r := create(role, status)
 				stableNow, err := s.GetAppRelease(app.TenantID, false, stable.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				p, err := s.GetAppTrafficPolicy(app.TenantID, false, app.ID)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				switch change {
@@ -177,9 +158,7 @@ func testAppReleaseRetirementFence(t *testing.T, s *Store, app model.App) {
 					future := time.Now().Add(time.Hour)
 					r.RetentionUntil = &future
 					r, err = s.UpdateAppRelease(r)
-					if err != nil {
-						t.Fatal(err)
-					}
+					mustNoErr(t, err)
 				case "canceled":
 					cancel()
 				}

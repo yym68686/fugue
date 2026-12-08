@@ -54,9 +54,6 @@ func TestEdgeGroupExistsDoesNotRequireEdgeNodeInventory(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{ID: "edge-group-exists", EdgeGroupID: "edge-group-country-us", Status: model.EdgeHealthUnknown}); err != nil {
 		t.Fatalf("create edge group: %v", err)
 	}
@@ -65,9 +62,7 @@ func TestEdgeGroupExistsDoesNotRequireEdgeNodeInventory(t *testing.T) {
 		t.Fatalf("expected existing edge group, exists=%v err=%v", exists, err)
 	}
 	exists, err = s.EdgeGroupExists("edge-group-missing")
-	if err != nil {
-		t.Fatalf("check missing edge group: %v", err)
-	}
+	mustNoErr(t, err)
 	if exists {
 		t.Fatal("missing edge group reported as existing")
 	}
@@ -77,9 +72,6 @@ func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{
 		ID:              "edge-jp-1",
@@ -113,9 +105,7 @@ func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
 		CaddyRouteCount: 1,
 		TLSStatus:       model.EdgeTLSStatusReady,
 	})
-	if err != nil {
-		t.Fatalf("heartbeat after drain: %v", err)
-	}
+	mustNoErr(t, err)
 	if !heartbeat.Draining || heartbeat.CanaryState != model.EdgeCanaryStateDrained {
 		t.Fatalf("expected control-plane drain to survive heartbeat, got %+v", heartbeat)
 	}
@@ -125,9 +115,7 @@ func TestEdgeNodeControlStateSurvivesHeartbeat(t *testing.T) {
 		CanaryState:  model.EdgeCanaryStateCanary,
 		CanaryWeight: 1,
 	})
-	if err != nil {
-		t.Fatalf("undrain dynamic edge: %v", err)
-	}
+	mustNoErr(t, err)
 	if undrained.Draining || undrained.CanaryState != model.EdgeCanaryStateCanary || undrained.CanaryWeight != 1 {
 		t.Fatalf("expected explicit undrain to restore canary, got %+v", undrained)
 	}
@@ -137,9 +125,6 @@ func TestEdgeNodePassingProbeClearsPreviousError(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
 	if _, _, err := s.UpdateEdgeHeartbeat(model.EdgeNode{
 		ID:                   "edge-jp-1",
@@ -158,9 +143,7 @@ func TestEdgeNodePassingProbeClearsPreviousError(t *testing.T) {
 	updated, _, err := s.UpdateEdgeNodeControlState("edge-jp-1", model.EdgeNode{
 		PublicProbeStatus: model.EdgePublicProbeStatusPassing,
 	})
-	if err != nil {
-		t.Fatalf("mark probe passing: %v", err)
-	}
+	mustNoErr(t, err)
 	if updated.PublicProbeStatus != model.EdgePublicProbeStatusPassing || updated.PublicProbeLastError != "" {
 		t.Fatalf("expected passing probe to clear stale error, got %+v", updated)
 	}

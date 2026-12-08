@@ -48,9 +48,7 @@ func TestDeployCommandWritesUploadRejectionResultWithoutOperationLookup(t *testi
 	var payload struct {
 		Result deploymentResult `json:"result"`
 	}
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 	if payload.Result.Outcome != "failed" || payload.Result.FailedStage != "upload" || payload.Result.Request.RequestID != "edge_abcd_1234" || len(payload.Result.Operations) != 0 {
 		t.Fatalf("unexpected result: %+v", payload.Result)
 	}
@@ -88,9 +86,7 @@ func TestUploadHTTPFailurePreservesSafeEvidenceWithoutRetry(t *testing.T) {
 			}))
 			defer backend.Close()
 			client, err := newClientWithOptions(backend.URL, "test-token", clientOptions{RequireToken: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			_, err = client.ImportUpload(importUploadRequest{AppID: "app_example"}, "source.tgz", []byte("synthetic source"))
 			if err == nil {
 				t.Fatal("expected failure")

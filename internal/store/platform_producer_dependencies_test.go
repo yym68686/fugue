@@ -21,9 +21,7 @@ func dependencyFixture(t *testing.T, address string) reconfigurationFixture {
 	t.Helper()
 	f := continuousFixture(t, address)
 	r, err := f.release()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	f.old = f.next
 	f.request.ProducerReconfiguration.PreviousPolicy = model.PlatformPublicationPrecondition{ArtifactID: f.old.ID, ContentHash: f.old.ContentHash, ReleaseID: r.ID, FencingToken: r.FencingToken}
 	f.seedCompletedPublication(t, r.ID, platformproducer.Actor)
@@ -70,9 +68,7 @@ func testProducerDependencyRefresh(t *testing.T, address string) {
 			f.bindKey(t)
 			r, err := f.release()
 			if scenario == "success" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if again, err := f.release(); err != nil || again.ID != r.ID {
 					t.Fatal("retry changed successor", err)
 				}
@@ -107,17 +103,11 @@ func testProducerDependencyRefresh(t *testing.T, address string) {
 		policy.EdgeGroupID = "cell-a"
 		if f.s.db != nil {
 			tenant, err := f.s.CreateTenant("route mutation fixture")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			project, err := f.s.CreateProject(tenant.ID, "route mutation fixture", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app, err := f.s.CreateAppWithRoute(tenant.ID, project.ID, "route mutation fixture", "", model.AppSpec{Image: "registry.example.test/app:latest", Ports: []int{8080}, Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID}, model.AppRoute{Hostname: policy.Hostname, BaseDomain: "example.test", ServicePort: 8080})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			policy.AppID, policy.TenantID = app.ID, tenant.ID
 		}
 		if _, err := f.s.PutEdgeRoutePolicy(policy); err != nil {
@@ -161,9 +151,7 @@ func testDNSDependencyRefresh(t *testing.T, address string) {
 			f.bindKey(t)
 			r, err := f.release()
 			if scenario == "success" {
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if again, err := f.release(); err != nil || again.ID != r.ID {
 					t.Fatal("DNS retry", err)
 				}
@@ -206,9 +194,7 @@ func dnsDependencyFixture(t *testing.T, address string) reconfigurationFixture {
 			previous.Content["generation"] = previous.Generation
 			previous = celldns.Sign(t, previous, "previous-approved-policy", 1)
 			previous, _, err := f.s.EnsurePlatformArtifact(previous)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			r := releases[i]
 			r.ID, r.ArtifactID, r.Generation = "previous-approved-release", previous.ID, previous.Generation
 			r.Status, r.Version = model.PlatformArtifactReleaseStatusSuperseded, 1
@@ -228,41 +214,29 @@ func dnsDependencyFixture(t *testing.T, address string) reconfigurationFixture {
 
 	f.old = f.save(t, p)
 	_, oldRelease, _, _, err := f.s.ReleasePlatformArtifact(f.old.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	compiled := celldns.Compile(t, req)
 	prepareCompiledInputPin(t, f.s, compiled)
 	if _, _, err := f.s.EnsurePlatformArtifact(compiled.PolicyArtifact); err != nil {
 		t.Fatal(err)
 	}
 	child, _, err := f.s.EnsurePlatformArtifact(compiled.DNSArtifact)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent := platformconfig.BuildReleaseSetArtifact(compiled.ReleaseSet, []string{child.ID}, time.Now().UTC())
 	parent.Metadata[platformproducer.PolicyReleaseMetadata] = oldRelease.ID
 	parent, err = f.s.CreatePlatformArtifact(parent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	parent, err = f.s.ValidatePlatformArtifact(parent.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	full := model.PlatformArtifactRelease{ID: "dns-full", ArtifactID: parent.ID, ArtifactKind: parent.ArtifactKind, Scope: parent.Scope, ScopeKey: parent.ScopeKey, Generation: parent.Generation, ReleaseChannel: "full", Status: model.PlatformArtifactReleaseStatusActive, LaneKey: platformsafety.ReleaseLaneKey(parent.ArtifactKind, parent.ScopeKey, "full"), FencingToken: 1, Version: 1, VerificationState: model.PlatformArtifactVerificationStateVerified, VerifiedLKGGeneration: parent.Generation, VerifiedAt: &now, ReleasedByType: model.ActorTypeBootstrap, ReleasedByID: platformproducer.Actor, ReleasedAt: now}
 	seedDNSRouteRelease(t, f.s, full)
 	lkg, err := buildPlatformLKGSnapshot(parent, full.ID, "sha256:"+strings.Repeat("a", 64), now, celldns.Keys())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 
 	_, err = pgUpsertPlatformLKGSnapshot(context.Background(), f.s.db, lkg)
 
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	storedLKG, err := f.s.GetPlatformLKG(lkg.ArtifactKind, lkg.ScopeKey)
 	if err != nil || storedLKG == nil {
 		t.Fatal("stored DNS baseline unavailable", err)

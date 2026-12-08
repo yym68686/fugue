@@ -33,9 +33,7 @@ func TestDNSPlacementIsDeterministicAndLeasesNeverRenew(t *testing.T) {
 	r := placementFixture()
 	before, _ := json.Marshal(r)
 	result, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	records := flattenedRecords(t, result)
 	if len(records) != 2 || records[0].TTL != 10 || len(records[0].Values) != 2 || records[0].Application != nil {
 		t.Fatalf("unexpected placement: %+v", records)
@@ -65,9 +63,7 @@ func TestDNSPlacementIsDeterministicAndLeasesNeverRenew(t *testing.T) {
 	}
 	r.RuntimeSnapshot.DNSPlacements[0].Candidates[0].A = []string{"93.184.216.36"}
 	changed, err := Compile(r)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if changed.Lineage.IntentDigest != result.Lineage.IntentDigest || changed.Lineage.PolicyDigest != result.Lineage.PolicyDigest || changed.Lineage.InputSnapshotDigest == result.Lineage.InputSnapshotDigest || reflect.DeepEqual(changed.DNSArtifact.Content, result.DNSArtifact.Content) {
 		t.Fatal("facts not separated from configuration")
 	}
@@ -181,9 +177,7 @@ func TestDNSPlacementHonorsRoutesExclusionsFamiliesAndFallback(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			records := flattenedRecords(t, got)
 			if len(records) != tc.count {
 				t.Fatal("wrong RRsets", records)

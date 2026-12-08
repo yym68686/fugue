@@ -100,9 +100,7 @@ func TestLogAdmissionObservationRetainsIndependentImmutableSourceAndGapEvidence(
 	check := func() {
 		t.Helper()
 		v, err := p.DiagnosticSources(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		result := v.(map[string]any)
 		row := result["sources"].([]logSourceObservation)[0]
 		gap := result["gap_history"].(map[string]any)["receipts"].([]logGapObservation)[0]

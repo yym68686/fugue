@@ -45,9 +45,7 @@ func TestAgentGrantRejectsCallerChosenIdentityAndUnprivilegedPreview(t *testing.
 			t.Fatalf("%s: got %d want %d: %s", tc.path, r.Code, tc.code, r.Body.String())
 		}
 	}
-	if err := os.Remove(f.s.agentEdgeSigningKeyFile); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.Remove(f.s.agentEdgeSigningKeyFile))
 	r := performJSONRequest(t, f.s, http.MethodGet, "/v1/agent/edge-candidates", f.runtimeKey, nil)
 	if r.Code != 503 {
 		t.Fatal("missing independent key did not fail closed", r.Code)
@@ -71,13 +69,9 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 	t.Helper()
 	st, s, tenant, admin, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	_, secret, err := st.CreateEnrollmentToken(app.TenantID, "agent-test", time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	runtime, runtimeKey, err := st.ConsumeEnrollmentToken(secret, "agent-test", "https://runtime.example.test", nil, "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	topology := edgetopology.Intent{SchemaVersion: edgetopology.SchemaVersion,
 		Cells: []edgetopology.AuthorityCell{{ID: "cell-a", LegacyGroupID: "edge-group-a"}, {ID: "cell-b", LegacyGroupID: "edge-group-b"}},
@@ -89,9 +83,7 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 	addresses := map[string]string{"edge-a": "8.8.8.8", "edge-b": "9.9.9.9"}
 	for i, edge := range topology.Edges {
 		_, _, err := st.UpdateEdgeHeartbeat(model.EdgeNode{ID: edge.ID, EdgeGroupID: topology.Cells[i].ServingGroupID(), PublicIPv4: addresses[edge.ID], Healthy: true, Status: model.EdgeHealthHealthy, CaddyRouteCount: 2})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	intent := platformconfig.PlatformIntent{Scope: "global", Generation: "agent-traffic-input", EdgeTopology: &topology,
 		Routes: []platformconfig.RouteIntent{
@@ -106,13 +98,9 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 	intent = platformconfig.NormalizePlatformIntent(intent)
 	policy = platformconfig.NormalizePolicySnapshot(policy)
 	routes, err := platformconfig.ResolveRouteOrigins(intent.Routes, platformconfig.RuntimeSnapshot{CapturedAt: &now}, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, err := platformconfig.DNSPlacementInputDigest(intent.DNS[0], routes, policy)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: platformconfig.RuntimeSnapshot{CapturedAt: &now,
 		DNSPlacements: []platformconfig.DNSPlacementObservation{{InputDigest: digest, CheckedAt: now, Status: "resolved", TargetTTL: 60, Candidates: []platformconfig.DNSPlacementCandidate{
 			{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", ServingGeneration: "serving-a", ObservedAt: now, ValidUntil: now.Add(90 * time.Second), Healthy: true, RouteReady: true, TLSReady: true, A: []string{"8.8.8.8"}},
@@ -121,13 +109,9 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 			{EdgeID: "edge-a", EdgeGroupID: "edge-group-a", ObservedAt: now, A: []string{"8.8.8.8"}},
 			{EdgeID: "edge-b", EdgeGroupID: "edge-group-b", ObservedAt: now, A: []string{"9.9.9.9"}},
 		}}})
-	if err != nil {
-		t.Fatal("compile traffic", err)
-	}
+	mustNoErr(t, err)
 	c, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
-	if err != nil {
-		t.Fatal("store traffic", err)
-	}
+	mustNoErr(t, err)
 	channels := []string{"shadow", "gray"}
 	if len(fullBaseline) > 0 && fullBaseline[0] {
 		channels = append(channels, "full")
@@ -138,17 +122,13 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 			request.CanaryRuleRef = "cohort=both"
 		}
 		_, release, _, _, err := st.ReleasePlatformArtifact(c.ReleaseArtifact.ID, request, platformProducerPrincipal())
-		if err != nil {
-			t.Fatal("publish traffic", err)
-		}
+		mustNoErr(t, err)
 		for i, child := range []model.PlatformArtifact{c.RouteArtifact, c.DNSArtifact, c.TLSArtifact} {
 			set, err := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: c.ReleaseArtifact.ID, ArtifactReleaseID: release.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(phase*3 + i + 1), Topology: platformcontrol.ExpectedConsumerTopology{
 				EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a"}, {ID: "edge-b", EdgeGroupID: "edge-group-b"}},
 				DNSNodes:  []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test"}, {ID: "dns-b", PhysicalNodeID: "dns-b", EdgeGroupID: "edge-group-b", Zone: "example.test"}},
 			}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = st.CreatePlatformExpectedConsumerSet(set); err != nil {
 				t.Fatal(err)
 			}
@@ -182,15 +162,11 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 		}
 		if channel == "gray" && len(channels) == 3 {
 			_, _, _, _, err = st.VerifyPlatformArtifactReleaseLKG(release.ID, model.PlatformArtifactVerifyLKGRequest{FencingToken: release.FencingToken, AllowInitialLKG: true, Reason: "synthetic verified baseline", Evidence: model.PlatformArtifactVerificationEvidence{ConsumerConvergence: true, LocalProbe: true, PlatformEvidence: true, WatchWindow: true, BaselineMonotonic: true, DatabaseRollbackCompatible: true, EvidenceRefs: []string{"synthetic-fixture"}}}, platformProducerPrincipal())
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 		}
 	}
 	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	ring := agentedge.PrivateKeyring{Schema: agentedge.PrivateKeyringSchema, Generation: 1, Keys: []agentedge.PrivateKeyConfig{{PublicKeyConfig: agentedge.PublicKeyConfig{KeyID: "key-a", PublicKey: base64.RawURLEncoding.EncodeToString(public), NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour)}, PrivateKey: base64.RawURLEncoding.EncodeToString(private)}}}
 	raw, _ := json.Marshal(ring)
 	s.agentEdgeSigningKeyFile = filepath.Join(t.TempDir(), "signing.json")
@@ -198,16 +174,12 @@ func setupAgentAuthorityFixture(t *testing.T, fullBaseline ...bool) agentAuthori
 		t.Fatal(err)
 	}
 	keys, err := ring.Public().PublicKeys()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	p := agentedge.AuthorityPolicy{SchemaVersion: agentedge.AuthorityPolicySchema, Generation: "agent-authority", Scope: agentedge.PolicyScope, Mode: "shadow", Origin: "https://api.example.test", SigningKeyID: "key-a", TopologyIntentArtifactID: c.IntentArtifact.ID, TopologyIntentDigest: c.IntentArtifact.ContentHash,
 		Constraint: platformconfig.EdgeSelectionConstraint{OwnerKind: "platform", Hostname: "api.example.test", AllowedPoolIDs: []string{"pool-public"}, RequiredCapabilities: []string{"http", "tls"}, MinCandidates: 1, MinDistinctCells: 1, MinDistinctDomains: map[string]int{"host": 1}, FactMaxAgeSeconds: 120},
 		Selection:  agentedge.Policy{ProbeIntervalSeconds: 10, ProbeTimeoutMilliseconds: 500, FactMaxAgeSeconds: 120, FailureThreshold: 3, BetterSampleThreshold: 3, SwitchImprovementPercent: 15, SwitchCooldownSeconds: 60, StandbyCount: 1, DesiredDistinctCells: 2, MaxCandidates: 8},
 		Capacity:   agentedge.CapacityPolicy{MaxNodeCPUPercent: 85, MaxNodeMemoryPercent: 85, FactMaxAgeSeconds: 120}, GrantTTLSeconds: 60, MinimumLeaseSeconds: 20}
-	if err := p.Validate(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, p.Validate())
 	f := agentAuthorityFixture{s: s, admin: admin, tenant: tenant, runtimeID: runtime.ID, runtimeKey: runtimeKey, policy: p, keys: keys, topology: topology, compiled: c, inputSnapshot: compiled.InputSnapshot}
 	f.publishPolicy(t, p)
 	kube := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -268,19 +240,13 @@ func (f agentAuthorityFixture) publishPolicy(t *testing.T, p agentedge.Authority
 	var content map[string]any
 	json.Unmarshal(raw, &content)
 	a, err := f.s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: agentedge.PolicyScope}, Generation: p.Generation, Content: content})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := validatePlatformPolicyArtifact(a); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, validatePlatformPolicyArtifact(a))
 	if _, err = f.s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "agent-policy", Pass: true}}); err != nil {
 		t.Fatal(err)
 	}
 	_, _, found, err := f.s.store.GetActivePlatformArtifact(model.PlatformArtifactKindPolicySnapshot, agentedge.PolicyScope, "full")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		seedVerifiedPlatformArtifactAPI(t, f.s, f.admin, a.ID)
 	}
@@ -295,9 +261,7 @@ func TestAgentGrantBindsRuntimeAndEveryPathWithoutChangingTraffic(t *testing.T) 
 		t.Fatal(r.Code, r.Body.String())
 	}
 	v, err := agentedge.Verify(r.Body.Bytes(), f.keys, f.runtimeID, f.policy.Origin, nil, time.Now())
-	if err != nil {
-		t.Fatal("issued grant did not verify", err)
-	}
+	mustNoErr(t, err)
 	g := v.View()
 	if g.Mode != "shadow" || len(g.Candidates) != 2 || g.MinimumCandidates != 1 || g.MinDistinctCells != 1 || g.Policy.DesiredDistinctCells != 2 {
 		t.Fatalf("wrong grant: %+v", g)
@@ -391,17 +355,11 @@ func TestAgentGrantKeepsIndependentCellWhenAnotherPublicationChanges(t *testing.
 	intent.Generation = "next-agent-traffic"
 	f.inputSnapshot.IntentGeneration = intent.Generation
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: intent, Policy: policy, RuntimeSnapshot: f.inputSnapshot})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next, err := f.s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, shadow, _, _, err := f.s.store.ReleasePlatformArtifact(next.ReleaseArtifact.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for i, child := range []model.PlatformArtifact{next.RouteArtifact, next.DNSArtifact, next.TLSArtifact} {
 		set, e := platformcontrol.BuildExpectedConsumerSet(platformcontrol.ExpectedConsumerSetBuildRequest{ReleaseSetID: next.ReleaseArtifact.ID, ArtifactReleaseID: shadow.ID, ArtifactKind: child.ArtifactKind, ScopeKey: "global", Generation: child.Generation, Revision: int64(i + 1), Topology: platformcontrol.ExpectedConsumerTopology{EdgeNodes: []model.EdgeNode{{ID: "edge-a", EdgeGroupID: "edge-group-a"}}, DNSNodes: []model.DNSNode{{ID: "dns-a", PhysicalNodeID: "dns-a", EdgeGroupID: "edge-group-a", Zone: "example.test"}}}})
 		if e != nil {
@@ -510,9 +468,7 @@ func TestInitialAgentShadowPolicyCannotAuthorizeActiveTraffic(t *testing.T) {
 		var content map[string]any
 		json.Unmarshal(raw, &content)
 		a, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: agentedge.PolicyScope}, Generation: p.Generation, Content: content})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if _, err = st.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "test", Pass: true}}); err != nil {
 			t.Fatal(err)
 		}

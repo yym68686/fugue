@@ -14,25 +14,14 @@ func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 	t.Parallel()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := stateStore.CreateTenant("Retention Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	project, err := stateStore.CreateProject(tenant.ID, "Retention Project", "")
-	if err != nil {
-		t.Fatalf("create project: %v", err)
-	}
+	tenant := mustCreateTenant(t, stateStore, "Retention Tenant")
+	project := mustCreateProject(t, stateStore, tenant.ID, "Retention Project", "")
 	app, err := stateStore.CreateApp(tenant.ID, project.ID, "active", "", model.AppSpec{
 		Image:     "registry.pull.example/fugue-apps/demo:current",
 		Replicas:  1,
 		RuntimeID: "runtime_managed_shared",
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	digest := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	image, err := stateStore.UpsertImage(model.Image{
 		TenantID:        tenant.ID,
@@ -41,9 +30,7 @@ func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 		CanonicalDigest: digest,
 		LifecycleState:  model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("create active image: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := stateStore.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        tenant.ID,
@@ -68,9 +55,7 @@ func TestControllerImageCachePruneProtectsActiveImageDigestBlob(t *testing.T) {
 			SizeBytes: 1024,
 		}},
 	}, nil)
-	if err != nil {
-		t.Fatalf("record unreferenced active blob: %v", err)
-	}
+	mustNoErr(t, err)
 	_ = cacheNode
 	svc := &Service{
 		Store: stateStore,

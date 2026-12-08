@@ -17,9 +17,7 @@ func TestSourceRetirementEvidenceSurvivesDiagnosticPruning(t *testing.T) {
 	now := time.Now().UTC()
 	old := now.Add(-365 * 24 * time.Hour)
 	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO fugue_operations
 	(id,tenant_id,app_id,type,status,execution_mode,requested_by_type,requested_by_id,created_at,updated_at)
@@ -38,9 +36,7 @@ func TestSourceRetirementEvidenceSurvivesDiagnosticPruning(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	got, err := s.ListOperationEvidence(model.OperationEvidenceFilter{PlatformAdmin: true, OperationID: operation})
 	if err != nil || len(got) != 2 {
 		t.Fatal("safety evidence was lost or ordinary diagnostics were retained", got, err)

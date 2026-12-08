@@ -42,15 +42,10 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			db := newStoreTestDatabase(t, "")
-			if err := db.Init(); err != nil {
-				t.Fatal(err)
-			}
 			tenant, _ := db.CreateTenant("Retirement test")
 			project, _ := db.CreateProject(tenant.ID, "fixture", "")
 			rt, _, err := db.CreateRuntime(tenant.ID, "primary-runtime", model.RuntimeTypeManagedOwned, "", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			pg := &model.AppPostgresSpec{ServiceName: "fixture-postgres", RuntimeID: rt.ID, PrimaryNodeName: "node-main", Database: "fixture", User: "fixture", Password: "test-secret", StorageSize: "1Gi", Instances: 2}
 			if scenario == "sync-then-scale" {
 				pg.SynchronousReplicas = 1
@@ -69,9 +64,7 @@ func TestManagedPostgresReplicaRetirement(t *testing.T) {
 			}
 			op, err := db.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, ServiceID: service.ID,
 				Type: model.OperationTypeDatabaseReplicaRetire, DesiredSpec: &model.AppSpec{Postgres: &req}})
-			if err != nil {
-				t.Fatalf("queue retirement: %v", err)
-			}
+			mustNoErr(t, err)
 			op, claimed, err := db.TryClaimPendingOperation(op.ID)
 			if err != nil || !claimed {
 				t.Fatalf("claim retirement: %v, claimed=%v", err, claimed)

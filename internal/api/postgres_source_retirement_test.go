@@ -34,9 +34,7 @@ func TestPostgresSourceRetirementAdmission(t *testing.T) {
 			const adminKey = "synthetic-retirement-admin"
 			server.auth = auth.New(st, adminKey)
 			target, err := store.PostgresImageMigrationTargetForApp(app, svc.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			objects := retiretest.New(app, *target.Service)
 			mutations := 0
 			kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

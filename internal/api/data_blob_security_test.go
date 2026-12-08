@@ -24,25 +24,17 @@ func TestDataBlobTransferRejectsTraversalNonPlanAndCrossTenantAccess(t *testing.
 
 	traversal := "..%2F..%2F..%2Fcontrol-plane-secret"
 	traversalResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, traversal, transfer.ID, ownerKey, "application/octet-stream", strings.NewReader(content), nil)
-	if traversalResponse.Code != http.StatusBadRequest {
-		t.Fatalf("encoded traversal status = %d body=%s, want 400", traversalResponse.Code, traversalResponse.Body.String())
-	}
+	mustStatus(t, traversalResponse, http.StatusBadRequest)
 
 	uppercaseResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, strings.ToUpper(digest), transfer.ID, ownerKey, "application/octet-stream", strings.NewReader(content), nil)
-	if uppercaseResponse.Code != http.StatusBadRequest {
-		t.Fatalf("uppercase digest status = %d body=%s, want 400", uppercaseResponse.Code, uppercaseResponse.Body.String())
-	}
+	mustStatus(t, uppercaseResponse, http.StatusBadRequest)
 
 	nonPlanDigest := testDataDigestString("not-in-plan")
 	nonPlanResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, nonPlanDigest, transfer.ID, ownerKey, "application/octet-stream", strings.NewReader("not-in-plan"), nil)
-	if nonPlanResponse.Code != http.StatusNotFound {
-		t.Fatalf("non-plan digest status = %d body=%s, want 404", nonPlanResponse.Code, nonPlanResponse.Body.String())
-	}
+	mustStatus(t, nonPlanResponse, http.StatusNotFound)
 
 	crossTenantResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, digest, transfer.ID, otherTenantKey, "application/octet-stream", strings.NewReader(content), nil)
-	if crossTenantResponse.Code != http.StatusForbidden {
-		t.Fatalf("cross-tenant status = %d body=%s, want 403", crossTenantResponse.Code, crossTenantResponse.Body.String())
-	}
+	mustStatus(t, crossTenantResponse, http.StatusForbidden)
 
 	if stateStore.DataBlobExists(digest) || stateStore.DataBlobExists(nonPlanDigest) {
 		t.Fatal("rejected data blob request committed content")
@@ -58,9 +50,7 @@ func TestPutDataBlobEnforcesMediaTypeAndExactPlannedSize(t *testing.T) {
 	validDigest := testDataDigestString(validContent)
 	validTransfer := createDataBlobSecurityTransfer(t, stateStore, workspace, model.DataTransferDirectionUpload, validDigest, int64(len(validContent)))
 	validResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, validDigest, validTransfer.ID, ownerKey, "application/octet-stream", strings.NewReader(validContent), nil)
-	if validResponse.Code != http.StatusOK {
-		t.Fatalf("valid upload status = %d body=%s", validResponse.Code, validResponse.Body.String())
-	}
+	mustStatus(t, validResponse, http.StatusOK)
 	if !stateStore.DataBlobExists(validDigest) {
 		t.Fatal("valid upload did not commit the blob")
 	}
@@ -69,17 +59,13 @@ func TestPutDataBlobEnforcesMediaTypeAndExactPlannedSize(t *testing.T) {
 	wrongMediaDigest := testDataDigestString(wrongMediaContent)
 	wrongMediaTransfer := createDataBlobSecurityTransfer(t, stateStore, workspace, model.DataTransferDirectionUpload, wrongMediaDigest, int64(len(wrongMediaContent)))
 	wrongMediaResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, wrongMediaDigest, wrongMediaTransfer.ID, ownerKey, "text/plain", strings.NewReader(wrongMediaContent), nil)
-	if wrongMediaResponse.Code != http.StatusUnsupportedMediaType {
-		t.Fatalf("wrong media status = %d body=%s, want 415", wrongMediaResponse.Code, wrongMediaResponse.Body.String())
-	}
+	mustStatus(t, wrongMediaResponse, http.StatusUnsupportedMediaType)
 
 	overflowContent := "abcdef"
 	overflowDigest := testDataDigestString(overflowContent)
 	overflowTransfer := createDataBlobSecurityTransfer(t, stateStore, workspace, model.DataTransferDirectionUpload, overflowDigest, 5)
 	overflowResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, overflowDigest, overflowTransfer.ID, ownerKey, "application/octet-stream", strings.NewReader(overflowContent), nil)
-	if overflowResponse.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("known-length overflow status = %d body=%s, want 413", overflowResponse.Code, overflowResponse.Body.String())
-	}
+	mustStatus(t, overflowResponse, http.StatusRequestEntityTooLarge)
 
 	chunkedDigest := testDataDigestString("ghijkl")
 	chunkedTransfer := createDataBlobSecurityTransfer(t, stateStore, workspace, model.DataTransferDirectionUpload, chunkedDigest, 5)
@@ -87,17 +73,13 @@ func TestPutDataBlobEnforcesMediaTypeAndExactPlannedSize(t *testing.T) {
 		request.ContentLength = -1
 		request.TransferEncoding = []string{"chunked"}
 	})
-	if chunkedResponse.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("chunked overflow status = %d body=%s, want 413", chunkedResponse.Code, chunkedResponse.Body.String())
-	}
+	mustStatus(t, chunkedResponse, http.StatusRequestEntityTooLarge)
 
 	shortContent := "tiny"
 	shortDigest := testDataDigestString(shortContent)
 	shortTransfer := createDataBlobSecurityTransfer(t, stateStore, workspace, model.DataTransferDirectionUpload, shortDigest, 5)
 	shortResponse := performDataBlobSecurityRequest(t, server, http.MethodPut, shortDigest, shortTransfer.ID, ownerKey, "application/octet-stream", strings.NewReader(shortContent), nil)
-	if shortResponse.Code != http.StatusBadRequest {
-		t.Fatalf("short upload status = %d body=%s, want 400", shortResponse.Code, shortResponse.Body.String())
-	}
+	mustStatus(t, shortResponse, http.StatusBadRequest)
 
 	for _, rejectedDigest := range []string{wrongMediaDigest, overflowDigest, chunkedDigest, shortDigest} {
 		if stateStore.DataBlobExists(rejectedDigest) {
@@ -125,9 +107,7 @@ func TestDataTransferCheckpointCannotExpandBlobAuthorization(t *testing.T) {
 			"exists":     true,
 		}},
 	})
-	if injected.Code != http.StatusBadRequest {
-		t.Fatalf("injected checkpoint status = %d body=%s, want 400", injected.Code, injected.Body.String())
-	}
+	mustStatus(t, injected, http.StatusBadRequest)
 
 	resized := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
 		"blobs": []map[string]any{{
@@ -136,22 +116,16 @@ func TestDataTransferCheckpointCannotExpandBlobAuthorization(t *testing.T) {
 			"object_key": model.DataObjectKey(digest),
 		}},
 	})
-	if resized.Code != http.StatusBadRequest {
-		t.Fatalf("resized checkpoint status = %d body=%s, want 400", resized.Code, resized.Body.String())
-	}
+	mustStatus(t, resized, http.StatusBadRequest)
 
 	storedTransfer, err := stateStore.GetDataTransfer(transfer.ID)
-	if err != nil {
-		t.Fatalf("get transfer after rejected checkpoints: %v", err)
-	}
+	mustNoErr(t, err)
 	if storedTransfer.Status != model.DataTransferStatusPlanned || storedTransfer.BytesDone != 0 || len(storedTransfer.PlanBlobs) != 1 || storedTransfer.PlanBlobs[0].SHA256 != digest || storedTransfer.PlanBlobs[0].Size != int64(len(content)) {
 		t.Fatalf("rejected checkpoint changed transfer plan: %+v", storedTransfer)
 	}
 
 	unauthorizedUpload := performDataBlobSecurityRequest(t, server, http.MethodPut, injectedDigest, transfer.ID, ownerKey, "application/octet-stream", strings.NewReader(injectedContent), nil)
-	if unauthorizedUpload.Code != http.StatusNotFound {
-		t.Fatalf("checkpoint-injected blob upload status = %d body=%s, want 404", unauthorizedUpload.Code, unauthorizedUpload.Body.String())
-	}
+	mustStatus(t, unauthorizedUpload, http.StatusNotFound)
 	if stateStore.DataBlobExists(injectedDigest) {
 		t.Fatal("checkpoint-injected blob was committed")
 	}
@@ -179,9 +153,7 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 		FilesTotal:  1,
 		Manifest:    manifest,
 	})
-	if err != nil {
-		t.Fatalf("create compact transfer: %v", err)
-	}
+	mustNoErr(t, err)
 
 	resized := performJSONRequest(t, server, http.MethodPost, "/v1/data/transfers/"+transfer.ID+"/checkpoint", ownerKey, map[string]any{
 		"blobs": []map[string]any{{
@@ -192,13 +164,9 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 			"exists":      true,
 		}},
 	})
-	if resized.Code != http.StatusBadRequest {
-		t.Fatalf("compact resized checkpoint status = %d body=%s, want 400", resized.Code, resized.Body.String())
-	}
+	mustStatus(t, resized, http.StatusBadRequest)
 	unchanged, err := stateStore.GetDataTransfer(transfer.ID)
-	if err != nil {
-		t.Fatalf("get compact transfer after rejection: %v", err)
-	}
+	mustNoErr(t, err)
 	if unchanged.Status != model.DataTransferStatusPlanned || len(unchanged.PlanBlobs) != 0 {
 		t.Fatalf("rejected compact checkpoint changed transfer: %+v", unchanged)
 	}
@@ -213,13 +181,9 @@ func TestDataTransferCheckpointCanonicalizesCompactManifestPlan(t *testing.T) {
 			"exists":      true,
 		}},
 	})
-	if accepted.Code != http.StatusOK {
-		t.Fatalf("canonical compact checkpoint status = %d body=%s, want 200", accepted.Code, accepted.Body.String())
-	}
+	mustStatus(t, accepted, http.StatusOK)
 	storedTransfer, err := stateStore.GetDataTransfer(transfer.ID)
-	if err != nil {
-		t.Fatalf("get canonicalized compact transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(storedTransfer.PlanBlobs) != 1 {
 		t.Fatalf("canonical compact checkpoint blobs = %+v", storedTransfer.PlanBlobs)
 	}
@@ -268,9 +232,7 @@ func TestGetDataBlobImplementsConditionalAndSingleRangeContract(t *testing.T) {
 	modifiedSince := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("If-Modified-Since", full.Header().Get("Last-Modified"))
 	})
-	if modifiedSince.Code != http.StatusNotModified {
-		t.Fatalf("If-Modified-Since status=%d body=%q", modifiedSince.Code, modifiedSince.Body.String())
-	}
+	mustStatus(t, modifiedSince, http.StatusNotModified)
 
 	ifRangeMiss := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("Range", "bytes=2-5")
@@ -283,9 +245,7 @@ func TestGetDataBlobImplementsConditionalAndSingleRangeContract(t *testing.T) {
 	invalidRange := performDataBlobSecurityRequest(t, server, http.MethodGet, digest, transfer.ID, ownerKey, "", nil, func(request *http.Request) {
 		request.Header.Set("Range", "bytes=0-1,4-5")
 	})
-	if invalidRange.Code != http.StatusRequestedRangeNotSatisfiable {
-		t.Fatalf("invalid Range status=%d body=%s, want 416", invalidRange.Code, invalidRange.Body.String())
-	}
+	mustStatus(t, invalidRange, http.StatusRequestedRangeNotSatisfiable)
 	if invalidRange.Header().Get("Content-Type") != "application/json" || invalidRange.Header().Get("Content-Range") != "bytes */10" {
 		t.Fatalf("invalid Range headers = %+v", invalidRange.Header())
 	}
@@ -299,41 +259,22 @@ func setupDataBlobSecurityServer(t *testing.T) (*store.Store, *Server, string, s
 	t.Helper()
 
 	stateStore := newStoreTestDatabase(t, "")
-	if err := stateStore.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	ownerTenant, err := stateStore.CreateTenant("Blob Owner")
-	if err != nil {
-		t.Fatalf("create owner tenant: %v", err)
-	}
-	otherTenant, err := stateStore.CreateTenant("Other Blob Tenant")
-	if err != nil {
-		t.Fatalf("create other tenant: %v", err)
-	}
-	_, ownerKey, err := stateStore.CreateAPIKey(ownerTenant.ID, "blob-owner", []string{"data.read", "data.write"})
-	if err != nil {
-		t.Fatalf("create owner key: %v", err)
-	}
-	_, otherTenantKey, err := stateStore.CreateAPIKey(otherTenant.ID, "blob-other", []string{"data.read", "data.write"})
-	if err != nil {
-		t.Fatalf("create other key: %v", err)
-	}
+	ownerTenant := mustCreateTenant(t, stateStore, "Blob Owner")
+	otherTenant := mustCreateTenant(t, stateStore, "Other Blob Tenant")
+	_, ownerKey := mustCreateAPIKey(t, stateStore, ownerTenant.ID, "blob-owner", []string{"data.read", "data.write"})
+	_, otherTenantKey := mustCreateAPIKey(t, stateStore, otherTenant.ID, "blob-other", []string{"data.read", "data.write"})
 	managedBackend, err := stateStore.CreateDataBackend(model.DataBackend{
 		TenantID: ownerTenant.ID,
 		Name:     "Blob Managed Backend",
 		Provider: model.DataBackendProviderFugueManaged,
 	})
-	if err != nil {
-		t.Fatalf("create managed backend: %v", err)
-	}
+	mustNoErr(t, err)
 	workspace, err := stateStore.CreateDataWorkspace(model.DataWorkspace{
 		TenantID:         ownerTenant.ID,
 		Name:             "Blob Workspace",
 		StorageBackendID: managedBackend.ID,
 	})
-	if err != nil {
-		t.Fatalf("create workspace: %v", err)
-	}
+	mustNoErr(t, err)
 	server := NewServer(stateStore, auth.New(stateStore, ""), nil, ServerConfig{})
 	return stateStore, server, ownerKey, otherTenantKey, workspace
 }
@@ -354,9 +295,7 @@ func createDataBlobSecurityTransfer(t *testing.T, stateStore *store.Store, works
 			ObjectKey: model.DataObjectKey(digest),
 		}},
 	})
-	if err != nil {
-		t.Fatalf("create transfer: %v", err)
-	}
+	mustNoErr(t, err)
 	return transfer
 }
 

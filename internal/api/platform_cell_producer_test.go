@@ -36,22 +36,16 @@ func cellProducerRoleFixture(t *testing.T, s *Server, cell, role string) platfor
 		intent.DNSConsumers = nil
 	}
 	topology, err := platformconfig.TrafficConsumerTopologyFromIntent(intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	digest, _ := platformconfig.Digest(topology)
 	save := func(kind, scope, generation string, value any) model.PlatformArtifact {
 		raw, _ := json.Marshal(value)
 		content := map[string]any{}
 		json.Unmarshal(raw, &content)
 		a, err := s.store.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: kind, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: generation, Content: content})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = s.store.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture-input", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	base := save(model.PlatformArtifactKindPlatformIntent, scope, intent.Generation, intent)
@@ -80,9 +74,7 @@ func cellProducerRoleFixture(t *testing.T, s *Server, cell, role string) platfor
 		p.RequireDNSQueryPolicy = false
 	}
 	ownerScope, err := platformproducer.PolicyScopeForTarget(scope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	owner := save(model.PlatformArtifactKindPolicySnapshot, ownerScope, p.Generation, p)
 	if _, err := platformproducer.Decode(owner); err != nil {
 		t.Fatal(err)
@@ -105,9 +97,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	st, s, _, _, app, _ := setupAppDomainTestServerWithDomains(t, "example.test")
 	verified := time.Now().UTC().Add(-time.Minute)
 	_, err := st.PutAppDomain(model.AppDomain{Hostname: "private.example.net", AppID: app.ID, TenantID: app.TenantID, Status: model.AppDomainStatusVerified, TLSStatus: model.AppDomainTLSStatusReady, VerifiedAt: &verified, TLSReadyAt: &verified})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := st.PutEdgeTLSCertificate(model.EdgeTLSCertificate{Hostname: "private.example.net", AppID: app.ID, TenantID: app.TenantID, CertificatePEM: "synthetic-certificate", PrivateKeyPEM: "synthetic-private-key"}); err != nil {
 		t.Fatal(err)
 	}
@@ -138,13 +128,9 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	}
 	assertCellCertificateAccess(t, s, app, parent, shadow, false)
 	route, err := s.consumerAssignmentChild(parent, model.PlatformArtifactKindEdgeRouteBundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projected, err := platformconfig.ProjectRouteArtifact(route)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	foundApp, foundConstraint := false, false
 	for _, r := range projected.Routes {
 		foundApp = foundApp || r.AppID == app.ID
@@ -189,27 +175,19 @@ func testCellRouteProducer(t *testing.T, single bool) {
 			}
 			member := set.Consumers[0]
 			child, err := s.consumerAssignmentChild(parent, set.ArtifactKind)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			now := time.Now().UTC()
 			claims := platformcontrol.PlatformComponentIdentityClaims{CredentialID: "kubernetes:test-system:worker:pod-a", Component: member.Component, NodeID: member.NodeID, AuthorityID: member.AuthorityID, ScopeKey: p.TargetScope, ArtifactKinds: []string{set.ArtifactKind}}
 			token, err := platformcontrol.IssuePlatformComponentIdentity(edgeRouteIntentTestKeyring(), claims, now, time.Minute)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			claims, err = platformcontrol.ParsePlatformComponentIdentity(edgeRouteIntentTestKeyring(), token, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			h := platformcontrol.PlatformConsumerHeartbeatEnvelope{ConsumerID: member.ConsumerID, Component: member.Component, NodeID: member.NodeID, ArtifactKind: set.ArtifactKind, ScopeKey: p.TargetScope, ReleaseSetID: parent.ID, ExpectedConsumerSetID: set.ID, FencingToken: release.FencingToken, ProtocolVersion: "v1", SchemaVersion: "v1", CompatibilityCapabilities: capabilities, Sequence: sequence, IssuedAt: now, Nonce: fmt.Sprintf("%032x", now.UnixNano()), GenerationSequence: child.GenerationSequence, DesiredGeneration: child.Generation, CandidateGeneration: child.Generation, ApplyStatus: "staged", ProbeStatus: "shadow_validated"}
 			if serving {
 				h.ActualGeneration, h.LKGGeneration, h.ApplyStatus, h.ProbeStatus = child.Generation, child.Generation, "applied", "passed"
 			}
 			h.EvidenceHash, err = platformcontrol.ComputePlatformConsumerHeartbeatEvidenceHash(h)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err := st.AcceptTrustedPlatformConsumerHeartbeat(claims, set.ID, h, now, platformcontrol.PlatformConsumerHeartbeatValidationPolicy{}); err != nil {
 				t.Fatal(err)
 			}
@@ -222,9 +200,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	caps := []string{platformcontrol.TrafficReleaseCapabilityV1, platformcontrol.CellRoutesCapabilityV1}
 	report(shadow, caps, false)
 	_, gray, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal("compatible gray publication", err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := s.edgeRouteIntentSnapshotFromTrafficRelease("cell-a"); err == nil {
 		t.Fatal("unprepared gray authority became readable")
 	}
@@ -242,9 +218,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		t.Fatal("route LKG created DNS recovery authority", err)
 	}
 	_, full, _, _, err := st.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal("full role publication", err)
-	}
+	mustNoErr(t, err)
 	verify.FencingToken, verify.AllowInitialLKG = full.FencingToken, false
 	if _, _, _, _, err := st.VerifyPlatformArtifactReleaseLKG(full.ID, verify, platformProducerPrincipal()); err == nil {
 		t.Fatal("full reused gray facts")
@@ -304,17 +278,11 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		var content map[string]any
 		json.Unmarshal(raw, &content)
 		a, err := st.CreatePlatformArtifact(model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope}, Generation: p.Generation, Content: content})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err = st.ValidatePlatformArtifact(a.ID, []model.PlatformArtifactValidationResult{{Name: "fixture", Pass: true}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		_, authority, _, _, err := st.ReleasePlatformArtifact(a.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, platformProducerPrincipal())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		reconcile := func() {
 			t.Helper()
 			if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
@@ -373,9 +341,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 		return
 	}
 	_, err = st.CreateAppWithRoute(app.TenantID, app.ProjectID, "next", "", model.AppSpec{Image: "registry.example.test/app:next", Ports: []int{8080}, Replicas: 1, RuntimeID: app.Spec.RuntimeID}, model.AppRoute{Hostname: "next.example.test", BaseDomain: "example.test", PublicURL: "https://next.example.test", ServicePort: 8080})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -386,9 +352,7 @@ func testCellRouteProducer(t *testing.T, single bool) {
 	}
 	report(shadow, caps, false)
 	_, candidateGray, _, _, err := st.ReleasePlatformArtifact(parent.ID, request, platformProducerPrincipal())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	report(candidateGray, caps, false)
 	if _, _, _, _, err := st.ReleasePlatformArtifact(parent.ID, model.PlatformArtifactReleaseRequest{ReleaseChannel: "full"}, platformProducerPrincipal()); err == nil {
 		t.Fatal("unprobed next candidate became full")
@@ -436,9 +400,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	oldEdges, _, _ := st.ListEdgeNodes("")
 	oldDNS, _ := st.ListDNSNodes("")
 	projection, err := s.capturePlatformIntentForProducer(context.Background(), platformProducerPrincipal(), p)
-	if err != nil {
-		t.Fatal("cell capture", err)
-	}
+	mustNoErr(t, err)
 	if projection.Intent.Scope != p.TargetScope || projection.Intent.AuthorityCellID != p.AuthorityCellID || projection.Policy.Scope != p.TargetScope || projection.BusinessSnapshotRevision == "" {
 		t.Fatal("cell projection lost authority/business revision")
 	}
@@ -478,9 +440,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	json.Unmarshal(raw, &forged)
 	forged.Intent.EdgeTopology.Edges[0].ID = "edge-other"
 	topology, err := platformconfig.TrafficConsumerTopologyFromIntent(forged.Intent)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	forged.Policy.ConsumerTopologyDigest, _ = platformconfig.Digest(topology)
 	forged.Intent.Generation, _ = platformconfig.PlatformIntentGeneration(forged.Intent)
 	forged.Policy.Generation, _ = platformconfig.PolicySnapshotGeneration(forged.Policy)
@@ -500,13 +460,9 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	policyRelease := parent.Metadata[platformproducer.PolicyReleaseMetadata]
 	forged.RuntimeSnapshot.Facts = map[string]any{"configuration_producer": map[string]any{"policy_release_id": policyRelease, "source_digest": sourceDigest, "static_intent_artifact_id": p.StaticIntentArtifactID, "static_intent_digest": p.StaticIntentDigest, "dns_policy_artifact_id": p.DNSPolicyArtifactID, "dns_policy_digest": p.DNSPolicyDigest}}
 	compiled, err := platformconfig.Compile(platformconfig.CompileRequest{Intent: forged.Intent, Policy: forged.Policy, RuntimeSnapshot: forged.RuntimeSnapshot})
-	if err != nil {
-		t.Fatal("forged fixture compile", err)
-	}
+	mustNoErr(t, err)
 	bad, err := s.materializePlatformCompilation(context.Background(), compiled, platformProducerPrincipal(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, _, _, _, err := st.ReleaseProducedPlatformArtifact(bad.ReleaseArtifact.ID, policyRelease, release.ID, platformProducerPrincipal()); err == nil {
 		t.Fatal("changed output membership bypassed pinned sources")
 	}
@@ -531,9 +487,7 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 	// Refresh captures live business input instead of copying the first cell
 	// publication or the current global release.
 	added, err := st.CreateAppWithRoute(app.TenantID, app.ProjectID, "second", "", model.AppSpec{Image: "registry.example.test/app:next", Ports: []int{8080}, Replicas: 1, RuntimeID: app.Spec.RuntimeID}, model.AppRoute{Hostname: "second.example.test", BaseDomain: "example.test", PublicURL: "https://second.example.test", ServicePort: 8080})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.reconcilePlatformConfigurationScope(context.Background(), scope, nil); err != nil {
 		t.Fatal("live source refresh", err)
 	}
@@ -542,13 +496,9 @@ func TestCellProducerUsesDeclaredMembershipAndCurrentBusinessWithoutLegacyReceip
 		t.Fatal("business update did not publish a new cell revision", err)
 	}
 	route, err := s.consumerAssignmentChild(refreshed, model.PlatformArtifactKindEdgeRouteBundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	projected, err := platformconfig.ProjectRouteArtifact(route)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	gotAdded := false
 	for _, r := range projected.Routes {
 		gotAdded = gotAdded || r.AppID == added.ID

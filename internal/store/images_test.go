@@ -12,13 +12,7 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("image-store")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "image-store")
 	image, err := s.UpsertImage(model.Image{
 		TenantID:                 tenant.ID,
 		AppID:                    "app_1",
@@ -28,9 +22,7 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		RequiredReplicaCount:     2,
 		MinAvailableReplicaCount: 2,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	first, err := s.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
@@ -42,9 +34,7 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		Status:          model.ImageReplicaStatusPresent,
 		LastVerifiedAt:  &now,
 	})
-	if err != nil {
-		t.Fatalf("upsert replica: %v", err)
-	}
+	mustNoErr(t, err)
 	second, err := s.UpsertImageReplica(model.ImageReplica{
 		ImageID:         image.ID,
 		TenantID:        image.TenantID,
@@ -55,24 +45,18 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		Status:          model.ImageReplicaStatusPresent,
 		LastVerifiedAt:  &now,
 	})
-	if err != nil {
-		t.Fatalf("upsert duplicate replica: %v", err)
-	}
+	mustNoErr(t, err)
 	if second.ID != first.ID {
 		t.Fatalf("expected duplicate target to update same replica, got %s and %s", first.ID, second.ID)
 	}
 	staleCutoff := now.Add(time.Minute)
 	stale, err := s.MarkStaleImageReplicas(staleCutoff, staleCutoff)
-	if err != nil {
-		t.Fatalf("mark stale replicas: %v", err)
-	}
+	mustNoErr(t, err)
 	if stale != 1 {
 		t.Fatalf("expected one stale replica, got %d", stale)
 	}
 	replicas, err := s.ListImageReplicas(model.ImageReplicaFilter{ImageID: image.ID, TenantID: image.TenantID, Status: model.ImageReplicaStatusStale})
-	if err != nil {
-		t.Fatalf("list stale replicas: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(replicas) != 1 || replicas[0].ID != first.ID {
 		t.Fatalf("expected first replica stale, got %+v", replicas)
 	}
@@ -85,16 +69,10 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		Reason:      model.ImagePinReasonCurrentDeploy,
 		MinReplicas: 2,
 	})
-	if err != nil {
-		t.Fatalf("upsert pin: %v", err)
-	}
-	if err := s.DeleteImagePin(pin.ID, image.TenantID, false); err != nil {
-		t.Fatalf("delete tenant pin: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, s.DeleteImagePin(pin.ID, image.TenantID, false))
 	pins, err := s.ListImagePins(model.ImagePinFilter{ImageID: image.ID, TenantID: image.TenantID})
-	if err != nil {
-		t.Fatalf("list pins: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pins) != 0 {
 		t.Fatalf("expected pin deleted, got %+v", pins)
 	}
@@ -108,9 +86,7 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		Priority:              model.ImageReplicationPriorityRepair,
 		Status:                model.ImageReplicationTaskStatusPending,
 	})
-	if err != nil {
-		t.Fatalf("upsert replication task: %v", err)
-	}
+	mustNoErr(t, err)
 	duplicate, err := s.UpsertImageReplicationTask(model.ImageReplicationTask{
 		ImageID:               image.ID,
 		TenantID:              image.TenantID,
@@ -120,9 +96,7 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		Priority:              model.ImageReplicationPriorityRepair,
 		Status:                model.ImageReplicationTaskStatusPending,
 	})
-	if err != nil {
-		t.Fatalf("upsert duplicate replication task: %v", err)
-	}
+	mustNoErr(t, err)
 	if duplicate.ID != task.ID {
 		t.Fatalf("expected task dedupe, got %s and %s", task.ID, duplicate.ID)
 	}
@@ -135,17 +109,13 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 		Priority:              model.ImageReplicationPriorityDeployBlocking,
 		Status:                model.ImageReplicationTaskStatusPending,
 	})
-	if err != nil {
-		t.Fatalf("upsert deploy-blocking replication task: %v", err)
-	}
+	mustNoErr(t, err)
 	pendingTasks, err := s.ListImageReplicationTasks(model.ImageReplicationTaskFilter{
 		ImageID:  image.ID,
 		TenantID: image.TenantID,
 		Status:   model.ImageReplicationTaskStatusPending,
 	})
-	if err != nil {
-		t.Fatalf("list pending replication tasks: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(pendingTasks) != 2 {
 		t.Fatalf("expected repair and deploy-blocking pending tasks, got %+v", pendingTasks)
 	}
@@ -162,25 +132,18 @@ func TestImageStoreReplicaPinAndTaskSemantics(t *testing.T) {
 
 func TestImageMetadataStripsNULBytesBeforePersistence(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 	seedStoreTestIdentity(t, s, "tenant", "", "")
 	image, err := s.UpsertImage(model.Image{
 		TenantID: "tenant\x00", AppID: "app\x00", ImageRef: " registry.fugue.internal:5000/fugue-apps/demo:tag\x00 ",
 		CanonicalDigest: "sha256:" + "a" + strings.Repeat("a", 63) + "\x00", MediaType: "application/vnd.oci.image.manifest.v1+json\x00",
 		ManifestJSON: "{\"config\":null}\x00", LifecycleState: model.ImageLifecycleAvailable,
 	})
-	if err != nil {
-		t.Fatalf("upsert image: %v", err)
-	}
+	mustNoErr(t, err)
 	if strings.ContainsAny(image.ImageRef+image.CanonicalDigest+image.MediaType+image.ManifestJSON, "\x00") {
 		t.Fatalf("persisted image metadata still contains NUL: %+v", image)
 	}
 	got, err := s.GetImage(image.ID, "", true)
-	if err != nil {
-		t.Fatalf("get image: %v", err)
-	}
+	mustNoErr(t, err)
 	if strings.ContainsAny(got.ImageRef+got.CanonicalDigest+got.MediaType+got.ManifestJSON, "\x00") {
 		t.Fatalf("read image metadata still contains NUL: %+v", got)
 	}

@@ -16,32 +16,24 @@ func TestPersistentCompressionPreservesAuthorityAndRollbackReader(t *testing.T) 
 	store, _, _, _ := groupPromotionFixture(t, groupID, time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC))
 	path := store.groupStatePath(groupID)
 	before, err := store.readGroupState(path, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	plain, _ := os.ReadFile(path)
 	if !bytes.HasPrefix(plain, []byte("{")) {
 		t.Fatal("read-compatible release enabled compression without configuration")
 	}
 	store.compressStateWrites = true
-	if err := store.writeGroupState(path, before); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.writeGroupState(path, before))
 	compressed, _ := os.ReadFile(path)
 	if !bytes.HasPrefix(compressed, []byte{0x1f, 0x8b}) || len(compressed) >= len(plain) {
 		t.Fatal("compressed format was not written")
 	}
 	rollback, err := OpenPersistentGroupStore(store.root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	after, err := rollback.readGroupState(path, groupID)
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatal("reader changed authority, ledger, candidate or checksum", err)
 	}
-	if err := rollback.writeGroupState(path, after); err != nil {
-		t.Fatal("read-compatible rollback cannot continue writing", err)
-	}
+	mustNoErr(t, rollback.writeGroupState(path, after))
 	continued, _ := os.ReadFile(path)
 	if !bytes.HasPrefix(continued, []byte{0x1f, 0x8b}) {
 		t.Fatal("rollback silently reverted a committed compressed format")
@@ -52,9 +44,7 @@ func TestPersistentCompressionPreservesAuthorityAndRollbackReader(t *testing.T) 
 		"concatenated": append(append([]byte(nil), compressed...), compressed...),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := os.WriteFile(path, corrupt, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(path, corrupt, 0o600))
 			if _, err := rollback.readGroupState(path, groupID); err == nil {
 				t.Fatal("invalid compressed state was accepted")
 			}
@@ -88,17 +78,11 @@ func TestPersistentCompressionRetainsMetadataBeyondLegacyCeiling(t *testing.T) {
 	if err := compactPersistentGroupStateForSize(&state); err == nil {
 		t.Fatal("fixture did not reproduce metadata-only durable ceiling")
 	}
-	if err := compactPersistentGroupStateForLimit(&state, maxDecodedPersistentGroupStateBytes); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, compactPersistentGroupStateForLimit(&state, maxDecodedPersistentGroupStateBytes))
 	store, err := OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{CompressStateWrites: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	path := store.groupStatePath(groupID)
-	if err := store.writeGroupState(path, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.writeGroupState(path, state))
 	reopened, _ := OpenPersistentGroupStore(store.root)
 	after, err := reopened.readGroupState(path, groupID)
 	if err != nil || len(after.Ledger) != len(state.Ledger) || !reflect.DeepEqual(after.Ledger, state.Ledger) {
@@ -113,24 +97,14 @@ func TestPersistentCompressionPrivateSnapshotReplay(t *testing.T) {
 	}
 	groupID := "edge-group-country-us"
 	store, err := OpenPersistentGroupStoreWithOptions(privateStateDir(t), PersistentGroupStoreOptions{CompressStateWrites: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, err := os.ReadFile(snapshotPath)
-	if err != nil {
-		t.Fatal("private snapshot unavailable")
-	}
+	mustNoErr(t, err)
 	path := store.groupStatePath(groupID)
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, raw, 0o600))
 	before, err := store.readGroupState(path, groupID)
-	if err != nil {
-		t.Fatal("private snapshot did not validate", err)
-	}
-	if err := store.writeGroupState(path, before); err != nil {
-		t.Fatal("private snapshot did not persist losslessly", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, store.writeGroupState(path, before))
 	rollback, _ := OpenPersistentGroupStore(store.root)
 	after, err := rollback.readGroupState(path, groupID)
 	if err != nil || !reflect.DeepEqual(before, after) {

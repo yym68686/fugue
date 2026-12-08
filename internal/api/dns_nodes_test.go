@@ -38,15 +38,11 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		"healthy":            true,
 	}
 	payload, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/dns/heartbeat?token=edge-secret", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(heartbeat, req)
-	if heartbeat.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, heartbeat.Code, heartbeat.Body.String())
-	}
+	mustStatus(t, heartbeat, http.StatusOK)
 	var heartbeatResponse struct {
 		Node     model.DNSNode `json:"node"`
 		Accepted bool          `json:"accepted"`
@@ -63,10 +59,7 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		t.Fatalf("unexpected heartbeat response: %+v", heartbeatResponse)
 	}
 
-	list := performJSONRequest(t, server, http.MethodGet, "/v1/dns/nodes", platformAdminKey, nil)
-	if list.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, list.Code, list.Body.String())
-	}
+	list := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/nodes", platformAdminKey, nil, http.StatusOK)
 	var listResponse struct {
 		Nodes []model.DNSNode `json:"nodes"`
 	}
@@ -75,10 +68,7 @@ func TestDNSHeartbeatRegistersInventoryAndAdminList(t *testing.T) {
 		t.Fatalf("unexpected dns node list: %+v", listResponse.Nodes)
 	}
 
-	get := performJSONRequest(t, server, http.MethodGet, "/v1/dns/nodes/dns-us-1", platformAdminKey, nil)
-	if get.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, get.Code, get.Body.String())
-	}
+	get := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/nodes/dns-us-1", platformAdminKey, nil, http.StatusOK)
 	var getResponse struct {
 		Node model.DNSNode `json:"node"`
 	}
@@ -117,15 +107,11 @@ func TestDNSHeartbeatDiscoversPublicEndpointFromClusterNode(t *testing.T) {
 		"healthy":            true,
 	}
 	payload, err := json.Marshal(body)
-	if err != nil {
-		t.Fatalf("marshal heartbeat: %v", err)
-	}
+	mustNoErr(t, err)
 	req := httptest.NewRequest(http.MethodPost, "/v1/dns/heartbeat?token=edge-secret", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	server.Handler().ServeHTTP(heartbeat, req)
-	if heartbeat.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, heartbeat.Code, heartbeat.Body.String())
-	}
+	mustStatus(t, heartbeat, http.StatusOK)
 	var heartbeatResponse struct {
 		Node model.DNSNode `json:"node"`
 	}
@@ -200,10 +186,7 @@ func TestDNSDelegationPreflightPassesWithTwoHealthyNodes(t *testing.T) {
 	}
 
 	seedVerifiedDNSDelegationFixture(t, server, "fugue.pro")
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
 	if !response.Pass || response.HealthyNodeCount != 2 ||
@@ -286,10 +269,7 @@ func TestDNSDelegationPreflightUsesPhysicalNodeIDForExtraZoneNodes(t *testing.T)
 	}
 
 	seedVerifiedDNSDelegationFixture(t, server, "oaix.cc")
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight?zone=oaix.cc", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight?zone=oaix.cc", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
 	if !response.Pass || response.HealthyNodeCount != 2 {
@@ -369,10 +349,7 @@ func TestDNSDelegationPreflightAllowsServingDegradedStaleCache(t *testing.T) {
 	}
 
 	seedVerifiedDNSDelegationFixture(t, server, "fugue.pro")
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
 	if !response.Pass || response.HealthyNodeCount != 2 {
@@ -549,10 +526,7 @@ func TestDNSDelegationPreflightFailsWhenSameEdgeGroupReportsDifferentBundleVersi
 	}
 
 	seedVerifiedDNSDelegationFixture(t, server, "fugue.pro")
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/dns/delegation/preflight", platformAdminKey, nil, http.StatusOK)
 	var response model.DNSDelegationPreflightResponse
 	mustDecodeJSON(t, recorder, &response)
 	if response.Pass {
@@ -570,9 +544,7 @@ func TestScopedEdgeTokenAllowsSameGroupDNSHeartbeat(t *testing.T) {
 		EdgeGroupID: "edge-group-country-us",
 		Status:      model.EdgeHealthUnknown,
 	})
-	if err != nil {
-		t.Fatalf("create edge node token: %v", err)
-	}
+	mustNoErr(t, err)
 
 	body, _ := json.Marshal(map[string]any{
 		"dns_node_id":   "dns-us-2",
@@ -585,9 +557,7 @@ func TestScopedEdgeTokenAllowsSameGroupDNSHeartbeat(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected scoped token same-group DNS heartbeat to succeed, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	forbiddenBody, _ := json.Marshal(map[string]any{
 		"dns_node_id":   "dns-hk-1",
@@ -600,9 +570,7 @@ func TestScopedEdgeTokenAllowsSameGroupDNSHeartbeat(t *testing.T) {
 	forbiddenReq.Header.Set("Content-Type", "application/json")
 	forbiddenRecorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(forbiddenRecorder, forbiddenReq)
-	if forbiddenRecorder.Code != http.StatusForbidden {
-		t.Fatalf("expected scoped token group mismatch to be forbidden, got %d body=%s", forbiddenRecorder.Code, forbiddenRecorder.Body.String())
-	}
+	mustStatus(t, forbiddenRecorder, http.StatusForbidden)
 }
 
 func TestScopedEdgeTokenRestrictsDNSZone(t *testing.T) {
@@ -614,9 +582,7 @@ func TestScopedEdgeTokenRestrictsDNSZone(t *testing.T) {
 		EdgeGroupID: "edge-group-country-us",
 		Status:      model.EdgeHealthUnknown,
 	})
-	if err != nil {
-		t.Fatalf("create edge node token: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := storeState.UpdateDNSHeartbeat(model.DNSNode{
 		ID:          "dns-us-1",
 		EdgeGroupID: "edge-group-country-us",
@@ -630,9 +596,7 @@ func TestScopedEdgeTokenRestrictsDNSZone(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/v1/edge/dns?token="+token+"&dns_node_id=dns-us-1&edge_group_id=edge-group-country-us&zone=other.example&answer_ip=203.0.113.10", nil)
 	recorder := httptest.NewRecorder()
 	server.Handler().ServeHTTP(recorder, req)
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("expected scoped token zone mismatch to be forbidden, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusForbidden)
 }
 
 func assertDNSPreflightCheck(t *testing.T, checks []model.DNSDelegationPreflightCheck, name string, pass bool) {

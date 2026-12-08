@@ -21,9 +21,7 @@ func TestGroupPromotionAtomicallyReissuesExactCandidateAsCurrent(t *testing.T) {
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
 	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
 		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence:   current.LedgerHead.Sequence,
 		ExpectedPublicationSequence: current.Published.PublicationSequence, ExpectedRecoveryEpoch: current.Published.RecoveryEpoch,
@@ -31,9 +29,7 @@ func TestGroupPromotionAtomicallyReissuesExactCandidateAsCurrent(t *testing.T) {
 		CandidateRecordDigest: candidate.Record.RecordDigest, CandidateWorkerSlot: candidate.WorkerSlot,
 		CandidateBundleGeneration: candidate.Bundle.Generation, IssuedAtUnix: now.Add(2 * time.Minute).Unix(),
 		ExpiresAtUnix: now.Add(3 * time.Minute).Unix(), Nonce: "promotion-nonce-00000001", Reason: "promote independently verified candidate"}
-	if err := SignGroupPromotionRequest(&request, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupPromotionRequest(&request, secret))
 	raw, _ := json.Marshal(request)
 	httpRequest := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 	httpRequest.Header.Set("Content-Type", "application/json")
@@ -80,9 +76,7 @@ func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T)
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
 	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
 		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	promotion := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-us-1", GroupID: groupID,
 		ExpectedAuthoritySequence: current.LedgerHead.Sequence, ExpectedPublicationSequence: current.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: current.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: current.Published.Digest,
@@ -90,9 +84,7 @@ func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T)
 		CandidateWorkerSlot: candidate.WorkerSlot, CandidateBundleGeneration: candidate.Bundle.Generation,
 		IssuedAtUnix: now.Add(2 * time.Minute).Unix(), ExpiresAtUnix: now.Add(3 * time.Minute).Unix(),
 		Nonce: "promotion-followed-by-config-0001", Reason: "promote before independent config recovery"}
-	if err := SignGroupPromotionRequest(&promotion, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupPromotionRequest(&promotion, secret))
 	raw, _ := json.Marshal(promotion)
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
@@ -103,9 +95,7 @@ func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T)
 	}
 
 	inventory, err := store.ReadGroupInventory(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory.Sequence++
 	inventory.Generation = "inventory-after-promotion"
 	inventory.ObservedAt = now.Add(3 * time.Minute)
@@ -119,9 +109,7 @@ func TestGroupPromotionDoesNotBlockFollowingRouteIntentPublication(t *testing.T)
 		serving := true
 		inventory.Instances[index].ServingHealthy = &serving
 	}
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory))
 	nextIntent := routeIntentFixture()
 	nextIntent.Generation = "route-intents-after-promotion"
 	nextIntent.Routes[0].Generation = "route-after-promotion"
@@ -150,9 +138,7 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 	canaryAuthoritySequence := candidate.AuthorityLedgerSequence
 	for index := 0; index < 2; index++ {
 		authority, err := store.ReadGroupAuthority(ctx, groupID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		failed := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groupID, Status: GroupAuthorityStatusFailed,
 			CandidateLedgerSequence: authority.Published.CandidateLedgerSequence, RouteIntentGeneration: "post-canary-audit",
 			LastPublishedBundleGeneration: authority.Published.Bundle.Generation, FailureCode: GroupShadowFailureInventoryInvalid,
@@ -173,9 +159,7 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
 	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
 		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(4 * time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	promotion := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: canaryAuthoritySequence, ExpectedPublicationSequence: current.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: current.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: current.Published.Digest,
@@ -183,9 +167,7 @@ func TestGroupPromotionAllowsOnlyFailedAuditTailAfterCandidateCanary(t *testing.
 		CandidateWorkerSlot: candidate.WorkerSlot, CandidateBundleGeneration: candidate.Bundle.Generation,
 		IssuedAtUnix: now.Add(4 * time.Minute).Unix(), ExpiresAtUnix: now.Add(5 * time.Minute).Unix(),
 		Nonce: "promotion-audit-tail-0001", Reason: "promote after harmless failed audit tail"}
-	if err := SignGroupPromotionRequest(&promotion, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupPromotionRequest(&promotion, secret))
 	raw, _ := json.Marshal(promotion)
 	request := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
@@ -228,9 +210,7 @@ func TestGroupPromotionRejectsCandidateAndCurrentCASDriftWithoutWriting(t *testi
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
 	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
 		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-us-1", GroupID: groupID,
 		ExpectedAuthoritySequence:   current.LedgerHead.Sequence,
 		ExpectedPublicationSequence: current.Published.PublicationSequence, ExpectedRecoveryEpoch: current.Published.RecoveryEpoch,
@@ -248,9 +228,7 @@ func TestGroupPromotionRejectsCandidateAndCurrentCASDriftWithoutWriting(t *testi
 		t.Run(name, func(t *testing.T) {
 			request := base
 			mutate(&request)
-			if err := SignGroupPromotionRequest(&request, secret); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, SignGroupPromotionRequest(&request, secret))
 			raw, _ := json.Marshal(request)
 			httpRequest := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 			httpRequest.Header.Set("Content-Type", "application/json")
@@ -274,16 +252,12 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 	store, signer, canaried, current := groupPromotionFixture(t, groupID, now)
 
 	inventory, err := store.ReadGroupInventory(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory.Sequence++
 	inventory.Generation = "inventory-after-canary"
 	inventory.ActiveEpoch.FenceSequence++
 	inventory.ObservedAt = now.Add(90 * time.Second)
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory); err != nil {
-		t.Fatalf("advance inventory: %v", err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, inventory.Sequence-1, inventory))
 	compiled, err := (GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now.Add(90 * time.Second) }}).
 		Reconcile(ctx, routeIntentFixture(), []string{groupID})
 	if err != nil || compiled.Succeeded != 1 {
@@ -312,9 +286,7 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
 	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
 		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(2 * time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	promotion := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: current.LedgerHead.Sequence, ExpectedPublicationSequence: current.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: current.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: current.Published.Digest,
@@ -322,9 +294,7 @@ func TestGroupPromotionPromotesExactCanariedEpochAfterCandidatePointerAdvances(t
 		CandidateWorkerSlot: canaried.WorkerSlot, CandidateBundleGeneration: canaried.Bundle.Generation,
 		IssuedAtUnix: now.Add(2 * time.Minute).Unix(), ExpiresAtUnix: now.Add(3 * time.Minute).Unix(),
 		Nonce: "promotion-retained-epoch-0001", Reason: "promote exact independently canaried epoch"}
-	if err := SignGroupPromotionRequest(&promotion, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupPromotionRequest(&promotion, secret))
 	raw, _ := json.Marshal(promotion)
 	request := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
@@ -356,9 +326,7 @@ func TestGroupPromotionAcceptsSameGenerationPublicationRefresh(t *testing.T) {
 	writeGroupRecoveryFixture(t, keyDir, groupID, secret, now)
 	handler, err := NewGroupPromotionHandler(GroupPromotionHandlerConfig{Store: store, Signer: signer,
 		GroupIDs: []string{groupID}, KeyringDir: keyDir, Now: func() time.Time { return now.Add(21 * time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	promotion := GroupPromotionRequest{Schema: GroupPromotionRequestSchemaV1, KeyID: "recovery-de-1", GroupID: groupID,
 		ExpectedAuthoritySequence: before.LedgerHead.Sequence, ExpectedPublicationSequence: before.Published.PublicationSequence,
 		ExpectedRecoveryEpoch: before.Published.RecoveryEpoch, ExpectedPublishedBundleDigest: before.Published.Digest,
@@ -366,9 +334,7 @@ func TestGroupPromotionAcceptsSameGenerationPublicationRefresh(t *testing.T) {
 		CandidateWorkerSlot: candidate.WorkerSlot, CandidateBundleGeneration: candidate.Bundle.Generation,
 		IssuedAtUnix: now.Add(21 * time.Minute).Unix(), ExpiresAtUnix: now.Add(22 * time.Minute).Unix(),
 		Nonce: "promotion-refresh-0001", Reason: "promote after same-generation publication refresh"}
-	if err := SignGroupPromotionRequest(&promotion, secret); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, SignGroupPromotionRequest(&promotion, secret))
 	raw, _ := json.Marshal(promotion)
 	request := httptest.NewRequest(http.MethodPost, GroupPromotionPathV1, bytes.NewReader(raw))
 	request.Header.Set("Content-Type", "application/json")
@@ -395,27 +361,19 @@ func groupPromotionFixture(t *testing.T, groupID string, now time.Time) (*Persis
 	t.Helper()
 	ctx := context.Background()
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "a", "epoch-a", "inventory-promotion", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	compiled, err := (GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}).Reconcile(ctx, routeIntentFixture(), []string{groupID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	signer := &fixtureGroupSigner{keys: map[string][]byte{groupID: bytes.Repeat([]byte{0x73}, 32)}, validFor: 30 * time.Minute}
 	currentPublisher := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	if batch, err := currentPublisher.Publish(ctx, compiled); err != nil || batch.Published != 1 {
 		t.Fatalf("seed current publication: batch=%+v err=%v", batch, err)
 	}
 	current, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	failed := GroupAuthorityLedgerEntry{Schema: GroupAuthorityLedgerSchemaV1, GroupID: groupID, Status: GroupAuthorityStatusFailed,
 		CandidateLedgerSequence: current.Published.CandidateLedgerSequence, RouteIntentGeneration: "promotion-audit-failure",
 		LastPublishedBundleGeneration: current.Published.Bundle.Generation, FailureCode: GroupAuthorityFailureSigning,
@@ -435,9 +393,7 @@ func groupPromotionFixture(t *testing.T, groupID string, now time.Time) (*Persis
 		t.Fatalf("read candidate: exists=%v err=%v", exists, err)
 	}
 	current, err = store.ReadGroupAuthority(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if current.LedgerHead.Sequence == current.Published.PublicationSequence || candidate.AuthorityLedgerSequence != current.LedgerHead.Sequence {
 		t.Fatalf("fixture did not separate authority head from published pointer: candidate=%+v current=%+v", candidate, current)
 	}

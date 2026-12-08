@@ -50,9 +50,7 @@ func TestPublicationInputPostgresCommitBudget(t *testing.T) {
 	s, roots, _ := inputActivationFixture(t, 0)
 	publicationInputValidate(t, s, "activation-root")
 	ordinary, err := s.prepareCompilerInputActivation(t.Context(), roots)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := s.withPreparedCompilerInputActivation(t.Context(), ordinary, nil, func(ctx context.Context, _ *sql.Tx) error {
 		deadline, ok := ctx.Deadline()
 		if !ok || time.Until(deadline) > 10*time.Second {
@@ -64,9 +62,7 @@ func TestPublicationInputPostgresCommitBudget(t *testing.T) {
 	}
 	for _, cancelEarly := range []bool{false, true} {
 		proof, pins, err := s.prepareCompilerInputPublication(t.Context(), "activation-root", "", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 		if cancelEarly {
 			cancel()
@@ -130,9 +126,7 @@ func TestPublicationInputPostgresReleaseAndRollbackWithoutOldChunks(t *testing.T
 		t.Fatal(err)
 	}
 	db, err := openPostgresDatabase(s.databaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	fresh := &Store{db: db, databaseURL: s.databaseURL}
 	fresh.ConfigurePlatformArtifactSigning(s.platformArtifactSigningKeyring())
@@ -172,9 +166,7 @@ func TestPublicationInputPostgresRequestBaselineIsIndependentlyPrepared(t *testi
 			first := lkgInputRelease(t, s, "activation-artifact-000")
 			publicationInputValidate(t, s, "activation-artifact-001")
 			baseline, err := s.GetPlatformArtifact(first.ArtifactID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			ref := model.PlatformPublicationPrecondition{ArtifactID: baseline.ID, ContentHash: baseline.ContentHash, ReleaseID: first.ID, FencingToken: first.FencingToken}
 			req := model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}
 			if kind == "dns" {
@@ -216,18 +208,14 @@ func TestPublicationInputPostgresRequestBindsOtherScopeLKG(t *testing.T) {
 				t.Fatal(err)
 			}
 			baseline, err := s.GetPlatformArtifact(first.ArtifactID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// The release-set candidate and serving edge-route publication
 			// have different scoped selectors, with only the latter present.
 			publicationInputValidate(t, s, "activation-root")
 			ref := model.PlatformPublicationPrecondition{ArtifactID: baseline.ID, ContentHash: baseline.ContentHash, ReleaseID: first.ID, FencingToken: first.FencingToken}
 			req := model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", ProducerReconfiguration: &model.PlatformProducerReconfiguration{ServingFull: ref, PreviousPolicy: ref}}
 			proof, pins, err := s.prepareCompilerInputPublication(t.Context(), "activation-root", "", nil, req)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			selectors, present := 0, 0
 			for _, tuple := range proof.tuples {
 				if tuple.table == "fugue_platform_lkg_snapshots" {
@@ -278,9 +266,7 @@ func TestPublicationInputPostgresRechecksSelectionAndDependencies(t *testing.T) 
 					rollback = "activation-artifact-000"
 				}
 				proof, pins, err := s.prepareCompilerInputPublication(t.Context(), "activation-artifact-001", rollback, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				before := publicationInputCounts(t, s)
 				var guard *platformProducerReleaseGuard
 				switch change {
@@ -313,9 +299,7 @@ func TestPublicationInputPostgresRechecksSelectionAndDependencies(t *testing.T) 
 						proof.publication.id = "different-intent"
 					}
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				ctx, trace := startPlatformMutationTrace(context.Background(), "publication-input-test")
 				if action == "release" {
 					_, _, _, _, err = s.pgReleasePreparedPlatformArtifact(ctx, "activation-artifact-001", model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow"}, testPlatformPrincipal(), guard, proof, pins, trace)
@@ -334,13 +318,9 @@ func TestPublicationInputPostgresBindsAbsentSelector(t *testing.T) {
 	s, _, _ := inputActivationFixture(t, 1)
 	publicationInputValidate(t, s, "activation-artifact-000")
 	proof, pins, err := s.prepareCompilerInputPublication(t.Context(), "activation-artifact-000", "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	artifact, err := s.GetPlatformArtifact("activation-artifact-000")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	seedVerifiedPlatformLKG(t, s, artifact)
 	before := publicationInputCounts(t, s)
 	ctx, trace := startPlatformMutationTrace(context.Background(), "publication-input-test")
@@ -360,28 +340,18 @@ func TestPublicationInputPostgresScopeLocksPrecedeDependencyRows(t *testing.T) {
 				rollback = "activation-artifact-000"
 			}
 			proof, pins, err := s.prepareCompilerInputPublication(t.Context(), "activation-artifact-001", rollback, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			publisher, err := s.db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer publisher.Rollback()
 			var pid int
-			if err := publisher.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
-				t.Fatal(err)
-			}
-			if err := pgLockPlatformReleaseMutation(ctx, publisher, "activation-artifact-001", true); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, publisher.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid))
+			mustNoErr(t, pgLockPlatformReleaseMutation(ctx, publisher, "activation-artifact-001", true))
 			// A standalone artifact uses a shared scope, so take the normal
 			// verifier's exclusive scope to observe its precise queued waiter.
-			if err := pgLockPromotionScope(ctx, publisher, "global", true); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, pgLockPromotionScope(ctx, publisher, "global", true))
 			done := make(chan error, 1)
 			go func() {
 				workerCtx, trace := startPlatformMutationTrace(ctx, "publication-input-test")
@@ -395,9 +365,7 @@ func TestPublicationInputPostgresScopeLocksPrecedeDependencyRows(t *testing.T) {
 			}()
 			for {
 				var waiting bool
-				if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND wait_event='advisory')`, pid).Scan(&waiting); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE $1=ANY(pg_blocking_pids(pid)) AND wait_event='advisory')`, pid).Scan(&waiting))
 				if waiting {
 					break
 				}
@@ -410,15 +378,11 @@ func TestPublicationInputPostgresScopeLocksPrecedeDependencyRows(t *testing.T) {
 				}
 			}
 			var id string
-			if err := publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id='activation-artifact-001' FOR UPDATE NOWAIT`).Scan(&id); err != nil {
-				t.Fatal("input row locked ahead of scope", err)
-			}
+			mustNoErr(t, publisher.QueryRowContext(ctx, `SELECT id FROM fugue_platform_artifacts WHERE id='activation-artifact-001' FOR UPDATE NOWAIT`).Scan(&id))
 			if _, err := publisher.ExecContext(ctx, `UPDATE fugue_platform_artifacts SET updated_at=updated_at WHERE id='activation-artifact-001'`); err != nil {
 				t.Fatal(err)
 			}
-			if err := publisher.Commit(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, publisher.Commit())
 			if err := <-done; !errors.Is(err, ErrConflict) {
 				t.Fatal("queued mutation did not invalidate preparation", err)
 			}

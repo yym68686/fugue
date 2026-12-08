@@ -32,9 +32,7 @@ func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 		ReadRetryDelay: time.Millisecond,
 		RequestTimeout: 5 * time.Second,
 	})
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 
 	attempts := 0
 	client.httpClient = &http.Client{
@@ -53,9 +51,7 @@ func TestClientRetriesTransientGetTransportErrors(t *testing.T) {
 	}
 
 	app, err := client.GetApp("app_123")
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	if attempts != 2 {
 		t.Fatalf("expected one retry, got %d attempts", attempts)
 	}
@@ -71,9 +67,7 @@ func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 		RequireToken:   true,
 		RequestTimeout: time.Nanosecond,
 	})
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 	if client.httpClient == nil || client.httpClient.Timeout != time.Nanosecond {
 		t.Fatalf("expected API client timeout to remain configured, got %#v", client.httpClient)
 	}
@@ -105,12 +99,8 @@ func TestDataObjectRequestsUseDedicatedClientWithoutAPITimeout(t *testing.T) {
 	}
 
 	req, err := http.NewRequest(http.MethodPut, "https://r2.example.com/bucket/object", strings.NewReader("body"))
-	if err != nil {
-		t.Fatalf("new request: %v", err)
-	}
-	if err := client.doDataObjectRequest(req); err != nil {
-		t.Fatalf("data object request: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, client.doDataObjectRequest(req))
 	if apiAttempts != 0 {
 		t.Fatalf("expected API client to be skipped, got %d attempts", apiAttempts)
 	}
@@ -135,9 +125,7 @@ func TestSourceUploadRequestsUseDedicatedTimeout(t *testing.T) {
 		RequireToken:   true,
 		RequestTimeout: 10 * time.Millisecond,
 	})
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := client.InspectUploadTemplate(importUploadRequest{Name: "demo"}, "demo.tgz", []byte("archive")); err != nil {
 		t.Fatalf("inspect upload: %v", err)
@@ -196,9 +184,7 @@ func TestSourceUploadChunkUsesConfigurableTimeout(t *testing.T) {
 				RequestTimeout:           tt.requestTimeout,
 				SourceUploadChunkTimeout: tt.chunkTimeout,
 			})
-			if err != nil {
-				t.Fatalf("new client: %v", err)
-			}
+			mustNoErr(t, err)
 			_, err = client.resumeUploadSession(session, archive)
 			if tt.wantTimeout {
 				if !errors.Is(err, context.DeadlineExceeded) {

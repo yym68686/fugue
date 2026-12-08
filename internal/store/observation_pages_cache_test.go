@@ -20,9 +20,7 @@ import (
 
 func TestReadObservationPagesReusesUnchangedBodiesAfterHashCheck(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	key := "observation-cache-test"
 	cache := bodycache.New(1<<20, 10)
@@ -42,18 +40,14 @@ func TestReadObservationPagesReusesUnchangedBodiesAfterHashCheck(t *testing.T) {
 			t.Fatalf("read %d: pages=%v err=%v", i, got.Pages, err)
 		}
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestReadObservationPagesRejectsInvalidOrMissingRows(t *testing.T) {
 	for _, scenario := range []string{"bad_hash", "negative_size", "large_page", "long_key", "duplicate_reference", "total_budget", "reference_error", "missing_body", "duplicate_body", "unknown_body", "wrong_size", "body_error"} {
 		t.Run(scenario, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			cache := bodycache.New(1<<20, 10)
 			key, page, size := "negative-case", "a", 4
@@ -105,18 +99,14 @@ func TestReadObservationPagesRejectsInvalidOrMissingRows(t *testing.T) {
 			if _, _, err := readObservationPagesWithCache(t.Context(), db, key, cache); err == nil {
 				t.Fatal("invalid checkpoint accepted")
 			}
-			if err := mock.ExpectationsWereMet(); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, mock.ExpectationsWereMet())
 		})
 	}
 }
 
 func TestReadObservationPagesBatchesColdBodies(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	key := "batch-checkpoint"
 	cache := bodycache.New(1<<20, 200)
@@ -143,16 +133,12 @@ func TestReadObservationPagesBatchesColdBodies(t *testing.T) {
 	if err != nil || len(got.Pages) != 129 || string(got.Pages["page-128"]) != "128" {
 		t.Fatal("bounded read lost pages", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestReadObservationPagesRefreshesOnlyChangedMembership(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	cache := bodycache.New(1<<20, 10)
 	key := "changing-checkpoint"
@@ -170,16 +156,12 @@ func TestReadObservationPagesRefreshesOnlyChangedMembership(t *testing.T) {
 	if _, ok := got.Pages["empty"]; !ok {
 		t.Fatal("empty page lost")
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestReadObservationPagesRejectsBodyHashMismatch(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	key := "observation-cache-hash-mismatch"
 	expected := []byte("expected")
@@ -193,9 +175,7 @@ func TestReadObservationPagesRejectsBodyHashMismatch(t *testing.T) {
 	if _, _, err := readObservationPagesWithCache(t.Context(), db, key, bodycache.New(1<<20, 10)); err == nil {
 		t.Fatal("accepted page body whose hash differed from the database summary")
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func TestObservationPagesCachePostgresFreshBytesAndSnapshot(t *testing.T) {
@@ -226,14 +206,10 @@ func TestObservationPagesCachePostgresFreshBytesAndSnapshot(t *testing.T) {
 		t.Fatalf("revision hid byte mutation: %v %d %v", got, revision, err)
 	}
 	tx, err := s.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	before, _, err := readObservationPagesWithCache(t.Context(), tx, dbKey, cache)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.updateObservationPages(t.Context(), key, func(p ObservationPages, _ []byte) (ObservationPages, error) {
 		p.Metadata = []byte("second")
 		p.Pages["page"] = []byte("new generation")
@@ -251,9 +227,7 @@ func TestObservationPagesCachePostgresFreshBytesAndSnapshot(t *testing.T) {
 	if err != nil || pinnedRevision != 1 || !reflect.DeepEqual(pinned, before) {
 		t.Fatalf("mixed checkpoint generations: %v %d %v", pinned, pinnedRevision, err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	if _, err := s.db.Exec(`DELETE FROM fugue_observation_checkpoint_entries WHERE checkpoint_key=$1`, dbKey); err != nil {
 		t.Fatal(err)
 	}

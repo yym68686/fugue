@@ -93,9 +93,7 @@ func TestStorageNoopDoesNotReadUnavailableInventory(t *testing.T) {
 	managedAppLiveGuardMarkReady(&live, 1)
 	f.deployment = &live
 	f.failPath = "/persistentvolume"
-	if err := svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, svc.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)); err != nil {
-		t.Fatalf("healthy unchanged release depends on storage inventory: %v", err)
-	}
+	mustNoErr(t, svc.validateAppStoragePlacement(context.Background(), f.client, app, scheduling, svc.Renderer.BuildManagedAppChildObjects(app, scheduling, nil)))
 	if f.reads["/apis/storage.k8s.io/v1/csinodes"] != 0 {
 		t.Fatal("no-op queried attachment inventory")
 	}

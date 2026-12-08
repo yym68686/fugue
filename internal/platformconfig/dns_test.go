@@ -14,15 +14,11 @@ func TestDNSCompilerDeterministicRRsetsAndTXTBytes(t *testing.T) {
 	}}
 	request := CompileRequest{Intent: intent, Policy: PolicySnapshot{Generation: "policy"}}
 	first, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request.Intent.DNS = append([]DNSIntent(nil), intent.DNS...)
 	request.Intent.DNS[0], request.Intent.DNS[2] = request.Intent.DNS[2], request.Intent.DNS[0]
 	second, err := Compile(request)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(first.DNSArtifact.Content, second.DNSArtifact.Content) {
 		t.Fatal("RRset input order changed digest")
 	}

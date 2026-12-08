@@ -37,24 +37,13 @@ func TestPGOOMRightSizingWritePortKeepsTenantAndEventFence(t *testing.T) {
 	const fixture = "oom-admission"
 	s := newStoreTestDatabase(t, fixture)
 	second := newStoreTestDatabase(t, fixture)
-	tenant, err := s.CreateTenant("owning tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := s.CreateTenant("unrelated tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "apps", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "owning tenant")
+	other := mustCreateTenant(t, s, "unrelated tenant")
+	project := mustCreateProject(t, s, tenant.ID, "apps", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "test-app", "", model.AppSpec{
 		RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Image: "registry.example/test:one",
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	id := oomRightSizingPrefix + "0123456789abcdef01234567"
 	wrongTenant := app
 	wrongTenant.TenantID = other.ID

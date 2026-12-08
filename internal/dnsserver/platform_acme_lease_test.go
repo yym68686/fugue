@@ -15,26 +15,20 @@ import (
 
 func TestPlatformACMELeaseRejectsInvalidOrReplayedSignatures(t *testing.T) {
 	key, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	original := platformACMELease{Zone: "example.test", ReleaseID: "release", ParentHash: "sha256:" + strings.Repeat("a", 64),
 		Fence: 42, Issued: now.Unix(), Expires: now.Add(10 * time.Minute).Unix(), Values: []string{strings.Repeat("a", 43)}}
 	sign := func(value any, purpose string, alter bool) []byte {
 		t.Helper()
 		payload, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		signature := ed25519.Sign(private, append([]byte(purpose), payload...))
 		if alter {
 			signature[0] ^= 1
 		}
 		raw, err := json.Marshal(map[string][]byte{"payload": payload, "signature": signature})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return raw
 	}
 	if got := decodePlatformACMELease(sign(original, platformACMELeasePurpose, false), key, original.Zone, now); got == nil {
@@ -92,9 +86,7 @@ func TestPlatformACMELeaseAffectsOnlyExactTXTUnderPersistedAuthority(t *testing.
 			NodeID: "dns-a", Zone: lease.Zone, Nameservers: []string{"ns.example.test"}, TTLSeconds: 60,
 		}},
 	}}, "route", "dns-a", "edge-group-a", nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var s Service
 	s.platformCheckpoint.Store(&dnsPersistedCheckpoint{record: st.record})
 	s.platformACMELease.Store(&lease)

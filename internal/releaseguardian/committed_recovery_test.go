@@ -122,9 +122,7 @@ func TestInterruptedCommitRecoveryNeverRollsOrOverwritesFreshMetadata(t *testing
 				mode = ModeShadow
 			}
 			controller, err := NewController(mode, store, exec)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer controller.queue.ShutDown()
 			controller.now = func() time.Time { return now }
 			err = controller.Reconcile(context.Background(), s.Key)
@@ -155,25 +153,19 @@ func TestCommittedRecoveryResumesExactVerifiedMonitorBeforeDesiredCAS(t *testing
 	key := Key{Component: "edge-control-de", Group: "de"}
 	data, _, artifact, _ := guardianStableFixture(t, key, now)
 	canonical, _, err := canonicalStableReleaseRecord(key, data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	files := map[string][]byte{}
 	for _, name := range executionFileNames {
 		files[name] = []byte(data[name])
 	}
 	plan, _, prepared, _, _, _, err := decodeStableRecord(data)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release, _ := releaseForComponent(plan, key.Component)
 	bundle := ExecutionBundle{Prepared: prepared, Files: files, Release: release}
 	bundle.Release.Delivery = &declarativerelease.Delivery{Writer: "guardian", Group: key.Group}
 	bundle.Release.Transition = &declarativerelease.Transition{Type: "edge-group-ab", EdgeGroupAB: &declarativerelease.EdgeGroupABTransition{GroupID: "group-a"}}
 	record, err := NewReleaseRecord(key, bundle.Prepared.ConfigSHA, artifact.TopDigest, bundle.Prepared.Forward.ManifestDigest, otherDigest, canonical.HealthContractDigest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s := Snapshot{Key: key, Managed: true, Record: record, Bundle: bundle, CurrentMonitorData: data, CurrentRecordDigest: canonical.RecordDigest, LastSuccessfulLKG: canonical.RecordDigest, Desired: DesiredRelease{Component: key.Component, Group: key.Group, RecordDigest: record.RecordDigest}, Health: testHealth(HealthHealthy, HealthHealthy, HealthHealthy, now)}
 	if !CommittedMonitorRecoveryEligible(s) {
 		t.Fatal("exact persisted monitor cannot finish Desired CAS")

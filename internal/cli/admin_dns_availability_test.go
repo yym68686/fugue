@@ -28,9 +28,7 @@ func availabilityTestBaseline() (platformStateArtifactEnvelope, model.PlatformPu
 
 func TestAvailabilityBaselineDoesNotInventRollbackVerification(t *testing.T) {
 	full, authority, lkg := availabilityTestBaseline()
-	if err := availabilityBaseline(full, authority, lkg); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, availabilityBaseline(full, authority, lkg))
 	full.Release.VerificationState = "serving_unverified"
 	full.Release.PinnedRollbackGeneration = full.Artifact.Generation
 	full.Release.RollbackTargetGeneration = full.Artifact.Generation
@@ -39,9 +37,7 @@ func TestAvailabilityBaselineDoesNotInventRollbackVerification(t *testing.T) {
 		t.Fatal("accepted rollback without exact ledger")
 	}
 	full.Messages = []model.PlatformReleaseMessage{{MessageType: "rollback", ReleaseID: full.Release.ID, ArtifactID: full.Artifact.ID, ArtifactKind: full.Artifact.ArtifactKind, ScopeKey: "global", ReleaseChannel: "full", Generation: full.Artifact.Generation, CreatedAt: full.Release.ReleasedAt}}
-	if err := availabilityBaseline(full, authority, lkg); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, availabilityBaseline(full, authority, lkg))
 	lkg.ExpiresAt = time.Now().Add(-time.Second)
 	if availabilityBaseline(full, authority, lkg) == nil {
 		t.Fatal("accepted expired LKG")
@@ -181,9 +177,7 @@ func TestAvailabilityCommandTransactionAndRetry(t *testing.T) {
 			args := []string{"--base-url", server.URL, "--token", "synthetic-key", "-o", "json", "admin", "dns", "availability", "set", "app.example.test", "--edge", "edge-a", "--edge", "edge-b", "--wait=false"}
 			args = append(args, "--max-answers", fmt.Sprint(scenario.answers))
 			var stdout, stderr bytes.Buffer
-			if err := runWithStreams(append(slicesClone(args), "--dry-run"), &stdout, &stderr); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, runWithStreams(append(slicesClone(args), "--dry-run"), &stdout, &stderr))
 			if creates != 0 || releases != 0 {
 				t.Fatal("dry run performed a write")
 			}
@@ -195,13 +189,9 @@ func TestAvailabilityCommandTransactionAndRetry(t *testing.T) {
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err, stderr.String())
-			}
+			mustNoErr(t, err)
 			var result dnsAvailabilityResult
-			if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(stdout.Bytes(), &result))
 			if !result.ProducerActivated || result.RoutingAcceptanceComplete || creates != 2 || releases != 1 {
 				t.Fatal("configuration was mislabeled or duplicated", result, creates, releases)
 			}
@@ -209,9 +199,7 @@ func TestAvailabilityCommandTransactionAndRetry(t *testing.T) {
 				t.Fatal("transaction lost explicit redundant policy", result.Policy)
 			}
 			stdout.Reset()
-			if err := runWithStreams(args, &stdout, &stderr); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, runWithStreams(args, &stdout, &stderr))
 			if creates != 2 || releases != 1 {
 				t.Fatal("retry duplicated configuration")
 			}
@@ -240,18 +228,14 @@ func TestAvailabilityTransportRetainsTLSVerificationAndRejectsRedirects(t *testi
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, target.URL, http.StatusFound) }))
 	defer redirect.Close()
 	client, _ := NewClient(redirect.URL, "synthetic-key")
-	if err := configureAvailabilityTransport(client, ""); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, configureAvailabilityTransport(client, ""))
 	if err := client.doJSON("GET", "/", nil, nil); err == nil || received.Load() != 0 {
 		t.Fatal("redirect leaked privileged API request", err)
 	}
 	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { received.Add(1) }))
 	defer tlsServer.Close()
 	client, _ = NewClient(tlsServer.URL, "synthetic-key")
-	if err := configureAvailabilityTransport(client, "127.0.0.1"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, configureAvailabilityTransport(client, "127.0.0.1"))
 	if err := client.doJSON("GET", "/", nil, nil); err == nil || !strings.Contains(err.Error(), "certificate") || received.Load() != 0 {
 		t.Fatal("explicit IP bypassed certificate verification", err)
 	}

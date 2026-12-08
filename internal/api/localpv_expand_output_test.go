@@ -37,9 +37,7 @@ printf 'RC=%s\nERROR=%s\nRESULT=%s\n' "$rc" "${FUGUE_NODE_UPDATE_TASK_ERROR_MESS
 		cmd := exec.Command("bash", "-s")
 		cmd.Stdin = strings.NewReader(script)
 		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("shell failed: %v %s", err, out)
-		}
+		mustNoErr(t, err)
 		text := string(out)
 		if strings.Contains(text, "UNEXPECTED_INVENTORY_MUTATION") {
 			t.Fatal(text)

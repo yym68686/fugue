@@ -27,22 +27,16 @@ func compilerDNSFixture(t testing.TB) (platformconfig.RuntimeSnapshot, string) {
 		}
 	}
 	d, err := platformconfig.RuntimeSnapshotDigest(s)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s, d
 }
 func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 	state := boundedContentTestStore(t)
 	snapshot, digest := compilerDNSFixture(t)
-	if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 	t.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 	full, err := state.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, cold := range []bool{false, true} {
 		if cold {
 			state.compilerDNSInputs = compilerdnsindex.Cache{}
@@ -52,9 +46,7 @@ func TestCompilerDNSInputSelectiveMatchesFullAndOwnsResults(t *testing.T) {
 				return wanted == 99 || s.Hostname == fmt.Sprintf("service-%d.example.test", wanted)
 			}
 			got, err := state.GetPlatformCompilerInputDNSSelections(digest, selectFact)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var expected []platformconfig.DNSSelectionObservation
 			for _, f := range full.DNSSelections {
 				if selectFact(compilerdnsindex.Summarize(f)) {
@@ -99,9 +91,7 @@ func TestCompilerDNSInputRejectsCorruptUnselectedChunks(t *testing.T) {
 	for _, mutation := range []string{"data", "data_and_claim", "claim", "size", "missing", "extra", "manifest"} {
 		t.Run(mutation, func(t *testing.T) {
 			snapshot, digest := compilerDNSFixture(t)
-			if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 			t.Cleanup(func() { state.db.Exec(`DELETE FROM fugue_platform_input_manifests WHERE content_hash=$1`, digest) })
 			c := state.compilerDNSInputs.Get(digest)
 			if c == nil {
@@ -136,17 +126,10 @@ func TestCompilerDNSInputRejectsCorruptUnselectedChunks(t *testing.T) {
 }
 func TestCompilerDNSInputFileCompatibility(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
 	snapshot, digest := compilerDNSFixture(t)
-	if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 	full, err := state.GetPlatformCompilerInput(digest)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := state.GetPlatformCompilerInputDNSSelections(digest, nil)
 	if err != nil || !reflect.DeepEqual(got.DNSSelections, full.DNSSelections) {
 		t.Fatal("legacy file read changed", err)
@@ -213,23 +196,15 @@ func TestCompilerDNSInputInvalidUTF8KeepsCanonicalFallback(t *testing.T) {
 				snapshot.DNSSelections[0].NodeID += "\xff"
 			}
 			digest, err := platformconfig.RuntimeSnapshotDigest(snapshot)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := state.EnsurePlatformCompilerInput(snapshot, digest); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
+			mustNoErr(t, state.EnsurePlatformCompilerInput(snapshot, digest))
 			if state.compilerDNSInputs.Get(digest) != nil {
 				t.Fatal("noncanonical original strings indexed")
 			}
 			full, err := state.GetPlatformCompilerInput(digest)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			got, err := state.GetPlatformCompilerInputDNSSelections(digest, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if got.IntentGeneration != full.IntentGeneration || got.PolicyGeneration != full.PolicyGeneration || !reflect.DeepEqual(got.DNSSelections, full.DNSSelections) {
 				t.Fatal("canonical decoded value changed")
 			}

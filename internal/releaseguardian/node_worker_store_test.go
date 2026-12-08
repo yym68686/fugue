@@ -39,9 +39,7 @@ func nodeWorkerFenceFixture(t *testing.T) edgegroupfront.NodeWorkerJournal {
 		},
 		ReleaseDigest: digest("d"), CreatedAt: now.Add(time.Second),
 	}).Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return j
 }
 
@@ -55,9 +53,7 @@ func TestNodeWorkerFenceRetainsItsOnlyOwnerAcrossGuardianRestart(t *testing.T) {
 	})
 	const ns = "fugue-system"
 	store, err := NewAuthorityStore(client, ns)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	j := nodeWorkerFenceFixture(t)
 	if _, found, err := store.LoadNodeWorker(ctx, j.Recipient.Group); err != nil || found {
 		t.Fatalf("unexpected preexisting node fence: %v", err)
@@ -92,9 +88,7 @@ func TestNodeWorkerFenceRetainsItsOnlyOwnerAcrossGuardianRestart(t *testing.T) {
 	other := j
 	other.Recipient.Node = "different-node"
 	other, err = other.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := restarted.ClaimNodeWorker(ctx, other); err == nil {
 		t.Fatal("another node was allowed to take over the existing group mutation")
 	}
@@ -129,15 +123,11 @@ func TestPlannedNodeWorkerFenceRejectsLostOrReplacedPlan(t *testing.T) {
 		t.Fatal("a different release declaration reused the same journal")
 	}
 	cms := client.CoreV1().ConfigMaps(ns)
-	if err := cms.Delete(ctx, nodeWorkerInputName("plan", j.Digest), metav1.DeleteOptions{}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, cms.Delete(ctx, nodeWorkerInputName("plan", j.Digest), metav1.DeleteOptions{}))
 	if _, err := restart.ReadNodeWorkerStatus(ctx, j.Recipient.Group, j.Digest); err == nil {
 		t.Fatal("lost plan downgraded to an unplanned live claim")
 	}
-	if err := restart.CreateNodeWorkerPlan(ctx, j, replaced); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restart.CreateNodeWorkerPlan(ctx, j, replaced))
 	if _, _, err := restart.RequireNodeWorkerPlan(ctx, fence); err == nil {
 		t.Fatal("different plan was accepted after replacement of the ConfigMap")
 	}
@@ -184,12 +174,8 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	arm := NodeWorkerArm{NodeWorkerArmSchema, j.Digest, held, j.CreatedAt, j.CreatedAt.Add(time.Minute)}
 	w := NodeWorkerWitness{Schema: NodeWorkerWitnessSchema, JournalDigest: j.Digest, Held: held, Fresh: fresh, ObservedAt: clock.Add(2 * time.Second)}
 	now := clock.Add(3 * time.Second)
-	if err := arm.Validate(j, now); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Validate(j, arm, activation, now); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, arm.Validate(j, now))
+	mustNoErr(t, w.Validate(j, arm, activation, now))
 	for _, change := range []func(*NodeWorkerWitness){
 		func(w *NodeWorkerWitness) { w.Held.ID = "reopened" },
 		func(w *NodeWorkerWitness) { w.Fresh.StartedAt = j.Expected.UpdatedAt },
@@ -210,26 +196,20 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	})
 	store, _ := NewAuthorityStore(client, "fugue-system")
 	f, err := store.ClaimNodeWorker(ctx, j)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := store.RecordNodeWorkerResult(ctx, f, j.Expected, "verified", &w); err == nil {
 		t.Fatal("positive receipt without a durable activation")
 	}
 	if err := store.RecordNodeWorkerResult(ctx, f, activation, "verified", nil); err == nil {
 		t.Fatal("positive receipt without connection witness")
 	}
-	if err := store.RecordNodeWorkerResult(ctx, f, activation, "verified", &w); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.RecordNodeWorkerResult(ctx, f, activation, "verified", &w))
 	restarted, _ := NewAuthorityStore(client, "fugue-system")
 	got, exists, err := restarted.ReadNodeWorkerResult(ctx, j)
 	if err != nil || !exists || got.Outcome != "verified" || got.Activation != activation || got.Witness == nil || !got.Witness.Fresh.Same(fresh) {
 		t.Fatalf("lost handoff result on restart: %+v %v", got, err)
 	}
-	if err := restarted.EnsureNodeWorkerProjection(ctx, f); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restarted.EnsureNodeWorkerProjection(ctx, f))
 	name := NodeWorkerProjectionName(j.Recipient.Group, j.Recipient.Node)
 	configs := client.CoreV1().ConfigMaps("fugue-system")
 	projection, err := configs.Get(ctx, name, metav1.GetOptions{})
@@ -259,16 +239,12 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 		t.Fatalf("legacy writers were not fenced before retirement: %t %v", mode, err)
 	}
 	indexObject, err := configs.Get(ctx, NodeWorkerIndexName(j.Recipient.Group), metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("committed head must precede fence deletion: %v", err)
-	}
+	mustNoErr(t, err)
 	index, err := ReadNodeWorkerIndex(indexObject, j.Recipient.Group)
 	if want := (NodeWorkerIndexHead{JournalDigest: j.Digest, Generation: activation.Generation}); err != nil || index.Nodes[j.NodeUID] != want {
 		t.Fatalf("committed head does not bind the outcome: %+v %v", index, err)
 	}
-	if err := restarted.FinalizeNodeWorker(ctx, f); err != nil {
-		t.Fatalf("retirement could not resume: %v", err)
-	}
+	mustNoErr(t, restarted.FinalizeNodeWorker(ctx, f))
 	if _, err := configs.Get(ctx, FrontRepairFenceName(j.Recipient.Group), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("completed transaction still owns the group: %v", err)
 	}
@@ -288,19 +264,13 @@ func TestNodeWorkerResultRequiresARealHandoffAndSurvivesRestart(t *testing.T) {
 	other := j
 	other.Recipient.Node = "other-node"
 	other, err = other.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	g, err := restarted.ClaimNodeWorker(ctx, other)
-	if err != nil {
-		t.Fatalf("old terminal transaction prevented second node from resuming: %v", err)
-	}
+	mustNoErr(t, err)
 	if err := restarted.FinalizeNodeWorker(ctx, g); err == nil {
 		t.Fatal("a new node's journal was retired without a result")
 	}
-	if err := restarted.EnsureNodeWorkerProjection(ctx, g); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, restarted.EnsureNodeWorkerProjection(ctx, g))
 	if got, err := configs.Get(ctx, name, metav1.GetOptions{}); err != nil || len(got.Data) != 0 {
 		t.Fatalf("second node touched first node's projection: %+v %v", got, err)
 	}
@@ -318,16 +288,8 @@ func TestNodeWorkerUnarmedExpiryKeepsLegacyWritesAvailable(t *testing.T) {
 	store, _ := NewAuthorityStore(client, ns)
 	j := nodeWorkerFenceFixture(t)
 	f, err := store.ClaimNodeWorker(ctx, j)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := store.RecordNodeWorkerResult(ctx, f, j.Expected, "expired_without_cutover", nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.FinalizeNodeWorker(ctx, f); err != nil {
-		t.Fatalf("unarmed claim could not retire without a mounted projection: %v", err)
-	}
-	if err := RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group); err != nil {
-		t.Fatalf("expiry with an unchanged predecessor disabled legacy writes: %v", err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, store.RecordNodeWorkerResult(ctx, f, j.Expected, "expired_without_cutover", nil))
+	mustNoErr(t, store.FinalizeNodeWorker(ctx, f))
+	mustNoErr(t, RequireNoFrontRepair(ctx, client, ns, j.Recipient.Group))
 }

@@ -30,9 +30,7 @@ func TestFormatKubeTimestampUsesMicrosecondPrecision(t *testing.T) {
 	}
 
 	parsed, err := time.Parse("2006-01-02T15:04:05.000000Z07:00", formatted)
-	if err != nil {
-		t.Fatalf("parse formatted timestamp: %v", err)
-	}
+	mustNoErr(t, err)
 	if !parsed.UTC().Equal(time.Date(2026, time.March, 24, 12, 34, 56, 123456000, time.UTC)) {
 		t.Fatalf("unexpected parsed time: %s", parsed.UTC().Format(time.RFC3339Nano))
 	}
@@ -86,9 +84,7 @@ func TestGetPodIPReadsStatusPodIP(t *testing.T) {
 		namespace:   "tenant-a",
 	}
 	ip, found, err := client.getPodIP(context.Background(), "tenant-a", "target")
-	if err != nil {
-		t.Fatalf("get pod IP: %v", err)
-	}
+	mustNoErr(t, err)
 	if !found {
 		t.Fatal("expected pod to be found")
 	}
@@ -112,9 +108,7 @@ func TestPatchManagedAppStatusIncludesZeroReplicaCounts(t *testing.T) {
 		}
 
 		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Fatalf("decode status patch: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(r.Body).Decode(&body))
 		status, ok := body["status"].(map[string]any)
 		if !ok {
 			t.Fatalf("expected status object, got %#v", body["status"])
@@ -162,9 +156,7 @@ func TestPatchManagedAppStatusIncludesZeroReplicaCounts(t *testing.T) {
 		bearerToken: "token",
 		namespace:   "tenant-a",
 	}
-	if err := client.patchManagedAppStatus(context.Background(), "tenant-a", "app-demo", runtime.ManagedAppStatus{}); err != nil {
-		t.Fatalf("patch managed app status: %v", err)
-	}
+	mustNoErr(t, client.patchManagedAppStatus(context.Background(), "tenant-a", "app-demo", runtime.ManagedAppStatus{}))
 }
 
 func TestManagedAppNoopApplyAndSpecReplaceAreSkipped(t *testing.T) {
@@ -199,12 +191,8 @@ func TestManagedAppNoopApplyAndSpecReplaceAreSkipped(t *testing.T) {
 	defer server.Close()
 
 	client := &kubeClient{client: server.Client(), baseURL: server.URL, namespace: "tenant-demo"}
-	if err := client.applyObjects(context.Background(), []map[string]any{object}); err != nil {
-		t.Fatalf("apply managed app: %v", err)
-	}
-	if err := client.replaceObjectSpec(context.Background(), object); err != nil {
-		t.Fatalf("replace managed app spec: %v", err)
-	}
+	mustNoErr(t, client.applyObjects(context.Background(), []map[string]any{object}))
+	mustNoErr(t, client.replaceObjectSpec(context.Background(), object))
 	if getCount != 2 {
 		t.Fatalf("expected two read-before-write checks, got %d", getCount)
 	}
@@ -246,9 +234,7 @@ func TestCloudNativePGWriteHoldDoesNotSkipManagedAppSpecChange(t *testing.T) {
 		managedAppAPIPath("tenant-demo", "app-demo"),
 		desired,
 	)
-	if err != nil {
-		t.Fatalf("check managed app write: %v", err)
-	}
+	mustNoErr(t, err)
 	if skip {
 		t.Fatal("CloudNativePG write hold must not suppress a ManagedApp spec change")
 	}
@@ -335,9 +321,7 @@ func TestApplyObjectsAppliesSamePhaseConcurrently(t *testing.T) {
 	}
 	closeRelease()
 
-	if err := <-done; err != nil {
-		t.Fatalf("apply objects: %v", err)
-	}
+	mustNoErr(t, <-done)
 }
 
 func TestApplyObjectClearsRollingUpdateWhenApplyingRecreate(t *testing.T) {
@@ -351,9 +335,7 @@ func TestApplyObjectClearsRollingUpdateWhenApplyingRecreate(t *testing.T) {
 		if got := req.Header.Get("Content-Type"); got != "application/apply-patch+yaml" {
 			t.Fatalf("expected apply patch content type, got %q", got)
 		}
-		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
-			t.Fatalf("decode apply payload: %v", err)
-		}
+		mustNoErr(t, json.NewDecoder(req.Body).Decode(&payload))
 		return okJSONResponse(`{}`), nil
 	})
 	client := &kubeClient{
@@ -371,9 +353,7 @@ func TestApplyObjectClearsRollingUpdateWhenApplyingRecreate(t *testing.T) {
 			"strategy": map[string]any{"type": "Recreate"},
 		},
 	}
-	if err := client.applyObject(context.Background(), object, nil); err != nil {
-		t.Fatalf("apply Recreate deployment: %v", err)
-	}
+	mustNoErr(t, client.applyObject(context.Background(), object, nil))
 	strategy, ok := payload["spec"].(map[string]any)["strategy"].(map[string]any)
 	if !ok {
 		t.Fatalf("expected strategy in apply payload: %#v", payload)
@@ -446,9 +426,7 @@ func TestApplyObjectsAppliesRoleBeforeRoleBinding(t *testing.T) {
 		},
 	}
 
-	if err := client.applyObjects(context.Background(), objects); err != nil {
-		t.Fatalf("apply objects: %v", err)
-	}
+	mustNoErr(t, client.applyObjects(context.Background(), objects))
 	expected := []string{
 		"/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/roles/app-demo-drain-events",
 		"/apis/rbac.authorization.k8s.io/v1/namespaces/tenant-demo/rolebindings/app-demo-drain-events",
@@ -484,9 +462,7 @@ func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
 			if got := req.Header.Get("Content-Type"); got != "application/json-patch+json" {
 				t.Fatalf("expected json patch content type, got %q", got)
 			}
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatalf("decode spec patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(strings.NewReader(`{}`)),
@@ -526,9 +502,7 @@ func TestReplaceObjectSpecsByKindUsesExactJSONPatch(t *testing.T) {
 		},
 	}
 
-	if err := client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"); err != nil {
-		t.Fatalf("replace object specs by kind: %v", err)
-	}
+	mustNoErr(t, client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"))
 	expectedRequests := []string{
 		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
@@ -649,9 +623,7 @@ func TestApplyObjectSkipsNoopCloudNativePGCluster(t *testing.T) {
 		},
 	}
 
-	if err := client.applyObject(context.Background(), obj, nil); err != nil {
-		t.Fatalf("apply object: %v", err)
-	}
+	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
 		t.Fatalf("expected request sequence %v, got %v", expected, requests)
@@ -748,9 +720,7 @@ func TestReplaceObjectSpecsByKindSkipsNoopCloudNativePGCluster(t *testing.T) {
 		},
 	}}
 
-	if err := client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"); err != nil {
-		t.Fatalf("replace object specs by kind: %v", err)
-	}
+	mustNoErr(t, client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
 		t.Fatalf("expected request sequence %v, got %v", expected, requests)
@@ -799,9 +769,7 @@ func TestApplyObjectSkipsExistingCloudNativePGClusterWhenContextRequestsIt(t *te
 	}
 
 	ctx := withSkipExistingCloudNativePGWrites(context.Background())
-	if err := client.applyObject(ctx, obj, nil); err != nil {
-		t.Fatalf("apply object: %v", err)
-	}
+	mustNoErr(t, client.applyObject(ctx, obj, nil))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
 		t.Fatalf("expected request sequence %v, got %v", expected, requests)
@@ -850,9 +818,7 @@ func TestReplaceObjectSpecsByKindSkipsExistingCloudNativePGClusterWhenContextReq
 	}}
 
 	ctx := withSkipExistingCloudNativePGWrites(context.Background())
-	if err := client.replaceObjectSpecsByKind(ctx, objects, "postgresql.cnpg.io/v1", "Cluster"); err != nil {
-		t.Fatalf("replace object specs by kind: %v", err)
-	}
+	mustNoErr(t, client.replaceObjectSpecsByKind(ctx, objects, "postgresql.cnpg.io/v1", "Cluster"))
 	expected := []string{"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres"}
 	if strings.Join(requests, "\n") != strings.Join(expected, "\n") {
 		t.Fatalf("expected request sequence %v, got %v", expected, requests)
@@ -896,9 +862,7 @@ func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesA
 			if got := req.Header.Get("Content-Type"); got != "application/merge-patch+json" {
 				t.Fatalf("expected merge patch content type, got %q", got)
 			}
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatalf("decode patch body: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(strings.NewReader(`{}`)),
@@ -945,9 +909,7 @@ func TestReconcileCloudNativePGManagedRolesPatchesExistingClusterWhenSpecWritesA
 	}}
 
 	ctx := withSkipExistingCloudNativePGWrites(context.Background())
-	if err := reconcileCloudNativePGManagedRoles(ctx, client, "tenant-demo", objects); err != nil {
-		t.Fatalf("reconcile managed roles: %v", err)
-	}
+	mustNoErr(t, reconcileCloudNativePGManagedRoles(ctx, client, "tenant-demo", objects))
 	expected := []string{
 		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
@@ -999,9 +961,7 @@ func TestReplaceObjectSpecsByKindDoesNotSkipRemovedOptionalCloudNativePGFields(t
 				Header: make(http.Header),
 			}, nil
 		case http.MethodPatch:
-			if err := json.NewDecoder(req.Body).Decode(&patch); err != nil {
-				t.Fatalf("decode spec patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&patch))
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(strings.NewReader(`{}`)),
@@ -1035,9 +995,7 @@ func TestReplaceObjectSpecsByKindDoesNotSkipRemovedOptionalCloudNativePGFields(t
 		},
 	}}
 
-	if err := client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"); err != nil {
-		t.Fatalf("replace object specs by kind: %v", err)
-	}
+	mustNoErr(t, client.replaceObjectSpecsByKind(context.Background(), objects, "postgresql.cnpg.io/v1", "Cluster"))
 	expectedRequests := []string{
 		"GET /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
@@ -1095,9 +1053,7 @@ func TestApplyObjectRetriesTransientKubernetesApplyFailure(t *testing.T) {
 		},
 	}
 
-	if err := client.applyObject(context.Background(), obj, nil); err != nil {
-		t.Fatalf("apply object: %v", err)
-	}
+	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
 
 	expected := []string{
 		"PATCH /apis/postgresql.cnpg.io/v1/namespaces/tenant-demo/clusters/demo-postgres",
@@ -1165,9 +1121,7 @@ func TestApplyObjectRecreatesDeploymentAfterImmutableSelectorError(t *testing.T)
 		},
 	}
 
-	if err := client.applyObject(context.Background(), obj, nil); err != nil {
-		t.Fatalf("apply object: %v", err)
-	}
+	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
 
 	expected := []string{
 		"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/sample-api-demo",
@@ -1318,9 +1272,7 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 			if got := req.Header.Get("Content-Type"); got != "application/json-patch+json" {
 				t.Fatalf("expected json patch content type, got %q", got)
 			}
-			if err := json.NewDecoder(req.Body).Decode(&cleanupPatch); err != nil {
-				t.Fatalf("decode cleanup patch: %v", err)
-			}
+			mustNoErr(t, json.NewDecoder(req.Body).Decode(&cleanupPatch))
 			return &http.Response{
 				StatusCode: http.StatusOK,
 				Body:       io.NopCloser(strings.NewReader(`{}`)),
@@ -1366,9 +1318,7 @@ func TestApplyObjectRemovesStaleAppFileVolumeReferencesBeforeRetry(t *testing.T)
 		},
 	}
 
-	if err := client.applyObject(context.Background(), obj, nil); err != nil {
-		t.Fatalf("apply object: %v", err)
-	}
+	mustNoErr(t, client.applyObject(context.Background(), obj, nil))
 
 	expectedRequests := []string{
 		"PATCH /apis/apps/v1/namespaces/tenant-demo/deployments/demo",
@@ -1533,9 +1483,7 @@ func TestCustomResourceListingsIgnoreMissingAPI(t *testing.T) {
 			}
 
 			names, err := tt.call(context.Background(), client)
-			if err != nil {
-				t.Fatalf("list resources: %v", err)
-			}
+			mustNoErr(t, err)
 			if len(names) != 0 {
 				t.Fatalf("expected no resources, got %v", names)
 			}
@@ -1576,9 +1524,7 @@ func TestKubeClientGetsPodLogsAndSortedObjectEvents(t *testing.T) {
 		t.Fatalf("unexpected log payload %q", logs)
 	}
 	events, err := client.listEventsForObject(context.Background(), "tenant-a", "Pod", "pod-a")
-	if err != nil {
-		t.Fatalf("list events: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(events) != 2 || events[0].Reason != "FailedScheduling" || events[1].Reason != "BackOff" {
 		t.Fatalf("expected events sorted oldest first, got %+v", events)
 	}
@@ -1644,9 +1590,7 @@ func TestKubePodUnmarshalSinglePassPopulatesObservedAndResizeState(t *testing.T)
 	}`
 
 	var pod kubePod
-	if err := json.Unmarshal([]byte(raw), &pod); err != nil {
-		t.Fatalf("unmarshal pod: %v", err)
-	}
+	mustNoErr(t, json.Unmarshal([]byte(raw), &pod))
 
 	if pod.ObservedUID != "pod-uid-123" {
 		t.Fatalf("expected trimmed ObservedUID, got %q", pod.ObservedUID)

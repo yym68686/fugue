@@ -21,16 +21,12 @@ func TestBootstrapBatchPostgresIntegration(t *testing.T) {
 		t.Fatal("requires a disposable loopback fugue_test database")
 	}
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	s := &Store{db: db, databaseURL: address}
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if _, err = s.applyPostgresSchemaTx(ctx, tx); err != nil {
 		t.Fatal(err)

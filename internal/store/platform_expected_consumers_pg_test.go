@@ -20,9 +20,7 @@ func TestPostgresExpectedConsumerSetDeadlinesSurviveRoundTrip(t *testing.T) {
 	set.Consumers[0].HeartbeatDeadline = set.HeartbeatDeadline
 	set.Consumers[0].ConvergenceDeadline = set.ConvergenceDeadline
 	stored, err := pgInsertPlatformExpectedConsumerSet(t.Context(), db, set)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !stored.HeartbeatDeadline.Equal(set.HeartbeatDeadline.Truncate(time.Microsecond)) ||
 		!stored.Consumers[0].HeartbeatDeadline.Equal(set.HeartbeatDeadline) {
 		t.Fatalf("fixture did not exercise different database precisions: %+v", stored)
@@ -43,15 +41,11 @@ func TestPostgresPlatformExpectedConsumerSetInsertGetAndList(t *testing.T) {
 	t.Parallel()
 
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("create sqlmock db: %v", err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	s := &Store{databaseURL: "postgres://example", db: db, dbReady: true}
 	set, err := normalizePlatformExpectedConsumerSetForStore(expectedConsumerSetFixture(t, 1))
-	if err != nil {
-		t.Fatalf("normalize fixture: %v", err)
-	}
+	mustNoErr(t, err)
 
 	mock.ExpectBegin()
 	mock.ExpectExec(`SELECT pg_advisory_xact_lock_shared`).WillReturnResult(sqlmock.NewResult(0, 1))
@@ -60,20 +54,12 @@ func TestPostgresPlatformExpectedConsumerSetInsertGetAndList(t *testing.T) {
 	mock.ExpectCommit()
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
-	if err := pgLockPromotionScope(ctx, tx, set.ScopeKey, false); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, pgLockPromotionScope(ctx, tx, set.ScopeKey, false))
 	created, err := pgInsertPlatformExpectedConsumerSet(ctx, tx, set)
-	if err != nil {
-		t.Fatalf("create postgres expected consumer set: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, tx.Commit())
 	if created.ID != set.ID || len(created.Consumers) != 1 {
 		t.Fatalf("unexpected created expected consumer set: %+v", created)
 	}
@@ -82,9 +68,7 @@ func TestPostgresPlatformExpectedConsumerSetInsertGetAndList(t *testing.T) {
 		WithArgs(set.ID).
 		WillReturnRows(expectedConsumerSetRows(t, set))
 	got, err := s.GetPlatformExpectedConsumerSet(set.ID)
-	if err != nil {
-		t.Fatalf("get postgres expected consumer set: %v", err)
-	}
+	mustNoErr(t, err)
 	if got.TopologyRevision != set.TopologyRevision || got.Consumers[0].ConsumerID != set.Consumers[0].ConsumerID {
 		t.Fatalf("unexpected postgres expected consumer set: %+v", got)
 	}
@@ -98,27 +82,19 @@ func TestPostgresPlatformExpectedConsumerSetInsertGetAndList(t *testing.T) {
 		ScopeKey:     set.ScopeKey,
 		Limit:        10,
 	})
-	if err != nil {
-		t.Fatalf("list postgres expected consumer sets: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(listed) != 1 || listed[0].ID != set.ID {
 		t.Fatalf("unexpected postgres expected consumer sets: %+v", listed)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("sqlmock expectations: %v", err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }
 
 func expectedConsumerSetRows(t *testing.T, set model.PlatformExpectedConsumerSet) *sqlmock.Rows {
 	t.Helper()
 	scopeJSON, err := json.Marshal(set.Scope)
-	if err != nil {
-		t.Fatalf("marshal expected consumer scope: %v", err)
-	}
+	mustNoErr(t, err)
 	consumersJSON, err := json.Marshal(set.Consumers)
-	if err != nil {
-		t.Fatalf("marshal expected consumers: %v", err)
-	}
+	mustNoErr(t, err)
 	return sqlmock.NewRows([]string{
 		"id", "release_set_id", "artifact_release_id", "artifact_kind", "scope_key", "scope_json",
 		"expected_generation", "topology_revision", "revision", "requires_consumers",

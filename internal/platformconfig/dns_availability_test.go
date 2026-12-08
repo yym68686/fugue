@@ -23,9 +23,7 @@ func TestAvailabilityCompilationBindsExactPolicyWithoutGrantingReadiness(t *test
 	input := availabilityCompileFixture()
 	before, _ := json.Marshal(input)
 	result, err := Compile(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	views := compiledQueryViews(t, result)
 	policy := views[0].Records[0].AnswerPolicy.Availability
 	if !reflect.DeepEqual(policy, &input.Policy.DNSQueryPolicy.AvailabilityRoutes[0].Policy) {
@@ -114,9 +112,7 @@ func TestRedundantAvailabilityCompilationBindsExactAnswerCount(t *testing.T) {
 	policy.Version, policy.MaxAnswers = model.DNSAvailabilityRedundantVersion, 2
 	rebindPlacement(&input)
 	compiled, err := Compile(input)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	record := compiledQueryViews(t, compiled)[0].Records[0]
 	if !reflect.DeepEqual(record.AnswerPolicy.Availability, policy) {
 		t.Fatal("compiler lost explicit redundant authority")

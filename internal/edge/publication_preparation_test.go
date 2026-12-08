@@ -39,9 +39,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 	source := strings.Repeat("2", 40)
 	activation := writeInventoryActivationFixtureWithBundle(t, now, group, model.EdgeSlotA, strings.Repeat("1", 40), "config-next.p6.r4")
 	token := filepath.Join(root, "token")
-	if err := os.WriteFile(token, []byte(strings.Repeat("x", 40)), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(token, []byte(strings.Repeat("x", 40)), 0o600))
 	keyring := filepath.Join(root, "keyring")
 	writeEdgeVerifierKeyring(t, keyring, group, keyID, key)
 	candidate := signedEdgeControlTestBundle(group, "config-next", 7, 0, keyID, key)
@@ -100,9 +98,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		s.Config.EdgeInstanceUID = "pod-physical"
 		ref := "registry.example.test/edge@sha256:" + strings.Repeat("c", 64)
 		before, err := os.ReadFile(activation)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		pin := fmt.Sprintf("%s@sha256:%x", s.Config.EdgeID, sha256.Sum256(before))
 		s.RouteBundleSource.ReporterImageRef, s.RouteBundleSource.PrewarmPredecessor = &ref, &pin
 		sel, err := s.selectRouteBundleSource()
@@ -125,9 +121,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		s.ProxyHandler().ServeHTTP(w, r)
 		return w.Code
 	}
-	if err := s.SyncOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SyncOnce(context.Background()))
 	if parked && caddyLoads.Load() != 0 {
 		t.Fatal("parked Worker opened its listener before preparation")
 	}
@@ -147,14 +141,10 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		})}
 		s.HTTPClient, s.InventoryProducerHTTPClient = reject, reject
 		for _, fn := range []func(context.Context) error{s.HeartbeatOnce, s.SyncPlatformShadowOnce, s.SyncPlatformTLSShadowOnce, s.SyncPlatformServingOnce, s.syncHostedRoutes} {
-			if err := fn(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, fn(t.Context()))
 		}
 		s.InventoryProducer.ActivationStateFile = activation
-		if err := s.inventoryHeartbeatAttempt(t.Context(), s.Config, s.Status()); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.inventoryHeartbeatAttempt(t.Context(), s.Config, s.Status()))
 		s.InventoryProducer.ActivationStateFile = ""
 		current = signedEdgeControlTestBundle(group, "config-next", 7, 4, keyID, key)
 	}
@@ -190,9 +180,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		t.Fatal("failed preparation changed traffic or candidate proof")
 	}
 	current = validCurrent
-	if err := s.SyncOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.SyncOnce(context.Background()))
 	after, _ := os.ReadFile(activation)
 	if string(before) != string(after) || s.Status().CandidateBundleLoaded || s.Status().CaddyAppliedVersion != current.Version || proof() != 204 {
 		t.Fatal("formal publication not ready while previous traffic remained unchanged")
@@ -213,9 +201,7 @@ func checkWorkerPublicationPreparation(t *testing.T, physical, parked bool) {
 		if caddyLoads.Load() != 1 {
 			t.Fatal("independent Worker did not apply its prepared publication")
 		}
-		if err := s.checkWorkerListenerPreparation(current); err != nil {
-			t.Fatalf("selected Worker cannot restore its current publication: %v", err)
-		}
+		mustNoErr(t, s.checkWorkerListenerPreparation(current))
 		rollback := request
 		rollback.Operation, rollback.ExpectedGeneration = edgegroupfront.ActivationOperationRollback, 2
 		rollback.RollbackOfGeneration = 2
@@ -259,9 +245,7 @@ func TestPreparedWorkerPublicationAdvanceWithoutRecovery(t *testing.T) {
 	old := routePublicationMetadata{Source: edgeControlRouteSourceV1, GroupID: "edge-group-fixture", Generation: "config", PublicationSequence: 7, Candidate: true}
 	current := old
 	current.Candidate = false
-	if err := validateRoutePublicationAdvance(old, current); err != nil {
-		t.Fatal("exact candidate promotion needs no artificial recovery epoch", err)
-	}
+	mustNoErr(t, validateRoutePublicationAdvance(old, current))
 	for name, mutate := range map[string]func(*routePublicationMetadata){
 		"other group":                 func(p *routePublicationMetadata) { p.GroupID = "edge-group-other"; p.RecoveryEpoch = 1 },
 		"other authority":             func(p *routePublicationMetadata) { p.Source = "other"; p.RecoveryEpoch = 1 },

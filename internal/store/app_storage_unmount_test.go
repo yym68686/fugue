@@ -13,36 +13,21 @@ import (
 func TestStorageUnmountOperationCommitsOnlyThePlannedMount(t *testing.T) {
 	t.Run("file", func(t *testing.T) {
 		s := newStoreTestDatabase(t, "")
-		if err := s.Init(); err != nil {
-			t.Fatal(err)
-		}
-		tenant, err := s.CreateTenant("unmount-test")
-		if err != nil {
-			t.Fatal(err)
-		}
+		tenant := mustCreateTenant(t, s, "unmount-test")
 		checkStorageUnmountCommit(t, s, tenant.ID)
 	})
 	t.Run("postgres", func(t *testing.T) {
 		s := billingBatchPGStore(t)
-		if err := s.ensureDatabaseReady(); err != nil {
-			t.Fatal(err)
-		}
-		if err := schemamigrate.MigrateEdgeInstanceFencing(context.Background(), s.databaseURL); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.Init(); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.ensureDatabaseReady())
+		mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), s.databaseURL))
+		mustNoErr(t, s.Init())
 		checkStorageUnmountCommit(t, s, billingBatchPGTenant(t, s).ID)
 	})
 }
 
 func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 	t.Helper()
-	project, err := s.CreateProject(tenant, "unmount", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant, "unmount", "")
 	app, err := s.CreateApp(tenant, project.ID, "catalog", "", model.AppSpec{
 		Image: "registry.invalid/catalog:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080},
 		Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512}, Env: map[string]string{"CATALOG_KEY": "kept"},
@@ -51,24 +36,16 @@ func checkStorageUnmountCommit(t *testing.T, s *Store, tenant string) {
 			Mounts: []model.AppPersistentStorageMount{{Kind: "file", Path: "/catalog.conf", Mode: 0o400, SeedContent: "keep-on-volume"},
 				{Kind: "directory", Path: "/data", Mode: 0o755}}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next, _, err := model.AppSpecWithoutPersistentMount(app.Spec, "/catalog.conf")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	req := model.AppStorageUnmountRequest{Path: "/catalog.conf", AuthorizeOverlap: true,
 		Probe: model.AppStorageUnmountProbe{Path: "/v1/catalog", BearerEnv: "CATALOG_KEY", ExpectedBodyContains: "catalog_version"}}
 	op, err := s.CreateOperationForAppSpec(model.Operation{AppID: app.ID, TenantID: tenant,
 		Type: model.OperationTypeAppStorageUnmount, DesiredSpec: &next, StorageUnmount: &req}, model.AppSpecSHA256(app.Spec))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	claimed, ok, err := s.TryClaimPendingOperation(op.ID)
 	if err != nil || !ok {
 		t.Fatalf("claim: %t %v", ok, err)

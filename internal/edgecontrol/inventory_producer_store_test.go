@@ -17,9 +17,7 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 	group := "cell-bootstrap-test"
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for i, node := range []string{"node-one", "node-two"} {
 		h := authorityInventoryHeartbeatFixture(group, node, uint64(i), uint64(i+1), now, "bootstrap-authenticated-"+node)
 		serving := false
@@ -35,13 +33,9 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 		}
 	}
 	restarted, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot, err := restarted.ReadGroupInventory(ctx, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	view, err := validateGroupInventory(group, snapshot, true, now.Add(time.Second))
 	if err != nil || len(view.bootstrapEdgeIDs) != 2 || len(view.servingEdgeIDs) != 0 {
 		t.Fatalf("authenticated aggregation lost bootstrap: %+v, %v", view, err)
@@ -65,13 +59,9 @@ func TestAggregatedBootstrapBindsAuthenticatedProducerObservations(t *testing.T)
 		}
 	}
 	raw, err := json.Marshal(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var networkCopy GroupInventorySnapshot
-	if err := json.Unmarshal(raw, &networkCopy); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &networkCopy))
 	if networkCopy.verifiedProducer != nil {
 		t.Fatal("local producer provenance leaked into the wire format")
 	}
@@ -89,9 +79,7 @@ func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testin
 	group := "cell-shared-authority"
 	root := privateStateDir(t)
 	store, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for i, node := range []string{"node-one", "node-two"} {
 		h := authorityInventoryHeartbeatFixture(group, node, uint64(i), uint64(i+1), now, "independent-domain-"+node)
 		h.FaultDomainID, h.EdgePoolID = "host-"+node, "pool-"+node
@@ -105,13 +93,9 @@ func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testin
 		}
 	}
 	restarted, err := OpenPersistentGroupStore(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot, err := restarted.ReadGroupInventory(ctx, group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	view, err := validateGroupInventory(group, snapshot, false, now)
 	if err != nil || len(view.servingEdgeIDs) != 2 {
 		t.Fatal("one authority cannot combine independent domains", view, err)
@@ -121,9 +105,7 @@ func TestAuthenticatedCellInventoryPreservesIndependentPhysicalDomains(t *testin
 	}
 	raw, _ := json.Marshal(snapshot)
 	var unbound GroupInventorySnapshot
-	if err := json.Unmarshal(raw, &unbound); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, json.Unmarshal(raw, &unbound))
 	if _, err := validateGroupInventory(group, unbound, false, now); err == nil {
 		t.Fatal("untrusted mixed topology bypassed producer authentication")
 	}
@@ -159,9 +141,7 @@ func TestInventoryProducerAcceptsReleaseAuditChangeAtSameServingEpoch(t *testing
 	groupID := "edge-group-country-de"
 	nodeID := "vps-84c8f0a9"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	identity := GroupInventoryProducerIdentity{CredentialID: "edge-inventory-producer", TokenID: "token-de-1", NodeID: nodeID, GroupID: groupID}
 	first := authorityInventoryHeartbeatFixture(groupID, nodeID, 0, 1, now, "release-audit-first-0001")
 	first.Inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("1", 40)
@@ -174,9 +154,7 @@ func TestInventoryProducerAcceptsReleaseAuditChangeAtSameServingEpoch(t *testing
 	second.Inventory.ActiveEpoch.ReleaseEpoch = strings.Repeat("2", 40)
 	second.Inventory.Instances[0].ReleaseEpoch = second.Inventory.ActiveEpoch.ReleaseEpoch
 	stored, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, second, now.Add(time.Second))
-	if err != nil {
-		t.Fatalf("store same serving epoch with new release audit: %v", err)
-	}
+	mustNoErr(t, err)
 	if stored.Sequence != 2 || stored.ActiveEpoch.ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch ||
 		len(stored.Instances) != 1 || stored.Instances[0].ReleaseEpoch != second.Inventory.ActiveEpoch.ReleaseEpoch {
 		t.Fatalf("stored inventory did not advance release audit: %+v", stored)
@@ -195,9 +173,7 @@ func TestInventoryProducerRejectsSlotChangeAtSameServingFence(t *testing.T) {
 	groupID := "edge-group-country-de"
 	nodeID := "vps-84c8f0a9"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	identity := GroupInventoryProducerIdentity{CredentialID: "edge-inventory-producer", TokenID: "token-de-1", NodeID: nodeID, GroupID: groupID}
 	first := authorityInventoryHeartbeatFixture(groupID, nodeID, 0, 1, now, "serving-fence-first-0001")
 	if _, err := store.StoreGroupInventoryProducerHeartbeat(ctx, identity, first, now); err != nil {

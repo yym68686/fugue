@@ -16,21 +16,15 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 		Replicas:  1,
 		RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create resize consumer: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := f.store.CreateOperation(managedPostgresResizeOperation(f, managedPostgresResizeTarget())); err != nil {
 		t.Fatalf("create active resize: %v", err)
 	}
 
 	baselineApp, err := f.store.GetApp(f.app.ID)
-	if err != nil {
-		t.Fatalf("get resize app baseline: %v", err)
-	}
+	mustNoErr(t, err)
 	baselineService, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatalf("get resize service baseline: %v", err)
-	}
+	mustNoErr(t, err)
 	zero := 0
 	tests := []struct {
 		name string
@@ -97,21 +91,15 @@ func TestManagedPostgresResizeBlocksLaterAppAndServiceMutations(t *testing.T) {
 	}
 
 	afterApp, err := f.store.GetApp(f.app.ID)
-	if err != nil {
-		t.Fatalf("get app after rejected mutations: %v", err)
-	}
+	mustNoErr(t, err)
 	afterService, err := f.store.GetBackingService(f.service.ID)
-	if err != nil {
-		t.Fatalf("get service after rejected mutations: %v", err)
-	}
+	mustNoErr(t, err)
 	if !reflect.DeepEqual(afterApp.Spec, baselineApp.Spec) || !reflect.DeepEqual(afterService.Spec, baselineService.Spec) {
 		t.Fatalf("rejected mutation changed desired state: app_before=%+v app_after=%+v service_before=%+v service_after=%+v",
 			baselineApp.Spec, afterApp.Spec, baselineService.Spec, afterService.Spec)
 	}
 	operations, err := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
-	if err != nil {
-		t.Fatalf("list resize operations: %v", err)
-	}
+	mustNoErr(t, err)
 	if len(operations) != 1 || operations[0].Type != model.OperationTypeDatabaseResize ||
 		!isActiveOperationStatus(operations[0].Status) {
 		t.Fatalf("rejected mutations changed active operation set: %+v", operations)
@@ -131,9 +119,7 @@ func TestManagedPostgresResizeAndDatabaseRestoreAreMutuallyExclusive(t *testing.
 			t.Fatalf("restore during resize error = %v, want exact mutation conflict", err)
 		}
 		stored, err := f.store.GetBackupRestorePlan(plan.ID, f.tenant.ID, false)
-		if err != nil {
-			t.Fatalf("get rejected restore plan: %v", err)
-		}
+		mustNoErr(t, err)
 		if stored.Status != model.BackupRestoreStatusPlanned {
 			t.Fatalf("rejected restore mutated plan: %+v", stored)
 		}
@@ -196,9 +182,7 @@ func TestManagedPostgresResizeDependencyCreationRacesAdmitExactlyOneSide(t *test
 				backend, err := f.store.CreateBackupBackend(model.BackupBackend{
 					Name: "race-r2", Provider: model.DataBackendProviderCloudflareR2, Bucket: "race", Endpoint: "https://example.invalid",
 				})
-				if err != nil {
-					t.Fatalf("create race backup backend: %v", err)
-				}
+				mustNoErr(t, err)
 				return func() error {
 						_, err := f.store.CreateBackupRun(managedPostgresInterlockBackupRun(f.app, f.service, backend, model.BackupRunTriggerManual))
 						return err
@@ -212,9 +196,7 @@ func TestManagedPostgresResizeDependencyCreationRacesAdmitExactlyOneSide(t *test
 			name: "database import",
 			prepare: func(t *testing.T, f managedPostgresResizeFixture) (func() error, func() bool) {
 				upload, err := f.store.CreateSourceUpload(f.tenant.ID, "race.sql", "application/sql", []byte("select 1;"))
-				if err != nil {
-					t.Fatalf("create race import upload: %v", err)
-				}
+				mustNoErr(t, err)
 				return func() error {
 						_, err := f.store.CreateAppDatabaseImportJob(model.AppDatabaseImportJob{
 							TenantID: f.tenant.ID, AppID: f.app.ID, SourceUploadID: upload.ID,
@@ -274,9 +256,7 @@ func TestManagedPostgresResizeDependencyCreationRacesAdmitExactlyOneSide(t *test
 				t.Fatalf("race admitted %d successful sides, want exactly one: first=%v second=%v", succeeded, first, second)
 			}
 			operations, err := f.store.ListOperationsByApp(f.tenant.ID, false, f.app.ID)
-			if err != nil {
-				t.Fatalf("list race operations: %v", err)
-			}
+			mustNoErr(t, err)
 			resizeActive := false
 			for _, operation := range operations {
 				if operation.Type == model.OperationTypeDatabaseResize && isActiveOperationStatus(operation.Status) {

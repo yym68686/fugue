@@ -13,26 +13,16 @@ import (
 
 func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	tenant, err := s.CreateTenant("certificate-test-" + model.NewID("tenant"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := s.CreateProject(tenant.ID, "certificate-test", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "certificate-test-"+model.NewID("tenant"))
+	project := mustCreateProject(t, s, tenant.ID, "certificate-test", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "certificate-test", "", model.AppSpec{
 		Image: "ghcr.io/example/certificate-test:latest", Replicas: 1, RuntimeID: "runtime_managed_shared"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	host := "certificate-" + strings.ToLower(model.NewID("test")) + ".external.test"
 	_, err = s.PutAppDomain(model.AppDomain{Hostname: host, TenantID: tenant.ID, AppID: app.ID,
 		Status: model.AppDomainStatusVerified, DNSMode: model.AppDomainDNSModeManual,
 		DNSStatus: model.AppDomainDNSStatusReady, TLSStatus: model.AppDomainTLSStatusPending})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	firstExpiry := now.Add(30 * 24 * time.Hour)
 	first := model.EdgeTLSCertificate{Hostname: host, TenantID: tenant.ID, AppID: app.ID,
@@ -87,9 +77,7 @@ func TestAppDomainCertificateImportCASAndEdgeReportIsolation(t *testing.T) {
 		t.Fatalf("CAS allowed %d winners and %d conflicts", successes, conflicts)
 	}
 	current, err := s.GetEdgeTLSCertificate(host)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.PutEdgeTLSCertificate(first); err != nil {
 		t.Fatal(err)
 	}

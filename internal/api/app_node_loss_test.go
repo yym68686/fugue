@@ -10,20 +10,14 @@ import (
 func TestPatchAppNodeLossIsExplicitIdempotentAndValidatedBeforeOtherSettings(t *testing.T) {
 	s, server, key, app := setupAppConfigTestServer(t, model.AppSpec{Image: "registry.example/service:one", Replicas: 1, RuntimeID: "runtime_managed_shared"})
 	for _, policy := range []any{map[string]any{"mode": "unexpected"}, map[string]any{"mode": "wait", "toleration_seconds": 0}, map[string]any{"mode": "replace", "toleration_seconds": -1}} {
-		r := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key, map[string]any{"node_loss": policy, "image_mirror_limit": 99})
-		if r.Code != http.StatusBadRequest {
-			t.Fatalf("invalid node loss: %d %s", r.Code, r.Body.String())
-		}
+		mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key, map[string]any{"node_loss": policy, "image_mirror_limit": 99}, http.StatusBadRequest)
 		current, _ := s.GetApp(app.ID)
 		if current.Spec.ImageMirrorLimit != app.Spec.ImageMirrorLimit {
 			t.Fatal("invalid policy partially changed configuration")
 		}
 	}
 	body := map[string]any{"node_loss": map[string]any{"mode": "replace", "toleration_seconds": 0}}
-	r := performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key, body)
-	if r.Code != http.StatusOK {
-		t.Fatalf("patch: %d %s", r.Code, r.Body.String())
-	}
+	r := mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key, body, http.StatusOK)
 	var response struct {
 		Operation      *model.Operation `json:"operation"`
 		AlreadyCurrent bool             `json:"already_current"`
@@ -40,10 +34,7 @@ func TestPatchAppNodeLossIsExplicitIdempotentAndValidatedBeforeOtherSettings(t *
 		t.Fatal("policy provisioned implicit HA")
 	}
 	completeNextManagedOperation(t, s)
-	r = performJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key, body)
-	if r.Code != http.StatusOK {
-		t.Fatal(r.Body.String())
-	}
+	r = mustJSONRequest(t, server, http.MethodPatch, "/v1/apps/"+app.ID, key, body, http.StatusOK)
 	mustDecodeJSON(t, r, &response)
 	if !response.AlreadyCurrent {
 		t.Fatal("equivalent policy repeatedly deployed")

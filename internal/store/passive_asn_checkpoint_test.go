@@ -123,9 +123,7 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 	}
 	batch[0].ID = "stale-api"
 	tx, err := transfer.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	const exclusive = `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`
 	if _, err := tx.ExecContext(ctx, exclusive, passiveASNWriterKey); err != nil {
@@ -138,9 +136,7 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, writeOwner, passiveASNWriterKey, "observation-worker"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	if written, err := api.RecordEdgeAPIPassiveFrontSamples(ctx, batch); err != nil || written {
 		t.Fatalf("old collector wrote after handoff: committed=%t err=%v", written, err)
 	}
@@ -153,9 +149,7 @@ func TestPostgresPassiveFrontSamplesUseTheSameWriterFence(t *testing.T) {
 	if written, err := api.RecordEdgeAPIPassiveFrontSamples(ctx, []model.EdgeNetworkSample{heartbeat}); err == nil || written {
 		t.Fatal("Passive ASN collection accepted heartbeat evidence")
 	}
-	if err := api.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{heartbeat}, time.Time{}); err != nil {
-		t.Fatalf("handoff changed authenticated heartbeat ingestion: %v", err)
-	}
+	mustNoErr(t, api.RecordEdgeNetworkSamples(ctx, []model.EdgeNetworkSample{heartbeat}, time.Time{}))
 	if _, err := transfer.db.ExecContext(ctx, writeOwner, passiveASNWriterKey, "invalid"); err != nil {
 		t.Fatal(err)
 	}

@@ -34,9 +34,7 @@ func hotInventoryTestDatabase(t *testing.T) (*sql.DB, string, string) {
 		t.Fatal("requires disposable loopback fugue_test database")
 	}
 	base, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = base.Close() })
 	schema := model.NewID("hot_inventory_test")
 	quoted := quotePostgresIntegrationIdentifier(t, schema)
@@ -50,9 +48,7 @@ func hotInventoryTestDatabase(t *testing.T) (*sql.DB, string, string) {
 	})
 	address := postgresIntegrationURLWithSearchPath(t, dsn, schema)
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	// Use the real schema and additive migrations, not a second hand-written
 	// model that could hide a misspelled production column or table.
@@ -116,9 +112,7 @@ func TestHotInventoryPostgresUsesOneSnapshotAndDistinctRollbackGenerations(t *te
 	db, address, _ := hotInventoryTestDatabase(t)
 	digest := seedHotInventoryHistory(t, db)
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	// Establish the read snapshot, then change the serving root concurrently.
 	var version string
@@ -190,9 +184,7 @@ func TestHotInventoryPostgresRejectsPartialOrUntrustedProof(t *testing.T) {
 	}
 	// Incorrect transaction isolation must fail before collecting any roots.
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	if got, err := compilerInputHotInventoryFromSnapshot(t.Context(), tx); err == nil || got.CoherentMetadata || got.Closure.PlanSHA256 != "" {
 		t.Fatal("ordinary transaction was exposed as coherent proof", got, err)
@@ -249,9 +241,7 @@ func TestHotInventoryPostgresUnexpiredEventsPreserveHashConflictsAndSnapshot(t *
 		t.Fatal(err)
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	roots, err := compilerInputUnexpiredLKGRoots(t.Context(), tx, compilerInputHotRootLimit)
 	if err != nil || len(roots) != 2 || roots[0].Reference.ExpectedHash == roots[1].Reference.ExpectedHash {
@@ -268,13 +258,9 @@ func TestHotInventoryPostgresUnexpiredEventsPreserveHashConflictsAndSnapshot(t *
 	if err != nil || len(limited) != 2 {
 		t.Fatal("distinct-root overflow sentinel disappeared", limited, err)
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	fresh, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer fresh.Rollback()
 	roots, err = compilerInputUnexpiredLKGRoots(t.Context(), fresh, compilerInputHotRootLimit)
 	if err != nil || len(roots) != 3 {
@@ -313,9 +299,7 @@ func TestHotInventoryPostgresBatchMatchesSingleIdentityValidation(t *testing.T) 
 	db, _, _ := hotInventoryTestDatabase(t)
 	digest := seedHotInventoryHistory(t, db)
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	refs := []inputarchive.HotReference{
 		{Kind: "artifact", ID: "artifact-neutral-1"},
@@ -372,9 +356,7 @@ func TestHotInventoryPostgresLargeRouteDecodeMatchesSingle(t *testing.T) {
 			a.ID = "neutral-large-" + a.ArtifactKind + "-" + variant
 			// Keep a substantial unrelated object tree in the real JSONB row.
 			content, err := json.Marshal(base.Content)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			a.Content = nil
 			if err = json.Unmarshal(content, &a.Content); err != nil {
 				t.Fatal(err)
@@ -390,25 +372,19 @@ func TestHotInventoryPostgresLargeRouteDecodeMatchesSingle(t *testing.T) {
 				a.Content["lineage"] = map[string]any{"input_snapshot_digest": "invalid"}
 			}
 			content, err = json.Marshal(a.Content)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if variant == "ignored-overflow" {
 				content = append(content[:len(content)-1], []byte(`,"numeric_overflow":1e400}`)...)
 			}
 			metadata, err := json.Marshal(a.Metadata)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
  VALUES($1,$2,$3,$1,'validated',$4,$5,$6,now(),now())`, a.ID, a.ArtifactKind, a.ScopeKey, a.ContentHash, content, metadata); err != nil {
 				t.Fatal(err)
 			}
 			for _, indexed := range []bool{false, true} {
 				tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err = tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit=0`); err != nil {
 					t.Fatal(err)
 				}
@@ -462,22 +438,16 @@ func TestHotInventoryPostgresDNSProjectionPreservesTypedDependenciesAndBounds(t 
 				artifact.Content[key] = nil
 			}
 			content, err := json.Marshal(artifact.Content)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			metadata, err := json.Marshal(artifact.Metadata)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if _, err = db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
  VALUES($1,'dns_answer_bundle','scope-neutral',$1,'validated',$2,$3,$4,now(),now())
  ON CONFLICT(id) DO UPDATE SET content_json=EXCLUDED.content_json`, artifact.ID, artifact.ContentHash, content, metadata); err != nil {
 				t.Fatal(err)
 			}
 			tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			// Unrelated answer views must not be expanded into a tuplestore.
 			// Exercise the production no-temporary-file guard with a small
 			// local work_mem budget, including null lineage and transitions.
@@ -501,9 +471,7 @@ func TestHotInventoryPostgresDNSProjectionPreservesTypedDependenciesAndBounds(t 
 		t.Fatal(err)
 	}
 	tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	ref := inputarchive.HotReference{Kind: "artifact", ID: "neutral-oversized-dns"}
 	got, err := resolveCompilerInputHotBatch(t.Context(), tx, []inputarchive.HotReference{ref})
@@ -518,9 +486,7 @@ func TestHotInventoryPostgresLargeDNSDependencyFieldsDoNotMaterialize(t *testing
 	req, _, _ := celldns.SourceAuthorizedRequest(t, false)
 	artifact := celldns.Compile(t, req).DNSArtifact
 	content, err := json.Marshal(artifact.Content)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, variant := range []string{"large-policy", "large-lineage", "null-policy", "missing-policy"} {
 		var value map[string]any
 		if err = json.Unmarshal(content, &value); err != nil {
@@ -540,9 +506,7 @@ func TestHotInventoryPostgresLargeDNSDependencyFieldsDoNotMaterialize(t *testing
 			delete(value, "policy")
 		}
 		body, err := json.Marshal(value)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		id := "neutral-large-dependency-" + variant
 		if _, err = db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
  VALUES($1,'dns_answer_bundle','neutral-scope',$1,'validated',$2,$3,'{}',now(),now())`, id, artifact.ContentHash, body); err != nil {
@@ -551,9 +515,7 @@ func TestHotInventoryPostgresLargeDNSDependencyFieldsDoNotMaterialize(t *testing
 		for _, indexed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/indexed-%t", variant, indexed), func(t *testing.T) {
 				tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer tx.Rollback()
 				if _, err = tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit=0; SET LOCAL max_parallel_workers_per_gather=0; SET LOCAL jit=off`); err != nil {
 					t.Fatal(err)
@@ -573,9 +535,7 @@ func TestHotInventoryPostgresWorksWithReadOnlyOrdinaryRole(t *testing.T) {
 	db, address, schema := hotInventoryTestDatabase(t)
 	seedHotInventoryHistory(t, db)
 	var canCreateRole bool
-	if err := db.QueryRow(`SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname=current_user`).Scan(&canCreateRole); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.QueryRow(`SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname=current_user`).Scan(&canCreateRole))
 	if !canCreateRole {
 		t.Skip("limited-role creation requires disposable PostgreSQL role administration")
 	}

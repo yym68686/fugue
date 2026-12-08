@@ -26,18 +26,13 @@ func TestObjectStoreBackblazeConfigurationAndProvisioning(t *testing.T) {
 	)
 	t.Setenv("FUGUE_DATA_CREDENTIAL_ENCRYPTION_KEY", "synthetic-b2-encryption-key")
 	db := newStoreTestDatabase(t, "")
-	if err := db.Init(); err != nil {
-		t.Fatal(err)
-	}
 	tenant, _ := db.CreateTenant("owner")
 	project, _ := db.CreateProject(tenant.ID, "test", "")
 	_, tenantKey, _ := db.CreateAPIKey(tenant.ID, "tenant", []string{"storage.admin"})
 	_, adminKey, _ := db.CreateAPIKey(tenant.ID, "admin", []string{"platform.admin"})
 	srv := NewServer(db, auth.New(db, ""), nil, ServerConfig{})
 	r2 := model.ObjectStorageConfig{AccountID: strings.Repeat("a", 32)}
-	if err := db.SaveObjectStorageConfig(r2); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, db.SaveObjectStorageConfig(r2))
 	var calls int
 	var upstreamAccount = accountID
 	srv.objectStorageB2Transport = b2APITestTransport(func(r *http.Request) (*http.Response, error) {
@@ -62,9 +57,7 @@ func TestObjectStoreBackblazeConfigurationAndProvisioning(t *testing.T) {
 			body = map[string]any{"buckets": []any{}}
 		case strings.HasSuffix(r.URL.Path, "b2_create_bucket"):
 			var params map[string]any
-			if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.NewDecoder(r.Body).Decode(&params))
 			params["bucketId"] = "bucket001"
 			body = params
 		default:

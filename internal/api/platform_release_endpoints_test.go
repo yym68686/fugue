@@ -184,19 +184,13 @@ func TestReleaseEndpointReadinessCapturedKubernetesObjects(t *testing.T) {
 		Resources map[string]json.RawMessage `json:"resources"`
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Unmarshal(raw, &input); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, json.Unmarshal(raw, &input))
 	// Older sanitized captures stored a list; serve its exact objects at
 	// their GET identities for the bounded owner reader too.
 	var replicaSets kubeTypedResourceList[kubeReleaseReplicaSetEvidence]
 	if raw := input.Resources["/apis/apps/v1/replicasets"]; raw != nil {
-		if err := json.Unmarshal(raw, &replicaSets); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &replicaSets))
 	}
 	kube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/namespaces/kube-system" {
@@ -225,9 +219,7 @@ func TestReleaseEndpointReadinessCapturedKubernetesObjects(t *testing.T) {
 		if release.DeploymentName == runtime.RuntimeAppResourceName(input.App) {
 			business.TrafficPolicies = []model.AppTrafficPolicy{{AppID: input.App.ID, StableReleaseID: release.ID}}
 		}
-		if err := s.captureReleaseRuntimeReadiness(context.Background(), &projection, business); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.captureReleaseRuntimeReadiness(context.Background(), &projection, business))
 		if projection.RuntimeSnapshot.Releases[0].Status != model.EdgeRouteStatusActive {
 			t.Fatalf("captured workload rejected: %+v", projection.RuntimeSnapshot.Releases[0])
 		}

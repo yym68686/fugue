@@ -25,10 +25,7 @@ func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testin
 		}
 	}
 
-	unauthorized := performJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/activation", "", nil)
-	if unauthorized.Code != http.StatusUnauthorized {
-		t.Fatalf("activation inventory must require auth: %d", unauthorized.Code)
-	}
+	mustJSONRequest(t, server, http.MethodGet, "/v1/admin/edge/activation", "", nil, http.StatusUnauthorized)
 	state, _ := storeState.GetEdgeActivationState()
 	shadow := activationAPIRequest(state.Generation, model.EdgeActivationPhaseShadow, nil, nil, "")
 	denied := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", "edge-secret", shadow)
@@ -37,16 +34,10 @@ func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testin
 	}
 	tampered := shadow
 	tampered.ReleaseRecordVersion = "11"
-	invalidPlan := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, tampered)
-	if invalidPlan.Code != http.StatusForbidden {
-		t.Fatalf("signed candidate CM identity mix must fail: %d body=%s", invalidPlan.Code, invalidPlan.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, tampered, http.StatusForbidden)
 	wrongGeneration := shadow
 	wrongGeneration.Authorization.KeyGeneration = "generation-test-0002"
-	invalidGeneration := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, wrongGeneration)
-	if invalidGeneration.Code != http.StatusForbidden {
-		t.Fatalf("old key/new generation mix must fail: %d body=%s", invalidGeneration.Code, invalidGeneration.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, wrongGeneration, http.StatusForbidden)
 
 	var wg sync.WaitGroup
 	results := make(chan int, 2)
@@ -69,20 +60,11 @@ func TestAdminEdgeActivationIsPlatformOnlyCASAndHeartbeatCannotPromote(t *testin
 	state, _ = storeState.GetEdgeActivationState()
 	expected := []model.EdgeExpectedInstance{{EdgeID: instance.EdgeID, EdgeGroupID: instance.EdgeGroupID, Slot: instance.Slot, InstanceUID: instance.InstanceUID, ReleaseEpoch: instance.ReleaseEpoch}}
 	epochs := []model.EdgeActiveEpoch{{EdgeGroupID: instance.EdgeGroupID, Slot: instance.Slot, ReleaseEpoch: instance.ReleaseEpoch, FenceSequence: 1, MinHealthyInstances: 1}}
-	fenced := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, activationAPIRequest(state.Generation, model.EdgeActivationPhaseFenced, expected, epochs, ""))
-	if fenced.Code != http.StatusOK {
-		t.Fatalf("phase2: %d body=%s", fenced.Code, fenced.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, activationAPIRequest(state.Generation, model.EdgeActivationPhaseFenced, expected, epochs, ""), http.StatusOK)
 	state, _ = storeState.GetEdgeActivationState()
-	active := performJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, activationAPIRequest(state.Generation, model.EdgeActivationPhaseActive, expected, nil, "api-generation-1"))
-	if active.Code != http.StatusOK {
-		t.Fatalf("phase3: %d body=%s", active.Code, active.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/admin/edge/activation", adminKey, activationAPIRequest(state.Generation, model.EdgeActivationPhaseActive, expected, nil, "api-generation-1"), http.StatusOK)
 	before, _ := storeState.GetEdgeActivationState()
-	heartbeat := performJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", map[string]any{"edge_id": instance.EdgeID, "edge_group_id": instance.EdgeGroupID, "slot": instance.Slot, "instance_uid": instance.InstanceUID, "release_epoch": instance.ReleaseEpoch, "status": model.EdgeHealthHealthy, "healthy": true, "tls_status": model.EdgeTLSStatusReady})
-	if heartbeat.Code != http.StatusOK {
-		t.Fatalf("active heartbeat: %d body=%s", heartbeat.Code, heartbeat.Body.String())
-	}
+	mustJSONRequest(t, server, http.MethodPost, "/v1/edge/heartbeat?token=edge-secret", "", map[string]any{"edge_id": instance.EdgeID, "edge_group_id": instance.EdgeGroupID, "slot": instance.Slot, "instance_uid": instance.InstanceUID, "release_epoch": instance.ReleaseEpoch, "status": model.EdgeHealthHealthy, "healthy": true, "tls_status": model.EdgeTLSStatusReady}, http.StatusOK)
 	after, _ := storeState.GetEdgeActivationState()
 	if after.Generation != before.Generation || after.Phase != before.Phase {
 		t.Fatalf("heartbeat promoted activation: before=%+v after=%+v", before, after)

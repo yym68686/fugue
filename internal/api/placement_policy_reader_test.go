@@ -96,9 +96,7 @@ func TestPlacementPolicyReaderConcurrentCallsOwnOutputs(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, record := range projection.Intent.DNS {
 		want, expected, err := placementRecordRoutes(projection, record)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		for range 3 {
 			wg.Add(1)
 			go func() {

@@ -62,9 +62,7 @@ func TestInitialInventoryBootstrapRequiresExactLeaseAndSignedGrayPublication(t *
 			if scenario == "duplicate field" {
 				raw = append(raw[:len(raw)-1], []byte(",\"slot\":\"a\"}")...)
 			}
-			if err := os.WriteFile(permissionPath, raw, 0600); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, os.WriteFile(permissionPath, raw, 0600))
 			tokenPath := filepath.Join(dir, "pod-token")
 			os.WriteFile(tokenPath, []byte("pod-token"), 0600)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -150,7 +148,5 @@ func TestInitialInventoryBootstrapRequiresExactLeaseAndSignedGrayPublication(t *
 func writeInventoryActivationAt(t *testing.T, path string, cfg config.EdgeConfig, now time.Time) {
 	t.Helper()
 	_, err := edgegroupfront.ApplyActivationCAS(path, edgegroupfront.ActivationCASRequest{Operation: edgegroupfront.ActivationOperationInit, GroupID: cfg.EdgeGroupID, ExpectedSlot: cfg.EdgeSlot, TargetSlot: cfg.EdgeSlot, BundleGeneration: "real-observed-bundle", WorkerSourceCommit: cfg.EdgeReleaseEpoch, WorkerImageDigest: "sha256:" + strings.Repeat("b", 64), Reason: "verified initial bundle fixture"}, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 }

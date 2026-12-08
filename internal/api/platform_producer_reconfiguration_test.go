@@ -20,19 +20,10 @@ func TestProducerReconfigurationAPIRejectsNullAndForeignArtifactWithoutWrites(t 
 		{"release_channel": "shadow", "dns_publication_precondition": map[string]any{}},
 		{"release_channel": "shadow", "dns_publication_precondition": map[string]any{"unrecognized": true}},
 	} {
-		r := performJSONRequest(t, s, http.MethodPost, path, admin, body)
-		if r.Code != http.StatusBadRequest {
-			t.Fatalf("invalid CAS status=%d body=%s", r.Code, r.Body.String())
-		}
+		mustJSONRequest(t, s, http.MethodPost, path, admin, body, http.StatusBadRequest)
 	}
-	r := performJSONRequest(t, s, http.MethodPost, path, tenant, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", ProducerReconfiguration: &model.PlatformProducerReconfiguration{}})
-	if r.Code != http.StatusForbidden {
-		t.Fatal("tenant reached configuration publication", r.Code)
-	}
-	r = performJSONRequest(t, s, http.MethodPost, path, tenant, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", DNSPublicationPrecondition: &model.PlatformDNSPublicationPrecondition{}})
-	if r.Code != http.StatusForbidden {
-		t.Fatal("tenant reached DNS successor publication", r.Code)
-	}
+	mustJSONRequest(t, s, http.MethodPost, path, tenant, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", ProducerReconfiguration: &model.PlatformProducerReconfiguration{}}, http.StatusForbidden)
+	mustJSONRequest(t, s, http.MethodPost, path, tenant, model.PlatformArtifactReleaseRequest{ReleaseChannel: "shadow", DNSPublicationPrecondition: &model.PlatformDNSPublicationPrecondition{}}, http.StatusForbidden)
 	ledger, err := st.ListPlatformReleaseMessages(artifact.ArtifactKind, artifact.ScopeKey, time.Time{}, 100)
 	if err != nil || len(ledger) != 0 {
 		t.Fatal("rejected requests wrote release messages", err)

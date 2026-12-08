@@ -42,18 +42,14 @@ func TestImportedCustomDomainTLSChangesCaddyLoadAndPrefersValidatedMaterial(t *t
 		CaddyTLSAskURL:       "http://127.0.0.1:7832/edge/tls/ask",
 		CaddyProxyListenAddr: ":7833", CaddyDataDir: t.TempDir(), CaddySharedTLSEnabled: true}, log.New(io.Discard, "", 0))
 	before, err := s.caddyConfigSignature(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = s.applyCaddyConfigOnly(context.Background(), bundle); err != nil {
 		t.Fatal(err)
 	}
 	certPEM, keyPEM := testCaddyTLSKeyPairAt(t, host, time.Now().Add(-time.Hour), time.Now().Add(30*24*time.Hour))
 	block, _ := pem.Decode([]byte(certPEM))
 	leaf, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	roots := x509.NewCertPool()
 	roots.AddCert(leaf)
 	s.caddyImportedTLSRoots = roots

@@ -18,30 +18,14 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	owner, err := s.CreateTenant("Shared Pool Owner")
-	if err != nil {
-		t.Fatalf("create owner tenant: %v", err)
-	}
-	_, ownerKey, err := s.CreateAPIKey(owner.ID, "owner-runtime-writer", []string{"runtime.write"})
-	if err != nil {
-		t.Fatalf("create owner runtime writer key: %v", err)
-	}
-	_, adminKey, err := s.CreateAPIKey(owner.ID, "platform-admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatalf("create platform admin key: %v", err)
-	}
+	owner := mustCreateTenant(t, s, "Shared Pool Owner")
+	_, ownerKey := mustCreateAPIKey(t, s, owner.ID, "owner-runtime-writer", []string{"runtime.write"})
+	_, adminKey := mustCreateAPIKey(t, s, owner.ID, "platform-admin", []string{"platform.admin"})
 	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	if err != nil {
-		t.Fatalf("create node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, runtimeObj, err := s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 
 	var mu sync.Mutex
 	nodeLabels := map[string]string{
@@ -114,16 +98,12 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/pool-mode", ownerKey, map[string]any{
 		"pool_mode": model.RuntimePoolModeInternalShared,
 	})
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("expected status %d for non-admin pool-mode change, got %d body=%s", http.StatusForbidden, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusForbidden)
 
 	recorder = performJSONRequest(t, server, http.MethodPost, "/v1/runtimes/"+runtimeObj.ID+"/pool-mode", adminKey, map[string]any{
 		"pool_mode": model.RuntimePoolModeInternalShared,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d for admin pool-mode change, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 
 	var response struct {
 		Runtime        model.Runtime `json:"runtime"`
@@ -146,9 +126,7 @@ func TestSetRuntimePoolModeRequiresPlatformAdminAndReconcilesNode(t *testing.T) 
 		t.Fatalf("expected tenant taint to be removed from shared-pool node, got %#v", nodeTaints)
 	}
 	machine, err := s.GetMachineByClusterNodeName(runtimeObj.ClusterNodeName)
-	if err != nil {
-		t.Fatalf("load shared-pool machine: %v", err)
-	}
+	mustNoErr(t, err)
 	if machine.Policy.AllowBuilds {
 		t.Fatalf("pool membership must not overwrite saved build permission, got %#v", machine.Policy)
 	}
@@ -161,34 +139,15 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
 
-	owner, err := s.CreateTenant("Pool Contributor")
-	if err != nil {
-		t.Fatalf("create owner tenant: %v", err)
-	}
-	viewer, err := s.CreateTenant("Pool Viewer")
-	if err != nil {
-		t.Fatalf("create viewer tenant: %v", err)
-	}
-	project, err := s.CreateProject(viewer.ID, "apps", "")
-	if err != nil {
-		t.Fatalf("create viewer project: %v", err)
-	}
-	_, viewerKey, err := s.CreateAPIKey(viewer.ID, "viewer", []string{"project.write"})
-	if err != nil {
-		t.Fatalf("create viewer key: %v", err)
-	}
+	owner := mustCreateTenant(t, s, "Pool Contributor")
+	viewer := mustCreateTenant(t, s, "Pool Viewer")
+	project := mustCreateProject(t, s, viewer.ID, "apps", "")
+	_, viewerKey := mustCreateAPIKey(t, s, viewer.ID, "viewer", []string{"project.write"})
 	_, nodeSecret, err := s.CreateNodeKey(owner.ID, "default")
-	if err != nil {
-		t.Fatalf("create owner node key: %v", err)
-	}
+	mustNoErr(t, err)
 	_, ownerRuntime, err := s.BootstrapClusterNode(nodeSecret, "shared-worker", "https://shared-worker.example.com", nil, "", "")
-	if err != nil {
-		t.Fatalf("bootstrap owner cluster node: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.SetRuntimePoolMode(ownerRuntime.ID, model.RuntimePoolModeInternalShared); err != nil {
 		t.Fatalf("set runtime pool mode: %v", err)
 	}
@@ -199,9 +158,7 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 		Replicas:  1,
 		RuntimeID: tenantSharedRuntimeID,
 	})
-	if err != nil {
-		t.Fatalf("create viewer app: %v", err)
-	}
+	mustNoErr(t, err)
 
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 	server.newClusterNodeClient = func() (*clusterNodeClient, error) {
@@ -271,10 +228,7 @@ func TestListClusterNodesAggregatesContributedSharedPoolNodesForTenant(t *testin
 		}, nil
 	}
 
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", viewerKey, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected status %d, got %d body=%s", http.StatusOK, recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/cluster/nodes", viewerKey, nil, http.StatusOK)
 
 	var response struct {
 		ClusterNodes []model.ClusterNode `json:"cluster_nodes"`

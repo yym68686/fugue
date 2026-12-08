@@ -28,39 +28,22 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			st := newStoreTestDatabase(t, "")
-			if err := st.Init(); err != nil {
-				t.Fatal(err)
-			}
-			tenant, err := st.CreateTenant("Scale Image Tenant")
-			if err != nil {
-				t.Fatal(err)
-			}
-			project, err := st.CreateProject(tenant.ID, "applications", "")
-			if err != nil {
-				t.Fatal(err)
-			}
+			tenant := mustCreateTenant(t, st, "Scale Image Tenant")
+			project := mustCreateProject(t, st, tenant.ID, "applications", "")
 			rt, _, err := st.CreateRuntime(tenant.ID, "destination", model.RuntimeTypeManagedOwned, "", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			app, err := st.CreateImportedAppWithoutRoute(tenant.ID, project.ID, "sample", "", model.AppSpec{RuntimeID: rt.ID, Image: "registry.example/app:stable", Replicas: 1}, model.AppSource{Type: model.AppSourceTypeDockerImage, ResolvedImageRef: "registry.example/app:stable"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			if test.current == 0 {
 				zero := 0
 				stopped, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &zero})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err := st.CompleteManagedOperation(stopped.ID, "", "fixture stopped after offline placement"); err != nil {
 					t.Fatal(err)
 				}
 			}
 			op, err := st.CreateOperation(model.Operation{TenantID: tenant.ID, AppID: app.ID, Type: model.OperationTypeScale, DesiredReplicas: &test.desired})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			op, found, err := st.TryClaimPendingOperation(op.ID)
 			if err != nil || !found {
 				t.Fatal("claim scale", err)
@@ -82,9 +65,7 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 				},
 			}
 			if test.hardErr {
-				if err := svc.handleClaimedOperation(context.Background(), op); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, svc.handleClaimedOperation(context.Background(), op))
 				failed, err := st.GetOperation(op.ID)
 				if err != nil || failed.Status != model.OperationStatusFailed {
 					t.Fatal("ordinary image inspection failure was incorrectly retried", err)
@@ -113,9 +94,7 @@ func TestScaleImagePrerequisiteWaitsWithoutFailingOrChangingStableState(t *testi
 				if err != nil || !found {
 					t.Fatal("reclaim same scale operation", err)
 				}
-				if err := svc.executeManagedOperation(context.Background(), op); err != nil {
-					t.Fatal("resume scale with verified image", err)
-				}
+				mustNoErr(t, svc.executeManagedOperation(context.Background(), op))
 			} else if err != nil {
 				t.Fatal("stop with unavailable image cache", err)
 			}

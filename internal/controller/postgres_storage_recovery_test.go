@@ -69,9 +69,7 @@ func TestRecoveryPreservesFailedClusterExpansionAndPVCRequests(t *testing.T) {
 func TestRecoveryPoolIncludesReserveAfterGrowth(t *testing.T) {
 	inventory := model.LocalPVInventory{ImageSizeBytes: 224 << 30, PVSizeBytes: (224 << 30) - (4 << 20), PVFreeBytes: (6 << 30) - (4 << 20)}
 	target, err := recoveryPoolTarget(inventory, 2<<30)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	growth := target - inventory.ImageSizeBytes
 	if growth <= 0 || growth > 64<<30 {
 		t.Fatalf("invalid growth %d", growth)

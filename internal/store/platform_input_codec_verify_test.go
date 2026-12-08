@@ -17,9 +17,7 @@ func TestExistingCodecInputRechecksPhysicalBytesWithoutBody(t *testing.T) {
 	for _, corrupt := range []bool{false, true} {
 		t.Run(map[bool]string{false: "valid", true: "corrupt_and_claim"}[corrupt], func(t *testing.T) {
 			db, mock, err := sqlmock.New()
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer db.Close()
 			s := &Store{databaseURL: "postgres://test", db: db, dbReady: true}
 			updateStoragePolicy(t, s, func(settings *storagePolicySnapshot) {

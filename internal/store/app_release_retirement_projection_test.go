@@ -25,14 +25,9 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 	s := newStoreTestDatabase(t, "")
 	tenant := billingBatchPGTenant(t, s)
 
-	project, err := s.CreateProject(tenant.ID, "projection", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "projection", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "projection", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	spec := &model.AppSpec{Image: "registry.example/previous:v1", RuntimeID: "previous-runtime", Replicas: 2, Env: map[string]string{"CONFIG": strings.Repeat("config", 10000)}, Command: []string{"serve"}, Args: []string{"--previous"}, Files: []model.AppFile{{Path: "/config", Content: "original", Secret: true}}}
 	roles := []string{model.AppReleaseRoleStable, model.AppReleaseRoleCandidate, model.AppReleaseRolePrevious, model.AppReleaseRoleRetired}
 	statuses := []string{model.AppReleaseStatusCreating, model.AppReleaseStatusReady, model.AppReleaseStatusServing, model.AppReleaseStatusDraining, model.AppReleaseStatusFailed, model.AppReleaseStatusRetired}
@@ -84,9 +79,7 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 	}
 
 	full, err = s.ListAppReleases(filter)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	port := s.AppReleaseRetirement(tenant.ID, app.ID)
 	got, err := port.List(t.Context())
 	if err != nil || len(got) != len(full) {
@@ -120,18 +113,11 @@ func TestReleaseRetirementStatePreservesDrainConfigurationAndAllFacts(t *testing
 func TestReleaseRetirementPostgresRejectsInvalidRequiredConfiguration(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "invalid-config", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "invalid-config", "")
 	app, err := s.CreateApp(tenant.ID, project.ID, "invalid-config", "", model.AppSpec{Image: "registry.example/app:v1", RuntimeID: model.DefaultManagedRuntimeID, Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release, err := s.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRolePrevious, Status: model.AppReleaseStatusDraining})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.db.Exec(`UPDATE fugue_app_releases SET spec_snapshot_json='{"replicas":[]}' WHERE id=$1`, release.ID); err != nil {
 		t.Fatal(err)
 	}

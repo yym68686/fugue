@@ -28,9 +28,7 @@ func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope, err := platformproducer.PolicyScopeForTarget(p.TargetScope)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policies = append(policies, celldns.Sign(t, model.PlatformArtifact{ArtifactKind: model.PlatformArtifactKindPolicySnapshot,
 		Scope: model.PlatformArtifactScope{Key: scope}, Generation: p.Generation, Content: content}, "neutral-dns-source", 1))
 	for i, policy := range policies {
@@ -53,21 +51,15 @@ func TestHotInventoryPostgresProducerGenerationMatchesLedger(t *testing.T) {
 					t.Fatal("fixture did not exercise the exact generation guard", wantErr)
 				}
 				body, err := json.Marshal(a.Content)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				metadata, err := json.Marshal(a.Metadata)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				if _, err = db.Exec(`INSERT INTO fugue_platform_artifacts(id,artifact_kind,scope_key,generation,status,content_hash,content_json,metadata_json,created_at,updated_at)
  VALUES($1,$2,$3,$4,'validated',$5,$6,$7,now(),now())`, a.ID, a.ArtifactKind, a.ScopeKey, a.Generation, a.ContentHash, body, metadata); err != nil {
 					t.Fatal(err)
 				}
 				tx, err := db.BeginTx(t.Context(), &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				defer tx.Rollback()
 				if _, err = tx.Exec(`SET LOCAL statement_timeout='5s'; SET LOCAL lock_timeout='250ms'; SET LOCAL work_mem='1MB'; SET LOCAL temp_file_limit=0; SET LOCAL max_parallel_workers_per_gather=0; SET LOCAL jit=off`); err != nil {
 					t.Fatal(err)

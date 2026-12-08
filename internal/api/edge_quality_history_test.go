@@ -22,9 +22,7 @@ func TestHistoricalQualityDoesNotUpgradeLearningToMeasured(t *testing.T) {
 	// This fixture has no client measurements: its learning order is NOT a
 	// historical quality winner, even when stored under a verified parent.
 	selection, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(receipt)
 	input := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", PolicyGeneration: "policy-a", DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: receipt.Snapshot.Hostname, Type: "A", PhysicalSelection: selection, PhysicalEvidence: raw}}}
 	s, _, _ := qualityRestoreInputFixture(t, input)
@@ -68,13 +66,9 @@ func historicalBoundReceiptFixture(t *testing.T) edgequality.Receipt {
 		t.Fatal("actual DNS")
 	}
 	snapshot.Observations = nil
-	if err := bindPhysicalQualityDNS(&snapshot, actual); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, bindPhysicalQualityDNS(&snapshot, actual))
 	receipt, err := edgequality.Capture(snapshot)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	selection, err := compileBoundPhysicalQualitySelection(receipt, now)
 	if err != nil || selection.QualityState != "measured" {
 		t.Fatal("historical fixture not measured", selection, err)
@@ -85,9 +79,7 @@ func historicalBoundReceiptFixture(t *testing.T) edgequality.Receipt {
 func TestHistoricalQualityLoadsVerifiedOriginalAcrossPolicyMigration(t *testing.T) {
 	receipt := historicalBoundReceiptFixture(t)
 	selection, err := compileBoundPhysicalQualitySelection(receipt, receipt.Snapshot.CapturedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	raw, _ := json.Marshal(receipt)
 	input := platformconfig.RuntimeSnapshot{IntentGeneration: "intent-a", PolicyGeneration: "policy-a", DNSSelections: []platformconfig.DNSSelectionObservation{{NodeID: "dns-a", Hostname: receipt.Snapshot.Hostname, Type: "A", PhysicalSelection: selection, PhysicalEvidence: raw}}}
 	s, _, _ := qualityRestoreInputFixture(t, input)

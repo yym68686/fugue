@@ -11,44 +11,27 @@ import (
 
 func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("snapshot tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := state.CreateProject(tenant.ID, "snapshot project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "snapshot tenant")
+	project := mustCreateProject(t, state, tenant.ID, "snapshot project", "")
 	app, err := state.CreateApp(tenant.ID, project.ID, "snapshot app", "", model.AppSpec{
 		Image: "registry.example/fugue-apps/demo:current", Ports: []int{8080}, Replicas: 1,
 		RuntimeID: model.DefaultManagedRuntimeID,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release, err := state.CreateAppRelease(model.AppRelease{
 		TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable,
 		ResolvedImageRef: app.Spec.Image, DeploymentName: "stable-deployment", Status: model.AppReleaseStatusServing,
 		SpecSnapshot: &model.AppSpec{Env: map[string]string{"SECRET": "not-needed-for-observation"}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	_, err = state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{
 		TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle,
 		StableReleaseID: release.ID, StableWeight: 100,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	s := &Server{store: state}
 	snapshot, err := s.loadManagedAppStoreSnapshot(context.Background(), app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	want, wantFound := s.servingReleaseTrafficTarget(app)
 	if want.SpecSnapshot == nil {
 		t.Fatal("full release unexpectedly omitted config")
@@ -64,16 +47,12 @@ func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {
 		TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle,
 		StableReleaseID: release.ID, StableWeight: 90, CandidateWeight: 10,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, found := s.servingReleaseTrafficTargetWithSnapshot(app, snapshot); !found {
 		t.Fatal("concurrent policy write mutated an already loaded snapshot")
 	}
 	fresh, err := s.loadManagedAppStoreSnapshot(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, found := s.servingReleaseTrafficTargetWithSnapshot(app, fresh); found {
 		t.Fatal("new snapshot reused an outdated serving policy")
 	}
@@ -81,25 +60,12 @@ func TestManagedAppStoreSnapshotMatchesPointReads(t *testing.T) {
 
 func TestServingReleaseTrafficTargetAcceptsReadyStableBaseline(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("ready baseline tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
-	project, err := state.CreateProject(tenant.ID, "ready baseline project", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "ready baseline tenant")
+	project := mustCreateProject(t, state, tenant.ID, "ready baseline project", "")
 	app, err := state.CreateApp(tenant.ID, project.ID, "ready baseline app", "", model.AppSpec{Image: "registry.example/app:v1", Replicas: 1, RuntimeID: model.DefaultManagedRuntimeID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release, err := state.CreateAppRelease(model.AppRelease{TenantID: tenant.ID, AppID: app.ID, Role: model.AppReleaseRoleStable, Status: model.AppReleaseStatusReady, ResolvedImageRef: app.Spec.Image, DeploymentName: "stable", ServiceName: "stable"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err = state.UpsertAppTrafficPolicy(model.AppTrafficPolicy{TenantID: tenant.ID, AppID: app.ID, Mode: model.AppTrafficModeSingle, StableReleaseID: release.ID, StableWeight: 100}); err != nil {
 		t.Fatal(err)
 	}
@@ -157,28 +123,16 @@ func boolForSnapshotTest(value bool) *bool { return &value }
 
 func TestManagedAppStoreSnapshotLoadsNegativeAndPendingLocations(t *testing.T) {
 	state := newStoreTestDatabase(t, "")
-	if err := state.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := state.CreateTenant("snapshot-image-locations")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, state, "snapshot-image-locations")
 	s := &Server{store: state}
 	for _, status := range []string{model.ImageLocationStatusPresent, model.ImageLocationStatusPulling, model.ImageLocationStatusMissing, model.ImageLocationStatusFailed} {
 		app := model.App{ID: "app_" + status, TenantID: tenant.ID, Spec: model.AppSpec{Image: "registry.example/demo:" + status}}
 		_, err := state.UpsertImageLocation(model.ImageLocation{TenantID: app.TenantID, AppID: app.ID, ImageRef: app.Spec.Image, RuntimeID: "target", Status: status})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		snapshot, err := s.loadManagedAppStoreSnapshot(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		want, wantObservation, err := s.currentManagedImagePresenceWithObservation(app, app.Spec.Image, "target")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		got, gotObservation, err := s.currentManagedImagePresenceWithStoreSnapshot(app, app.Spec.Image, "target", snapshot)
 		if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(gotObservation, wantObservation) {
 			t.Fatalf("status %s changed in batch: got=%v %+v want=%v %+v err=%v", status, got, gotObservation, want, wantObservation, err)

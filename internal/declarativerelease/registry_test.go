@@ -14,30 +14,18 @@ import (
 func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	filename := "../../deploy/releases/components.json"
 	raw, err := os.ReadFile(filename)
-	if err != nil {
-		t.Fatalf("read production component registry: %v", err)
-	}
+	mustNoErr(t, err)
 	file, err := os.Open(filename)
-	if err != nil {
-		t.Fatalf("open production component registry: %v", err)
-	}
+	mustNoErr(t, err)
 	defer file.Close()
 	registry, err := DecodeRegistry(file)
-	if err != nil {
-		t.Fatalf("decode production component registry: %v", err)
-	}
+	mustNoErr(t, err)
 	edgeRaw, err := os.ReadFile(filepath.Join("../..", registry.EdgeGroupRegistryPath))
-	if err != nil {
-		t.Fatalf("read edge group registry: %v", err)
-	}
+	mustNoErr(t, err)
 	edgeRegistry, err := DecodeEdgeGroupRegistry(bytes.NewReader(edgeRaw))
-	if err != nil {
-		t.Fatalf("decode edge group registry: %v", err)
-	}
+	mustNoErr(t, err)
 	registry, err = MergeEdgeGroupRegistry(registry, edgeRegistry)
-	if err != nil {
-		t.Fatalf("merge edge group registry: %v", err)
-	}
+	mustNoErr(t, err)
 	got := make([]string, 0, len(registry.Components))
 	for _, component := range registry.Components {
 		got = append(got, component.ID)
@@ -91,25 +79,17 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		"../../deploy/releases/image-cache/daemonset.json": {strategy: "RollingUpdate", unavailable: 2},
 	} {
 		raw, err := os.ReadFile(filename)
-		if err != nil {
-			t.Fatalf("read image-cache resource set %s: %v", filename, err)
-		}
+		mustNoErr(t, err)
 		resourceSet, err := DecodeResourceSet(bytes.NewReader(raw))
-		if err != nil {
-			t.Fatalf("decode image-cache resource set %s: %v", filename, err)
-		}
+		mustNoErr(t, err)
 		workload := imageCache.Workload
 		if contract.strategy == "OnDelete" {
 			workload.RolloutMode = "on-delete"
 		}
 		primary, err := resourceSet.Primary(workload)
-		if err != nil {
-			t.Fatalf("select image-cache primary from %s: %v", filename, err)
-		}
+		mustNoErr(t, err)
 		spec, err := objectField(primary, "spec")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		updateStrategy, err := objectField(spec, "updateStrategy")
 		if err != nil || stringField(updateStrategy, "type") != contract.strategy {
 			t.Fatalf("image-cache strategy in %s = %+v, %v", filename, updateStrategy, err)
@@ -122,13 +102,9 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 				t.Fatal("bootstrap LKG invented minReadySeconds absent from the live predecessor")
 			}
 			template, err := objectField(spec, "template")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			podSpec, err := objectField(template, "spec")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			containers, ok := podSpec["containers"].([]any)
 			if !ok || len(containers) != 1 {
 				t.Fatalf("bootstrap LKG image-cache containers are invalid: %+v", podSpec["containers"])
@@ -142,9 +118,7 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 				t.Fatalf("bootstrap LKG image is not the declared immutable predecessor: %q", stringField(container, "image"))
 			}
 			templateMetadata, err := objectField(template, "metadata")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			annotations := ensureReadStringMap(templateMetadata, "annotations")
 			wantSource := "e8f3781e3c9282e9daf24842c10cef3eab9f5497"
 			if annotations["fugue.pro/source-commit"] != wantSource || annotations["fugue.pro/oci-revision"] != wantSource {
@@ -194,18 +168,12 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 		}
 	}
 	baseFile, err := os.Open(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	baseRegistry, err := DecodeRegistry(baseFile)
 	_ = baseFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	canonical, err := CanonicalJSON(baseRegistry)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if !bytes.Equal(raw, append(canonical, '\n')) {
 		t.Fatal("production component registry is not canonical JSON")
 	}
@@ -233,24 +201,16 @@ func TestProductionRegistryNamesEveryRuntimeLane(t *testing.T) {
 	}
 	for _, component := range registry.Components {
 		manifestRaw, err := os.ReadFile(filepath.Join("../..", component.ManifestPath))
-		if err != nil {
-			t.Fatalf("read %s manifest: %v", component.ID, err)
-		}
+		mustNoErr(t, err)
 		manifestRaw, err = MaterializeManifestTemplate(manifestRaw, component.ManifestVariables)
-		if err != nil {
-			t.Fatalf("materialize %s manifest: %v", component.ID, err)
-		}
+		mustNoErr(t, err)
 		resourceSet, err := DecodeResourceSet(bytes.NewReader(manifestRaw))
-		if err != nil {
-			t.Fatalf("decode %s manifest: %v", component.ID, err)
-		}
+		mustNoErr(t, err)
 		if _, err := resourceSet.Primary(component.Workload); err != nil {
 			t.Fatalf("validate %s primary workload: %v", component.ID, err)
 		}
 		intentRaw, err := os.ReadFile(filepath.Join("../..", component.IntentPath))
-		if err != nil {
-			t.Fatalf("read %s intent: %v", component.ID, err)
-		}
+		mustNoErr(t, err)
 		intent, err := DecodeIntent(bytes.NewReader(intentRaw))
 		if err != nil || intent.Component != component.ID {
 			t.Fatalf("decode %s intent: intent=%+v err=%v", component.ID, intent, err)
@@ -349,9 +309,7 @@ func TestIndependentFrontBootstrapCannotAcquirePublicPortsOrWriteActivation(t *t
 	for _, cell := range []string{"a", "b", "b-primary", "b-secondary"} {
 		t.Run(cell, func(t *testing.T) {
 			raw, err := os.ReadFile("../../deploy/releases/edge-client-front-public-" + cell + "/resources.json")
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var set struct {
 				Items []map[string]any `json:"items"`
 			}
@@ -492,27 +450,17 @@ func requireIndependentFrontMounts(t *testing.T, pod, container, labels, selecto
 
 func TestProductionAPIHasGenericPublicRouteCanaryForEveryEdgeGroup(t *testing.T) {
 	baseFile, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	base, err := DecodeRegistry(baseFile)
 	_ = baseFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edgeFile, err := os.Open("../../deploy/releases/edge-groups.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	edge, err := DecodeEdgeGroupRegistry(edgeFile)
 	_ = edgeFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	merged, err := MergeEdgeGroupRegistry(base, edge)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var api Component
 	for _, component := range merged.Components {
 		if component.ID == "api" {
@@ -546,9 +494,7 @@ func TestProductionAPIHasGenericPublicRouteCanaryForEveryEdgeGroup(t *testing.T)
 
 func TestProductionTrafficEpochCompilerOwnersAreExplicit(t *testing.T) {
 	file, err := os.Open("../../deploy/releases/components.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	registry, decodeErr := DecodeRegistry(file)
 	closeErr := file.Close()
 	if decodeErr != nil || closeErr != nil {

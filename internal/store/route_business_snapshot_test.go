@@ -10,9 +10,7 @@ import (
 
 func TestRouteBusinessSnapshotDatabaseErrorRollsBackWithoutResult(t *testing.T) {
 	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	mock.ExpectBegin()
 	mock.ExpectQuery("SELECT transaction_timestamp").WillReturnError(errors.New("snapshot unavailable"))
@@ -22,7 +20,5 @@ func TestRouteBusinessSnapshotDatabaseErrorRollsBackWithoutResult(t *testing.T) 
 	if err == nil || snapshot.Revision != "" || len(snapshot.Apps) != 0 {
 		t.Fatal("partial snapshot returned", err)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, mock.ExpectationsWereMet())
 }

@@ -34,9 +34,7 @@ func publicationInputFixture(t *testing.T, bound bool) (*PersistentGroupStore, *
 		t.Fatal("native publication", result, err)
 	}
 	state, err := s.readGroupState(s.groupStatePath(group), group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	return s, signer, group, originalExportKeys(t, group, state.Published.Bundle.KeyID, signer.keys[group]), now
 }
 
@@ -85,9 +83,7 @@ func TestGroupOriginalPublicationRefusesReboundOrReplayedClaims(t *testing.T) {
 	s, signer, group, keyDir, _ := publicationInputFixture(t, true)
 	state, _ := s.readGroupState(s.groupStatePath(group), group)
 	keys, err := loadGroupBundleSigningKeyring(filepath.Join(keyDir, group+".json"), group)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	for _, mode := range []string{"input", "candidate-sequence", "publication-sequence", "source-generation", "signed-time", "signed-route", "signature", "key-policy", "recovery-epoch"} {
 		t.Run(mode, func(t *testing.T) {
 			input := cloneGroupCompileInput(state.RetentionInputs[0])
@@ -108,9 +104,7 @@ func TestGroupOriginalPublicationRefusesReboundOrReplayedClaims(t *testing.T) {
 			case "signed-route":
 				body.Routes[0].Hostname = "rebound.example.invalid"
 				body, err = signer.SignGroupBundle(t.Context(), group, body)
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, err)
 				pub.PublishedBundleDigest = signedGroupBundleDigest(body)
 			case "signature":
 				body.Signature = "forged-signature"
@@ -134,9 +128,7 @@ func TestGroupOriginalPublicationSecondaryCannotRescueRevokedIssuance(t *testing
 	oldKey, newKey := strings.Repeat("o", 32), strings.Repeat("n", 32)
 	body = bundleauth.SignEdgeRouteBundleWithKeyring(body, bundleauth.NewKeyring(oldKey, "old-key", newKey, "new-key", nil), time.Hour)
 	current := bundleauth.NewKeyring(newKey, "new-key", oldKey, "old-key", []string{"old-key"})
-	if err := bundleauth.VerifyEdgeRouteBundleWithKeyring(body, current, now); err != nil {
-		t.Fatal("fixture lacks an independently valid secondary signature", err)
-	}
+	mustNoErr(t, bundleauth.VerifyEdgeRouteBundleWithKeyring(body, current, now))
 	policy := groupBundleSigningKey{GroupID: group, generation: 9, PrimaryKeyID: "new-key", PrimaryKey: base64.RawURLEncoding.EncodeToString([]byte(newKey)),
 		PreviousKeyID: "old-key", PreviousKey: base64.RawURLEncoding.EncodeToString([]byte(oldKey)), RevokedKeyIDs: []string{"old-key"}}
 	if verifyGroupOriginalIssuance(group, body, policy) {
@@ -161,9 +153,7 @@ func TestGroupOriginalPublicationInheritsRecoveryEpochAfterNativeRefresh(t *test
 	inventory.Sequence++
 	inventory.Generation = "inventory-after-refresh"
 	inventory.ObservedAt = now.Add(time.Hour + time.Second)
-	if err := s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.StoreGroupInventoryCAS(t.Context(), group, inventory.Sequence-1, inventory))
 	intent := routeIntentFixture()
 	intent.Generation = "intent-after-refresh"
 	batch := compileInputRun(t, s, group, inventory.ObservedAt, intent)

@@ -62,15 +62,11 @@ func TestProjectHostRouteCLIPlanAndApplyWait(t *testing.T) {
 	run := func(args ...string) []byte {
 		t.Helper()
 		var out, stderr bytes.Buffer
-		if err := runWithStreams(append([]string{"--base-url", server.URL, "--token", "test-token", "project", "routes"}, args...), &out, &stderr); err != nil {
-			t.Fatalf("run routes: %v %s", err, stderr.String())
-		}
+		mustNoErr(t, runWithStreams(append([]string{"--base-url", server.URL, "--token", "test-token", "project", "routes"}, args...), &out, &stderr))
 		return out.Bytes()
 	}
 	path := filepath.Join(t.TempDir(), "plan.json")
-	if err := os.WriteFile(path, run("plan", "demo", "--host", "customer.example.net", "--route", "/=web", "--route", "/api=api"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(path, run("plan", "demo", "--host", "customer.example.net", "--route", "/=web", "--route", "/api=api"), 0600))
 	preflight := run("status", "demo", "--plan", path, "--preflight")
 	if !bytes.Contains(preflight, []byte("DNS not converged")) || !reflect.DeepEqual(operations, []string{"plan", "preflight"}) {
 		t.Fatalf("preflight did not report the gate without applying: %s, operations %v", preflight, operations)

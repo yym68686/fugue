@@ -8,21 +8,9 @@ import (
 
 func TestImageOrphanPolicyAdminScopeCASAndValidation(t *testing.T) {
 	st := newStoreTestDatabase(t, "")
-	if err := st.Init(); err != nil {
-		t.Fatal(err)
-	}
-	tenant, err := st.CreateTenant("sample")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, admin, err := st.CreateAPIKey(tenant.ID, "admin", []string{"platform.admin"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, user, err := st.CreateAPIKey(tenant.ID, "reader", []string{"apps.read"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, st, "sample")
+	_, admin := mustCreateAPIKey(t, st, tenant.ID, "admin", []string{"platform.admin"})
+	_, user := mustCreateAPIKey(t, st, tenant.ID, "reader", []string{"apps.read"})
 	server := NewServer(st, auth.New(st, ""), nil, ServerConfig{})
 	body := map[string]any{"expected_generation": 0, "mode": "retire", "repository_prefixes": []string{"apps"}, "quarantine_seconds": 600, "minimum_observations": 2, "inventory_max_age_seconds": 7200}
 	if r := performJSONRequest(t, server, http.MethodPut, "/v1/admin/image-cache/orphan-policy", user, body); r.Code != http.StatusForbidden {

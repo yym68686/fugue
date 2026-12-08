@@ -27,9 +27,7 @@ JSON
  *) exit 1;;
 esac
 `
-	if err := os.WriteFile(filepath.Join(dir, "kubectl"), []byte(strings.ReplaceAll(script, "__CREATED__", time.Now().UTC().Format(time.RFC3339))), 0700); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, os.WriteFile(filepath.Join(dir, "kubectl"), []byte(strings.ReplaceAll(script, "__CREATED__", time.Now().UTC().Format(time.RFC3339))), 0700))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("POD_NAMESPACE", "private-namespace")
 	var facts []model.BuilderAttemptEvidence

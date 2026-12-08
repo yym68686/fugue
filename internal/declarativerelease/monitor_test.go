@@ -14,9 +14,7 @@ func verifiedMonitorFixture(t *testing.T) (Plan, ArtifactReceipt, RenderedManife
 	plan, receipt, rendered, lkg, forward := executionFixture(t)
 	prepareCluster := &fakeCluster{observations: []Observation{lkg, lkg}, health: []Observation{lkg}}
 	prepared, err := PrepareExecution(context.Background(), prepareCluster, plan, "api", receipt, rendered, time.Now().UTC())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	executeCluster := &fakeCluster{observations: []Observation{lkg}, health: []Observation{forward}}
 	terminal := Execute(context.Background(), executeCluster, plan, prepared, rendered.Forward, rendered.LKG)
 	if terminal.Status != "verified" {
@@ -28,12 +26,8 @@ func verifiedMonitorFixture(t *testing.T) (Plan, ArtifactReceipt, RenderedManife
 func TestMonitorRecordBindsVerifiedForwardAndExactLKG(t *testing.T) {
 	plan, receipt, rendered, prepared, terminal, _, _ := verifiedMonitorFixture(t)
 	record, err := NewMonitorRecord(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := record.Validate(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
+	mustNoErr(t, record.Validate(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG))
 	tampered := record
 	tampered.LKGManifestDigest = "sha256:" + strings.Repeat("9", 64)
 	if err := tampered.Validate(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG); err == nil {
@@ -51,14 +45,10 @@ func TestRecordedExecutionPlanRetainsDigestValidationWithoutTransientFreshnessWi
 	prepared.PreparedAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
 	prepared.PlanDigest = ""
 	unsigned, err := CanonicalJSON(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	prepared.PlanDigest = digestOf(unsigned)
 	raw, err := CanonicalJSON(prepared)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := DecodeRecordedExecutionPlan(bytes.NewReader(raw), plan, rendered.Forward, rendered.LKG); err != nil {
 		t.Fatalf("durable verified plan was rejected solely because its prewrite time is old: %v", err)
 	}
@@ -70,17 +60,13 @@ func TestRecordedExecutionPlanRetainsDigestValidationWithoutTransientFreshnessWi
 func TestMonitorStateRequiresThreeConsecutiveFailuresAndResetsOnHealth(t *testing.T) {
 	plan, receipt, rendered, prepared, terminal, _, _ := verifiedMonitorFixture(t)
 	record, err := NewMonitorRecord(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Date(2026, 8, 10, 18, 0, 0, 0, time.UTC)
 	var state MonitorState
 	for count := 1; count <= MonitorFailureThreshold; count++ {
 		var rollback bool
 		state, rollback, err = NewMonitorState(record, state, false, "route unavailable\nwith control byte", now.Add(time.Duration(count)*time.Minute))
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if rollback != (count == MonitorFailureThreshold) || state.ConsecutiveFailures != count || strings.ContainsAny(state.LastReason, "\r\n") {
 			t.Fatalf("failure %d state=%+v rollback=%t", count, state, rollback)
 		}
@@ -94,9 +80,7 @@ func TestMonitorStateRequiresThreeConsecutiveFailuresAndResetsOnHealth(t *testin
 func TestMonitorStateDoesNotCountPublicRouteOnlyFailureTowardRollback(t *testing.T) {
 	plan, receipt, rendered, prepared, terminal, _, _ := verifiedMonitorFixture(t)
 	record, err := NewMonitorRecord(plan, receipt, prepared, terminal, rendered.Forward, rendered.LKG)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Date(2026, 8, 10, 18, 0, 0, 0, time.UTC)
 	state, rollback, err := NewMonitorObservationState(record, MonitorState{}, false, false, "public route canary timed out", now)
 	if err != nil || rollback || state.ConsecutiveFailures != 0 || state.LastReason == "" || state.LastHealthyAt != "" {

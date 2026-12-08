@@ -18,13 +18,9 @@ func TestPlatformReadSessionPostgresFreshAuthorityAndActualBody(t *testing.T) {
 		t.Fatal("blank ID semantics changed", err)
 	}
 	first, err := read(" session-artifact ")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	second, err := read("session-artifact")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if reflect.ValueOf(first.Content).Pointer() != reflect.ValueOf(second.Content).Pointer() {
 		t.Fatal("body not reused")
 	}

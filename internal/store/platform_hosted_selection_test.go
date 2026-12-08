@@ -145,9 +145,7 @@ func TestHostedChoicesFenceOnlyOneHostAndCanWithdrawPartialForward(t *testing.T)
 			}
 			return nil
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	held, e := db.BeginTx(t.Context(), nil)
 	if e != nil {

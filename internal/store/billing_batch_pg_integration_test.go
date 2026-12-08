@@ -27,19 +27,14 @@ func billingBatchPGStore(t *testing.T) *Store {
 		t.Fatal("requires a disposable loopback fugue_test database")
 	}
 	db, err := sql.Open("pgx", address)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { db.Close() })
 	return &Store{db: db, databaseURL: address}
 }
 
 func billingBatchPGTenant(t *testing.T, s *Store) model.Tenant {
 	t.Helper()
-	tenant, err := s.CreateTenant(model.NewID("billing_batch_test"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, model.NewID("billing_batch_test"))
 	t.Cleanup(func() {
 		if _, err := s.db.Exec(`DELETE FROM fugue_tenants WHERE id = $1`, tenant.ID); err != nil {
 			t.Error(err)
@@ -55,31 +50,22 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	consumer := billingBatchPGTenant(t, s)
 	idle := billingBatchPGTenant(t, s)
 	runtime, _, err := s.CreateRuntime(owner.ID, model.NewID("public"), model.RuntimeTypeManagedOwned, "", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	offer, err := normalizeRuntimePublicOffer(model.RuntimePublicOffer{
 		ReferenceBundle:                 model.BillingResourceSpec{CPUMilliCores: 2000, MemoryMebibytes: 4096, StorageGibibytes: 30},
 		ReferenceMonthlyPriceMicroCents: 400 * microCentsPerCent,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	offerJSON, _ := json.Marshal(offer)
 	if _, err := s.db.Exec(`UPDATE fugue_runtimes SET access_mode = 'public', public_offer_json = $2 WHERE id = $1`, runtime.ID, offerJSON); err != nil {
 		t.Fatal(err)
 	}
-	project, err := s.CreateProject(consumer.ID, "billing", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, consumer.ID, "billing", "")
 	app, err := s.CreateApp(consumer.ID, project.ID, "public-app", "", model.AppSpec{
 		Image: "registry.example/app:v1", Ports: []int{8080}, Replicas: 2, RuntimeID: runtime.ID,
 		Resources: &model.ResourceSpec{CPUMilliCores: 250, MemoryMebibytes: 512},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	app.Status.CurrentRuntimeID = runtime.ID
 	app.Status.CurrentReplicas = 2
 	app.Status.LastMessage = strings.Repeat("operation output ", 2048)
@@ -104,9 +90,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	}
 	stale := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Microsecond)
 	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	seed := make([]model.TenantBilling, 0, 3)
 	for _, tenant := range []model.Tenant{owner, consumer, idle} {
@@ -114,23 +98,15 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 		record.ManagedCap = model.BillingResourceSpec{}
 		record.BalanceMicroCents = 10_000 * microCentsPerCent
 		seed = append(seed, record)
-		if err := s.pgUpdateTenantBillingRecordTx(ctx, tx, record); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.pgUpdateTenantBillingRecordTx(ctx, tx, record))
 	}
 	for i := 0; i < 16; i++ {
 		event := newTenantBillingBalanceAdjustedEvent(consumer.ID, 0, seed[1].BalanceMicroCents, stale.Add(time.Duration(i)*time.Second), nil)
-		if err := s.pgInsertTenantBillingEventTx(ctx, tx, event); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.pgInsertTenantBillingEventTx(ctx, tx, event))
 	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Commit())
 	tx, err = s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inputs, err := s.pgLoadBillingSummaryInputsTx(ctx, tx, []string{consumer.ID})
 	tx.Rollback()
 	if err != nil || len(inputs.Apps) != 1 {
@@ -162,14 +138,10 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 		!projectedStatus.LastFailedOperation.UpdatedAt.Equal(app.Status.LastFailedOperation.UpdatedAt) {
 		t.Fatal("billing input changed accounting or failure identity")
 	}
-	if err := s.WarmBillingStatements(ctx, 2); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.WarmBillingStatements(ctx, 2))
 	started := time.Now()
 	result, missing, err := s.GetTenantBillingSummaries(ctx, []string{owner.ID, consumer.ID, "absent", idle.ID, consumer.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Logf("three-tenant complete billing transaction: %s", time.Since(started))
 	if len(result) != 3 || !reflect.DeepEqual(missing, []string{"absent"}) || result[0].TenantID != owner.ID || result[1].TenantID != consumer.ID {
 		t.Fatalf("incorrect coverage/order: %+v missing=%v", result, missing)
@@ -191,22 +163,16 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	// Compare with the original PostgreSQL accrual path at exactly the same
 	// instant, restoring the pre-call ledgers only within a rolled-back test tx.
 	tx, err = s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	for _, record := range seed {
-		if err := s.pgUpdateTenantBillingRecordTx(ctx, tx, record); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, s.pgUpdateTenantBillingRecordTx(ctx, tx, record))
 	}
 	if _, err := tx.Exec(`DELETE FROM fugue_billing_events WHERE tenant_id = ANY($1::text[]) AND type IN ('public-runtime-debit', 'public-runtime-credit')`, []string{consumer.ID, owner.ID}); err != nil {
 		t.Fatal(err)
 	}
 	record, state, index, err := s.pgAccrueTenantBillingTx(ctx, tx, consumer.ID, result[1].LastAccruedAt)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	legacy := buildTenantBillingSummaryWithIndex(&state, index, record)
 	actual := result[1]
 	for i := range legacy.Events {
@@ -217,9 +183,7 @@ func TestBillingBatchPostgresPreservesAccrualAndCredits(t *testing.T) {
 	if !reflect.DeepEqual(legacy, actual) {
 		t.Fatalf("batch differs from original accrual:\nlegacy=%+v\nbatch=%+v", legacy, actual)
 	}
-	if err := tx.Rollback(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.Rollback())
 	// A failed event write must roll back the earlier bulk ledger update.
 	tx, _ = s.db.BeginTx(ctx, nil)
 	defer tx.Rollback()
@@ -240,9 +204,7 @@ func TestBillingBatchPostgresConcurrentTopupsAndBoundedRead(t *testing.T) {
 	ctx := context.Background()
 	tenant := billingBatchPGTenant(t, s)
 	baseline, err := s.GetTenantBillingSummary(tenant.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	var wg sync.WaitGroup
 	errors := make(chan error, 20)
 	for i := 0; i < 8; i++ {
@@ -264,9 +226,7 @@ func TestBillingBatchPostgresConcurrentTopupsAndBoundedRead(t *testing.T) {
 	wg.Wait()
 	close(errors)
 	for err := range errors {
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 	}
 	after, _, err := s.GetTenantBillingSummaries(ctx, []string{tenant.ID})
 	if err != nil || after[0].BalanceMicroCents != baseline.BalanceMicroCents+800*microCentsPerCent {

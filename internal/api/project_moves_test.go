@@ -13,17 +13,8 @@ func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
 	t.Parallel()
 
 	s := newStoreTestDatabase(t, "")
-	if err := s.Init(); err != nil {
-		t.Fatalf("init store: %v", err)
-	}
-	tenant, err := s.CreateTenant("Project Move API Tenant")
-	if err != nil {
-		t.Fatalf("create tenant: %v", err)
-	}
-	sourceProject, err := s.CreateProject(tenant.ID, "default", "")
-	if err != nil {
-		t.Fatalf("create source project: %v", err)
-	}
+	tenant := mustCreateTenant(t, s, "Project Move API Tenant")
+	sourceProject := mustCreateProject(t, s, tenant.ID, "default", "")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{
 		CPUMilliCores:    1000,
 		MemoryMebibytes:  2048,
@@ -42,19 +33,12 @@ func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
 			Password: "secret",
 		},
 	})
-	if err != nil {
-		t.Fatalf("create app: %v", err)
-	}
+	mustNoErr(t, err)
 	app, err = s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get app: %v", err)
-	}
+	mustNoErr(t, err)
 	ownedServiceID := app.BackingServices[0].ID
 
-	_, apiKey, err := s.CreateAPIKey(tenant.ID, "tenant-admin", []string{"app.write", "project.write"})
-	if err != nil {
-		t.Fatalf("create api key: %v", err)
-	}
+	_, apiKey := mustCreateAPIKey(t, s, tenant.ID, "tenant-admin", []string{"app.write", "project.write"})
 	server := NewServer(s, auth.New(s, ""), nil, ServerConfig{})
 
 	recorder := performJSONRequest(t, server, http.MethodPost, "/v1/apps/"+app.ID+"/move-project", apiKey, map[string]any{
@@ -62,17 +46,13 @@ func TestMoveAppProjectMovesOwnedBackingServiceAtomically(t *testing.T) {
 		"create_project":         true,
 		"include_owned_services": true,
 	})
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", recorder.Code, recorder.Body.String())
-	}
+	mustStatus(t, recorder, http.StatusOK)
 	if !strings.Contains(recorder.Body.String(), "\"plan\"") {
 		t.Fatalf("expected plan response, got %s", recorder.Body.String())
 	}
 
 	movedApp, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatalf("get moved app: %v", err)
-	}
+	mustNoErr(t, err)
 	if movedApp.ProjectID == sourceProject.ID {
 		t.Fatalf("expected app to move out of source project, got %s", movedApp.ProjectID)
 	}

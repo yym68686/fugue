@@ -21,12 +21,8 @@ func TestHostedBaselineRefreshPreservesPendingPathOwners(t *testing.T) {
 		t.Helper()
 		c := pc.CompileResult{InputSnapshot: pc.RuntimeSnapshot{HostedAddressReservations: []pc.HostedAddressReservation{reservation}}}
 		raw, err := json.Marshal(pc.PlatformIntent{Routes: routes})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(raw, &c.IntentArtifact.Content); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
+		mustNoErr(t, json.Unmarshal(raw, &c.IntentArtifact.Content))
 		return c
 	}
 	fresh := append([]pc.RouteIntent(nil), prior.Routes...)

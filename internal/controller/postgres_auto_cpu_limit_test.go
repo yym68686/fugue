@@ -69,9 +69,7 @@ func TestManagedPostgresCPULimitTargetFence(t *testing.T) {
 	target := cloneKubeResourceRequirements(o.DesiredResources)
 	target.Limits["cpu"] = "200m"
 	actor := managedPostgresCPULimitActor(snapshot, 100)
-	if err := validateManagedPostgresAutoCPULimit(actor, enrollment, snapshot, target); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateManagedPostgresAutoCPULimit(actor, enrollment, snapshot, target))
 	for _, change := range []func(*managedPostgresResizeSnapshot, *config.ManagedPostgresCPULimitTarget, *kubeResourceRequirements){
 		func(s *managedPostgresResizeSnapshot, _ *config.ManagedPostgresCPULimitTarget, _ *kubeResourceRequirements) {
 			s.Observation.RestartCount++
@@ -102,9 +100,7 @@ func TestManagedPostgresCPULimitTargetFence(t *testing.T) {
 		}
 	}
 	o.DesiredResources = target
-	if err := validateManagedPostgresAutoCPULimit(actor, enrollment, snapshot, target); err != nil {
-		t.Fatalf("must permit own accepted target to converge: %v", err)
-	}
+	mustNoErr(t, validateManagedPostgresAutoCPULimit(actor, enrollment, snapshot, target))
 }
 
 func TestManagedPostgresCPULimitBoundAndCooldown(t *testing.T) {

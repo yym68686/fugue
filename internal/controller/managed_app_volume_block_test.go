@@ -57,24 +57,12 @@ func TestVolumeBlockRequiresCurrentUnstartedPodAndRecentEvidence(t *testing.T) {
 func TestVolumeBlockGraceResetsAfterRecoveryOrReplacement(t *testing.T) {
 	now := time.Now().UTC()
 	tracker := rolloutVolumeBlockTracker{}
-	if err := tracker.observe(now, "pod-a/uid-a", "attach blocked"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tracker.observe(now.Add(time.Minute), "pod-a/uid-a", "attach blocked"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tracker.observe(now.Add(90*time.Second), "", ""); err != nil {
-		t.Fatal(err)
-	}
-	if err := tracker.observe(now.Add(3*time.Minute), "pod-a/uid-a", "new failure"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tracker.observe(now.Add(4*time.Minute), "pod-a/uid-b", "replacement pod"); err != nil {
-		t.Fatal(err)
-	}
-	if err := tracker.observe(now.Add(5*time.Minute), "pod-a/uid-b", "replacement pod"); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tracker.observe(now, "pod-a/uid-a", "attach blocked"))
+	mustNoErr(t, tracker.observe(now.Add(time.Minute), "pod-a/uid-a", "attach blocked"))
+	mustNoErr(t, tracker.observe(now.Add(90*time.Second), "", ""))
+	mustNoErr(t, tracker.observe(now.Add(3*time.Minute), "pod-a/uid-a", "new failure"))
+	mustNoErr(t, tracker.observe(now.Add(4*time.Minute), "pod-a/uid-b", "replacement pod"))
+	mustNoErr(t, tracker.observe(now.Add(5*time.Minute), "pod-a/uid-b", "replacement pod"))
 	if err := tracker.observe(now.Add(6*time.Minute), "pod-a/uid-b", "replacement pod"); err == nil || !strings.Contains(err.Error(), "replacement pod") {
 		t.Fatalf("expected bounded failure: %v", err)
 	}

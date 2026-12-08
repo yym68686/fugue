@@ -17,28 +17,20 @@ func TestCandidatePublisherPersistsInactiveBundleWithoutChangingCurrent(t *testi
 	now := time.Date(2026, 8, 12, 1, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "a", "epoch-de-a", "inventory-de-1", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	signer := &fixtureGroupSigner{keys: map[string][]byte{groupID: bytes.Repeat([]byte{0x51}, 32)}, validFor: 30 * time.Minute}
 	legacy := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	if batch, err := legacy.Publish(ctx, compiled); err != nil || batch.Published != 1 {
 		t.Fatalf("seed current publication: batch=%+v err=%v", batch, err)
 	}
 	currentBefore, err := store.ReadGroupAuthority(ctx, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	identity := CandidateReleaseIdentity{
 		SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
@@ -68,9 +60,7 @@ func TestCandidatePublisherPersistsInactiveBundleWithoutChangingCurrent(t *testi
 	readerToken := strings.Repeat("r", 48)
 	writeGroupReaderFixture(t, readerDir, groupID, readerToken, now.Add(time.Minute))
 	handler, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now.Add(time.Minute) }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := httptest.NewRequest(http.MethodGet, GroupCandidateBundleReadPathV1+"?edge_group_id="+groupID+"&edge_id=edge-de-1", nil)
 	request.Header.Set("Authorization", "Bearer "+readerToken)
 	recorder := httptest.NewRecorder()
@@ -99,15 +89,11 @@ func TestCandidateReaderReturnsNoContentWhenCandidateSlotIsEmpty(t *testing.T) {
 	now := time.Date(2026, 8, 12, 1, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	readerDir, readerToken := privateFixtureDir(t), strings.Repeat("r", 48)
 	writeGroupReaderFixture(t, readerDir, groupID, readerToken, now.Add(time.Minute))
 	handler, err := NewGroupBundleHandler(GroupBundleHandlerConfig{Store: store, GroupIDs: []string{groupID}, KeyringDir: readerDir, Now: func() time.Time { return now }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	request := httptest.NewRequest(http.MethodGet, GroupCandidateEnvelopeReadPathV1+"?edge_group_id="+groupID+"&edge_id=edge-de-1", nil)
 	request.Header.Set("Authorization", "Bearer "+readerToken)
 	recorder := httptest.NewRecorder()
@@ -131,9 +117,7 @@ func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testi
 	current.BundleDigest = "sha256:" + strings.Repeat("b", 64)
 	current.Signature = strings.Repeat("B", 43)
 	current, err := current.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate.CurrentRecord = &current
 	currentBundle := candidate.Bundle
 	currentBundle.Version = "current-version"
@@ -145,9 +129,7 @@ func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testi
 	candidate.CurrentBundle = &currentBundle
 	current.BundleDigest = signedGroupBundleDigest(currentBundle)
 	current, err = current.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate.CurrentRecord = &current
 	candidate.CurrentWorkerSlot = candidate.WorkerSlot
 	if err := validateGroupCandidateBundle(candidate.GroupID, candidate); err == nil {
@@ -160,9 +142,7 @@ func TestCandidateCurrentAuthorityBindingRejectsCrossReleaseAndSameSlot(t *testi
 	changed := current
 	changed.SourceSHA = strings.Repeat("c", 40)
 	changed, err = changed.Seal()
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	candidate.CurrentRecord = &changed
 	if err := validateGroupCandidateBundle(candidate.GroupID, candidate); err == nil {
 		t.Fatal("candidate accepted a current record from another release")
@@ -174,18 +154,12 @@ func candidateWithCurrentRecordFixture(t *testing.T, groupID string) GroupCandid
 	ctx := context.Background()
 	now := time.Date(2026, 8, 12, 1, 15, 0, 0, time.UTC)
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "a", "epoch-de-a", "inventory-current-record", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	compiled, err := (GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}).Reconcile(ctx, routeIntentFixture(), []string{groupID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	signer := &fixtureGroupSigner{keys: map[string][]byte{groupID: bytes.Repeat([]byte{0x53}, 32)}, validFor: 30 * time.Minute}
 	current := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	if batch, err := current.Publish(ctx, compiled); err != nil || batch.Published != 1 {
@@ -193,14 +167,10 @@ func candidateWithCurrentRecordFixture(t *testing.T, groupID string) GroupCandid
 	}
 	statePath := store.groupStatePath(groupID)
 	state, err := store.readGroupState(statePath, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state.Inventory.ObservedAt = now.Add(31 * time.Minute)
 	state.Revision++
-	if err := store.writeGroupState(statePath, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.writeGroupState(statePath, state))
 	identity := CandidateReleaseIdentity{
 		SourceSHA: strings.Repeat("1", 40), ControlImageDigest: "sha256:" + strings.Repeat("2", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("3", 64), HealthContractDigest: "sha256:" + strings.Repeat("4", 64),
@@ -232,19 +202,13 @@ func TestCandidateModeRefreshesOnlyTheExactPersistedCurrentLKG(t *testing.T) {
 	now := time.Date(2026, 8, 12, 2, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "a", "epoch-de-a", "inventory-de-2", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	signer := &fixtureGroupSigner{keys: map[string][]byte{groupID: bytes.Repeat([]byte{0x52}, 32)}, validFor: 30 * time.Minute}
 	legacy := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	if batch, err := legacy.Publish(ctx, compiled); err != nil || batch.Published != 1 {
@@ -295,19 +259,13 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 	now := time.Date(2026, 8, 12, 3, 0, 0, 0, time.UTC)
 	groupID := "edge-group-country-de"
 	store, err := OpenPersistentGroupStore(privateStateDir(t))
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	inventory := groupInventoryFixture(groupID, "b", "epoch-de-b", "inventory-current", false)
 	inventory.ObservedAt = now
-	if err := store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.StoreGroupInventoryCAS(ctx, groupID, 0, inventory))
 	compiler := GroupShadowCompiler{Inventory: store, Ledger: store, Now: func() time.Time { return now }}
 	compiled, err := compiler.Reconcile(ctx, routeIntentFixture(), []string{groupID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	signer := &fixtureGroupSigner{keys: map[string][]byte{groupID: bytes.Repeat([]byte{0x54}, 32)}, validFor: 30 * time.Minute}
 	current := GroupAuthorityPublisher{Store: store, Signer: signer, Now: func() time.Time { return now }}
 	if batch, err := current.Publish(ctx, compiled); err != nil || batch.Published != 1 {
@@ -315,9 +273,7 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 	}
 	statePath := store.groupStatePath(groupID)
 	state, err := store.readGroupState(statePath, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	last := state.Ledger[len(state.Ledger)-1]
 	last.Sequence = 0
 	last.Status = GroupShadowStatusFailed
@@ -332,17 +288,13 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 	last.ActiveHealthyInstances = 0
 	last.ActiveBootstrapInstances = 0
 	appended, err := prepareGroupShadowLedgerAppend(groupID, uint64(len(state.Ledger)), state.Ledger, last)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state.Ledger = append(state.Ledger, appended)
 	state.Inventory.ActiveEpoch.Slot = "a"
 	state.Inventory.ActiveEpoch.ReleaseEpoch = "epoch-de-a"
 	state.Inventory.ObservedAt = now.Add(31 * time.Minute)
 	state.Revision++
-	if err := store.writeGroupState(statePath, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.writeGroupState(statePath, state))
 	identity := CandidateReleaseIdentity{SourceSHA: strings.Repeat("6", 40), ControlImageDigest: "sha256:" + strings.Repeat("7", 64),
 		ManifestDigest: "sha256:" + strings.Repeat("8", 64), HealthContractDigest: "sha256:" + strings.Repeat("9", 64),
 		ReleaseRecordDigest: "sha256:" + strings.Repeat("a", 64)}
@@ -377,16 +329,12 @@ func TestCandidateModeRebuildsInactiveEnvelopeFromExactCurrentLKGWhenWorkersServ
 		t.Fatalf("fresh fallback candidate was replaced during reconcile: batch=%+v candidate=%+v err=%v", repeated, candidate, err)
 	}
 	state, err = store.readGroupState(statePath, groupID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	state.Inventory.ActiveEpoch.Slot = "b"
 	state.Inventory.ActiveEpoch.ReleaseEpoch = "epoch-de-b-next"
 	state.Inventory.ObservedAt = now.Add(32 * time.Minute)
 	state.Revision++
-	if err := store.writeGroupState(statePath, state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, store.writeGroupState(statePath, state))
 	publisher.Now = func() time.Time { return now.Add(32 * time.Minute) }
 	replaced, err := publisher.Publish(ctx, degraded)
 	updated, updatedExists, readErr := store.ReadGroupCandidate(ctx, groupID)

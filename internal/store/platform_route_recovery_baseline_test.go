@@ -28,9 +28,7 @@ import (
 func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *testing.T) {
 	dsn := testpostgres.Database(t, "")
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	ctx := t.Context()
 	keys := bundleauth.NewKeyring("synthetic-route-recovery-artifact-key", "fixture", "", "", nil)
@@ -50,14 +48,10 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	exec("CREATE ROLE " + role + " LOGIN NOINHERIT PASSWORD 'projection-install-fixture'")
 	exec("ALTER ROLE " + role + " SET default_transaction_read_only TO on")
 	installDSN, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	installDSN.User = url.UserPassword(roleName, "projection-install-fixture")
 	installer, err := sql.Open("pgx", installDSN.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer installer.Close()
 	authorizerName := model.NewID("projection_authorizer")
 	authorizerRole := pgx.Identifier{authorizerName}.Sanitize()
@@ -71,29 +65,21 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	authorizerDSN := *installDSN
 	authorizerDSN.User = url.UserPassword(authorizerName, "projection-authorization-fixture")
 	authorizer, err := sql.Open("pgx", authorizerDSN.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer authorizer.Close()
 	exec("GRANT USAGE ON SCHEMA fugue_platform_ownership TO " + authorizerRole)
 	const authorizationRead = "fugue_platform_ownership.read_route_projection_authorization_v1(text,bigint,bigint)"
 	const authorizationWrite = "fugue_platform_ownership.authorize_route_projection_v1(text,bigint,bigint,bytea,bytea,bytea)"
 	exec("GRANT EXECUTE ON FUNCTION " + authorizationRead + ", " + authorizationWrite + " TO " + authorizerRole)
 	for range 2 {
-		if err := schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
-		if err := schemamigrate.MigrateRouteProjectionAuthorization(ctx, dsn); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn))
+		mustNoErr(t, schemamigrate.MigrateRouteProjectionAuthorization(ctx, dsn))
 	}
 	exec("GRANT USAGE ON SCHEMA fugue_platform_ownership TO " + role)
 	mustDeny := func(login *sql.DB, q string) {
 		t.Helper()
 		tx, err := login.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		if _, err := tx.ExecContext(ctx, `SET TRANSACTION READ WRITE`); err != nil {
 			t.Fatal(err)
@@ -113,9 +99,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	}
 	exec("REVOKE EXECUTE ON " + function + " FROM PUBLIC")
 	exec("GRANT EXECUTE ON " + function + " TO " + role)
-	if err := schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn); err != nil {
-		t.Fatalf("migration did not preserve a scoped installer grant: %v", err)
-	}
+	mustNoErr(t, schemamigrate.MigrateRouteProjectionInstaller(ctx, dsn))
 	for _, forbidden := range []string{
 		`SELECT * FROM public.fugue_platform_artifacts`,
 		`SELECT * FROM public.fugue_meta`,
@@ -142,27 +126,19 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	create := func(id, kind, scope, generation string, content any) model.PlatformArtifact {
 		t.Helper()
 		raw, err := json.Marshal(content)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		var body map[string]any
-		if err := json.Unmarshal(raw, &body); err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, json.Unmarshal(raw, &body))
 		now := time.Now().UTC().Truncate(time.Microsecond)
 		digest, err := platformconfig.Digest(body)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		a, err := platformsafety.SignPlatformArtifact(model.PlatformArtifact{
 			ID: id, ArtifactKind: kind, ScopeKey: scope, Scope: model.PlatformArtifactScope{ScopeType: "global", Key: scope},
 			SchemaVersion: model.PlatformArtifactSchemaVersionV1, Generation: generation, GenerationSequence: 1,
 			Status: model.PlatformArtifactStatusValidated, Content: body, ContentHash: digest,
 			CreatedByType: model.ActorTypeBootstrap, CreatedByID: "fixture", CreatedAt: now, UpdatedAt: now,
 		}, keys)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		reference := id == "fixture-dns"
 		if reference {
 			exec(`INSERT INTO public.fugue_platform_artifact_contents
@@ -170,9 +146,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 				VALUES ($1,$2::jsonb,$3,'platform-artifact-v1',$4,$4)`, digest, raw, len(raw), now)
 		}
 		a, err = pgInsertPlatformArtifact(ctx, db, a, reference)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return a
 	}
 	hold := platformproducer.OfflineEdge{EdgeID: "fixture-edge", EdgeGroupID: "edge-group-a", PublicIPv4: "8.8.8.8", Reason: "maintenance",
@@ -215,13 +189,9 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	oldPayload := `{"last_attempt":"` + oldAttempt.Format(time.RFC3339Nano) + `"}`
 	exec(`INSERT INTO fugue_meta(key,value) VALUES ($1,$2)`, storageKey, oldPayload)
 	public, private, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	signed, err := SignCurrentRouteRecoveryProjection(ctx, db, private, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	// The API baseline must yield a nonempty schedule before any projection
 	// has been installed. The sign-only command must not have stored it.
 	got, err := PreviewAPIRouteRecovery(ctx, db, keys, false)
@@ -260,9 +230,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	forged := projection
 	forged.RouteHolds, forged.RouteKeys = nil, nil
 	forgedBody, err := json.Marshal(forged)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	forgedEnvelope := SignedRouteRecoveryProjection{Body: forgedBody,
 		Signature: ed25519.Sign(private, append([]byte(forged.Schema+"\x00"), forgedBody...))}
 	if err := authorize(forgedEnvelope); err == nil {
@@ -270,21 +238,15 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	}
 	refuseInstall("a signed projection with different decisions", forgedEnvelope)
 	refuseInstall("an exact envelope without authorization", signed)
-	if err := authorize(signed); err != nil {
-		t.Fatalf("could not authorize exact projection: %v", err)
-	}
+	mustNoErr(t, authorize(signed))
 	refuseInstall("a different signature after authorization", tampered)
 	exec(`UPDATE fugue_platform_ownership.route_projection_install_intent SET expires_at=clock_timestamp()-interval '1s'`)
 	refuseInstall("an expired authorization", signed)
-	if err := authorize(signed); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, authorize(signed))
 	exec(`UPDATE public.fugue_platform_artifacts SET metadata_json='{"changed":"yes"}' WHERE id=$1`, dns.ID)
 	refuseInstall("changed source metadata with the same lane and artifact IDs", signed)
 	metadata, err := json.Marshal(dns.Metadata)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	exec(`UPDATE public.fugue_platform_artifacts SET metadata_json=$2::jsonb WHERE id=$1`, dns.ID, metadata)
 	// A writer that already holds the lane or an artifact prevents the
 	// installer from persisting a projection derived from the old snapshot.
@@ -295,30 +257,20 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	} {
 		func() {
 			tx, err := db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			defer tx.Rollback()
 			var present int
-			if err := tx.QueryRowContext(ctx, locked).Scan(&present); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, tx.QueryRowContext(ctx, locked).Scan(&present))
 			refuseInstall("an input locked by another writer", signed)
 		}()
 	}
 	if _, err := checkpointpg.ReadProjection(ctx, db, public, got.At); !errors.Is(err, checkpointpg.ErrProjectionUnavailable) {
 		t.Fatalf("a refused install left a projection: %v", err)
 	}
-	if err := install(signed); err != nil {
-		t.Fatalf("failed to install the exact projection: %v", err)
-	}
-	if err := install(signed); err != nil {
-		t.Fatalf("an exact retry was not idempotent: %v", err)
-	}
+	mustNoErr(t, install(signed))
+	mustNoErr(t, install(signed))
 	next, err := SignCurrentRouteRecoveryProjection(ctx, db, private, keys, want.ReleaseID, want.ReleaseVersion, want.ReleaseFence)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if err := authorize(next); err == nil {
 		t.Fatal("different envelope displaced a live authorization")
 	}
@@ -326,9 +278,7 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	guardianPreview := func() (offlinerecovery.SchedulePreview, error) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		defer tx.Rollback()
 		p, err := checkpointpg.ReadProjection(ctx, tx, public, got.At)
 		if err != nil {
@@ -399,22 +349,16 @@ func TestPostgresRouteRecoveryBaselineReadsSignedInputsWithoutProjection(t *test
 	refuses("tampered DNS inputs", keys)
 	refuseInstall("unverified DNS inputs", signed)
 	provenance, err := json.Marshal(dns.Provenance)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	exec("UPDATE fugue_platform_artifacts SET provenance_json=$2::jsonb WHERE id=$1", dns.ID, provenance)
 	exec("UPDATE fugue_platform_artifact_releases SET version=8,fencing_token=10 WHERE id='fixture-active'")
 	exec("UPDATE fugue_platform_release_lanes SET version=8,fencing_token=10 WHERE lane_key=$1", lane)
 	refuseInstall("replay following a valid release transition", signed)
 	next, err = SignCurrentRouteRecoveryProjection(ctx, db, private, keys, want.ReleaseID, 8, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	exec(`UPDATE fugue_platform_ownership.route_projection_install_intent SET expires_at=clock_timestamp()-interval '1s'`)
 	if installed, err := AuthorizeRouteRecoveryProjection(ctx, authorizer, public, keys, want.ReleaseID, 8, 10, next); err != nil || installed.ReleaseFence != 10 {
 		t.Fatalf("could not authorize the exact new fence: %+v, %v", installed, err)
 	}
-	if err := install(next); err != nil {
-		t.Fatalf("newer exact fence could not replace the previous envelope: %v", err)
-	}
+	mustNoErr(t, install(next))
 }

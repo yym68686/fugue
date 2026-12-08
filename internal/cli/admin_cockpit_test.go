@@ -15,10 +15,8 @@ func TestAdminCockpitReadOnlyOverview(t *testing.T) {
 	server := newAdminCockpitServer(t, adminCockpitFixtureModeNormal)
 	defer server.Close()
 
-	stdout, stderr, err := runAdminCockpitCommand(server.URL, "admin", "cockpit")
-	if err != nil {
-		t.Fatalf("run admin cockpit: %v stderr=%s", err, stderr)
-	}
+	stdout, _, err := runAdminCockpitCommand(server.URL, "admin", "cockpit")
+	mustNoErr(t, err)
 	for _, want := range []string{
 		"┌ Admin cockpit",
 		"release_path=GitHub Actions ci.yml declarative component lanes",
@@ -47,14 +45,10 @@ func TestAdminCockpitJSONAndEdgeCases(t *testing.T) {
 			server := newAdminCockpitServer(t, mode)
 			defer server.Close()
 
-			stdout, stderr, err := runAdminCockpitCommand(server.URL, "--json", "admin", "cockpit")
-			if err != nil {
-				t.Fatalf("run admin cockpit --json: %v stderr=%s", err, stderr)
-			}
+			stdout, _, err := runAdminCockpitCommand(server.URL, "--json", "admin", "cockpit")
+			mustNoErr(t, err)
 			var payload adminCockpitPayload
-			if err := json.Unmarshal([]byte(stdout), &payload); err != nil {
-				t.Fatalf("decode admin cockpit JSON: %v stdout=%s", err, stdout)
-			}
+			mustNoErr(t, json.Unmarshal([]byte(stdout), &payload))
 			if payload.ReleasePath == "" {
 				t.Fatalf("expected release path in payload: %+v", payload)
 			}

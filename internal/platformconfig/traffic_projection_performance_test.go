@@ -13,9 +13,7 @@ func TestTrafficProjectionStrictPolicyAndLegacyCompatibility(t *testing.T) {
 	parent := model.PlatformArtifact{ScopeKey: "global"}
 	for _, policy := range []any{nil, map[string]any{}} {
 		child := model.PlatformArtifact{Content: map[string]any{"policy": policy}}
-		if err := ValidateTrafficCohortProjection(parent, child); err != nil {
-			t.Fatal("legacy empty policy rejected", err)
-		}
+		mustNoErr(t, ValidateTrafficCohortProjection(parent, child))
 	}
 	for _, policy := range []any{"bad", []any{}, map[string]any{"unknown_policy_field": true}, map[string]any{"authority_cell_id": "cell-a"}} {
 		child := model.PlatformArtifact{Content: map[string]any{"policy": policy}}

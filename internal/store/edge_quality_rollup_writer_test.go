@@ -22,13 +22,9 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	role := model.NewID("rollup_writer")
 	quotedRole := quotePostgresIntegrationIdentifier(t, role)
 	admin, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
-	if err := schemamigrate.EnsureEdgeQualityRollupOwnerProjection(ctx, admin); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, schemamigrate.EnsureEdgeQualityRollupOwnerProjection(ctx, admin))
 	password := postgresFixturePassword()
 	if _, err := admin.ExecContext(ctx, "CREATE ROLE "+quotedRole+" LOGIN NOSUPERUSER NOCREATEROLE NOCREATEDB PASSWORD '"+password+"'"); err != nil {
 		t.Fatal(err)
@@ -52,14 +48,10 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		t.Fatal("the owner credential passed worker readiness")
 	}
 	workerDSN, err := url.Parse(dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	workerDSN.User = url.UserPassword(role, password)
 	worker, closeWorker, err := observationstorage.OpenWorker(ctx, workerDSN.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer closeWorker()
 	if progress, err := worker.ReadEdgeQualityRollupWorkerProgress(ctx); err != nil || progress.Owner != EdgeQualityRollupAPIWriter || len(progress.Watermarks) != 0 {
 		t.Fatalf("unexpected standby progress: %+v %v", progress, err)
@@ -68,9 +60,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		t.Fatalf("worker hold before handoff: pass=%t err=%v", pass != nil, err)
 	}
 	restrictedDB, err := sql.Open("pgx", workerDSN.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	t.Cleanup(func() { _ = restrictedDB.Close() })
 	restricted := &Store{db: restrictedDB}
 	if _, err := restricted.TransferEdgeQualityRollupsToWorker(ctx); err == nil {
@@ -111,9 +101,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 	latest.Hostname = " .EDGE-128.EXAMPLE. "
 	latest.SampleCount = 1000
 	rollups = append(rollups, latest)
-	if err := pass.Commit(rollups, nil, map[string]time.Time{"5m": end}); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, pass.Commit(rollups, nil, map[string]time.Time{"5m": end}))
 	var rows, first, last int
 	if err := admin.QueryRowContext(ctx, `SELECT count(*),
 		max(sample_count) FILTER (WHERE hostname = 'edge-0.example'),
@@ -122,9 +110,7 @@ func TestEdgeQualityRollupWorkerRequiresSeparateDatabaseRole(t *testing.T) {
 		t.Fatalf("persisted rollups: rows=%d first=%d duplicate=%d err=%v", rows, first, last, err)
 	}
 	restarted, closeRestarted, err := observationstorage.OpenWorker(ctx, workerDSN.String())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer closeRestarted()
 	if progress, err := restarted.ReadEdgeQualityRollupWorkerProgress(ctx); err != nil || progress.Owner != EdgeQualityRollupWorkerWriter || !progress.Watermarks["5m"].Equal(end) {
 		t.Fatalf("restarted worker did not read persisted progress: %+v %v", progress, err)

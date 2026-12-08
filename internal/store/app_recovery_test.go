@@ -30,9 +30,7 @@ func TestRecoveryCapacityReservationDoesNotActivateBilling(t *testing.T) {
 	st := storeProjection{Apps: []model.App{app}, Runtimes: []model.Runtime{{ID: "runtime_managed_shared", Type: model.RuntimeTypeManagedShared}}}
 	billing := defaultTenantBilling(app.TenantID, time.Now())
 	billing.ManagedCap = model.BillingResourceSpec{CPUMilliCores: 500, MemoryMebibytes: 1024}
-	if err := validateRecoveryCapacity(&st, app, billing); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, validateRecoveryCapacity(&st, app, billing))
 	billing.ManagedCap.CPUMilliCores = 499
 	if err := validateRecoveryCapacity(&st, app, billing); !errors.Is(err, ErrBillingCapExceeded) {
 		t.Fatal("overlap bypassed cap", err)
@@ -56,31 +54,18 @@ func TestRecoveryCapacityReservationDoesNotActivateBilling(t *testing.T) {
 
 func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 	s := billingBatchPGStore(t)
-	if err := s.ensureDatabaseReady(); err != nil {
-		t.Fatal(err)
-	}
-	if err := schemamigrate.MigrateEdgeInstanceFencing(context.Background(), s.databaseURL); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Init(); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.ensureDatabaseReady())
+	mustNoErr(t, schemamigrate.MigrateEdgeInstanceFencing(context.Background(), s.databaseURL))
+	mustNoErr(t, s.Init())
 	tenant := billingBatchPGTenant(t, s)
-	project, err := s.CreateProject(tenant.ID, "recovery", "isolated integration fixture")
-	if err != nil {
-		t.Fatal(err)
-	}
+	project := mustCreateProject(t, s, tenant.ID, "recovery", "isolated integration fixture")
 	if _, err := s.UpdateTenantBilling(tenant.ID, model.BillingResourceSpec{CPUMilliCores: 1000, MemoryMebibytes: 2048}); err != nil {
 		t.Fatal(err)
 	}
 	app, err := s.CreateApp(tenant.ID, project.ID, "gateway", "", model.AppSpec{Image: "registry.example/gateway:v1", RuntimeID: "runtime_managed_shared", Replicas: 1, Ports: []int{8080}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	r, err := s.StartAppRecovery(app, recoveryTestRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	reopened := &Store{db: s.db, databaseURL: s.databaseURL}
 	records, err := reopened.ListAppRecoveries(app.ID)
 	if err != nil || len(records) != 1 || records[0].ID != r.ID {
@@ -90,9 +75,7 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 		t.Fatal("operation bypassed SQL hold", err)
 	}
 	summary, err := s.GetTenantBillingSummary(tenant.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if summary.ManagedRecoveryReserved.CPUMilliCores < 2*appEffectiveResources(app.Spec).CPUMilliCores {
 		t.Fatal("SQL snapshot lost reservation")
 	}
@@ -103,30 +86,20 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 	spec.Image = "registry.example/gateway@sha256:replacement"
 	next.ReplacementSpec = &spec
 	r, err = reopened.SaveAppRecovery(r, next, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := reopened.SaveAppRecovery(r, r, true); !errors.Is(err, ErrConflict) {
 		t.Fatal("SQL cutover accepted missing business proof", err)
 	}
 	next = r
 	next.ProbeResults = []model.AppReleaseProbeResult{{Status: model.AppReleaseGateStatusPass}}
 	r, err = reopened.SaveAppRecovery(r, next, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	updated, err := reopened.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy, err := reopened.GetAppTrafficPolicy(tenant.ID, true, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release, err := reopened.GetAppRelease(tenant.ID, true, policy.StableReleaseID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if updated.Spec.WorkloadGeneration != spec.WorkloadGeneration || release.ResolvedImageRef != spec.Image || policy.StableWeight != 100 || policy.CandidateWeight != 0 || r.Phase != "publishing" || r.CutoverAt == nil {
 		t.Fatal("SQL cutover did not atomically persist app, release, policy and recovery")
 	}
@@ -148,9 +121,7 @@ func TestRecoveryPostgresPersistsHoldAndCapacity(t *testing.T) {
 func TestRecoveryHoldSerializesAgainstAllOperations(t *testing.T) {
 	s, _, _, app := newAppImageTrackingTestStore(t)
 	r, err := s.StartAppRecovery(app, recoveryTestRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.StartAppRecovery(app, recoveryTestRequest()); !errors.Is(err, ErrConflict) {
 		t.Fatal("duplicate recovery", err)
 	}
@@ -169,9 +140,7 @@ func TestRecoveryHoldSerializesAgainstAllOperations(t *testing.T) {
 		t.Fatal("release bypassed hold", err)
 	}
 	requested, err := s.ReleaseAppRecovery(app.ID, r.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	stale := r
 	stale.Phase = "preparing"
 	if _, err := s.SaveAppRecovery(r, stale, false); !errors.Is(err, ErrConflict) {
@@ -217,9 +186,7 @@ func TestRecoveryOperationCreationRace(t *testing.T) {
 func TestRecoveryCutoverIsAtomicAndRequiresBusinessPass(t *testing.T) {
 	s, _, _, app := newAppImageTrackingTestStore(t)
 	r, err := s.StartAppRecovery(app, recoveryTestRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	next := r
 	next.Phase = "probing"
 	spec := app.Spec
@@ -227,30 +194,20 @@ func TestRecoveryCutoverIsAtomicAndRequiresBusinessPass(t *testing.T) {
 	spec.Image = "registry.example/app@sha256:replacement"
 	next.ReplacementSpec = &spec
 	r, err = s.SaveAppRecovery(r, next, false)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.SaveAppRecovery(r, r, true); !errors.Is(err, ErrConflict) {
 		t.Fatal("cutover accepted missing business proof", err)
 	}
 	next = r
 	next.ProbeResults = []model.AppReleaseProbeResult{{Status: model.AppReleaseGateStatusPass}}
 	r, err = s.SaveAppRecovery(r, next, true)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	got, err := s.GetApp(app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	policy, err := s.GetAppTrafficPolicy(app.TenantID, true, app.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	release, err := s.GetAppRelease(app.TenantID, true, policy.StableReleaseID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if got.Spec.WorkloadGeneration != "isolated" || release.ResolvedImageRef != spec.Image || policy.CandidateWeight != 0 || policy.StableWeight != 100 || r.CutoverAt == nil || r.Phase != "publishing" {
 		t.Fatal("cutover was incomplete")
 	}

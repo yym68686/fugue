@@ -11,23 +11,16 @@ import (
 
 func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T) {
 	s := newStoreTestDatabase(t, "")
-	tenant, err := s.CreateTenant("workspace migration tenant")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tenant := mustCreateTenant(t, s, "workspace migration tenant")
 	newBackend := func(name string) model.DataBackend {
 		t.Helper()
 		b, err := s.CreateDataBackend(model.DataBackend{TenantID: tenant.ID, Name: name, Provider: model.DataBackendProviderS3, Bucket: name})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return b
 	}
 	source, target := newBackend("migration-source"), newBackend("migration-target")
 	workspace, err := s.CreateDataWorkspace(model.DataWorkspace{TenantID: tenant.ID, Name: "migration workspace", StorageBackendID: source.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.StartDataBackendMigration(model.DataTransfer{
 		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate, Status: model.DataTransferStatusRunning,
 		Source: target.ID, Target: source.ID,
@@ -36,13 +29,9 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 	}
 	transfer, err := s.StartDataBackendMigration(model.DataTransfer{WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionMigrate,
 		Status: model.DataTransferStatusRunning, Source: source.ID, Target: target.ID})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	snapshot, err := s.CreateDataSnapshot(model.DataSnapshot{WorkspaceID: workspace.ID, Version: "added-during-copy"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	now := time.Now().UTC()
 	transfer.Status, transfer.FinishedAt = model.DataTransferStatusCompleted, &now
 	forged := transfer
@@ -60,9 +49,7 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 			SHA256: strings.Repeat("b", 64), Size: 5,
 		}}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.CompleteDataBackendMigration(workspace, transfer, true, []string{snapshot.ID, uncovered.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("cutover accepted a named snapshot with uncopied contents: %v", err)
 	}
@@ -75,9 +62,7 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 		WorkspaceID: workspace.ID, Direction: model.DataTransferDirectionUpload, Status: model.DataTransferStatusPlanned,
 		Target: source.ID,
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, err := s.UpdateDataWorkspace(workspace.ID, tenant.ID, false, DataWorkspaceUpdate{StorageBackendID: &target.ID}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("metadata update moved a workspace with an active transfer: %v", err)
 	}
@@ -128,9 +113,7 @@ func TestDataWorkspaceMigrationCommitsCutoverAndRollbackAtomically(t *testing.T)
 			SHA256: strings.Repeat("a", 64), Size: 5,
 		}}},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if _, _, err := s.RollbackDataBackendMigration(cutover, transfer.ID); !errors.Is(err, ErrConflict) {
 		t.Fatalf("rollback lost a live target-only object: %v", err)
 	}

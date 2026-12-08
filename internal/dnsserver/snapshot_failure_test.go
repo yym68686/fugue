@@ -48,9 +48,7 @@ func TestDNSSnapshotFailureRetainsExactReplayThroughJoinedStandbyError(t *testin
 
 func TestDNSSnapshotSuccessDoesNotCreateFailureEvidence(t *testing.T) {
 	state, _ := decisionTestState(t)
-	if err := probeDNSServingSnapshot(state); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, probeDNSServingSnapshot(state))
 	service := &Service{}
 	journal := decisionTestJournal(t)
 	service.decisionAudit.Store(journal)

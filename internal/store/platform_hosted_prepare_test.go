@@ -28,14 +28,10 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 		t.Fatal("local test database required")
 	}
 	db, err := sql.Open("pgx", dsn)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer db.Close()
 	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	defer tx.Rollback()
 	for _, q := range []string{
 		`CREATE TEMP TABLE fugue_platform_artifacts(id text,content_hash text,artifact_kind text,scope_key text,status text,updated_at timestamptz) ON COMMIT DROP`,
@@ -76,9 +72,7 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 	save := func(key string, sequence int64, id, hash string, p routeartifact.CompiledHostedProgram) error {
 		return putHostedProgramImage(t.Context(), tx, key, sequence, id, hash, p)
 	}
-	if err := save("scope", 1, "first", d("a"), program); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, save("scope", 1, "first", d("a"), program))
 	tuple := func() string {
 		var revision string
 		if e := tx.QueryRow("SELECT ctid::text FROM fugue_hosted_program_images WHERE scope_key='scope'").Scan(&revision); e != nil {
@@ -113,9 +107,7 @@ func TestHostedPreparationOfferPostgresCAS(t *testing.T) {
 		t.Fatal("cannot bind existing offer", first, e)
 	}
 	var offered time.Time
-	if err := tx.QueryRow("SELECT offered_at FROM fugue_hosted_path_prepare_offers WHERE scope_key='scope'").Scan(&offered); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, tx.QueryRow("SELECT offered_at FROM fugue_hosted_path_prepare_offers WHERE scope_key='scope'").Scan(&offered))
 	call("first", d("a"), d("b"), end, 1)
 	call("first", d("a"), d("b"), end.Add(time.Hour), 0)
 	call("first", d("a"), d("b"), at.Add(-time.Minute), 0)

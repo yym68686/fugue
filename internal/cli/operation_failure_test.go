@@ -26,9 +26,7 @@ func TestNonDeploymentOperationFailurePreservesTerminalEvidence(t *testing.T) {
 			}))
 			defer server.Close()
 			client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			var stdout, stderr bytes.Buffer
 			cli := newCLI(&stdout, &stderr)
 			_, err = cli.waitForOperations(client, []model.Operation{{ID: "op_recovery", Status: "running"}})
@@ -42,9 +40,7 @@ func TestNonDeploymentOperationFailurePreservesTerminalEvidence(t *testing.T) {
 				Operation   failedCommandOperation `json:"operation"`
 				NextActions []string               `json:"next_actions"`
 			}
-			if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(stdout.Bytes(), &payload))
 			if payload.Outcome != "failed" || payload.Operation.ID != "op_recovery" || payload.Operation.Status != status || payload.Operation.Type != "database-recover" {
 				t.Fatalf("incorrect terminal result: %+v", payload)
 			}

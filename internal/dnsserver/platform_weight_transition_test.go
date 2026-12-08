@@ -26,12 +26,8 @@ func TestDNSCanaryWeightTransitionUsesSuccessorProofWithoutRebindingLKG(t *testi
 	for _, scenario := range []string{"weight", "start", "abort", "promote", "foreign stable", "candidate", "stable", "tenant", "app", "fallback", "cookie", "mode", "enable", "disable", "invalid weights", "address", "quorum"} {
 		t.Run(scenario, func(t *testing.T) {
 			var previous, next dnsServingPayload
-			if err := json.Unmarshal(raw, &previous); err != nil {
-				t.Fatal(err)
-			}
-			if err := json.Unmarshal(raw, &next); err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, json.Unmarshal(raw, &previous))
+			mustNoErr(t, json.Unmarshal(raw, &next))
 			constraint := &next.Policy.TrafficConstraints[0]
 			constraint.StableWeight, constraint.CandidateWeight = 95, 5
 			switch scenario {
@@ -39,9 +35,7 @@ func TestDNSCanaryWeightTransitionUsesSuccessorProofWithoutRebindingLKG(t *testi
 				// Keep the retained single-release checkpoint distinct from the
 				// successor's newly authorized candidate and its exact proofs.
 				previous = dnsServingPayload{}
-				if err := json.Unmarshal(raw, &previous); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(raw, &previous))
 				previous.Policy.TrafficConstraints[0].Mode = model.AppTrafficModeSingle
 				previous.Policy.TrafficConstraints[0].CandidateReleaseID = ""
 				previous.Policy.TrafficConstraints[0].StableWeight, previous.Policy.TrafficConstraints[0].CandidateWeight = 100, 0
@@ -115,18 +109,14 @@ func TestDNSCanaryWeightTransitionUsesSuccessorProofWithoutRebindingLKG(t *testi
 				return
 			}
 			old, err := buildDNSServingState(record, previous, "old-route", view.NodeID, view.EdgeGroupID, nil, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			nextFacts := append([]dnsReadinessFact(nil), facts...)
 			for i := range nextFacts {
 				nextFacts[i].ProbeID = remap[nextFacts[i].ProbeID]
 				nextFacts[i].Proof.Digest = "sha256:" + strings.Repeat("f", 64)
 			}
 			successor, err := buildDNSServingState(dnsServingCheckpoint{AppliedAt: record.AppliedAt, Candidate: bridge.candidate}, next, "new-route", view.NodeID, view.EdgeGroupID, nextFacts, now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustNoErr(t, err)
 			old.transition = &dnsRecordTransition{state: successor, hosts: hosts}
 			query := new(dns.Msg)
 			query.SetQuestion(dns.Fqdn(plan.Records[0].Hostname), dns.TypeA)

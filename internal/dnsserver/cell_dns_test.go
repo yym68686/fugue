@@ -90,18 +90,12 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 		}
 	}
 	checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: c.ReleaseArtifact, Candidate: candidate, AppliedAt: now, Positive: true}
-	if err := s.signDNSCheckpoint(&checkpoint); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.signDNSCheckpoint(&checkpoint))
 	raw, _ := json.Marshal(checkpoint)
 	recovered, err := s.decodeDNSCheckpoint(raw)
-	if err != nil {
-		t.Fatal("offline recovery lost embedded authorities", err)
-	}
+	mustNoErr(t, err)
 	st, err := buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", facts, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	question := new(dns.Msg)
 	question.SetQuestion("app.example.test.", dns.TypeA)
 	answer := st.answer(question, "", now)
@@ -116,9 +110,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			}
 		}
 		failover, err := buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", offline, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		response := failover.answer(question, "", now)
 		if response.Rcode != dns.RcodeSuccess || len(response.Answer) != 1 || response.Answer[0].(*dns.A).A.String() != "93.184.216.35" {
 			t.Fatal("offline primary blocked independently authorized backup", response)
@@ -132,9 +124,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 		t.Fatal("expired Cell proofs revived", answer)
 	}
 	restarted, err := buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	if answer := restarted.answer(question, "", now); answer.Rcode != dns.RcodeServerFailure {
 		t.Fatal("checkpoint fabricated readiness after restart")
 	}
@@ -143,9 +133,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 		t.Fatal("independent runtime observations invalid", err)
 	}
 	if retained {
-		if err := VerifyServingObservation(s.Config, raw, snapshot, now); err != nil {
-			t.Fatal("runtime snapshot lost availability recovery evidence", err)
-		}
+		mustNoErr(t, VerifyServingObservation(s.Config, raw, snapshot, now))
 		// Transport delay may consume one endpoint's lease while the other
 		// still provides all route proofs. Never renew or trust a proof that
 		// was already invalid when the snapshot was captured.
@@ -178,9 +166,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			})
 		}
 		declared := request.Policy.DNSQueryPolicy.AvailabilityRoutes[0]
-		if err := VerifyServingAuthorityHandoff(s.Config, raw, snapshot, request.PreviousTrafficPublication.DNS, &declared, now); err != nil {
-			t.Fatal("exact available handoff failed authenticated observation", err)
-		}
+		mustNoErr(t, VerifyServingAuthorityHandoff(s.Config, raw, snapshot, request.PreviousTrafficPublication.DNS, &declared, now))
 		if VerifyServingAuthorityHandoff(s.Config, raw, snapshot, request.PreviousTrafficPublication.DNS, nil, now) == nil {
 			t.Fatal("undeclared availability change authorized transport")
 		}
@@ -193,9 +179,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			t.Run("recovery observation "+bad, func(t *testing.T) {
 				encoded, _ := json.Marshal(snapshot)
 				var changed dnsfacts.Snapshot
-				if err := json.Unmarshal(encoded, &changed); err != nil {
-					t.Fatal(err)
-				}
+				mustNoErr(t, json.Unmarshal(encoded, &changed))
 				for i := range changed.Facts {
 					at := changed.Facts[i].Proof.CheckedAt
 					switch bad {
@@ -234,9 +218,7 @@ func testCellDNSServingUsesExactIndependentProofs(t *testing.T, transition bool,
 			break
 		}
 		incoherent, err := buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", mixed, now)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		if answer := incoherent.answer(question, "", now); answer.Rcode != dns.RcodeServerFailure {
 			t.Fatal("mixed authority paths satisfied physical quorum", answer)
 		}
@@ -305,22 +287,14 @@ func TestCellDNSOmittedInactiveRouteStaysAbsentAfterOfflineRecovery(t *testing.T
 	a := model.PlatformConsumerAssignment{ExpectedConsumerSetID: "dns-set", Revision: 1, ArtifactReleaseID: r.ID, ReleaseSetID: c.ReleaseArtifact.ID, ArtifactID: c.DNSArtifact.ID, ArtifactKind: c.DNSArtifact.ArtifactKind, ScopeKey: c.DNSArtifact.ScopeKey, ExpectedGeneration: c.DNSArtifact.Generation, GenerationSequence: c.DNSArtifact.GenerationSequence, ContentHash: c.DNSArtifact.ContentHash, FencingToken: r.FencingToken, ReleaseChannel: r.ReleaseChannel}
 	candidate := dnsPlatformCandidate{Artifact: c.DNSArtifact, Assignment: a, Release: r}
 	p, routeID, err := s.verifyDNSServingRelease(c.ReleaseArtifact, candidate)
-	if err != nil {
-		t.Fatal("consumer rejected omitted route", err)
-	}
+	mustNoErr(t, err)
 	checkpoint := dnsServingCheckpoint{Schema: "fugue.dns.positive-checkpoint/v1", NodeID: "dns-a", GroupID: "cell-dns", Parent: c.ReleaseArtifact, Candidate: candidate, AppliedAt: now, Positive: true}
-	if err := s.signDNSCheckpoint(&checkpoint); err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, s.signDNSCheckpoint(&checkpoint))
 	raw, _ := json.Marshal(checkpoint)
 	recovered, err := s.decodeDNSCheckpoint(raw)
-	if err != nil {
-		t.Fatal("offline replay rejected", err)
-	}
+	mustNoErr(t, err)
 	st, err := buildDNSServingState(recovered, p, routeID, "dns-a", "cell-dns", nil, now)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	question := new(dns.Msg)
 	question.SetQuestion("app.example.test.", dns.TypeA)
 	if answer := st.answer(question, "", now); answer.Rcode != dns.RcodeNameError || len(answer.Answer) != 0 {

@@ -134,9 +134,7 @@ func TestManagedImageDigestInUseMatchesPinnedWorkloadDigest(t *testing.T) {
 	inUse, err := server.managedImageDigestInUse(context.Background(), candidate, map[string]struct{}{
 		"registry.push.example/fugue-apps/demo@" + digest: {},
 	})
-	if err != nil {
-		t.Fatalf("check managed image digest: %v", err)
-	}
+	mustNoErr(t, err)
 	if !inUse {
 		t.Fatal("expected digest-pinned workload reference to protect candidate tag")
 	}

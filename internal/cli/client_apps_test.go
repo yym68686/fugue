@@ -25,9 +25,7 @@ func TestListAppsIncludesLiveStatusByDefault(t *testing.T) {
 		RequireToken:   true,
 		ReadRetryCount: 0,
 	})
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 
 	if _, err := client.ListApps(); err != nil {
 		t.Fatalf("list apps: %v", err)
@@ -50,9 +48,7 @@ func TestGetAppIncludesLiveStatusByDefault(t *testing.T) {
 	defer server.Close()
 
 	client, err := newClientWithOptions(server.URL, "token", clientOptions{RequireToken: true})
-	if err != nil {
-		t.Fatalf("new client: %v", err)
-	}
+	mustNoErr(t, err)
 	if _, err := client.GetApp("app_123"); err != nil {
 		t.Fatalf("get app: %v", err)
 	}

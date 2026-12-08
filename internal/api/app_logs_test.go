@@ -72,9 +72,7 @@ func TestRuntimeLogTargetUsesAppIDSelectorForAppComponent(t *testing.T) {
 		ID:   "app_demo",
 		Name: "demo",
 	}, "app")
-	if err != nil {
-		t.Fatalf("runtime log target: %v", err)
-	}
+	mustNoErr(t, err)
 
 	wantSelector := "app.kubernetes.io/managed-by=fugue,app.kubernetes.io/name=demo,fugue.pro/app-id=app_demo"
 	if selector != wantSelector {

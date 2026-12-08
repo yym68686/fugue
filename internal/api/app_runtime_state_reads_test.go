@@ -35,23 +35,17 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 	st, server, key, app := setupAppConfigTestServer(t, spec)
 	create := func(appID, role, status string) model.AppRelease {
 		r, err := st.CreateAppRelease(model.AppRelease{TenantID: app.TenantID, AppID: appID, Role: role, Status: status, SpecSnapshot: &model.AppSpec{Image: spec.Image, Replicas: 1, Env: map[string]string{"PROBE": "release-value"}, Files: []model.AppFile{{Path: "/config", Content: "private-config-marker", Secret: true}}}})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustNoErr(t, err)
 		return r
 	}
 	current := create(app.ID, model.AppReleaseRoleStable, model.AppReleaseStatusServing)
 	retired := create(app.ID, model.AppReleaseRoleRetired, model.AppReleaseStatusRetired)
 	other, err := st.CreateApp(app.TenantID, app.ProjectID, "other-app", "", spec)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	foreign := create(other.ID, model.AppReleaseRoleStable, model.AppReleaseStatusServing)
 	create(app.ID, model.AppReleaseRolePrevious, model.AppReleaseStatusServing)
 	selector, container, err := runtimeLogTarget(app, "app")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustNoErr(t, err)
 	pods := []kubePodInfo{}
 	for i, id := range []string{current.ID, current.ID, retired.ID, foreign.ID, "missing-release", "", current.ID} {
 		pod := fakePod(fmt.Sprintf("pod-%02d", i), "Running", time.Now().UTC(), container)
@@ -65,10 +59,7 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 	server.newLogsClient = func(string) (appLogsClient, error) { return client, nil }
 	evidence := &runtimeReadEvidence{inspected: map[string]bool{}}
 	server.filesystemExecRunner = evidence
-	recorder := performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-state", key, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
-	}
+	recorder := mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-state", key, nil, http.StatusOK)
 	var result model.AppRuntimeState
 	mustDecodeJSON(t, recorder, &result)
 	if len(result.ReadyPods) != 6 || result.PendingOperations == nil || len(result.PendingOperations) != 0 {
@@ -111,10 +102,7 @@ func TestRuntimeStatePreservesReferencedSnapshotsAndMissingEvidence(t *testing.T
 	}
 	client.setPods(selector, pods)
 	evidence.inspected = map[string]bool{}
-	recorder = performJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-state", key, nil)
-	if recorder.Code != http.StatusOK {
-		t.Fatalf("status=%d", recorder.Code)
-	}
+	recorder = mustJSONRequest(t, server, http.MethodGet, "/v1/apps/"+app.ID+"/runtime-state", key, nil, http.StatusOK)
 	mustDecodeJSON(t, recorder, &result)
 	if len(result.ReadyPods) != 18 || !slices.Contains(result.MissingEvidence, "pod_inspection_limit") || len(evidence.inspected) != 16 || evidence.inspected["pod-16"] || evidence.inspected["pod-17"] {
 		t.Fatalf("bounded evidence or complete inventory changed: ready=%d inspected=%v missing=%v", len(result.ReadyPods), evidence.inspected, result.MissingEvidence)
