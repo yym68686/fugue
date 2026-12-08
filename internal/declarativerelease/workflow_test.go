@@ -394,6 +394,7 @@ func TestCIHasOneDeclarativeProductionEntryPoint(t *testing.T) {
 	expectedJobs = append(expectedJobs, "origin_vip_admission_foundation", "origin_vip_authority_trust")
 	expectedJobs = append(expectedJobs, "guardian_route_preview_database")
 	expectedJobs = append(expectedJobs, "platform_wildcard_renewal", "managed_ssh_handoff_observation")
+	expectedJobs = append(expectedJobs, "edge_workload_retire")
 	sort.Strings(expectedJobs)
 	if !reflect.DeepEqual(jobKeys, expectedJobs) {
 		t.Fatalf("CI job inventory is not the single component pipeline: %v", jobKeys)

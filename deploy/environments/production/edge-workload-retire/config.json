@@ -1,0 +1,52 @@
+{
+  "schema": "fugue.edge-workload-retire/v1",
+  "generation": 1,
+  "namespace": "fugue-system",
+  "protectedServices": [
+    "fugue-front-serving-public-a",
+    "fugue-front-serving-public-b-primary",
+    "fugue-front-probe-public-a",
+    "fugue-front-probe-public-b-primary",
+    "fugue-dns-public-us",
+    "fugue-dns-public-de",
+    "fugue-dns-transport-us",
+    "fugue-dns-transport-de"
+  ],
+  "workloads": [
+    {
+      "kind": "DaemonSet",
+      "name": "fugue-edge-worker-us-primary-b-hosted",
+      "reason": "retired US fixed slot B polluting vps-591f4447 with bundle signature invalid"
+    },
+    {
+      "kind": "DaemonSet",
+      "name": "fugue-edge-front-public-b-primary",
+      "reason": "crash-looping unselected front pod (100 restarts, worker drain withheld)"
+    },
+    {
+      "kind": "Deployment",
+      "name": "fugue-edge-worker-public-b-candidate",
+      "reason": "unselected candidate worker returning continuous 503 group_bundle_unavailable"
+    },
+    {
+      "kind": "Deployment",
+      "name": "fugue-edge-worker-public-b-secondary-candidate",
+      "reason": "unselected candidate worker stuck Pending/Terminating on offline bwg"
+    },
+    {
+      "kind": "DaemonSet",
+      "name": "fugue-dns-de-f",
+      "reason": "retired DE DNS slot unselected by fugue-dns-public-de and fugue-dns-transport-de consuming ~650m CPU"
+    },
+    {
+      "kind": "Deployment",
+      "name": "fugue-dns-independent-a",
+      "reason": "isolated candidate DNS pod on vps-84c8f0a9 returning HTTP 404 and consuming ~360m CPU"
+    },
+    {
+      "kind": "Deployment",
+      "name": "fugue-dns-independent-b",
+      "reason": "isolated candidate DNS pod on vps-591f4447 returning HTTP 404 and consuming ~1400m CPU"
+    }
+  ]
+}

@@ -137,6 +137,11 @@ RUNNER_JOB_INPUTS = {
         'scripts/reconcile_cluster_dns.py',
         'scripts/test_reconcile_cluster_dns.py',
     ),
+    'edge_workload_retire': (
+        ROOT + '/edge-workload-retire/config.json',
+        'scripts/retire_edge_workloads.py',
+        'scripts/test_retire_edge_workloads.py',
+    ),
 }
 
 

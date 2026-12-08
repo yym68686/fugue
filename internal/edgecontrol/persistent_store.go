@@ -979,12 +979,14 @@ func (store *PersistentGroupStore) withGroupState(ctx context.Context, groupID s
 	}
 	compactPersistentGroupState(&state)
 	state.Revision++
-	limit := maxPersistentGroupStateBytes
-	if store.groupUsesCompression(groupID) {
-		limit = maxDecodedPersistentGroupStateBytes
-	}
-	if err := compactPersistentGroupStateForLimit(&state, limit); err != nil {
-		return err
+	if hasCompactablePersistentBundles(&state) {
+		limit := maxPersistentGroupStateBytes
+		if store.groupUsesCompression(groupID) {
+			limit = maxDecodedPersistentGroupStateBytes
+		}
+		if err := compactPersistentGroupStateForLimit(&state, limit); err != nil {
+			return err
+		}
 	}
 	if err := store.writeGroupState(statePath, state); err != nil {
 		return err
@@ -1248,31 +1250,14 @@ func compactPersistentGroupStateForSize(state *persistentGroupState) error {
 	return compactPersistentGroupStateForLimit(state, maxPersistentGroupStateBytes)
 }
 
-func compactPersistentGroupStateForLimit(state *persistentGroupState, limit int) error {
-	if state == nil {
-		return nil
-	}
-	encodedSize := func() (int, error) {
-		copy := *state
-		copy.Digest = persistentGroupStateDigestPlaceholder
-		data, err := json.Marshal(copy)
-		if err != nil {
-			return 0, fmt.Errorf("encode edge-control group state for compaction: %w", err)
-		}
-		return len(data), nil
-	}
-	size, err := encodedSize()
-	if err != nil || size <= targetPersistentGroupStateBytes {
-		return err
-	}
-	for size > targetPersistentGroupStateBytes && len(state.CandidateHistory) > 0 {
-		state.CandidateHistory = append([]GroupCandidateBundle(nil), state.CandidateHistory[1:]...)
-		compactPersistentGroupState(state)
-		size, err = encodedSize()
-		if err != nil {
-			return err
-		}
-	}
+type countingWriter int
+
+func (c *countingWriter) Write(p []byte) (int, error) {
+	*c += countingWriter(len(p))
+	return len(p), nil
+}
+
+func persistentGroupStateMandatorySequences(state *persistentGroupState) map[uint64]struct{} {
 	mandatory := make(map[uint64]struct{}, 3+len(state.CandidateHistory))
 	if state.Published != nil && state.Published.CandidateLedgerSequence > 0 {
 		mandatory[state.Published.CandidateLedgerSequence] = struct{}{}
@@ -1292,6 +1277,57 @@ func compactPersistentGroupStateForLimit(state *persistentGroupState, limit int)
 			break
 		}
 	}
+	return mandatory
+}
+
+func hasCompactablePersistentBundles(state *persistentGroupState) bool {
+	if len(state.CandidateHistory) > 0 {
+		return true
+	}
+	mandatory := persistentGroupStateMandatorySequences(state)
+	for index := range state.Ledger {
+		entry := &state.Ledger[index]
+		if entry.Status == GroupShadowStatusCompiled && entry.Bundle != nil {
+			if _, retained := mandatory[entry.Sequence]; !retained {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func compactPersistentGroupStateForLimit(state *persistentGroupState, limit int) error {
+	if state == nil {
+		return nil
+	}
+	encodedSize := func() (int, error) {
+		copy := *state
+		copy.Digest = persistentGroupStateDigestPlaceholder
+		var counter countingWriter
+		enc := json.NewEncoder(&counter)
+		enc.SetEscapeHTML(true)
+		if err := enc.Encode(copy); err != nil {
+			return 0, fmt.Errorf("encode edge-control group state for compaction: %w", err)
+		}
+		// json.Encoder appends one trailing newline compared to json.Marshal.
+		if counter > 0 {
+			counter--
+		}
+		return int(counter), nil
+	}
+	size, err := encodedSize()
+	if err != nil || size <= targetPersistentGroupStateBytes {
+		return err
+	}
+	for size > targetPersistentGroupStateBytes && len(state.CandidateHistory) > 0 {
+		state.CandidateHistory = append([]GroupCandidateBundle(nil), state.CandidateHistory[1:]...)
+		compactPersistentGroupState(state)
+		size, err = encodedSize()
+		if err != nil {
+			return err
+		}
+	}
+	mandatory := persistentGroupStateMandatorySequences(state)
 	for index := range state.Ledger {
 		if size <= targetPersistentGroupStateBytes {
 			break
@@ -1316,19 +1352,40 @@ func compactPersistentGroupStateForLimit(state *persistentGroupState, limit int)
 	return nil
 }
 
+func encodePersistentGroupStateWithDigest(state *persistentGroupState) ([]byte, error) {
+	state.Digest = ""
+	raw, err := json.Marshal(*state)
+	if err != nil {
+		return nil, fmt.Errorf("encode edge-control group state: %w", err)
+	}
+	sum := sha256.Sum256(raw)
+	digest := "sha256:" + hex.EncodeToString(sum[:])
+	state.Digest = digest
+	const emptyDigestSuffix = `,"digest":""}`
+	if bytes.HasSuffix(raw, []byte(emptyDigestSuffix)) {
+		out := make([]byte, 0, len(raw)+len(digest))
+		out = append(out, raw[:len(raw)-2]...)
+		out = append(out, digest...)
+		out = append(out, '"', '}')
+		return out, nil
+	}
+	data, err := json.Marshal(*state)
+	if err != nil {
+		return nil, fmt.Errorf("encode edge-control group state: %w", err)
+	}
+	return data, nil
+}
+
 func (store *PersistentGroupStore) writeGroupState(path string, state persistentGroupState) error {
 	state.Schema = persistentGroupStateSchemaV1
 	state.GroupID = normalizeGroupID(state.GroupID)
-	state.Digest = ""
-	state.Digest = persistentGroupStateDigest(state)
-	// This writer just computed the canonical checksum. Validate all content
-	// bindings without serializing and hashing the entire state a second time.
+	// Validate all content bindings before serializing.
 	if err := validatePersistentGroupStateContents(state, state.GroupID); err != nil {
 		return err
 	}
-	data, err := json.Marshal(state)
+	data, err := encodePersistentGroupStateWithDigest(&state)
 	if err != nil {
-		return fmt.Errorf("encode edge-control group state: %w", err)
+		return err
 	}
 	expandedBytes := len(data)
 	compressed := store.groupUsesCompression(state.GroupID)
@@ -1623,10 +1680,14 @@ func clonePersistentGroupState(state persistentGroupState) persistentGroupState 
 		producer := cloneGroupInventoryProducerState(*state.InventoryProducer)
 		state.InventoryProducer = &producer
 	}
-	originalLedger := state.Ledger
-	state.Ledger = make([]GroupShadowLedgerEntry, len(originalLedger))
-	for index := range originalLedger {
-		state.Ledger[index] = cloneGroupShadowLedgerEntry(originalLedger[index])
+	if state.Ledger != nil {
+		state.Ledger = append([]GroupShadowLedgerEntry(nil), state.Ledger...)
+		for index := range state.Ledger {
+			if state.Ledger[index].Bundle != nil {
+				bundle := cloneEdgeRouteBundle(*state.Ledger[index].Bundle)
+				state.Ledger[index].Bundle = &bundle
+			}
+		}
 	}
 	state.AuthorityLedger = append([]GroupAuthorityLedgerEntry(nil), state.AuthorityLedger...)
 	if state.Published != nil {

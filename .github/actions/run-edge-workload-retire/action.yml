@@ -1,0 +1,41 @@
+name: Run edge workload retirement
+description: Safely retire declared unselected legacy edge/DNS workloads after verifying zero public selection.
+inputs:
+  run-id: {required: true}
+  run-attempt: {required: true}
+runs:
+  using: composite
+  steps:
+    - name: Validate and preview edge workload retirement
+      id: plan
+      shell: bash
+      run: |
+        set -euo pipefail
+        config="deploy/environments/production/edge-workload-retire/config.json"
+        git fetch origin main
+        if git diff --quiet HEAD origin/main -- "$config" scripts/retire_edge_workloads.py scripts/test_retire_edge_workloads.py .github/actions/run-edge-workload-retire/action.yml .github/workflows/ci.yml; then
+          python3 -m unittest scripts.test_retire_edge_workloads scripts.test_select_production_maintenance
+          python3 -m scripts.retire_edge_workloads "$config" --evidence "$RUNNER_TEMP/edge-workload-retire-plan.json"
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: steps.plan.outputs.changed == 'true'
+      with:
+        name: fugue-edge-workload-retire-plan-${{ inputs.run-id }}-${{ inputs.run-attempt }}
+        path: ${{ runner.temp }}/edge-workload-retire-plan.json
+        if-no-files-found: error
+        retention-days: 90
+    - name: Retire declared unselected edge workloads
+      if: steps.plan.outputs.changed == 'true'
+      shell: bash
+      env:
+        CONFIG: ${{ steps.plan.outputs.config }}
+      run: python3 -m scripts.retire_edge_workloads "$CONFIG" --apply --evidence "$RUNNER_TEMP/edge-workload-retire-result.json"
+    - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+      if: always() && steps.plan.outputs.changed == 'true'
+      with:
+        name: fugue-edge-workload-retire-result-${{ inputs.run-id }}-${{ inputs.run-attempt }}
+        path: ${{ runner.temp }}/edge-workload-retire-result.json
+        if-no-files-found: warn
+        retention-days: 90
